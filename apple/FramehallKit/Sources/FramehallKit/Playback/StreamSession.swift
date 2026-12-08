@@ -50,10 +50,14 @@ public final class StreamSession {
     private var stopped = false
     private var capabilities: ClientCapabilities?
     private var changing = false
+    /// Where the player stopped, for a session a track change started after it closed.
+    private var finalPosition: Double?
     #if canImport(Network) && canImport(Security)
         private var proxy: StreamProxy?
     #endif
     private let sleep: @Sendable (Int) async -> Void
+    /// Runs after the player's URL is prepared and before it is used: tests close the player there.
+    var afterPrepare: (@MainActor () async -> Void)?
 
     public init(model: AppModel) {
         self.model = model
@@ -84,7 +88,14 @@ public final class StreamSession {
         case .success(let session):
             playback = session
             do throws(FramehallError) {
-                apply(try await preparePlayer(for: session))
+                let prepared = try await preparePlayer(for: session)
+                await afterPrepare?()
+                // Closed meanwhile: stop() already ended the session on the server.
+                guard !stopped else {
+                    discard(prepared)
+                    return
+                }
+                apply(prepared)
                 state = .ready
             } catch {
                 state = .failed(error)
@@ -117,12 +128,20 @@ public final class StreamSession {
         case .success(let session):
             guard !stopped else {
                 // The player closed meanwhile: the new session isn't needed.
-                await model.stopPlayback(sessionID: session.id)
+                await endUnused(session)
                 trackChange = .idle
                 return false
             }
             do throws(FramehallError) {
                 let prepared = try await preparePlayer(for: session)
+                await afterPrepare?()
+                guard !stopped else {
+                    // The player closed while the new stream was prepared.
+                    discard(prepared)
+                    await endUnused(session)
+                    trackChange = .idle
+                    return false
+                }
                 playback = session
                 self.choices = choices
                 apply(prepared)
@@ -191,6 +210,21 @@ public final class StreamSession {
         return PreparedPlayer(url: url)
     }
 
+    /// Ends a session a track change started after the player closed. It replaced the old
+    /// one, so it takes the position where the player stopped.
+    private func endUnused(_ session: PlaybackSession) async {
+        if let finalPosition, finalPosition.isFinite {
+            try? await model.reportPlayback(sessionID: session.id, PlaybackReport(positionSeconds: max(0, finalPosition), state: .paused))
+        }
+        await model.stopPlayback(sessionID: session.id)
+    }
+
+    private func discard(_ prepared: PreparedPlayer) {
+        #if canImport(Network) && canImport(Security)
+            prepared.proxy?.stop()
+        #endif
+    }
+
     private func apply(_ prepared: PreparedPlayer) {
         closeProxy()
         #if canImport(Network) && canImport(Security)
@@ -234,9 +268,10 @@ public final class StreamSession {
     }
 
     /// Reports the playhead; a `410` means the server ended the session. Nothing is reported
-    /// while a track change replaces the session.
+    /// while a track change replaces the session, except the last position when the player
+    /// closes.
     public func report(seconds: Double, state playerState: PlaybackReport.State) async {
-        guard let playback, state == .ready, !changing, seconds.isFinite else { return }
+        guard let playback, state == .ready, !changing || stopped, seconds.isFinite else { return }
         do {
             try await model.reportPlayback(sessionID: playback.id, PlaybackReport(positionSeconds: max(0, seconds), state: playerState))
         } catch let error {
@@ -253,6 +288,7 @@ public final class StreamSession {
     public func stop(at seconds: Double?) async {
         guard !stopped else { return }
         stopped = true
+        finalPosition = seconds
         if let seconds { await report(seconds: seconds, state: .paused) }
         closeProxy()
         if let playback { await model.stopPlayback(sessionID: playback.id) }

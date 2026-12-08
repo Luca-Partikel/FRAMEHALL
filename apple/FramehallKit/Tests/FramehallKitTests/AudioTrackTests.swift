@@ -203,6 +203,39 @@ struct AudioTrackChangeTests {
         #expect(path.contains(current.id), "the old session's subtitle URL has ended")
     }
 
+    @Test func closingWhileTheNewStreamIsPreparedEndsTheNewSession() async throws {
+        let model = try await DemoLibraryTests().signedIn("Anna")
+        let film = try #require(try await model.loadItems(libraryID: DemoLibrary.filmsID).items.first)
+        let stream = StreamSession(model: model, sleep: { _ in })
+        await stream.start(itemID: film.id, capabilities: .apple())
+        let first = try #require(stream.playback)
+        // The player closes after the new session started, before it plays (AT-1).
+        stream.afterPrepare = { await stream.stop(at: 1234) }
+
+        #expect(await stream.change(to: PlaybackChoices(audioStreamIndex: 2), at: 1200) == false)
+        #expect(stream.playback?.id == first.id, "the new session never reaches the player")
+        #expect(stream.playerURL == nil)
+        #expect(stream.trackChange == .idle)
+        // It took the last position (AT-2) and ended: the account has room for 5 new ones.
+        #expect(try await model.loadItem(film.id).item.resumeSeconds == 1234)
+        for _ in 0..<5 {
+            _ = try await model.startPlayback(PlaybackSessionRequest(itemId: film.id, capabilities: .apple()))
+        }
+    }
+
+    @Test func closingWhileTheFirstStreamIsPreparedKeepsNothing() async throws {
+        let model = try await DemoLibraryTests().signedIn("Anna")
+        let film = try #require(try await model.loadItems(libraryID: DemoLibrary.filmsID).items.first)
+        let stream = StreamSession(model: model, sleep: { _ in })
+        stream.afterPrepare = { await stream.stop(at: nil) }
+        await stream.start(itemID: film.id, capabilities: .apple())
+        #expect(stream.playerURL == nil)
+        #expect(stream.state != .ready)
+        for _ in 0..<5 {
+            _ = try await model.startPlayback(PlaybackSessionRequest(itemId: film.id, capabilities: .apple()))
+        }
+    }
+
     @Test func aClosedPlayerChangesNothing() async throws {
         let model = try await DemoLibraryTests().signedIn("Anna")
         let film = try #require(try await model.loadItems(libraryID: DemoLibrary.filmsID).items.first)
