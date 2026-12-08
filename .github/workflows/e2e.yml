@@ -1,0 +1,122 @@
+name: End-to-end
+
+# Black-box tests of a running stack (e2e/, docs/testing/TEST_STRATEGY.md).
+#
+# The workflow runs for every pull request and push, without `paths`
+# filters, so its job can be a required check: GitHub keeps a required check
+# pending when a `paths` filter skips its workflow. The first step decides
+# whether the change can affect the stack; if not, the remaining steps are
+# skipped and the job reports success.
+
+on:
+  pull_request:
+  push:
+    branches: ["**"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: e2e-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  flows:
+    name: API flows
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: framehall
+          POSTGRES_PASSWORD: framehall
+          POSTGRES_DB: framehall
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U framehall -d framehall"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 20
+      valkey:
+        image: valkey/valkey:8
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "valkey-cli ping"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 20
+    env:
+      FRAMEHALL_E2E_DATABASE_URL: postgresql://framehall:framehall@127.0.0.1:5432/framehall
+      FRAMEHALL_E2E_REDIS_URL: redis://127.0.0.1:6379/14
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Decide whether the stack is affected
+        id: scope
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PUSH_BEFORE: ${{ github.event.before }}
+        run: |
+          if [ "$EVENT_NAME" = "pull_request" ]; then
+            base="$PR_BASE"
+          elif [ "$EVENT_NAME" = "push" ]; then
+            base="$PUSH_BEFORE"
+          else
+            base=""
+          fi
+          if [ -z "$base" ] || ! git cat-file -e "${base}^{commit}" 2>/dev/null; then
+            echo "No usable base commit ($EVENT_NAME): running the suite."
+            echo "run=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          changed=$(git diff --name-only "$base" HEAD)
+          printf '%s\n' "$changed"
+          if printf '%s\n' "$changed" | grep -qE '^(core/|e2e/|deploy/|\.github/workflows/e2e\.yml$)'; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "No change in core/, e2e/, deploy/ or this workflow: skipping the suite."
+            echo "run=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Set up uv
+        if: steps.scope.outputs.run == 'true'
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+
+      - name: Install Core (the server under test)
+        if: steps.scope.outputs.run == 'true'
+        working-directory: core
+        run: uv sync --locked
+
+      - name: Install the end-to-end suite
+        if: steps.scope.outputs.run == 'true'
+        working-directory: e2e
+        run: uv sync --locked
+
+      - name: Lint
+        if: steps.scope.outputs.run == 'true'
+        working-directory: e2e
+        run: uv run ruff check .
+
+      - name: Format
+        if: steps.scope.outputs.run == 'true'
+        working-directory: e2e
+        run: uv run ruff format --check .
+
+      - name: Types
+        if: steps.scope.outputs.run == 'true'
+        working-directory: e2e
+        run: uv run mypy
+
+      - name: Flows
+        if: steps.scope.outputs.run == 'true'
+        working-directory: e2e
+        run: uv run pytest -v

@@ -1,0 +1,42 @@
+[project]
+name = "framehall-e2e"
+version = "0.1.0.dev0"
+description = "Black-box end-to-end tests for a running FRAMEHALL stack"
+requires-python = ">=3.13"
+license = "AGPL-3.0-or-later"
+dependencies = []
+
+[dependency-groups]
+dev = [
+    "pytest>=9.2",
+    "httpx>=0.29",
+    # Creates and drops the throwaway role and database of each managed run.
+    "psycopg[binary]>=3.2",
+    "ruff>=0.17",
+    "mypy>=2.4",
+]
+
+[tool.uv]
+# A test suite, not a distributable package.
+package = false
+
+[tool.ruff]
+line-length = 100
+target-version = "py313"
+src = [".", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "S", "ASYNC", "SIM", "RUF", "PT", "N"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["S101"]
+
+[tool.mypy]
+python_version = "3.13"
+strict = true
+files = ["framehall_e2e", "tests"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+addopts = "-ra --strict-markers"
