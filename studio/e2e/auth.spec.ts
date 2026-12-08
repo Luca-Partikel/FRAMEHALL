@@ -165,14 +165,20 @@ test.describe("profiles", () => {
 
     await page.getByRole("button", { name: /Kids/ }).click();
     const dialog = page.getByRole("form", { name: "Enter the PIN for Kids" });
-    await expect(dialog.getByLabel("PIN")).toBeFocused();
-    await dialog.getByLabel("PIN").fill("1357");
-    await dialog.getByLabel("PIN").press("Enter");
+    const pinField = dialog.getByRole("textbox", { name: "PIN" });
+    await expect(pinField).toBeFocused();
+    // Four slots and no button: the fourth digit starts the check.
+    await expect(dialog.locator("[data-slot]")).toHaveCount(4);
+    await expect(dialog.getByRole("button", { name: "Open profile" })).toHaveCount(0);
+    await page.keyboard.type("135");
+    await expect(dialog.locator('[data-slot="filled"]')).toHaveCount(3);
+    await page.keyboard.type("7");
     await expect(dialog.getByText("That PIN is not correct. Try again.")).toBeVisible();
+    await expect(pinField).toHaveValue("");
+    await expect(pinField).toBeFocused();
     await expectNoAxeViolations(page);
 
-    await dialog.getByLabel("PIN").fill("2468");
-    await dialog.getByRole("button", { name: "Open profile" }).click();
+    await pinField.fill("2468");
     await expect(page.getByRole("heading", OVERVIEW)).toBeVisible();
     expect(core.activeProfile).toBe(kids.id);
   });
@@ -187,19 +193,18 @@ test.describe("profiles", () => {
     await page.goto("/");
     await page.getByRole("button", { name: /Kids/ }).click();
     const dialog = page.getByRole("form", { name: "Enter the PIN for Kids" });
-    // Not getByLabel: the pending button's "Checking the PIN" would match too.
     const pinField = dialog.getByRole("textbox", { name: "PIN" });
     for (const pin of ["1357", "9753"]) {
       await pinField.fill(pin);
-      await pinField.press("Enter");
       await expect(pinField).toHaveValue("");
     }
 
     await expect(dialog.getByRole("alert")).toContainText("Too many attempts");
-    await expect(dialog.getByRole("button", { name: "Open profile" })).toBeDisabled();
+    await expect(pinField).not.toBeEditable();
+    await expect(pinField).toBeFocused();
     await expectNoAxeViolations(page);
-    await pinField.fill("2468");
-    await pinField.press("Enter");
+    await page.keyboard.type("2468");
+    await page.keyboard.press("Enter");
     expect(core.requests.filter((r) => r.endsWith("/select"))).toHaveLength(2);
     expect(kids.locked).toBe(false);
   });
