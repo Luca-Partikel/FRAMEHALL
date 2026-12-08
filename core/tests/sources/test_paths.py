@@ -7,6 +7,7 @@ from pathlib import Path, PurePosixPath
 
 import pytest
 
+from framehall.sources import paths as paths_module
 from framehall.sources.models import ItemKind
 from framehall.sources.paths import (
     MAX_PATH_LENGTH,
@@ -14,6 +15,7 @@ from framehall.sources.paths import (
     PathRejectedError,
     PathRejection,
     check_relative_path,
+    open_inside,
     resolve_inside,
     safe_filename,
     scan_directory,
@@ -238,6 +240,7 @@ def test_scan_refuses_traversal(root: LocalRoot) -> None:
         ('a:b*c?"d<e>f|g.mkv', "a_b_c__d_e_f_g.mkv"),
         ("bad\x00name\x1f.mp4", "bad_name_.mp4"),
         ("CON.mp4", "_CON.mp4"),
+        ("nul.tar.gz", "_nul.tar.gz"),
         ("lpt1", "_lpt1"),
         ("Cafe\u0301.mp3", "Café.mp3"),
         ("film\u202evkm.exe", "filmvkm.exe"),  # right-to-left override dropped
@@ -253,3 +256,118 @@ def test_safe_filename_limits_length_and_keeps_extension() -> None:
     assert name.endswith(".mkv")
     assert len(name.encode()) <= 255
     assert len(safe_filename("x" * 300 + ".mkv", max_bytes=250).encode()) <= 250
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [
+        ("Season 1.5", "Season 1.5"),
+        ("v1.2 final.", "v1.2 final"),
+        ("con.backup", "_con.backup"),
+        ("../up", "up"),
+        ("", "fallback"),
+    ],
+)
+def test_safe_filename_without_extension(raw: str, expected: str) -> None:
+    assert safe_filename(raw, fallback="fallback", has_extension=False) == expected
+
+
+def test_safe_filename_without_extension_truncates_without_trailing_dots() -> None:
+    name = safe_filename("a" * 9 + ". b", max_bytes=10, has_extension=False)
+    assert name == "a" * 9
+
+
+def test_open_inside_opens_a_checked_regular_file(root: LocalRoot) -> None:
+    with open_inside(root, "Movies/Heat (1995)/Heat.mkv") as opened:
+        assert os.read(opened.fd, 100) == b"x" * 10
+        assert opened.size_bytes == 10
+        assert root.contains(opened.path)
+        assert (opened.device, opened.inode) == (
+            opened.path.stat().st_dev,
+            opened.path.stat().st_ino,
+        )
+    with pytest.raises(OSError, match="Bad file descriptor"):
+        os.fstat(opened.fd)
+
+
+def test_open_inside_refuses_links_outside_and_directories(root: LocalRoot) -> None:
+    with pytest.raises(PathRejectedError) as caught:
+        open_inside(root, "escape.mkv")
+    assert caught.value.reason is PathRejection.OUTSIDE_ROOT
+    with pytest.raises(PathRejectedError) as caught:
+        open_inside(root, "Movies")
+    assert caught.value.reason is PathRejection.NOT_A_FILE
+
+
+def test_open_inside_refuses_a_file_swapped_after_the_check(
+    root: LocalRoot, outside: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review note N4: a directory replaced by a link between check and open."""
+    checked = root.path / "Movies" / "Heat (1995)"
+    real_open = os.open
+    descriptors: list[int] = []
+
+    def swap_then_open(path: object, flags: int, *args: object) -> int:
+        # Another user of the share swaps the checked directory for a link.
+        checked.rename(root.path / "moved-away")
+        checked.symlink_to(outside)
+        (outside / "Heat.mkv").write_bytes(b"other file")
+        fd = real_open(path, flags, *args)  # type: ignore[arg-type]
+        descriptors.append(fd)
+        return fd
+
+    monkeypatch.setattr(os, "open", swap_then_open)
+    with pytest.raises(PathRejectedError) as caught:
+        open_inside(root, "Movies/Heat (1995)/Heat.mkv")
+    assert caught.value.reason is PathRejection.OUTSIDE_ROOT
+    monkeypatch.undo()
+    with pytest.raises(OSError, match="Bad file descriptor"):
+        os.fstat(descriptors[0])
+
+
+def test_open_inside_checks_the_descriptor_location(
+    root: LocalRoot, outside: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(paths_module, "_descriptor_path", lambda _fd: outside / "secret.mkv")
+    with pytest.raises(PathRejectedError) as caught:
+        open_inside(root, "Music/track.flac")
+    assert caught.value.reason is PathRejection.OUTSIDE_ROOT
+
+
+def test_open_inside_refuses_special_files(root: LocalRoot) -> None:
+    with pytest.raises(PathRejectedError) as caught:
+        open_inside(root, "pipe.mp4")
+    assert caught.value.reason is PathRejection.SPECIAL_FILE
+
+
+def test_open_inside_reports_a_file_removed_before_the_open(
+    root: LocalRoot, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    target = root.path / "Music" / "track.flac"
+    real_open = os.open
+
+    def remove_then_open(path: object, flags: int, *args: object) -> int:
+        target.unlink()
+        return real_open(path, flags, *args)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(os, "open", remove_then_open)
+    with pytest.raises(PathRejectedError) as caught:
+        open_inside(root, "Music/track.flac")
+    assert caught.value.reason is PathRejection.NOT_FOUND
+
+
+def test_open_inside_refuses_a_file_replaced_by_a_fifo(
+    root: LocalRoot, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    target = root.path / "Music" / "track.flac"
+    real_open = os.open
+
+    def replace_then_open(path: object, flags: int, *args: object) -> int:
+        target.unlink()
+        os.mkfifo(target)
+        return real_open(path, flags, *args)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(os, "open", replace_then_open)
+    with pytest.raises(PathRejectedError) as caught:
+        open_inside(root, "Music/track.flac")
+    assert caught.value.reason is PathRejection.SPECIAL_FILE

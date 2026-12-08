@@ -1,6 +1,6 @@
 # Provider interface, registry, URL safety and the first providers
 
-Status: **implemented and tested (WP-S2, security fixes, WP-S4, MediathekView, egress proxy, WP-S3 YouTube), 2026-12-08.** Code:
+Status: **implemented and tested (WP-S2, security fixes, WP-S4, MediathekView, egress proxy, WP-S3 YouTube, WP-S5 domain logic), 2026-12-08.** Code:
 `core/src/framehall/sources/`; tests: `core/tests/sources/`. Decision record:
 [ADR-0010](../adr/0010-source-manager.md). Provider research and the
 download permission of each provider: [PROVIDERS.md](PROVIDERS.md).
@@ -28,6 +28,7 @@ Persistence of provider state in PostgreSQL and the API come later (see
 | `paths.py` | Path safety for local files: `LocalRoot`, `resolve_inside`, `scan_directory`, `safe_filename` |
 | `media.py` | Media type detection from file extensions and `Content-Type` |
 | `numbers.py` | `parse_decimal`: ASCII-only number parsing for headers, cursors and provider data |
+| `downloads/` | Download manager domain logic: states, retries, queue, progress, time limits, storage, file name templates ([DOWNLOADS.md](DOWNLOADS.md)) |
 | `providers/` | Built-in providers (`BUILTIN_PROVIDERS`): direct URL, local directory, MediathekView (`providers/mediathekview/`) |
 | `errors.py` | Errors with stable codes; messages never contain URLs, paths or configuration values |
 
@@ -362,14 +363,17 @@ FRAMEHALL. Details: [YOUTUBE.md](YOUTUBE.md).
   restart. Inside a Docker bridge network the host's own LAN address is not
   visible, so the installer should pass it as a deny list entry, and the
   settings should suggest listing single hosts rather than the whole LAN.
-- Downloads are provider methods for now; queueing, retries, limits,
-  progress reporting and an overall time limit per job come with the
-  download manager (WP-S5). Provider caches (the MediathekView index) live
+- Downloads are provider methods. The download manager's rules (queue,
+  retries, limits, progress, time limit and minimum rate per attempt,
+  storage checks, file name templates) are in `downloads/`
+  ([DOWNLOADS.md](DOWNLOADS.md)); running them as persistent jobs waits for
+  the job framework (WP-B5). Provider caches (the MediathekView index) live
   in files under `state_directory`, not in PostgreSQL.
-- Paths are checked before they are opened. Whoever opens a local source
-  file (download manager, media import) must check the opened descriptor
-  again (device and inode match the checked path), because a directory on a
-  share others can write to can be swapped in between.
+- Paths are checked before they are opened, and a directory on a share
+  others can write to can be swapped in between. Local source files are
+  therefore opened only through `open_inside` (`paths.py`), which checks the
+  opened descriptor again (regular file, same device and inode, still inside
+  the root; [DOWNLOADS.md](DOWNLOADS.md) section 7).
 - The administrator settings in `NetworkRules` (local networks, hosts,
   ports, deny list) are constructor arguments for now; they become server
   settings with WP-B7 and the Source Manager API (WP-S9). Until then nothing
