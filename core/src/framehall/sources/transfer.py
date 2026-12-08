@@ -214,7 +214,8 @@ async def download_file(
     """
     if not directory.is_absolute():
         raise PathRejectedError(PathRejection.INVALID)
-    directory = await asyncio.to_thread(directory.resolve, True)
+    # Not resolved: the download manager passes ``/proc/<pid>/fd/<n>`` of the
+    # work directory it holds open, which must stay that path (DJ-7c).
     if not await asyncio.to_thread(directory.is_dir):
         raise PathRejectedError(PathRejection.NOT_A_DIRECTORY)
     name = safe_filename(filename, max_bytes=MAX_NAME_BYTES - len(VALIDATOR_SUFFIX))

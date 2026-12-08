@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import re
 import stat
 import uuid
 from pathlib import Path, PurePosixPath
@@ -13,6 +14,7 @@ from framehall.sources.downloads.workdir import (
     STAGING_FOLDER,
     check_work_directory,
     finished_file,
+    hold_work_directory,
     open_root,
     place,
     remove_work_directory,
@@ -297,3 +299,38 @@ def test_a_root_owned_by_someone_else_is_refused(
     with pytest.raises(DestinationError, match="root_not_owned"):
         work_directory(root, DOWNLOAD_ID)
     assert list(root.iterdir()) == []
+
+
+def test_a_held_work_directory_is_named_by_its_descriptor(root: Path, tmp_path: Path) -> None:
+    """DJ-7c: the path handed to providers follows the folder, not its name."""
+    with hold_work_directory(root, DOWNLOAD_ID) as held:
+        assert re.fullmatch(rf"/proc/{os.getpid()}/fd/\d+", str(held))
+        root.rename(tmp_path / "moved")
+        (held / "film.mp4.part").write_bytes(b"partial")
+        assert finished_file(held) is None
+        (held / "film.mp4.part").rename(held / "film.mp4")
+        assert finished_file(held) == held / "film.mp4"
+    work = tmp_path / "moved" / STAGING_FOLDER / DOWNLOAD_ID
+    assert os.listdir(work) == ["film.mp4"]
+
+
+def test_holding_checks_what_an_earlier_attempt_left(root: Path, tmp_path: Path) -> None:
+    work = work_directory(root, DOWNLOAD_ID)
+    (work / "film.mp4.part").symlink_to(tmp_path / "someone-elses-file")
+    with (
+        pytest.raises(DestinationError, match="unsafe_path"),
+        hold_work_directory(root, DOWNLOAD_ID),
+    ):
+        pass
+
+
+def test_placing_needs_the_folder_the_root_still_has(root: Path, tmp_path: Path) -> None:
+    """A finished file in a held folder whose root was replaced is not placed."""
+    with hold_work_directory(root, DOWNLOAD_ID) as held:
+        (held / "film.mp4").write_bytes(b"film")
+        root.rename(tmp_path / "moved")
+        root.mkdir(mode=stat.S_IRWXU)
+        work_directory(root, DOWNLOAD_ID)  # a fresh one of ours at the same name
+        with pytest.raises(DestinationError, match="unsafe_path"):
+            place(root, DOWNLOAD_ID, held / "film.mp4", PurePosixPath("Film"), ".mp4")
+    assert sorted(os.listdir(root)) == [STAGING_FOLDER]
