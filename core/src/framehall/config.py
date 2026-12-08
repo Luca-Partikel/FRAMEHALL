@@ -9,6 +9,8 @@ API live in the database, not here.
 from __future__ import annotations
 
 import ipaddress
+import re
+from collections.abc import Mapping
 from datetime import timedelta
 from functools import lru_cache
 from pathlib import Path
@@ -25,6 +27,42 @@ LogFormat = Literal["json", "console"]
 CookieSecure = Literal["auto", "always", "never"]
 
 _FILE_BACKED = ("database_url", "redis_url")
+
+# Same rule as ``framehall.jobs.models.QUEUE_PATTERN``.
+_QUEUE_NAME = re.compile(r"^[a-z][a-z0-9_]{0,31}$")
+MAX_QUEUE_CONCURRENCY = 64
+DEFAULT_WORKER_QUEUES = {"default": 2, "media": 1, "transcode": 1, "sources": 2}
+
+
+def parse_worker_queues(spec: str, defaults: Mapping[str, int] | None = None) -> dict[str, int]:
+    """Parse ``"default=2,media=1"``; a name without ``=n`` takes its default (else 1)."""
+    defaults = defaults or {}
+    queues: dict[str, int] = {}
+    for raw in spec.split(","):
+        item = raw.strip()
+        if not item:
+            continue
+        name, separator, count = item.partition("=")
+        name = name.strip()
+        if not _QUEUE_NAME.fullmatch(name):
+            msg = f"invalid queue name {name!r}"
+            raise ValueError(msg)
+        if separator:
+            try:
+                concurrency = int(count.strip())
+            except ValueError:
+                msg = f"concurrency of queue {name!r} is not a number"
+                raise ValueError(msg) from None
+        else:
+            concurrency = defaults.get(name, 1)
+        if not 1 <= concurrency <= MAX_QUEUE_CONCURRENCY:
+            msg = f"concurrency of queue {name!r} must be between 1 and {MAX_QUEUE_CONCURRENCY}"
+            raise ValueError(msg)
+        queues[name] = concurrency
+    if not queues:
+        msg = "name at least one queue"
+        raise ValueError(msg)
+    return queues
 
 
 class Settings(BaseSettings):
@@ -54,6 +92,14 @@ class Settings(BaseSettings):
     # (browser sessions; app sessions on phones, tablets and TVs).
     session_max_age_web_days: int = Field(default=90, ge=1, le=3650)
     session_max_age_app_days: int = Field(default=365, ge=1, le=3650)
+    # Background jobs (ADR-0005): queues of ``framehall worker`` with their concurrency.
+    worker_queues: Annotated[dict[str, int], NoDecode] = Field(
+        default_factory=lambda: dict(DEFAULT_WORKER_QUEUES)
+    )
+    job_lease_seconds: int = Field(default=60, ge=10, le=3600)
+    job_poll_seconds: float = Field(default=5.0, gt=0, le=300)
+    job_retention_days: int = Field(default=30, ge=1, le=3650)
+    worker_shutdown_grace_seconds: int = Field(default=30, ge=0, le=3600)
 
     @model_validator(mode="before")
     @classmethod
@@ -108,6 +154,15 @@ class Settings(BaseSettings):
             )
             raise ValueError(msg)
         return self
+
+    @field_validator("worker_queues", mode="before")
+    @classmethod
+    def _parse_worker_queues(cls, value: Any) -> Any:
+        if isinstance(value, str):
+            return parse_worker_queues(value, DEFAULT_WORKER_QUEUES)
+        if isinstance(value, Mapping):
+            return parse_worker_queues(",".join(f"{name}={count}" for name, count in value.items()))
+        return value
 
     @field_validator("database_url")
     @classmethod
