@@ -2,10 +2,11 @@
 
 - Work package: WP-SEC1 ([TASKS.md](../TASKS.md) §4.6)
 - Owner: Security workstream
-- Version: 5, 2026-12-08 (after the first release PR: the rows in §10.3
-  checked against `main` at 17b29639; the download path as checked for
-  version 4 against 5331113, §10.2; every other status as checked for
-  version 3 against 0b2b4c4, §10.1)
+- Version: 6, 2026-12-08 (after the worker roles: the rows in §10.4
+  checked against `main` at 50cab674; the rows in §10.3 against 17b29639
+  after the first release PR; the download path as checked for version 4
+  against 5331113, §10.2; every other status as checked for version 3
+  against 0b2b4c4, §10.1)
 - Scope: the target architecture in [ARCHITECTURE.md](../ARCHITECTURE.md) and
   the ADRs, plus a review of the code on `main` at the time of writing (the
   Core skeleton: settings, logging, errors, health, system info, database
@@ -171,7 +172,7 @@ flowchart LR
 | TB1 Clients to web tier | Credentials, tokens, API requests, uploads, WebSocket messages, range and HLS requests | TLS (when configured), authentication on every request, CSRF for cookies, rate limits, input validation, request size limits |
 | TB2 Web tier internals | Authenticated requests to services | Permission dependencies, object-level checks, content restriction helper |
 | TB3 Worker to subprocesses | Paths and URLs from the library and users, media bytes | Argument lists, protocol and format allowlists, timeouts, resource limits, non-root, minimal mounts (SEC6) |
-| TB4 Core/worker to data services | SQL, cache keys, pub/sub messages | Internal Docker network only, credentials, bound parameters, no authority stored in Valkey |
+| TB4 Core/worker to data services | SQL, cache keys, pub/sub messages | Internal Docker network only, credentials, bound parameters, no authority stored in Valkey; each job process connects as its own database role with row-level security and as its own Valkey user that may not use the event bus, and announces changes only as id-only hints that Core checks and resolves from the rows (CONT-06, CONT-07, WS-04) |
 | TB5 Processes to filesystem | Reads of media, writes of derived data | Path containment in configured roots, read-only media mounts, sanitised file names |
 | TB6 Server to external providers | Outbound requests, responses, downloaded files | URL policy against SSRF, HTTPS verification, response validation, size limits |
 | TB7 Installer to host | Root operations, generated secrets, firewall and proxy changes | Signed releases, plan review, no silent overwrite, 0600 secrets |
@@ -258,6 +259,7 @@ These controls apply to every component; the tables in §5 refer to them.
 | WS-01 | S | Cross-site WebSocket hijacking, or a weak workaround because Studio cannot read its `HttpOnly` access token to send it as the first message (ADR-0007). | M/M | Medium | One-time, short-lived socket ticket obtained over an authenticated REST call and sent as the first message; `Origin` check for browser connections. Decision D-2, implemented. | B6, SEC3 | implemented |
 | WS-02 | I | Events reach the wrong audience: other users' progress, admin events, or titles a child profile may not see. | M/M | Medium | Audience computed on the server per event from user, role and profile restrictions; tests. | B6, SEC3 | implemented |
 | WS-03 | D | Connection floods, unauthenticated idle sockets or slow consumers exhaust memory. | M/M | Medium | Authentication deadline for the first message, per-user connection cap, bounded send queues, message size limit. | B6 | implemented |
+| WS-04 | T | A job process compromised by hostile input publishes events itself: a bus message names its own audience and every socket believes it, so the process could show forged text to every user or send a child profile titles it may not see. | M/M | Medium | Only Core publishes on the event bus; the job processes' Valkey users may not (DR-5, CONT-06). They send hints with a kind and ids only, on their own queues' channels; Core subscribes to exact channel names, checks each hint's size before reading it and its shape strictly, caps pending ids, reads the rows itself and builds every event's data and audience from them; a rating taken from a hint reaches only ids and the kind of change (WR-2, WR-3). | B6, SEC6 | implemented |
 
 ### 5.5 Streaming and playback
 
@@ -340,9 +342,10 @@ These controls apply to every component; the tables in §5 refer to them.
 | CONT-03 | I | Secrets in environment variables are visible through `docker inspect`, `/proc` or support bundles. | M/M | Medium | `*_FILE` settings with Docker secrets or 0600 files; diagnostics bundles redact secrets. | I3, B7 | implemented |
 | CONT-04 | T | Released images contain vulnerable base image or OS packages. | H/M | High | Slim Debian base, scheduled rebuilds, image scanning in the security workflow once images exist, digest pinning. | I2, SEC2 | partial |
 | CONT-05 | E | GPU devices are mapped into the web container. | L/M | Low | Devices only for the transcode worker (ADR-0003). | I3 | planned |
-| CONT-06 | E | A tool process compromised by hostile input (FFmpeg, FFprobe, yt-dlp) reads its worker container's database and Valkey credentials and changes the database, for example by creating an administrator: workers use the same PostgreSQL superuser as Core. | L/H | Medium | Workers only on the internal network and without Core's configuration folder (exists); a database role for workers with rights on the job tables only, a Valkey ACL user limited to the job keys, tool processes without access to the secret files (separate user or sandbox). | SEC6, I6 | partial |
+| CONT-06 | E | A tool process compromised by hostile input (FFmpeg, FFprobe, a provider answer) reads its worker container's database and Valkey credentials and changes the database, for example by creating an administrator, or publishes events with a forged audience. | L/H | Medium | Each job process connects as its own database role without superuser-like attributes: `framehall_worker` (media queue), `framehall_transcoder` (transcode and copies), `framehall_metadata` (metadata), `framehall_subscriptions` (the subscription cycle, in its own container without media or a route out), besides `framehall_downloader` (CONT-07). Grants only on the tables its jobs use, none on accounts, sessions, profiles or the audit log (one narrow exception for the cycle's own audit entries); row-level security limits each role to its own queues and job types plus named cross-queue additions, and no role can name a job's creator (WR-1, WR-4). Only the service's own two URLs are mounted. Own Valkey users with no keys, the job wake-up channel and their own hint channels only (WS-04). The worker and the transcoder are only on the internal network and without Core's configuration folder. | SEC6, I6 | implemented |
 | CONT-07 | E | A compromised downloader (it runs yt-dlp and deno on content from the internet) uses its database and Valkey access against the rest of the system: it reads or changes other queues' jobs, queues media jobs, or publishes events that the event hub delivers to every socket, because a bus message names its own audience. | M/H | High | Own database role `framehall_downloader` with grants on the job tables and the source tables only (DL-1), row-level security that limits it to the sources queue and the Source Manager's own job types, plus scans that are never full (DR-1, PJ-1, DR-6), and column grants on libraries (DR-2); own Valkey user limited to `PING` and the job wake-up channel, never the event bus (DR-5); only its own credentials mounted; its own internal network for PostgreSQL and Valkey, without Core or the other workers (GW-5); egress only through the gateway (DL-2). | SEC6, B5, I6 | implemented |
 | CONT-08 | E | A container that handles internet content reaches services on the host or the LAN through its network's bridge: Docker gives the host an address on every bridge, internal ones included, and filters only forwarded traffic, so sshd, a NAS interface or a router's administration answer a compromised downloader. | M/H | High | Internal networks in gateway mode `isolated`, so their bridges have no address on the host, and without IPv6; Docker Engine 28.0 or later required by install, update and repair (27 refuses the mode, 26 ignores it); the downloader only on internal networks, with the egress gateway as its only route out; the gateway refuses private, loopback and link-local addresses and its own networks (GW-7, II-1, II-2, DL-2). | I3, I6, SEC6 | partial |
+| CONT-09 | E | A code execution bug in Core's API process gives full control of the database and the PostgreSQL container: Core and `migrate` connect as the bundled PostgreSQL superuser, which may run programs (`COPY ... TO PROGRAM`), read server files and change any role. | L/H | Medium | Core is the most hardened process (non-root, read-only root file system, no capabilities, internal network for PostgreSQL); planned: a runtime owner role without SUPERUSER, CREATEROLE or BYPASSRLS for the API, the superuser kept for `migrate` and role setup only. | SEC6, I6 | planned |
 
 ### 5.12 Plugins (Phase 9)
 
@@ -505,6 +508,7 @@ here.
 | 3 | 2026-12-08 | Statuses checked against `main` (0b2b4c4): events, profiles, Studio sign-in, installer maintenance and the metadata providers count now; STR-06, STR-07, FILE-08, META-05 and CONT-07 added; D-2 implemented. |
 | 4 | 2026-12-08 | The download path checked against `main` (5331113), evidence in §10.2: downloader container, egress gateway, isolated networks and Docker Engine 28, import roots, Source Manager API, subscriptions. SRC-07, SRC-08, SRC-09, CONT-08 and trust boundary TB10 added; D-5 implemented. |
 | 5 | 2026-12-08 | Statuses checked against `main` (17b29639) after the first release PR, evidence in §10.3: playback and streaming, offline downloads and copies, the jobs view, server settings and audit, metadata and artwork, Studio served by Core, the Apple apps. F-01 fixed (WEB-02 implemented). Open for the next release: CONT-06. |
+| 6 | 2026-12-08 | Worker roles checked against `main` (50cab674), evidence in §10.4: CONT-06 implemented; WS-04 (events from job processes) and CONT-09 (Core's API still uses the database superuser) added; TB4 updated. |
 
 ### 10.1 Status evidence (version 3)
 
@@ -643,3 +647,16 @@ changed. Each row names what is on `main` and what is still missing.
 Findings in §6: F-01 is fixed (the API documentation page is off in
 production by default). F-03 (`serve` binds `0.0.0.0` by default; the image
 needs it, a development setup does not) is still open.
+
+### 10.4 Status evidence for the worker roles (version 6)
+
+Checked against `main` at 50cab674 (#58: Backend's worker roles and hints,
+DevOps' deployment). Security reviews: `B-worker-roles.md` (findings WR-1 to
+WR-5 closed) and `W9-worker-roles-deploy.md`.
+
+| ID | Status | On `main` | Missing |
+| --- | --- | --- | --- |
+| CONT-06 | implemented | Roles `framehall_worker`, `framehall_transcoder`, `framehall_metadata` and `framehall_subscriptions` with exactly their grants, row-level security on `jobs` and `job_events` per role, no creator on jobs a role adds, the cycle's downloads and audit entries tied to an enabled subscription and its owner (migration `5e1d7c0b9a42`; `tests/test_worker_roles.py`: `test_the_role_has_exactly_its_grants`, `test_the_role_adds_exactly_its_job_types`, `test_the_role_sees_and_changes_only_its_own_jobs`, `test_the_role_cannot_name_a_job_s_creator`, `test_the_role_cannot_touch_accounts_sessions_or_audit`); every job test runs as its queue's role (`tests/job_roles.py`). `framehall migrate` sets each role's login from its password file and warns about superuser-like attributes (DR-3). Compose mounts only each service's own URLs; Valkey users per service from `deploy/scripts/init-data-root.sh`; the stack test checks each service's `current_user`, its attributes, refused reads of password and token hashes and audit details, refused `COPY TO PROGRAM` and the Valkey refusals (`deploy/tests/compose-stack-test.sh`) | – |
+| WS-04 | implemented | Job processes publish hints only (`framehall.events.hints.HintPublisher`); Core subscribes to exact channel names and resolves hints from the rows (`HintResolver`); `tests/playback/test_hints.py` (`test_a_long_hint_is_refused_before_it_is_read`, `test_each_queue_sends_only_its_kinds`, `test_job_hints_announce_only_jobs_of_their_queue`, `test_an_earlier_rating_from_a_hint_sends_ids_only`, `test_removed_items_must_be_gone`, `test_a_worker_s_valkey_user_reaches_core_only_through_its_hint_channels`); the jobs view shows error messages of every queue as one short printable line (WR-1) | – |
+| MEDIA-01 | partial | As in §10.3; the worker and the transcoder now hold only their own limited credentials (CONT-06) | Scheduled image rebuilds (CONT-04); no sandbox around the tools |
+| CONT-09 | planned | – | A runtime owner role without SUPERUSER for Core's API; `migrate` keeps the superuser for migrations and role logins |
