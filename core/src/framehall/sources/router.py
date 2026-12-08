@@ -59,6 +59,7 @@ from framehall.sources.errors import (
     FilenameTemplateError,
     ItemUnavailableError,
     ProviderConfigError,
+    ProviderDisabledError,
     ProviderNotReadyError,
     SourceError,
     UnknownProviderError,
@@ -133,6 +134,9 @@ def _app_error(error: SourceError) -> AppError:
         | ProviderNotReadyError,
     ):
         extensions["reason"] = str(error.reason)
+    if isinstance(error, ProviderDisabledError):
+        # Which provider to turn on, for example YouTube for a youtu.be link.
+        extensions["provider_id"] = error.provider_id
     if isinstance(error, FilenameTemplateError):
         extensions.update(reason=error.reason, position=error.position)
     if isinstance(error, ProviderConfigError):

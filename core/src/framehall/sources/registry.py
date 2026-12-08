@@ -485,7 +485,9 @@ class ProviderRegistry:
         """The first enabled provider (in registration order) that accepts ``raw_url``.
 
         Raises :class:`UrlRejectedError` when the URL itself is unsafe or invalid,
-        and :class:`NoProviderForUrlError` when it is fine but nobody handles it.
+        :class:`ProviderDisabledError` when only a disabled provider would
+        handle it (so the user learns which one to turn on), and
+        :class:`NoProviderForUrlError` when nobody handles it.
         """
         problem: UrlRejectedError | None = None
         for provider in self._enabled():
@@ -501,7 +503,30 @@ class ProviderRegistry:
                 return provider, url
         if problem is not None:
             raise problem
+        owner = self._disabled_owner(raw_url)
+        if owner is not None:
+            raise ProviderDisabledError(owner)
         raise NoProviderForUrlError
+
+    def _disabled_owner(self, raw_url: str) -> str | None:
+        """The first disabled provider that would handle ``raw_url``.
+
+        Only the same syntax checks as for enabled providers, with a
+        throwaway instance: nothing is resolved or fetched, and the provider
+        stays disabled. A provider whose settings are not valid yet is left
+        out.
+        """
+        for provider_id, entry in self._entries.items():
+            if entry.enabled:
+                continue
+            try:
+                provider = entry.cls(self._effective_config(entry), self._context)
+                url = validate_url(raw_url, provider.url_policy)
+            except (ProviderConfigError, UrlRejectedError):
+                continue
+            if provider.handles(url):
+                return provider_id
+        return None
 
     async def accept_url(self, raw_url: str) -> AcceptedUrl:
         """:meth:`find_for_url` plus the DNS check of the destination.

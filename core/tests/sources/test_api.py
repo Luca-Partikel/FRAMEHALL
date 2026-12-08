@@ -326,6 +326,32 @@ async def test_unsafe_urls_are_refused_before_anything_is_queued(
     assert await _jobs(sessions) == 0
 
 
+async def test_a_link_of_a_disabled_provider_names_that_provider(
+    client: httpx.AsyncClient, callers: Callers, sessions: Sessions
+) -> None:
+    """A youtu.be link while YouTube is off (the default) says what to turn on."""
+    admin = callers.headers["admin"]
+    response = await client.post(
+        f"{SOURCES}/lookups",
+        json={"kind": "url", "url": "https://youtu.be/BaW_jenozKc"},
+        headers=admin,
+    )
+    assert response.status_code == 409, response.text
+    body = response.json()
+    assert (body["code"], body["provider_id"]) == ("provider_disabled", "youtube")
+    assert "BaW_jenozKc" not in response.text  # the link is not echoed
+    response = await client.post(
+        f"{SOURCES}/lookups",
+        json={"kind": "search", "provider_id": "mediathekview", "query": {"text": "Tatort"}},
+        headers=admin,
+    )
+    assert response.status_code == 409, response.text
+    assert response.json()["provider_id"] == "mediathekview"
+    assert await _jobs(sessions) == 0
+    async with sessions() as db:
+        assert not list(await db.scalars(select(SourceTask.id)))
+
+
 async def _jobs(sessions: Sessions) -> int:
     async with sessions() as db:
         return len(list(await db.scalars(select(Job.id))))
