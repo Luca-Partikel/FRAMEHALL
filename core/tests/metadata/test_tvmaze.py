@@ -43,6 +43,7 @@ async def test_details() -> None:
     assert server.seen[0].query == {"embed": "cast"}
     assert show.title == "Breaking Bad"
     assert show.genres == ("Drama", "Crime", "Thriller")
+    assert show.genre_keys == ("drama", "crime", "thriller")
     assert show.studios == ("AMC",)
     assert show.countries == ("US",)
     assert show.end_date == date(2013, 9, 29)

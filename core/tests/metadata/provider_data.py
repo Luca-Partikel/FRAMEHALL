@@ -42,6 +42,15 @@ TMDB_MOVIE: dict[str, Any] = {
     "vote_average": 8.369,
     "vote_count": 37000,
     "genres": [{"id": 28, "name": "Action"}, {"id": 878, "name": "Science Fiction"}],
+    "keywords": {
+        "keywords": [
+            {"id": 1, "name": "dream"},
+            {"id": 2, "name": "heist"},
+            {"id": 3, "name": "x" * 101},
+            {"id": 4, "name": "dream"},
+            "junk",
+        ]
+    },
     "production_companies": [{"name": "Legendary Pictures"}, {"name": "Syncopy"}],
     "production_countries": [{"iso_3166_1": "US"}, {"iso_3166_1": "GB"}, {"iso_3166_1": "x"}],
     "belongs_to_collection": None,
@@ -109,7 +118,8 @@ TMDB_SHOW: dict[str, Any] = {
     "last_air_date": "2013-09-29",
     "status": "Ended",
     "episode_run_time": [45, 47],
-    "genres": [{"name": "Drama"}, {"name": "Crime"}],
+    "genres": [{"id": 18, "name": "Drama"}, {"name": "Krimi"}, {"id": 10765, "name": "x"}],
+    "keywords": {"results": [{"name": "drug dealer"}, {"name": "meth"}]},
     "networks": [{"name": "AMC"}],
     "origin_country": ["US"],
     "created_by": [{"id": 66633, "name": "Vince Gilligan"}],
