@@ -57,7 +57,10 @@ Der Bergdoktor - S01E02 - Zwischen den Welten (Audiodeskription).mp4
   for it finds no clear match, the part after the first ` - ` and the last
   part are searched as well (`Skyfall` for `James Bond 007 - Skyfall`), so
   titles such as *Mission: Impossible - Fallout* still match as a whole.
-  Titles from an `.nfo` file are searched only as they are.
+  When the name has no year, a film found only through such a part is
+  offered for confirmation instead of applied: an episode of a series often
+  shares its title with an unrelated film, and a match brings that film's age
+  rating. Titles from an `.nfo` file are searched only as they are.
 - Items scanned before this rule keep their old title until their file
   changes or the library is scanned in full. Fetching a library's metadata
   again still matches them: a title that finds nothing is searched once more
