@@ -11,7 +11,9 @@ import httpx
 import pytest
 
 from framehall.sources import (
+    DownloadNotPermittedError,
     DownloadReason,
+    DownloadRequest,
     NetworkRules,
     ProviderRegistry,
     RightsBasis,
@@ -365,6 +367,21 @@ async def test_downloads_need_a_rights_basis(server: FakeServer, resolver: FakeR
         "direct-url", item, rights_basis=RightsBasis.WRITTEN_PERMISSION
     )
     assert decision.permitted
+
+
+async def test_fetch_checks_the_rights_basis_again(
+    server: FakeServer, resolver: FakeResolver, tmp_path: Path
+) -> None:
+    registry = await make_registry(server, resolver)
+    provider = registry.get("direct-url")
+    film = "https://videos.example.com/films/Heat%20(1995).mp4"
+    with pytest.raises(DownloadNotPermittedError, match="rights_basis_required"):
+        await provider.fetch(DownloadRequest(film), tmp_path)
+    assert not os.listdir(tmp_path)
+    request = DownloadRequest(film, rights_basis=RightsBasis.RIGHTS_HOLDER)
+    outcome = await provider.fetch(request, tmp_path)
+    assert outcome.path == tmp_path / "Heat (1995).mp4"
+    assert outcome.path.read_bytes() == BODY
 
 
 async def test_config_validation(server: FakeServer, resolver: FakeResolver) -> None:

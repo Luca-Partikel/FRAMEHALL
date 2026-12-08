@@ -44,7 +44,13 @@ from framehall.sources.models import (
 )
 from framehall.sources.numbers import parse_decimal
 from framehall.sources.paths import PathRejectedError, PathRejection, safe_filename
-from framehall.sources.provider import Provider, ProviderConfig, ProviderInfo, SelfTestCheck
+from framehall.sources.provider import (
+    DownloadRequest,
+    Provider,
+    ProviderConfig,
+    ProviderInfo,
+    SelfTestCheck,
+)
 from framehall.sources.providers.youtube import mapping
 from framehall.sources.providers.youtube.links import (
     VIDEO_ID,
@@ -68,6 +74,8 @@ from framehall.sources.urls import UrlPolicy, ValidatedUrl
 _MIB: Final = 1024 * 1024
 MAX_POSITION: Final = 100_000
 MAX_STEM_BYTES: Final = 200
+FETCH_STEM: Final = "download"
+"""Name of the finished file in a download manager work directory."""
 EGRESS_HOSTS: Final = frozenset(
     {
         "youtube.com",
@@ -335,6 +343,22 @@ class YouTubeProvider(Provider):
                 raise
         return DownloadOutcome(
             path=result.path, size_bytes=result.size_bytes, resumed=False, content_type=None
+        )
+
+    async def fetch(
+        self,
+        request: DownloadRequest,
+        directory: Path,
+        *,
+        progress: ProgressCallback | None = None,
+    ) -> DownloadOutcome:
+        """Download manager entry point: the video as ``download.<ext>``."""
+        return await self.download(
+            request.external_id,
+            directory,
+            rights_basis=request.rights_basis,
+            filename=FETCH_STEM,
+            progress=progress,
         )
 
     async def discard_partial(self, external_id: str, directory: Path) -> None:

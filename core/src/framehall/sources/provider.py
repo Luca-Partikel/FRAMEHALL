@@ -13,7 +13,7 @@ import re
 import types
 import typing
 from abc import ABC, abstractmethod
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from pathlib import Path
@@ -23,7 +23,7 @@ import httpx
 from pydantic import BaseModel, ConfigDict, SecretBytes, SecretStr
 
 from framehall.logging import is_sensitive_key
-from framehall.sources.capabilities import Capability, DownloadRules
+from framehall.sources.capabilities import Capability, DownloadRules, RightsBasis
 from framehall.sources.egress import Connector
 from framehall.sources.errors import CapabilityNotSupportedError, ProviderRegistrationError
 from framehall.sources.models import (
@@ -35,6 +35,7 @@ from framehall.sources.models import (
     SubtitleTrack,
     check_remote_url,
 )
+from framehall.sources.transfer import DownloadOutcome, ProgressCallback
 from framehall.sources.urls import (
     NetworkRules,
     Resolver,
@@ -125,6 +126,20 @@ class ProviderContext:
 
 
 @dataclass(frozen=True, slots=True)
+class DownloadRequest:
+    """What the download manager asks a provider to fetch (``Provider.fetch``).
+
+    ``external_id`` is the item's id at the provider (for direct URLs the
+    URL). ``rights_basis`` is what the administrator recorded for this
+    download; ``options`` are provider choices such as ``quality``.
+    """
+
+    external_id: str
+    rights_basis: RightsBasis | None = None
+    options: Mapping[str, str] = field(default_factory=dict)
+
+
+@dataclass(frozen=True, slots=True)
 class SelfTestCheck:
     name: str
     passed: bool
@@ -187,6 +202,24 @@ class Provider(ABC):
     async def list_subtitles(self, item: RemoteItem) -> Sequence[SubtitleTrack]:
         raise self._unsupported(Capability.SUBTITLES)
 
+    async def fetch(
+        self,
+        request: DownloadRequest,
+        directory: Path,
+        *,
+        progress: ProgressCallback | None = None,
+    ) -> DownloadOutcome:
+        """Download one item into ``directory`` (``download`` capability).
+
+        ``directory`` is the download's own work directory: the provider
+        keeps partial files there with a ``.part`` suffix (or in a folder of
+        its own) and gives the finished file its final name only once it is
+        complete, so the download manager can tell the two apart and resume.
+        The provider checks the download permission itself as well. On
+        cancellation it stops any thread or process it started.
+        """
+        raise self._unsupported(Capability.DOWNLOAD)
+
     @property
     def private_copy_confirmed(self) -> bool:
         """Whether the administrator confirmed private use (``DownloadRules.private_copy``)."""
@@ -217,6 +250,7 @@ _CAPABILITY_METHODS: Final = {
     Capability.SEARCH: ("search", "get_item"),
     Capability.LIST_FORMATS: ("list_formats",),
     Capability.SUBTITLES: ("list_subtitles",),
+    Capability.DOWNLOAD: ("fetch",),
 }
 
 _ITEM_SOURCES: Final = frozenset({Capability.RESOLVE_ITEM, Capability.SEARCH})

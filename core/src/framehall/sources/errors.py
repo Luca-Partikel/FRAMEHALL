@@ -180,6 +180,51 @@ class DownloadAbortedError(SourceError):
         self.reason = reason
 
 
+class DownloadNotFoundError(SourceError):
+    code: ClassVar[str] = "download_not_found"
+
+    def __init__(self) -> None:
+        super().__init__("No such download.")
+
+
+class DownloadExistsError(SourceError):
+    """The item is already being downloaded into the same destination."""
+
+    code: ClassVar[str] = "download_exists"
+
+    def __init__(self) -> None:
+        super().__init__("This item is already being downloaded into this destination.")
+
+
+class DestinationError(SourceError):
+    """A download destination is not usable.
+
+    ``reason``: ``not_configured`` (not the downloads folder nor an import
+    root), ``unavailable`` (missing or not a folder), ``no_library`` (an
+    import root that no library contains), ``unsafe_path`` (a link or
+    another file where FRAMEHALL expected its own folder) or
+    ``cross_device`` (a folder on another file system).
+    """
+
+    code: ClassVar[str] = "invalid_destination"
+
+    def __init__(self, reason: str) -> None:
+        super().__init__(f"The download destination cannot be used: {reason}.")
+        self.reason = reason
+
+
+class SecretStorageUnavailableError(SourceError):
+    """Provider secrets cannot be stored until they are encrypted at rest."""
+
+    code: ClassVar[str] = "secret_storage_unavailable"
+
+    def __init__(self, provider_id: str) -> None:
+        super().__init__(
+            f"Settings of provider {provider_id!r} contain secrets, which cannot be stored yet."
+        )
+        self.provider_id = provider_id
+
+
 class FilenameTemplateError(SourceError):
     """A file name template is invalid. ``position`` is a character offset."""
 

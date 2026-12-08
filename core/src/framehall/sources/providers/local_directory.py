@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import os
+import threading
 from collections.abc import Sequence
 from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
@@ -18,7 +19,7 @@ import structlog
 from pydantic import Field, field_validator
 
 from framehall.sources.capabilities import Capability, DownloadRules
-from framehall.sources.errors import InvalidCursorError
+from framehall.sources.errors import DownloadAbortedError, InvalidCursorError
 from framehall.sources.media import kind_for_extension
 from framehall.sources.models import (
     CollectionKind,
@@ -33,20 +34,26 @@ from framehall.sources.paths import (
     PathRejectedError,
     PathRejection,
     check_relative_path,
+    move_without_replacing,
+    open_inside,
     resolve_inside,
+    safe_filename,
     scan_directory,
 )
 from framehall.sources.provider import (
+    DownloadRequest,
     Provider,
     ProviderConfig,
     ProviderInfo,
     SelfTestCheck,
 )
+from framehall.sources.transfer import PARTIAL_SUFFIX, DownloadOutcome, ProgressCallback
 from framehall.sources.urls import UrlPolicy, ValidatedUrl
 
 log = structlog.get_logger(__name__)
 
 LOCATION_SCHEME: Final = "local:"
+COPY_CHUNK_BYTES: Final = 1024 * 1024
 
 
 class LocalDirectoryConfig(ProviderConfig):
@@ -169,6 +176,32 @@ class LocalDirectoryProvider(Provider):
             published_at=datetime.fromtimestamp(info.st_mtime, UTC),
         )
 
+    async def fetch(
+        self,
+        request: DownloadRequest,
+        directory: Path,
+        *,
+        progress: ProgressCallback | None = None,
+    ) -> DownloadOutcome:
+        """Copy one media file into ``directory`` (``external_id`` is ``<root>/<path>``).
+
+        The source is opened with the checks of ``open_inside`` (N4) and read
+        through its descriptor; it is never changed. An interrupted copy
+        starts again from the beginning.
+        """
+        root_name, relative = self._split(request.external_id)
+        if kind_for_extension(PurePosixPath(relative).name) is None:
+            raise PathRejectedError(PathRejection.NOT_A_FILE)
+        root = await asyncio.to_thread(self._open_root, root_name)
+        cancel = threading.Event()
+        try:
+            return await asyncio.to_thread(
+                _copy_into, root, relative, directory, progress=progress, cancel=cancel
+            )
+        except asyncio.CancelledError:
+            cancel.set()
+            raise
+
     async def self_test(self) -> Sequence[SelfTestCheck]:
         roots = self.settings.roots
         if not roots:
@@ -203,3 +236,36 @@ def _parse_cursor(cursor: str | None, total: int) -> int:
     if value is None or value > total:
         raise InvalidCursorError
     return value
+
+
+def _copy_into(
+    root: LocalRoot,
+    relative: str,
+    directory: Path,
+    *,
+    progress: ProgressCallback | None,
+    cancel: threading.Event,
+) -> DownloadOutcome:
+    name = safe_filename(PurePosixPath(relative).name)
+    partial = directory / f"{name}{PARTIAL_SUFFIX}"
+    target = directory / name
+    copied = 0
+    with open_inside(root, relative) as source:
+        flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW | os.O_CLOEXEC
+        fd = os.open(partial, flags, 0o600)
+        try:
+            while chunk := os.read(source.fd, COPY_CHUNK_BYTES):
+                if cancel.is_set():
+                    raise DownloadAbortedError("cancelled")
+                view = memoryview(chunk)
+                while view:
+                    written = os.write(fd, view)
+                    view = view[written:]
+                copied += len(chunk)
+                if progress is not None:
+                    progress(copied, source.size_bytes)
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+    move_without_replacing(partial, target)
+    return DownloadOutcome(path=target, size_bytes=copied, resumed=False, content_type=None)

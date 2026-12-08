@@ -15,6 +15,7 @@ from framehall.sources import (
     Availability,
     DownloadNotPermittedError,
     DownloadReason,
+    DownloadRequest,
     InvalidCursorError,
     ItemNotFoundError,
     NetworkRules,
@@ -539,3 +540,20 @@ async def test_web_backend_self_test(
     registry, _ = await make(server, mv_resolver, tmp_path, {"backend": "mediathekviewweb"})
     result = await registry.test("mediathekview")
     assert result.passed
+
+
+async def test_fetch_for_the_download_manager(
+    server: FakeServer, mv_resolver: FakeResolver, tmp_path: Path
+) -> None:
+    state, target = tmp_path / "state", tmp_path / "work"
+    target.mkdir()
+    _, provider = await imported(server, mv_resolver, state, server_country="DE", **CONFIRMED)
+    tatort = await find(provider, "Borowski und das Haus am Meer")
+    normal = await provider.fetch(
+        DownloadRequest(tatort.external_id, options={"quality": "normal"}), target
+    )
+    assert normal.path.read_bytes() == b"/tatort/folge1_1280x720.mp4" * 100
+    with pytest.raises(ValueError, match="best"):
+        await provider.fetch(
+            DownloadRequest(tatort.external_id, options={"quality": "best"}), target
+        )

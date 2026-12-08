@@ -17,12 +17,18 @@ from urllib.parse import unquote
 
 from pydantic import Field, field_validator
 
-from framehall.sources.capabilities import Capability, DownloadRules, RightsBasis
+from framehall.sources.capabilities import (
+    Capability,
+    DownloadRules,
+    RightsBasis,
+    decide_download,
+)
+from framehall.sources.errors import DownloadNotPermittedError
 from framehall.sources.http import FetchError, FetchFailure, SafeHttpClient, SafeResponse
 from framehall.sources.media import kind_for_content_type
 from framehall.sources.models import ItemKind, RemoteItem
 from framehall.sources.paths import safe_filename
-from framehall.sources.provider import Provider, ProviderConfig, ProviderInfo
+from framehall.sources.provider import DownloadRequest, Provider, ProviderConfig, ProviderInfo
 from framehall.sources.transfer import (
     IDENTITY,
     DownloadOutcome,
@@ -31,7 +37,7 @@ from framehall.sources.transfer import (
     content_range_total,
     download_file,
 )
-from framehall.sources.urls import NetworkScope, UrlPolicy, ValidatedUrl
+from framehall.sources.urls import NetworkScope, UrlPolicy, ValidatedUrl, validate_url
 
 _MIB: Final = 1024 * 1024
 
@@ -166,7 +172,9 @@ class DirectUrlProvider(Provider):
         )
 
     async def resolve_item(self, url: ValidatedUrl) -> RemoteItem:
-        probe = await self.probe(url)
+        return self._item(url, await self.probe(url))
+
+    def _item(self, url: ValidatedUrl, probe: Probe) -> RemoteItem:
         return RemoteItem(
             provider_id=self.info.id,
             external_id=url.url,
@@ -176,6 +184,28 @@ class DirectUrlProvider(Provider):
             size_bytes=probe.size_bytes,
             published_at=probe.modified_at,
         )
+
+    async def fetch(
+        self,
+        request: DownloadRequest,
+        directory: Path,
+        *,
+        progress: ProgressCallback | None = None,
+    ) -> DownloadOutcome:
+        """Download manager entry point: ``external_id`` is the URL; the URL and
+        the download permission are checked again."""
+        url = validate_url(request.external_id, self.url_policy)
+        probe = await self.probe(url)
+        decision = decide_download(
+            capabilities=self.info.capabilities,
+            rules=self.info.download_rules,
+            item=self._item(url, probe),
+            rights_basis=request.rights_basis,
+            now=self.context.clock(),
+        )
+        if not decision.permitted:
+            raise DownloadNotPermittedError(decision.reason.value)
+        return await self.download(url, directory, probe.filename, progress=progress)
 
     async def download(
         self,
