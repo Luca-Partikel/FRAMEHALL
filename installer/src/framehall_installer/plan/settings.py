@@ -17,7 +17,7 @@ from framehall_installer.detect.installation import DEFAULT_DATA_ROOT
 from framehall_installer.detect.report import SystemReport
 
 # Until releases publish an image (ADR-0011, ADR-0014), the installer uses an
-# image built from source: docker build --tag framehall-core:local core/
+# image built from source: docker build --tag framehall-core:local --file core/Dockerfile .
 DEVELOPMENT_CORE_IMAGE = "framehall-core:local"
 
 # Language of titles and overviews from the metadata providers, and the country

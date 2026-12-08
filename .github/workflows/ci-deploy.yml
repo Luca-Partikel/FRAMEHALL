@@ -8,12 +8,15 @@ on:
   pull_request:
     paths:
       - "core/**"
+      # The image builds Studio too.
+      - "studio/**"
       - "deploy/**"
       - ".github/workflows/ci-deploy.yml"
   push:
     branches: ["**"]
     paths:
       - "core/**"
+      - "studio/**"
       - "deploy/**"
       - ".github/workflows/ci-deploy.yml"
   workflow_dispatch:
@@ -109,8 +112,8 @@ jobs:
       # differ in version and behaviour. The smoke test below reuses this build.
       - name: Build the image and run the Media Engine tests against its FFmpeg
         run: |
-          docker build --tag framehall-core:smoke-test \
-            --build-arg REVISION="$(git rev-parse HEAD)" core/
+          docker build --tag framehall-core:smoke-test --file core/Dockerfile \
+            --build-arg REVISION="$(git rev-parse HEAD)" .
           docker build --file deploy/tests/media-tests.Dockerfile \
             --build-arg CORE_IMAGE=framehall-core:smoke-test \
             --tag framehall-media-tests core/

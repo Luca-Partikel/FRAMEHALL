@@ -1,12 +1,13 @@
 # FRAMEHALL Core container image.
 #
 # One image for both process types (ADR-0003):
-#   framehall serve    API server (default command)
+#   framehall serve    API server and the Studio web interface (default command)
 #   framehall migrate  apply database migrations, then exit
 #   framehall worker   job worker (the worker service in deploy/compose.yaml)
 #
-# Build from the repository root:
-#   docker build -t framehall-core:dev core/
+# Build from the repository root, which holds core/ and studio/:
+#   docker build --file core/Dockerfile --tag framehall-core:dev .
+# core/Dockerfile.dockerignore lets only what the image needs into the build.
 #
 # Design and run options: docs/DEPLOYMENT.md ("Core image"). Base images are
 # pinned by digest; update tag and digest together.
@@ -15,9 +16,32 @@ ARG PYTHON_IMAGE=docker.io/library/python:3.13-slim-trixie@sha256:168d3a5d10f215
 ARG UV_IMAGE=docker.io/astral/uv:0.13.13@sha256:b22461f453ec935bce4a4c3f81f6a0b108868936a28d19ba268187a561bb27af
 # Deno's official image that holds only the deno binary (linux/amd64 and arm64).
 ARG DENO_IMAGE=docker.io/denoland/deno:bin-2.9.8@sha256:b507583d3c68ba69f3ed2ce5969ae5b8b70f43421c781279c7aea06435263543
+# Node 22 (studio/package.json: node >= 22.12, as in CI), only to build Studio.
+ARG NODE_IMAGE=docker.io/library/node:22-trixie-slim@sha256:f0960f8dc047f358e3fb428f36ccba21732194fa5f0cac849f401e63e62fb9e6
 
 FROM ${UV_IMAGE} AS uv
 FROM ${DENO_IMAGE} AS deno
+
+# --- studio: build the web interface into static files ------------------------
+# Node is needed only here; the image holds the files it builds. They are the
+# same on every architecture, so this stage runs on the build machine's own
+# platform. Type checks and tests run in Studio's CI, not here.
+FROM --platform=$BUILDPLATFORM ${NODE_IMAGE} AS studio
+
+ENV npm_config_audit=false \
+    npm_config_fund=false \
+    npm_config_update_notifier=false
+
+WORKDIR /src
+
+# Dependencies first, exactly as locked, without their install scripts.
+RUN --mount=type=cache,target=/root/.npm \
+    --mount=type=bind,source=studio/package.json,target=package.json \
+    --mount=type=bind,source=studio/package-lock.json,target=package-lock.json \
+    npm ci --ignore-scripts
+
+COPY studio/ ./
+RUN ./node_modules/.bin/vite build
 
 # --- build: resolve the locked dependencies into a virtual environment -------
 FROM ${PYTHON_IMAGE} AS build
@@ -34,13 +58,13 @@ WORKDIR /src
 
 # Dependencies first, so this layer is reused while only application code changes.
 RUN --mount=type=cache,target=/root/.cache/uv \
-    --mount=type=bind,source=pyproject.toml,target=pyproject.toml \
-    --mount=type=bind,source=uv.lock,target=uv.lock \
+    --mount=type=bind,source=core/pyproject.toml,target=pyproject.toml \
+    --mount=type=bind,source=core/uv.lock,target=uv.lock \
     uv sync --locked --no-dev --no-editable --no-install-project
 
-COPY pyproject.toml uv.lock README.md ./
-COPY src ./src
-COPY migrations ./migrations
+COPY core/pyproject.toml core/uv.lock core/README.md ./
+COPY core/src ./src
+COPY core/migrations ./migrations
 
 # Non-editable install: the package (with its migrations) is copied into the
 # virtual environment, so the runtime stage needs no source tree.
@@ -94,6 +118,11 @@ RUN apt-get update \
 COPY --from=deno /deno /usr/local/bin/deno
 
 COPY --from=build /opt/framehall/venv /opt/framehall/venv
+
+# Studio: root's files, only read by the container user. Core serves them from
+# / when FRAMEHALL_STUDIO_DIR names this folder; Compose sets it for the core
+# service alone, so the workers and the egress gateway do not get it.
+COPY --from=studio /src/dist /opt/framehall/studio
 
 # Health check without extra packages (no curl in the slim base). Proxies from
 # the environment are ignored: the check always talks to the local process.

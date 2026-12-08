@@ -51,7 +51,7 @@ installer is new and only tested on disposable systems so far.
 ```sh
 git clone https://github.com/Luca-Partikel/FRAMEHALL.git
 cd FRAMEHALL
-docker build --tag framehall-core:local core/   # needs Docker; see below
+docker build --tag framehall-core:local --file core/Dockerfile .   # needs Docker; see below
 cd installer
 uv sync                                         # https://docs.astral.sh/uv/
 sudo .venv/bin/framehall-installer
@@ -385,7 +385,7 @@ sudo apt-get install -y git curl python3 ca-certificates
 git clone https://github.com/Luca-Partikel/FRAMEHALL.git && cd FRAMEHALL
 # Docker: let the installer add it (and continue after building the image),
 # or install it from Docker's repository first. Then:
-sudo docker build --tag framehall-core:local core/
+sudo docker build --tag framehall-core:local --file core/Dockerfile .
 sudo env FRAMEHALL_E2E_DISPOSABLE=yes installer/tests/e2e/install-on-this-machine.sh
 sudo env FRAMEHALL_E2E_DISPOSABLE=yes installer/tests/e2e/maintain-on-this-machine.sh
 ```

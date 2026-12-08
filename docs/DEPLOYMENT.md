@@ -75,16 +75,18 @@ with the stack running, and an archive of `config/`, `metadata/` and
 ## Core image
 
 Status: **implemented and tested in CI; not published yet** (WP-I2). The
-image is built from [`core/Dockerfile`](../core/Dockerfile):
+image is built from [`core/Dockerfile`](../core/Dockerfile), in the
+repository root, because it holds Studio (`studio/`) as well:
 
 ```sh
-docker build -t framehall-core:dev core/
+docker build --file core/Dockerfile --tag framehall-core:dev .
 ```
 
 | Property | Value |
 | --- | --- |
 | Base | `python:3.13-slim-trixie` (Debian 13), pinned by digest |
-| Build | Multi-stage. `uv sync --locked --no-dev --no-editable` installs the locked dependencies and the `framehall` package into `/opt/framehall/venv`; the runtime stage contains no uv, no source tree and no build cache |
+| Build | Multi-stage. `uv sync --locked --no-dev --no-editable` installs the locked dependencies and the `framehall` package into `/opt/framehall/venv`; a Node 22 stage (`node:22-trixie-slim`, pinned by digest) runs `npm ci --ignore-scripts` and `vite build` for Studio. The runtime stage contains no uv, Node, source tree or build cache. `core/Dockerfile.dockerignore` lets only the files these stages need into the build |
+| Studio | The built web interface in `/opt/framehall/studio`, owned by root and only read by the container user. Core serves it from `/`, next to `/api` and `/health` ([ADR-0008](adr/0008-frontend-stack.md)), when `FRAMEHALL_STUDIO_DIR` names that folder. Compose sets it for the `core` service only; the workers and the egress gateway do not get it |
 | User | uid/gid `10001` (`framehall`), never root. Another `--user` works too, because the image needs no passwd entry |
 | Entrypoint | `framehall`; default command `serve` on port 8080. `migrate` applies the migrations and exits; `worker` runs background jobs |
 | Health check | `framehall-healthcheck` requests `GET /health/ready` on `127.0.0.1:8080` (override with `FRAMEHALL_HEALTHCHECK_URL`). Worker containers serve no HTTP: Compose gives them `framehall worker --check` instead |
@@ -550,7 +552,7 @@ same steps):
 
 ```sh
 repo=$PWD    # the checkout
-docker build --tag framehall-core:local "$repo/core"
+docker build --tag framehall-core:local --file "$repo/core/Dockerfile" "$repo"
 "$repo/deploy/scripts/init-data-root.sh" /srv/framehall
 
 cd /srv/framehall/config/compose

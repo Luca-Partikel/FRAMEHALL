@@ -425,7 +425,10 @@ def test_a_local_image_that_is_missing_stops_with_a_build_hint(tmp_path: Path) -
     setup = make_setup(tmp_path, commands=FakeCommands(missing_images={"framehall-core:local"}))
     setup.run()
     assert setup.kinds()[-1] is EventKind.FAILED
-    assert "docker build --tag framehall-core:local core/" in setup.events[-1].message
+    assert (
+        "docker build --tag framehall-core:local --file core/Dockerfile ."
+        in setup.events[-1].message
+    )
 
 
 def test_a_registry_image_is_pulled_even_when_missing_locally(tmp_path: Path) -> None:

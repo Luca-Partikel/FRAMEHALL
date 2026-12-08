@@ -174,7 +174,7 @@ jobs:
           python3 --version
 
       - name: Build the Core image
-        run: docker build --tag framehall-core:local core/
+        run: docker build --tag framehall-core:local --file core/Dockerfile .
 
       - name: Install end to end
         run: sudo env FRAMEHALL_E2E_DISPOSABLE=yes installer/tests/e2e/install-on-this-machine.sh
