@@ -17,7 +17,7 @@ in [TASKS.md](../../../../docs/TASKS.md)).
 | M7/M8 groundwork: segment plans, playlists, codec strings, byte ranges | IN_REVIEW | tested against FFmpeg's output; endpoints and sessions wait for the job framework and libraries (B5, B9, B10) |
 | M7 file serving and keyframe index | IN_REVIEW | tested (opening at use time, Direct Play responses, MP4/Matroska index checked against FFprobe); the stream router waits for the playback session table (B10) |
 | M8 restartable HLS runs: keyframe pieces, stream layout, joined segments | IN_REVIEW | tested against FFmpeg (restarted runs on MP4 and Matroska fixtures) |
-| M9 stream router, `media.stream` job, sweep | IN_REVIEW | tested end to end on Backend's playback sessions (Direct Play, remux, transcode, seeks served from several runs); subtitles, the cache budget and download copies follow |
+| M9 stream router, `media.stream` job, sweep, subtitles | IN_REVIEW | tested end to end on Backend's playback sessions (Direct Play, remux, transcode, seeks served from several runs, WebVTT subtitles from SRT, ASS and mov_text); the cache budget and download copies follow |
 
 Other modules import only from `framehall.media`, never from submodules.
 
@@ -402,6 +402,8 @@ left out of the OpenAPI document: players get the URLs from
 | `video.m3u8` | The full-length playlist of the session's frozen plan (`private, no-store`) |
 | `init.mp4` | The stream's published init segment |
 | `segment_NNNNN.m4s` | One planned segment, its pieces joined (`JoinedFilesResponse`) |
+| `subtitles/<index>.vtt` | Both kinds of session: a text subtitle stream of the file as WebVTT (see "Subtitles" below) |
+| `subtitles/<index>.m3u8` | HLS: a playlist of that one WebVTT file, listed in `master.m3u8` as a `SUBTITLES` rendition |
 
 - The token is checked first (`resolve_stream_request`, with the miss
   limit per client), before any file access. Every refusal is one `404`
@@ -468,6 +470,55 @@ The **transcode worker** owns the cache (`streaming/jobs.py`, queue
   `video_keyframes_too_dense`. The router answers a segment of more pieces
   with the stream `404` (logged as `stream_segment_too_dense`) before it
   opens any file.
+
+### Subtitles
+
+Text subtitle streams (SubRip, ASS/SSA, mov_text, WebVTT inside the file)
+are served as WebVTT for both kinds of session (`streaming/subtitles.py`).
+Picture subtitles (PGS, VobSub, DVB) are only burned into a transcode.
+
+- **Conversion** (job `media.subtitles`, transcode queue, priority 10, two
+  attempts, 1 h). Reading a file for its subtitles means reading all of
+  it, so one FFmpeg pass converts every text stream of the file
+  (`build_subtitles_command`). The worker writes into
+  `subtitles/<version>/.work-<job>/` below the transcode cache, checks each
+  file (WebVTT, at most 16 MiB) and renames the folder to
+  `subtitles/<version>/<key>/` in one step. `key` comes from the file's
+  fingerprint, so a changed file is converted again.
+  - A key folder is complete as soon as it exists. A stream without a file
+    in it could not be converted, and the router answers `404` for it.
+  - When FFmpeg fails, an empty key folder is published: the file's
+    subtitles are not offered again until the file changes. A missing file,
+    a library folder outside the media folders or a timeout publish
+    nothing, so a later request tries again.
+- **Timeline.** FFmpeg shifts the cues by the file's start time, as the HLS
+  runs do (`-start_at_zero`). Every file starts with
+  `X-TIMESTAMP-MAP=MPEGTS:90000,LOCAL:00:00:00.000`, which puts cue time 0
+  at media time 1 s (`HLS_TIMELINE_OFFSET`). Browsers playing the original
+  file ignore the header.
+- **Serving.**
+  - `subtitles/<index>.vtt` waits at most 30 s for the conversion, then
+    answers `503 stream_not_ready` with `Retry-After: 2`. The request queues
+    the conversion itself, once per state of the file, and counts as one of
+    the session's 6 open requests. Players must retry a `503`; a browser
+    `<track>` does not do that by itself.
+  - When the conversion is over without a file, it answers `404`.
+  - `text/vtt; charset=utf-8`, with the same cache and security headers as
+    the other stream files.
+- **HLS.** `master.m3u8` lists every text stream as a `SUBTITLES`
+  rendition (`subtitles/<index>.m3u8`, a single-segment VOD playlist of
+  the whole duration):
+  - names are the stream title, else the language tag, made unique;
+  - a forced stream is `FORCED=YES` and `AUTOSELECT=YES`;
+  - the stream the player chose in the session request is `DEFAULT=YES`.
+
+  An HLS session on a file with text subtitles queues their conversion
+  5 s after its first run, so they are usually ready when the player asks.
+  Requesting a subtitle playlist queues it too.
+- **Sweep.** The stream sweep also removes subtitles of files that are gone
+  (after 2 minutes), of earlier states of a file, and work folders older
+  than 2 hours. Names that are not version ids are left alone, and links
+  are removed, never followed.
 
 ## Serving files
 
@@ -689,8 +740,12 @@ through a real ASGI app, including a disconnect halfway.
 - FFmpeg's own EVENT playlist is never served; players get FRAMEHALL's
   full-length playlist.
 - Streaming (M9):
-  - Text subtitles (`subtitles/{index}.vtt`, listed by `POST /playback/sessions`)
-    are not served yet; they get their own job next.
+  - Subtitles: only those inside the file. Separate subtitle files next to
+    the video are not found by the library scan yet. Converted subtitles
+    are kept for as long as the file exists and is unchanged (a film's
+    subtitles take a few hundred KiB). ASS styling and positions are lost
+    in WebVTT. A player selecting subtitles on a large file on a slow disk
+    may get `503` for longer than 30 s on its first request.
   - A transcode runs to the end of the file, without throttling while the
     player is paused.
   - There is no budget for the transcode cache yet; the sweep removes ended

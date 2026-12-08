@@ -10,8 +10,13 @@ Both job types are on the ``transcode`` queue:
   which cancels the session's current run. A session has at most one run
   going; it ends with ``failed`` when FFmpeg fails.
 - ``media.stream.sweep`` ends stale sessions (Backend's
-  ``end_stale_sessions``) and deletes the stream folders of ended sessions.
-  It queues itself again while sessions are live or folders are left.
+  ``end_stale_sessions``) and deletes the stream folders of ended sessions
+  and the subtitles of files that are gone or changed. It queues itself
+  again while sessions are live or folders are left.
+- ``media.subtitles`` converts the text subtitles of one file to WebVTT
+  (:mod:`framehall.media.streaming.subtitles`). Core queues it when a player
+  asks for subtitles that are not converted yet (:func:`request_subtitles`),
+  and a little after an HLS session starts on a file that has some.
 """
 
 from __future__ import annotations
@@ -37,11 +42,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from framehall.jobs.models import Job, JobInterruption, JobState
 from framehall.jobs.service import database_now, enqueue, transition
 from framehall.jobs.types import JobContext, JobType, PermanentJobError
-from framehall.library.models import LibraryRoot, MediaVersion
+from framehall.library.models import AnalysisState, LibraryRoot, MediaVersion
 from framehall.library.roots import is_within, media_roots
-from framehall.media.commands import FfmpegProgress
+from framehall.media.commands import FfmpegProgress, build_subtitles_command, run_ffmpeg
 from framehall.media.decision import StreamAction
-from framehall.media.errors import MediaError
+from framehall.media.errors import MediaCommandError, MediaError, TranscodeError
 from framehall.media.hwaccel import VideoEncoder
 from framehall.media.layout import MAX_RUNS, PieceKind, StreamLayout
 from framehall.media.models import MediaAnalysis
@@ -52,6 +57,16 @@ from framehall.media.streaming.streams import (
     stream_layout,
     transcode_root,
 )
+from framehall.media.streaming.subtitles import (
+    discard_work,
+    publish_subtitles,
+    remove_stale_subtitles,
+    subtitle_key,
+    subtitle_versions,
+    subtitles_converted,
+    text_subtitle_indexes,
+    work_directory,
+)
 from framehall.media.tools import MediaTools
 from framehall.playback.ending import end_sessions, end_stale_sessions
 from framehall.playback.models import EndedReason, PlaybackSession, PlaybackState
@@ -59,15 +74,19 @@ from framehall.playback.service import set_run_starter
 
 __all__ = [
     "STREAM",
+    "SUBTITLES",
     "SWEEP",
     "SWEEP_SECONDS",
     "RunStoppingError",
     "StreamPayload",
     "StreamResult",
+    "SubtitlesPayload",
+    "SubtitlesResult",
     "SweepPayload",
     "SweepResult",
     "remove_ended_streams",
     "request_run",
+    "request_subtitles",
     "schedule_sweep",
     "start_first_run",
 ]
@@ -85,6 +104,12 @@ COPY_PRIORITY = 10
 # Ending a session cancels its run, but a deleted account or profile removes
 # the row without that (Security PB-5).
 SESSION_CHECK_SECONDS = 2.0
+# Subtitles are read once per file; a session starting on a file with some
+# queues them this much later, so its first run gets the disk first.
+SUBTITLE_PREFETCH_SECONDS = 5.0
+SUBTITLE_TIME_LIMIT = 55 * 60.0
+# A work folder older than this belongs to a conversion that cannot be running.
+SUBTITLE_WORK_GRACE_SECONDS = 2 * 3600.0
 _STREAM_NAME = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 
 
@@ -134,6 +159,30 @@ SWEEP = JobType(
 )
 
 
+class SubtitlesPayload(BaseModel):
+    version_id: uuid.UUID
+    # Names the state of the file the subtitles are converted from.
+    key: str = Field(pattern=r"^[0-9a-f]{32}$")
+
+
+class SubtitlesResult(BaseModel):
+    streams: list[int] = Field(default_factory=list)
+    # Why nothing ran: file_changed, no_text_subtitles, converted.
+    skipped: str | None = None
+
+
+# All text subtitles of one file to WebVTT, in one pass over the file. Players
+# wait for it, so it goes with the copy runs.
+SUBTITLES = JobType(
+    "media.subtitles",
+    SubtitlesPayload,
+    queue="transcode",
+    priority=COPY_PRIORITY,
+    max_attempts=2,
+    timeout=timedelta(hours=1),
+)
+
+
 # Core: queueing runs
 
 
@@ -175,10 +224,41 @@ async def start_first_run(db: AsyncSession, session: PlaybackSession) -> uuid.UU
     if found is None:
         log.warning("media_stream_not_started", session_id=str(session.id))
         return None
-    _, stream = found
+    version, stream = found
     job = await _enqueue_run(db, session, stream.first_piece(session.start_seconds), stream.kind)
     await schedule_sweep(db)
+    await _prefetch_subtitles(db, version)
     return job.id
+
+
+async def request_subtitles(
+    db: AsyncSession, version: MediaVersion, *, delay: float = 0.0
+) -> uuid.UUID:
+    """Queue the conversion of the file's text subtitles, once per state of the file (Core).
+
+    The caller commits and wakes the workers.
+    """
+    key = subtitle_key(version.fingerprint)
+    job = await enqueue(
+        db,
+        SUBTITLES,
+        SubtitlesPayload(version_id=version.id, key=key),
+        delay=timedelta(seconds=delay) if delay > 0 else None,
+        idempotency_key=f"subtitles:{version.id}:{key}",
+    )
+    return job.id
+
+
+async def _prefetch_subtitles(db: AsyncSession, version: MediaVersion) -> None:
+    """Convert the subtitles of a file a session plays, before a player asks for them.
+
+    A file whose subtitles are converted already makes a job that only checks
+    that and ends.
+    """
+    if version.analysis is None:
+        return
+    if text_subtitle_indexes(MediaAnalysis.model_validate(version.analysis)):
+        await request_subtitles(db, version, delay=SUBTITLE_PREFETCH_SECONDS)
 
 
 async def request_run(
@@ -419,6 +499,70 @@ async def run_session_stream(payload: StreamPayload, context: JobContext) -> Str
     )
 
 
+# Transcode worker: subtitles
+
+
+@SUBTITLES.handler
+async def convert_subtitles(payload: SubtitlesPayload, context: JobContext) -> SubtitlesResult:
+    settings = context.settings
+    async with context.sessions() as db:
+        version = await db.get(MediaVersion, payload.version_id)
+        if (
+            version is None
+            or version.analysis_state != AnalysisState.ANALYZED
+            or version.analysis is None
+            or subtitle_key(version.fingerprint) != payload.key
+        ):
+            return SubtitlesResult(skipped="file_changed")
+        root = await db.get_one(LibraryRoot, version.root_id)
+        root_path = Path(root.path)
+        source = root_path / version.relative_path
+        analysis = MediaAnalysis.model_validate(version.analysis)
+
+    indexes = text_subtitle_indexes(analysis)
+    if not indexes:
+        return SubtitlesResult(skipped="no_text_subtitles")
+    cache = transcode_root(settings)
+    if await asyncio.to_thread(subtitles_converted, cache, payload.version_id, payload.key):
+        return SubtitlesResult(skipped="converted")
+    allowed = await asyncio.to_thread(media_roots, settings)
+    if not any(is_within(root_path, folder) for folder in allowed):
+        msg = "The library folder of this file is not available."
+        raise PermanentJobError(msg, code="media_root_unavailable")
+
+    work = await asyncio.to_thread(work_directory, cache, payload.version_id, context.job_id)
+    try:
+        command = build_subtitles_command(
+            source, analysis, indexes, work, allowed_roots=[root_path], tools=MediaTools()
+        )
+        await run_ffmpeg(command, time_limit=SUBTITLE_TIME_LIMIT)
+    except (TranscodeError, MediaCommandError) as exc:
+        # The file's subtitles cannot be read: none is offered until it changes.
+        await asyncio.to_thread(
+            publish_subtitles, cache, payload.version_id, payload.key, context.job_id, ()
+        )
+        msg = "The subtitles of this file could not be converted."
+        raise PermanentJobError(msg, code=exc.code) from exc
+    except MediaError as exc:
+        # A missing file or a timeout: a later request tries again.
+        await asyncio.to_thread(discard_work, cache, payload.version_id, context.job_id)
+        msg = "The subtitles of this file could not be read."
+        raise PermanentJobError(msg, code=exc.code) from exc
+    except BaseException:
+        await asyncio.to_thread(discard_work, cache, payload.version_id, context.job_id)
+        raise
+    published = await asyncio.to_thread(
+        publish_subtitles, cache, payload.version_id, payload.key, context.job_id, indexes
+    )
+    log.info(
+        "media_subtitles_converted",
+        version_id=str(payload.version_id),
+        streams=published,
+        left_out=sorted(set(indexes) - set(published)),
+    )
+    return SubtitlesResult(streams=published)
+
+
 # Transcode worker: the sweep
 
 
@@ -462,6 +606,23 @@ def remove_ended_streams(root: Path, keep: set[str], *, grace: float) -> tuple[i
     return removed, left
 
 
+async def _sweep_subtitles(context: JobContext, cache: Path) -> int:
+    """Remove subtitles of files that were deleted or changed."""
+    versions = await asyncio.to_thread(subtitle_versions, cache)
+    if not versions:
+        return 0
+    async with context.sessions() as db:
+        found = await db.scalars(select(MediaVersion).where(MediaVersion.id.in_(versions)))
+        keys = {version.id: subtitle_key(version.fingerprint) for version in found}
+    return await asyncio.to_thread(
+        remove_stale_subtitles,
+        cache,
+        keys,
+        grace=SWEEP_GRACE_SECONDS,
+        work_grace=SUBTITLE_WORK_GRACE_SECONDS,
+    )
+
+
 @SWEEP.handler
 async def sweep_streams(payload: SweepPayload, context: JobContext) -> SweepResult:
     async with context.sessions() as db:
@@ -480,12 +641,11 @@ async def sweep_streams(payload: SweepPayload, context: JobContext) -> SweepResu
         any_live = bool(
             await db.scalar(select(exists().where(PlaybackSession.state != PlaybackState.ENDED)))
         )
+    cache = transcode_root(context.settings)
     removed, left = await asyncio.to_thread(
-        remove_ended_streams,
-        transcode_root(context.settings),
-        live,
-        grace=SWEEP_GRACE_SECONDS,
+        remove_ended_streams, cache, live, grace=SWEEP_GRACE_SECONDS
     )
+    removed += await _sweep_subtitles(context, cache)
     if any_live or left:
         async with context.sessions() as db:
             await schedule_sweep(db)

@@ -53,12 +53,20 @@ from framehall.jobs.models import Job, JobState
 from framehall.jobs.service import wake_workers
 from framehall.library.models import AnalysisState, LibraryRoot, MediaVersion
 from framehall.library.pins import pinned_roots
-from framehall.media.decision import Delivery
+from framehall.media.decision import Delivery, PlaybackDecision, SubtitleDelivery
 from framehall.media.errors import MediaError
 from framehall.media.files import MediaRoot, OpenMediaFile, open_media_file
 from framehall.media.fmp4 import codec_strings
+from framehall.media.languages import language_tag
 from framehall.media.layout import MAX_PIECES_PER_SEGMENT, PieceKind, StreamLayout
-from framehall.media.playlists import HlsVariant, master_playlist, media_playlist
+from framehall.media.models import MediaAnalysis
+from framehall.media.playlists import (
+    HlsSubtitleRendition,
+    HlsVariant,
+    master_playlist,
+    media_playlist,
+    subtitle_playlist,
+)
 from framehall.media.serving import (
     CacheMode,
     JoinedFilesResponse,
@@ -68,8 +76,20 @@ from framehall.media.serving import (
     plan_file_reply,
     stream_headers,
 )
-from framehall.media.streaming.jobs import RunStoppingError, request_run
-from framehall.media.streaming.streams import SessionStream, session_stream, stream_layout
+from framehall.media.streaming.jobs import RunStoppingError, request_run, request_subtitles
+from framehall.media.streaming.streams import (
+    SessionStream,
+    session_stream,
+    stream_layout,
+    transcode_root,
+)
+from framehall.media.streaming.subtitles import (
+    SubtitleState,
+    open_subtitle,
+    subtitle_key,
+    subtitles_converted,
+    text_subtitle_indexes,
+)
 from framehall.playback.ending import end_sessions
 from framehall.playback.models import EndedReason, PlaybackSession, PlaybackState
 from framehall.playback.tokens import resolve_stream_request
@@ -98,9 +118,12 @@ _BUSY_RETRY_AFTER = 1
 _NOT_READY_RETRY_AFTER = 2
 _DEFAULT_BANDWIDTH = 8_000_000
 _SEGMENT = re.compile(r"[0-9]{1,9}")
+_SUBTITLE = re.compile(r"([0-9]{1,9})\.(vtt|m3u8)")
+_SUBTITLE_POLL_SECONDS = 0.25
 _PLAYLIST_TYPE = media_content_type("index.m3u8")
 _SEGMENT_TYPE = media_content_type("segment.m4s")
 _INIT_TYPE = media_content_type("init.mp4")
+_VTT_TYPE = media_content_type("subtitles.vtt")
 _ERROR_HEADERS = {
     "cache-control": "no-store",
     "referrer-policy": "no-referrer",
@@ -192,8 +215,11 @@ def _settings(request: Request) -> Settings:
     return settings
 
 
-async def _resolve(request: Request, session_id: str, token: str, delivery: Delivery) -> _Stream:
-    """The live session the token opens, for ``delivery``; ``404`` for every refusal."""
+async def _resolve(
+    request: Request, session_id: str, token: str, delivery: Delivery | None
+) -> _Stream:
+    """The live session the token opens, for ``delivery`` (``None``: either); ``404`` for
+    every refusal."""
     limiter: RateLimiter = request.app.state.rate_limiter
     subject = RequestOrigin(ip_address=client_ip(request)).rate_limit_subject
     try:
@@ -202,7 +228,7 @@ async def _resolve(request: Request, session_id: str, token: str, delivery: Deli
         wanted = _NIL  # still counted as a miss
     async with _sessionmaker(request)() as db:
         session = await resolve_stream_request(db, limiter, subject, wanted, token)
-        if session is None or session.delivery != delivery:
+        if session is None or (delivery is not None and session.delivery != delivery):
             raise StreamNotFoundError
         version = await db.get(MediaVersion, session.version_id)
         if version is None or version.analysis_state != AnalysisState.ANALYZED:
@@ -213,11 +239,11 @@ async def _resolve(request: Request, session_id: str, token: str, delivery: Deli
             raise StreamNotFoundError
         stream = None
         roots: list[MediaRoot] = []
-        if delivery == Delivery.HLS:
+        if session.delivery == Delivery.HLS:
             stream = await session_stream(db, session, version)
             if stream is None:
                 raise StreamNotFoundError
-        else:
+        elif delivery == Delivery.FILE:
             roots = await pinned_roots(db, _settings(request))
         root = await db.get_one(LibraryRoot, version.root_id)
         await _touch(db, session)
@@ -344,7 +370,39 @@ async def stream_master(request: Request, session_id: str, token: str) -> Respon
         frame_rate=video.frame_rate if video else None,
         video_range=video.dynamic_range if video else None,
     )
-    return _text_response(request, master_playlist([variant]))
+    analysis = MediaAnalysis.model_validate(resolved.version.analysis)
+    subtitles = _subtitle_renditions(analysis, stream.decision)
+    return _text_response(request, master_playlist([variant], subtitles))
+
+
+def _subtitle_renditions(
+    analysis: MediaAnalysis, decision: PlaybackDecision
+) -> list[HlsSubtitleRendition]:
+    """The file's text subtitles as WebVTT renditions; the one the player chose is the default."""
+    chosen = decision.subtitle
+    default = (
+        chosen.stream_index
+        if chosen is not None and chosen.delivery is SubtitleDelivery.EXTERNAL
+        else None
+    )
+    renditions = []
+    for subtitle in analysis.subtitle_streams:
+        if not subtitle.text_based:
+            continue
+        forced = subtitle.disposition.forced
+        name = subtitle.title or language_tag(subtitle.language) or "Subtitles"
+        if forced and subtitle.title is None:
+            name = f"{name} (forced)"
+        renditions.append(
+            HlsSubtitleRendition(
+                uri=f"subtitles/{subtitle.index}.m3u8",
+                name=name,
+                language=subtitle.language,
+                default=subtitle.index == default,
+                forced=forced,
+            )
+        )
+    return renditions
 
 
 @router.api_route("/{session_id}/{token}/init.mp4", methods=["GET", "HEAD"])
@@ -386,6 +444,93 @@ async def stream_segment(request: Request, session_id: str, token: str, number: 
     except BaseException:
         release()
         raise
+
+
+# Subtitles (both kinds of session)
+
+
+@router.api_route("/{session_id}/{token}/subtitles/{name}", methods=["GET", "HEAD"])
+async def stream_subtitles(request: Request, session_id: str, token: str, name: str) -> Response:
+    """A text subtitle stream of the file as WebVTT, or (HLS) its one-file playlist."""
+    resolved = await _resolve(request, session_id, token, None)
+    found = _SUBTITLE.fullmatch(name)
+    if found is None:
+        raise StreamNotFoundError
+    index = int(found[1])
+    analysis = MediaAnalysis.model_validate(resolved.version.analysis)
+    if index not in text_subtitle_indexes(analysis):
+        raise StreamNotFoundError
+    if found[2] == "m3u8":
+        if resolved.stream is None:  # a file session has no playlists
+            raise StreamNotFoundError
+        # The player asks for the file next: start converting now.
+        version = resolved.version
+        converted = await anyio.to_thread.run_sync(
+            subtitles_converted,
+            transcode_root(_settings(request)),
+            version.id,
+            subtitle_key(version.fingerprint),
+        )
+        if not converted:
+            await _queue_subtitles(request, version)
+        duration = sum(resolved.stream.plan.durations)
+        return _text_response(request, subtitle_playlist(duration, f"{index}.vtt"))
+    release = SLOTS.take(resolved.session.id)
+    try:
+        file = await _subtitle_file(request, resolved.version, index)
+        return _file_response(request, file, _VTT_TYPE, release)
+    except BaseException:
+        release()
+        raise
+
+
+async def _subtitle_file(request: Request, version: MediaVersion, index: int) -> OpenMediaFile:
+    """Wait at most :data:`MAX_WAIT_SECONDS` for the converted stream, queueing the conversion."""
+    cache = transcode_root(_settings(request))
+    key = subtitle_key(version.fingerprint)
+    deadline = time.monotonic() + MAX_WAIT_SECONDS
+    next_check = 0.0
+    job_id: uuid.UUID | None = None
+    finished = False
+    while True:
+        try:
+            found = await anyio.to_thread.run_sync(
+                open_subtitle, cache, version.id, key, index, limiter=media_read_limiter()
+            )
+        except MediaError:
+            raise StreamNotFoundError from None
+        if isinstance(found, OpenMediaFile):
+            return found
+        if found is SubtitleState.UNAVAILABLE or finished:
+            # Not convertible, or the conversion failed (a later request tries again).
+            raise StreamNotFoundError
+        now = time.monotonic()
+        if now >= deadline:
+            raise StreamNotReadyError
+        if now >= next_check:
+            next_check = now + _CHECK_SECONDS
+            if job_id is None:
+                job_id = await _queue_subtitles(request, version)
+            else:
+                finished = await _job_finished(request, job_id)
+                if finished:
+                    continue  # look once more: it may have just been published
+        await asyncio.sleep(_SUBTITLE_POLL_SECONDS)
+
+
+async def _queue_subtitles(request: Request, version: MediaVersion) -> uuid.UUID:
+    async with _sessionmaker(request)() as db:
+        job_id = await request_subtitles(db, version)
+        await db.commit()
+        redis: Redis = request.app.state.redis
+        await wake_workers(db, redis)
+    return job_id
+
+
+async def _job_finished(request: Request, job_id: uuid.UUID) -> bool:
+    async with _sessionmaker(request)() as db:
+        job = await db.get(Job, job_id)
+        return job is None or job.state.is_final
 
 
 @router.api_route("/{rest:path}", methods=["GET", "HEAD"])

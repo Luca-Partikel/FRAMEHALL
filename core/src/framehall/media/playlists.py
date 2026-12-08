@@ -12,6 +12,7 @@ Codec strings come from the initialization segment FFmpeg wrote
 
 from __future__ import annotations
 
+import math
 import re
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
@@ -26,6 +27,7 @@ __all__ = [
     "HlsVariant",
     "master_playlist",
     "media_playlist",
+    "subtitle_playlist",
 ]
 
 _UNSAFE_URI = re.compile(r"[\x00-\x20\"\x7f]")
@@ -83,6 +85,33 @@ def media_playlist(
     return "\n".join(lines) + "\n"
 
 
+def subtitle_playlist(duration: float, uri: str) -> str:
+    """VOD playlist of one WebVTT file that covers the whole stream.
+
+    The file's ``X-TIMESTAMP-MAP`` header places its cues on the media
+    timeline, so one segment fits every run of the session.
+    """
+    if not math.isfinite(duration) or duration <= 0:
+        msg = "the duration must be positive"
+        raise ValueError(msg)
+    _check_uri(uri)
+    return (
+        "\n".join(
+            [
+                "#EXTM3U",
+                "#EXT-X-VERSION:7",
+                f"#EXT-X-TARGETDURATION:{math.ceil(duration)}",
+                "#EXT-X-MEDIA-SEQUENCE:0",
+                "#EXT-X-PLAYLIST-TYPE:VOD",
+                f"#EXTINF:{duration:.6f},",
+                uri,
+                "#EXT-X-ENDLIST",
+            ]
+        )
+        + "\n"
+    )
+
+
 def master_playlist(
     variants: Sequence[HlsVariant], subtitles: Sequence[HlsSubtitleRendition] = ()
 ) -> str:
@@ -91,12 +120,13 @@ def master_playlist(
         msg = "a master playlist needs at least one variant"
         raise ValueError(msg)
     lines = ["#EXTM3U", "#EXT-X-VERSION:7", "#EXT-X-INDEPENDENT-SEGMENTS"]
+    names: set[str] = set()
     for rendition in subtitles:
         _check_uri(rendition.uri)
         attributes = [
             "TYPE=SUBTITLES",
             'GROUP-ID="subs"',
-            f'NAME="{_text(rendition.name) or "Subtitles"}"',
+            f'NAME="{_unique(_text(rendition.name) or "Subtitles", names)}"',
         ]
         language = language_tag(rendition.language)
         if language is not None:
@@ -132,6 +162,17 @@ def master_playlist(
             attributes.append('SUBTITLES="subs"')
         lines += ["#EXT-X-STREAM-INF:" + ",".join(attributes), variant.uri]
     return "\n".join(lines) + "\n"
+
+
+def _unique(name: str, taken: set[str]) -> str:
+    """The renditions of a group need different names (RFC 8216 section 4.3.4.1.1)."""
+    candidate = name
+    number = 2
+    while candidate in taken:
+        candidate = f"{name} ({number})"
+        number += 1
+    taken.add(candidate)
+    return candidate
 
 
 def _video_range(dynamic_range: HdrFormat) -> str:

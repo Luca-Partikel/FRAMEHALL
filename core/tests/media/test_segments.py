@@ -16,6 +16,7 @@ from framehall.media import (
     language_tag,
     master_playlist,
     media_playlist,
+    subtitle_playlist,
 )
 
 # --------------------------------------------------------------------------
@@ -184,6 +185,38 @@ def test_master_playlist() -> None:
         'VIDEO-RANGE=PQ,SUBTITLES="subs"',
         "index.m3u8",
     ]
+
+
+def test_rendition_names_are_unique() -> None:
+    variant = HlsVariant(uri="video.m3u8", bandwidth=1, codecs=("avc1.640028",))
+    subtitles = [
+        HlsSubtitleRendition(uri=f"subtitles/{index}.m3u8", name=name, language="eng")
+        for index, name in enumerate(["English", "English", "", "Subtitles", 'English"'])
+    ]
+    names = [
+        line.split('NAME="')[1].split('"')[0]
+        for line in master_playlist([variant], subtitles).splitlines()
+        if line.startswith("#EXT-X-MEDIA:")
+    ]
+    assert names == ["English", "English (2)", "Subtitles", "Subtitles (2)", "English'"]
+
+
+def test_subtitle_playlist() -> None:
+    assert subtitle_playlist(32.25, "3.vtt").splitlines() == [
+        "#EXTM3U",
+        "#EXT-X-VERSION:7",
+        "#EXT-X-TARGETDURATION:33",
+        "#EXT-X-MEDIA-SEQUENCE:0",
+        "#EXT-X-PLAYLIST-TYPE:VOD",
+        "#EXTINF:32.250000,",
+        "3.vtt",
+        "#EXT-X-ENDLIST",
+    ]
+    for duration in (0.0, -1.0, float("nan"), float("inf")):
+        with pytest.raises(ValueError, match="positive"):
+            subtitle_playlist(duration, "3.vtt")
+    with pytest.raises(ValueError, match="URI"):
+        subtitle_playlist(1.0, 'x".vtt')
 
 
 @pytest.mark.parametrize(

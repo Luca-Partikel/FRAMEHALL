@@ -44,6 +44,7 @@ from framehall.media import (
     VideoStream,
     build_hls_command,
     build_subtitle_command,
+    build_subtitles_command,
     hls_gop_name,
     hls_segment_name,
     output_directory,
@@ -1199,6 +1200,48 @@ def test_subtitle_conversion_refusals(
     link.symlink_to(source)
     with pytest.raises(MediaPathError, match="regular file name"):
         convert(2, link)
+
+
+def test_subtitles_of_a_file_are_converted_in_one_pass(
+    source: Path, library: Path, output: Path
+) -> None:
+    subtitles = (
+        SubtitleStream(index=2, codec="subrip", text_based=True),
+        SubtitleStream(index=3, codec="hdmv_pgs_subtitle", text_based=False),
+        SubtitleStream(index=4, codec="ass", text_based=True),
+    )
+    analysis = media(videos=(video(),), subtitles=subtitles)
+    command = build_subtitles_command(
+        source, analysis, [2, 4], output, allowed_roots=[library], tools=TOOLS
+    )
+    argv = list(command.argv)
+    assert argv.count("-i") == 1
+    assert value_after(command.argv, "-i") == f"file:{source}"
+    first = argv.index("-map")
+    second = argv.index("-map", first + 1)
+    assert argv[first : second] == [
+        "-map", "0:2", "-c:s", "webvtt", "-map_metadata", "-1", "-map_chapters", "-1",
+        "-f", "webvtt", f"file:{output / '2.vtt'}",
+    ]  # fmt: skip
+    assert argv[second + 1] == "0:4"
+    assert argv[-1] == f"file:{output / '4.vtt'}"
+    assert command.output == output / "2.vtt"
+
+    def convert(indexes: list[int], directory: Path) -> FfmpegCommand:
+        return build_subtitles_command(
+            source, analysis, indexes, directory, allowed_roots=[library], tools=TOOLS
+        )
+
+    with pytest.raises(MediaCommandError, match="are pictures"):
+        convert([2, 3], output)
+    with pytest.raises(MediaCommandError, match="not a subtitle stream"):
+        convert([0], output)
+    with pytest.raises(MediaCommandError, match="each subtitle stream once"):
+        convert([2, 2], output)
+    with pytest.raises(MediaCommandError, match="each subtitle stream once"):
+        convert([], output)
+    with pytest.raises(MediaPathError, match="must not be written into a media library"):
+        convert([2], library)
 
 
 # --------------------------------------------------------------------------
