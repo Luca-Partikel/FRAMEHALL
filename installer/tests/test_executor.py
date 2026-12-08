@@ -274,6 +274,22 @@ def test_direct_mode_writes_the_direct_file_and_checks_plain_http(tmp_path: Path
     assert any("Plain HTTP" in note for note in outcome.notes)
 
 
+def test_a_media_directory_elsewhere_gets_its_import_root_from_the_script(tmp_path: Path) -> None:
+    media = tmp_path / "nas"
+    media.mkdir()
+    setup = make_setup(tmp_path, change={"media_root": str(media)})
+    setup.run()
+    script = str(DEPLOY / "scripts/init-data-root.sh")
+    assert setup.commands.argvs()[0] == ("sh", script, str(setup.data_root), str(media))
+
+
+def test_a_missing_media_directory_stops_before_the_script_runs(tmp_path: Path) -> None:
+    setup = make_setup(tmp_path, change={"media_root": str(tmp_path / "unmounted")})
+    setup.run()
+    assert setup.commands.argvs() == []
+    assert any("does not exist" in str(event) for event in setup.events)
+
+
 # --- idempotence and resuming --------------------------------------------------------------
 
 

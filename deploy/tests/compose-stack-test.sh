@@ -11,8 +11,9 @@
 #      at the same path, read-only; the transcoder writes transcode/, which
 #      Core reads but cannot change; the downloader takes the sources queue,
 #      is the only service on the egress network, writes downloads/ and
-#      sources/, has no media, and has process and memory limits and only the
-#      settings every process needs;
+#      sources/ and the import root media/Downloads, which Core reads and
+#      cannot change, sees no other media, and has process and memory limits
+#      and no proxy or cookie settings;
 #   2. data survives `docker compose down` and a new `up`;
 #   3. managed Caddy mode: Core is unpublished and ready over HTTPS with a
 #      certificate from Caddy's internal CA, by host name and by IP address;
@@ -20,7 +21,9 @@
 #      X-Forwarded-For; replacing the root as DEPLOYMENT.md describes for a
 #      leaked key gives a new root that alone verifies the server;
 #   4. init-data-root.sh run again changes nothing and refuses a lone half of
-#      a secret pair.
+#      a secret pair; with a media directory elsewhere it creates only the
+#      import root there, and it refuses a missing or read-only media
+#      directory and an import root that belongs to someone else.
 #
 # Usage: deploy/tests/compose-stack-test.sh
 # Needs: docker with the compose plugin, curl, openssl, python3, root or sudo (the
@@ -73,6 +76,8 @@ cleanup() {
     if [ -d "$compose_dir" ]; then
         compose down --volumes --remove-orphans >/dev/null 2>&1 || true
     fi
+    # The read-only media check mounts a tmpfs inside the data root.
+    $sudo umount "$root/elsewhere/read-only" 2>/dev/null || true
     $sudo rm -rf "$root"
     exit "$status"
 }
@@ -213,27 +218,46 @@ case $on_egress in
     *) fail "other containers than the downloader are on the egress network" ;;
 esac
 
-log "checking that the downloader writes downloads/ and sources/ and has no media"
+log "checking that the downloader writes downloads/ and sources/"
 for dir in downloads sources; do
     compose exec -T downloader sh -c "printf 'x\n' > /srv/framehall/$dir/stack-test && rm /srv/framehall/$dir/stack-test" \
         || fail "the downloader cannot write /srv/framehall/$dir"
 done
-if compose exec -T downloader test -e /srv/framehall/media; then
-    fail "the downloader has a media folder"
+echo "downloads/ and sources/ writable"
+
+log "checking the import root: the downloader writes it, sees no other media, Core only reads it"
+seen=$(compose exec -T downloader ls -A /srv/framehall/media)
+[ "$seen" = Downloads ] || fail "the downloader sees more media than the import root: $seen"
+compose exec -T downloader sh -c \
+    "printf 'imported\n' > /srv/framehall/media/Downloads/stack-test-import.mkv" \
+    || fail "the downloader cannot write the import root"
+[ "$(compose exec -T core cat /srv/framehall/media/Downloads/stack-test-import.mkv)" = imported ] \
+    || fail "Core cannot read what the downloader imported"
+if denied=$(compose exec -T core sh -c ': > /srv/framehall/media/Downloads/written-by-core' 2>&1); then
+    fail "Core could write into the import root"
 fi
-echo "downloads/ and sources/ writable, no /srv/framehall/media"
+printf 'core: %s\n' "$denied"
+compose exec -T downloader rm /srv/framehall/media/Downloads/stack-test-import.mkv
+for service in core downloader; do
+    roots=$(compose exec -T "$service" printenv FRAMEHALL_SOURCES_IMPORT_ROOTS)
+    [ "$roots" = /srv/framehall/media/Downloads ] \
+        || fail "$service has FRAMEHALL_SOURCES_IMPORT_ROOTS=$roots"
+done
+[ "$(compose exec -T downloader printenv FRAMEHALL_MEDIA_ROOTS)" = /srv/framehall/media ] \
+    || fail "the downloader does not know the media roots"
+echo "import root shared at /srv/framehall/media/Downloads"
 
 log "checking the downloader's limits and minimal environment"
 limits=$($sudo docker inspect --format '{{.HostConfig.PidsLimit}} {{.HostConfig.Memory}}' \
     "$(compose ps --quiet downloader)")
 printf 'downloader pids and memory limits: %s\n' "$limits"
 [ "$limits" = "512 2147483648" ] || fail "the downloader is not limited to 512 processes and 2 GiB"
-for variable in FRAMEHALL_MEDIA_ROOTS FRAMEHALL_TRUSTED_PROXIES FRAMEHALL_COOKIE_SECURE; do
+for variable in FRAMEHALL_TRUSTED_PROXIES FRAMEHALL_COOKIE_SECURE; do
     if compose exec -T downloader printenv "$variable" >/dev/null; then
         fail "the downloader has $variable"
     fi
 done
-echo "no media, proxy or cookie settings in the downloader"
+echo "no proxy or cookie settings in the downloader"
 
 log "checking that the transcoder writes transcode/ and Core can only read it"
 compose exec -T transcoder sh -c 'printf "segment\n" > /srv/framehall/transcode/stack-test-segment'
@@ -403,5 +427,32 @@ fi
 printf '%s\n' "$refusal" | tail -n 1
 $sudo test ! -e "$partial/config/secrets/postgres_password" \
     || fail "init-data-root.sh wrote a new postgres_password next to an old database_url"
+
+log "checking init-data-root.sh with a media directory elsewhere"
+elsewhere="$root/elsewhere"
+$sudo mkdir -p "$elsewhere/data" "$elsewhere/nas"
+$sudo "$repo/deploy/scripts/init-data-root.sh" "$elsewhere/data" "$elsewhere/nas" | tail -n 1
+[ "$($sudo stat -c '%u %a' "$elsewhere/nas/Downloads")" = "10001 750" ] \
+    || fail "the import root in the media directory is not 10001, mode 0750"
+[ "$($sudo ls -A "$elsewhere/nas")" = Downloads ] \
+    || fail "init-data-root.sh created more than the import root in the media directory"
+$sudo test ! -e "$elsewhere/data/media" || fail "init-data-root.sh created data/media as well"
+if refusal=$($sudo "$repo/deploy/scripts/init-data-root.sh" "$elsewhere/data" "$elsewhere/gone" 2>&1); then
+    fail "init-data-root.sh accepted a missing media directory"
+fi
+printf '%s\n' "$refusal" | tail -n 1
+$sudo mkdir -p "$elsewhere/other/Downloads"
+if refusal=$($sudo "$repo/deploy/scripts/init-data-root.sh" "$elsewhere/data" "$elsewhere/other" 2>&1); then
+    fail "init-data-root.sh accepted an import root that belongs to root"
+fi
+printf '%s\n' "$refusal" | tail -n 1
+$sudo mkdir -p "$elsewhere/read-only"
+$sudo mount -t tmpfs -o ro tmpfs "$elsewhere/read-only"
+if refusal=$($sudo "$repo/deploy/scripts/init-data-root.sh" "$elsewhere/data" "$elsewhere/read-only" 2>&1); then
+    $sudo umount "$elsewhere/read-only"
+    fail "init-data-root.sh accepted a read-only media directory"
+fi
+$sudo umount "$elsewhere/read-only"
+printf '%s\n' "$refusal" | tail -n 1
 
 log "PASS: the production stack works in direct and HTTPS (Caddy) mode and keeps its data"

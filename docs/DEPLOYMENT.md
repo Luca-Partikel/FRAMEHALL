@@ -45,6 +45,7 @@ disks):
 ├── config/       Compose project, configuration, setup token, secrets, certificates
 ├── database/     PostgreSQL data
 ├── media/        movies, series, documentaries, music, personal videos
+│   └── Downloads/  finished Source Manager downloads (the import root)
 ├── downloads/    Source Manager downloads before import
 ├── transcode/    temporary HLS segments
 ├── metadata/     artwork and metadata cache
@@ -188,7 +189,7 @@ hand with an image built from source (see [Manual setup](#manual-setup)).
 | `core` | Core image (`FRAMEHALL_IMAGE`) | uid 10001 | `framehall serve`; media mounted read-only |
 | `worker` | Core image | uid 10001 | `framehall worker` on the `default` (2 at a time) and `media` (1) queues, for example library scans with FFprobe; media mounted read-only; its health check only says the process is up, because it serves no HTTP |
 | `transcoder` | Core image | uid 10001 | `framehall worker` on the `transcode` queue (2 at a time): FFmpeg for HLS sessions writes segments into `transcode/`; media mounted read-only; the only service that will get GPU devices; health check as for `worker` |
-| `downloader` | Core image | uid 10001 | `framehall worker` on the `sources` queue (4 at a time): Source Manager downloads and film-list refreshes with yt-dlp and deno; the only worker with internet access; mounts `downloads/` and `sources/`, no media; at most 512 processes and 2 GiB of memory (`FRAMEHALL_DOWNLOADER_MEMORY_LIMIT`); only the settings every process needs (database, Valkey, folders, name, log level); health check as for `worker` |
+| `downloader` | Core image | uid 10001 | `framehall worker` on the `sources` queue (4 at a time): Source Manager downloads and film-list refreshes with yt-dlp and deno; the only worker with internet access; mounts `downloads/`, `sources/` and, read-write, the import root `media/Downloads`, no other media; at most 512 processes and 2 GiB of memory (`FRAMEHALL_DOWNLOADER_MEMORY_LIMIT`); only the settings every process needs (database, Valkey, folders, name, log level) plus the media and import roots; health check as for `worker` |
 | `caddy` | `caddy:2`, pinned by digest | uid 10002 | Only in the managed HTTPS mode |
 
 Core, the worker and the transcoder see the media folder
@@ -199,7 +200,20 @@ folders inside it. The worker also writes `metadata/` and `cache/`, like
 Core. Only the transcoder writes `transcode/`; Core serves the HLS segments
 from it and has it read-only. Only the downloader mounts `downloads/` (one
 volume, because a download is staged and hard-linked inside it) and
-`sources/`; it has no media folder.
+`sources/`.
+
+The downloader writes exactly one media folder, the import root
+`Downloads/` inside the media folder, mounted read-write at
+`/srv/framehall/media/Downloads`, the path under which Core and the workers
+see it read-only. `FRAMEHALL_SOURCES_IMPORT_ROOTS` names it in Core and in the
+downloader; the downloader gets `FRAMEHALL_MEDIA_ROOTS` as a setting only, to
+check the import root against it, without a mount of the rest. A download is
+staged in a hidden folder inside the import root, so its final rename never
+crosses a mount (two bind mounts give `EXDEV` even on one file system), and
+library scans skip hidden folders. The installer creates `Downloads/` with
+owner 10001 and mode 0750, also in a media folder elsewhere;
+`framehall-installer diagnose` reports it when it is missing or belongs to
+someone else.
 
 Every container runs as a non-root user with a read-only root filesystem
 (`tmpfs` where a service needs scratch space), all capabilities dropped and
@@ -311,7 +325,8 @@ with these owners:
 │   └── caddy/     certificates, internal CA, Caddy state      10002    0700
 ├── database/                                                   999      0700
 ├── media/         movies, series, documentaries, music, personal  root  0755
-├── downloads/ metadata/ transcode/ cache/                      10001    0750
+│   └── Downloads/ import root, written by the downloader       10001    0750
+├── downloads/ metadata/ transcode/ cache/ sources/             10001    0750
 ├── backups/                                                    root     0700
 └── logs/                                                       root     0750
 ```
@@ -319,7 +334,11 @@ with these owners:
 The Compose project lives in `config/compose/`, outside everything Core can
 write, so a compromised Core cannot change its own deployment.
 `FRAMEHALL_MEDIA_ROOT` in `.env` moves the media library elsewhere, for
-example to a mounted NAS share; Core only reads it.
+example to a mounted NAS share; Core only reads it. The media folder must
+exist; `init-data-root.sh DATA_ROOT MEDIA_ROOT` then creates only its
+`Downloads/` import root (10001, 0750) and refuses one that belongs to someone
+else. On a share that does not keep owners, give `Downloads/` to uid 10001 on
+the server side.
 
 | Secret file | Read by | Content |
 | --- | --- | --- |
@@ -378,9 +397,12 @@ checks:
   transcoder on `transcode`, both only on the `backend` network, running
   FFprobe and FFmpeg; the downloader starts on `sources`, is on `backend`
   and the non-internal `egress` network, which no other service joins,
-  writes `downloads/` and `sources/`, has no media folder, is limited to 512
-  processes and 2 GiB of memory, and has no media, proxy or cookie settings; a file the transcoder writes into `transcode/` reads
-  back in Core, which cannot write there; Core, the worker and the
+  writes `downloads/` and `sources/`, sees only `Downloads/` of the media
+  folder, is limited to 512 processes and 2 GiB of memory, has the media and
+  import roots but no proxy or cookie settings; a file the downloader writes
+  into the import root reads back in Core, which cannot write there; a file
+  the transcoder writes into `transcode/` reads back in Core, which cannot
+  write there; Core, the worker and the
   transcoder read the same file in the media folder at
   `/srv/framehall/media` and cannot write there;
 - a row written before `docker compose down` is still there after the next
@@ -393,7 +415,9 @@ checks:
   root, serves it at the download address, and the old root no longer
   verifies the server;
 - `init-data-root.sh` run again creates and changes nothing, and refuses a
-  lone half of a secret pair.
+  lone half of a secret pair; with a media folder elsewhere it creates only
+  that folder's `Downloads/` (10001, 0750) and no `media/` in the data root,
+  and refuses a missing media folder and a `Downloads/` that belongs to root.
 
 ```sh
 deploy/tests/compose-stack-test.sh                                # build and test

@@ -244,10 +244,12 @@ class DeployRunner:
 
     def _prepare_data_root(self, plan: Plan, log: Log) -> None:
         script = self._bundle() / INIT_DATA_ROOT
-        self._commands.run(["sh", str(script), plan.settings.data_root], on_line=log, timeout=120)
         media = plan.settings.media_root
         if media is not None and not os.path.isdir(media):
             raise StepError(f"the media directory {media} does not exist")
+        # With the media directory, the script also creates its import root.
+        argv = ["sh", str(script), plan.settings.data_root, *([media] if media else [])]
+        self._commands.run(argv, on_line=log, timeout=120)
 
     def _write_project(self, plan: Plan, log: Log, directory: str | None = None) -> None:
         for written in write_project(plan, self._bundle(), directory):
