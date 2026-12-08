@@ -1437,6 +1437,12 @@ export interface components {
        * @default true
        */
       allow_direct_play: boolean;
+      /**
+       * Subtitle Renditions
+       * @description HLS: list the text subtitles as renditions of the master playlist. Players that draw subtitles from the WebVTT URLs themselves turn this off.
+       * @default true
+       */
+      subtitle_renditions: boolean;
     };
     /** PlaybackSessionCreate */
     PlaybackSessionCreate: {
