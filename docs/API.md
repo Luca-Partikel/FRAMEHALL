@@ -191,6 +191,7 @@ every request, so a role change applies to running sessions at once.
 | `sessions.manage`: list and sign out other accounts' sessions | yes | of USER and CHILD accounts | no | no |
 | `profiles.manage`: create, rename and delete own profiles, set their PINs | yes | yes | yes | no |
 | `profiles.restrict`: set `is_child` and `max_age_rating`; manage other accounts' profiles | yes | of USER and CHILD accounts | no | no |
+| `libraries.manage`: create, change, scan and delete libraries; edit item metadata; see server paths | yes | yes | no | no |
 
 Only a SUPERADMIN creates, changes or assigns SUPERADMIN and ADMIN accounts.
 No permission applies while the session's active profile is a child
@@ -295,6 +296,9 @@ stolen access token keeps an open socket (but no API access) until then.
 | `profile.selected` | The sockets of the session that selected a profile | `profile_id` |
 | `profiles.changed` | The account's sockets | `user_id`, `profile_id`, `change`: `created`, `updated` (name, language or restriction), `deleted`, `pin_set`, `pin_removed`, `locked` or `unlocked` |
 | `users.changed` | Sockets whose role has `users.read` | `user_id`, `change`: `created`, `updated` (role, disabled or password reset) or `deleted` |
+| `library.updated` | Every signed-in socket | `library_id`, `change`: `created`, `updated`, `deleted`, `scan_queued`, `scan_started`, `scan_finished` or `scan_failed` |
+| `items.changed` | Sockets whose active profile may see items of that age rating (one event per rating) | `library_id`, `item_ids` (at most 100), `change`: `added`, `updated` or `removed` |
+| `progress.updated` | The account's sockets | `profile_id`, `item_id`, `position_seconds`, `completed`. For a show, season, artist or album marked (un)watched, `item_id` is that item |
 
 Sessions that end inside the host command `framehall users reset-password`
 are announced too when it reaches Redis; otherwise their sockets close at
@@ -604,6 +608,141 @@ access token instead. Errors: `429 rate_limited` (30 per session per
 minute), `503 events_unavailable` (Redis unreachable). The socket itself is
 described under [Events (WebSocket)](#events-websocket).
 
+### Libraries (WP-B9)
+
+A library is a named set of server folders (roots) of one kind: `movies`,
+`shows`, `music` or `videos` (personal videos, no matching). Every
+signed-in account lists libraries; everything else needs `libraries.manage`.
+
+```json
+{
+  "id": "01a2...",
+  "name": "Filme",
+  "kind": "movies",
+  "language": "de",
+  "item_count": 412,
+  "scan": {"state": "idle", "job_id": "01a3...", "started_at": "...", "finished_at": "...", "error": null},
+  "roots": ["/srv/framehall/media/Filme"],
+  "created_at": "...",
+  "updated_at": "..."
+}
+```
+
+- `item_count` counts movies, shows, artists or videos the active profile
+  may see. `roots` is `null` for callers without `libraries.manage`.
+- `scan.state`: `idle`, `queued`, `running` or `failed`; `scan.error` is
+  the error code of the last failed scan.
+- **Roots** must resolve, after symbolic links, to readable folders inside
+  the server's media folders (`FRAMEHALL_MEDIA_ROOTS`, server configuration
+  only) and outside FRAMEHALL's own data folders. They are stored resolved,
+  and no two roots of any libraries overlap (one inside the other). A path
+  outside the media folders and one that does not exist give the same
+  error. FRAMEHALL never writes to media folders; mount them read-only.
+
+| Endpoint | Who | Notes |
+| --- | --- | --- |
+| `GET /api/v1/libraries` | signed in | Every library, sorted by name; one page |
+| `POST /api/v1/libraries` | `libraries.manage` | `{name, kind, language?, roots: [path]}` → `201` and a first scan |
+| `GET /api/v1/libraries/{library_id}` | signed in | |
+| `PATCH /api/v1/libraries/{library_id}` | `libraries.manage` | `name`, `language`, `roots` (replaces them). Items of removed roots are removed from FRAMEHALL; added roots queue a scan |
+| `DELETE /api/v1/libraries/{library_id}` | `libraries.manage` and the password confirmed within 10 minutes | Removes its items, versions and watch progress; files are never touched. A queued or running scan is cancelled |
+| `POST /api/v1/libraries/{library_id}/scan?full=` | `libraries.manage` | `202 {"job_id"}`. One scan per library: while one is queued or running, the same job is returned. `full=true` analyses every file again |
+| `GET /api/v1/libraries/folders?path=&cursor=` | `libraries.manage` | Folder picker: `{"path", "parent", "folders": [{"name", "path"}], "next_cursor"}`. Without `path`, the media folders themselves. Folder names only, never files, at most 1,000 per page; hidden folders, links that leave the media folders and names that are not UTF-8 are left out |
+
+Errors: `404 library_not_found`, `409 library_name_taken` (names are unique
+ignoring case), `409 library_root_in_use`, `422 invalid_library_root`,
+`403 reauthentication_required` (delete).
+
+**Scanning.** A scan (job type `library.scan`, queue `media`) walks every
+root, analyses new and changed files with the Media Engine and reads file
+names, sidecar subtitles and `.nfo` files (layouts:
+[metadata/NAMING.md](metadata/NAMING.md)). Several files of one movie become
+versions of one item; a renamed or replaced file keeps its item and its
+watch progress. Symbolic links are followed only inside the media folders;
+FIFOs, sockets and devices are skipped; depth (32 folders), path length
+(4,096 bytes) and walk time are limited. A missing root, or an empty root
+that held files (an unmounted share), is skipped and keeps its items.
+Samples, trailers and other extras are not items. File names that are not
+valid UTF-8 are skipped. The job result counts `files`, `added`, `updated`,
+`removed`, `failed` (analysis), `skipped` and `unavailable_roots`.
+
+### Items (WP-B10)
+
+One tree per library: `movie`; `show` → `season` → `episode`; `artist` →
+`album` → `track`; `video`. Every list, count and detail is filtered by the
+active profile's content restriction on the server: an item it may not see
+answers `404 item_not_found` and is left out of lists. Unrated items are
+hidden from child profiles. Accounts with a child profile get
+`409 profile_required` until a profile is selected. Seasons and episodes
+carry their show's age rating, tracks their album's.
+
+Summary (lists):
+
+```json
+{
+  "id": "01a2...", "library_id": "01a1...", "kind": "episode",
+  "title": "Pilot", "sort_title": "pilot", "year": null,
+  "parent_id": "01a3...", "show_id": "01a4...",
+  "season_number": 1, "episode_number": 1, "episode_number_end": null,
+  "disc_number": null, "track_number": null,
+  "age_rating": 12, "duration_seconds": 2712.4,
+  "artwork": {"poster": null, "backdrop": null, "thumb": null},
+  "progress": {"position_seconds": 1210.0, "completed": false, "play_count": 0, "last_played_at": "..."},
+  "child_count": null, "unwatched_count": null,
+  "added_at": "..."
+}
+```
+
+`child_count` (visible children) and `unwatched_count` (episodes or tracks
+the active profile has not completed) are set for shows, seasons, artists
+(children only) and albums. `artwork` stays empty until artwork arrives
+with the metadata providers (B12). `progress` is the active profile's.
+
+The detail adds `original_title`, `overview`, `genres`, `studios`,
+`release_date`, `external_ids` (`tmdb`, `tvdb`, `imdb`, `musicbrainz`),
+`metadata_state` (`unmatched`, `matched`, `needs_confirmation`, `manual`)
+and `versions`:
+
+```json
+{
+  "id": "01b0...", "file_name": "Film (2024) - 2160p.mkv", "edition": "2160p", "part": null,
+  "size_bytes": 23400000000, "container": "matroska", "duration_seconds": 7321.5, "bitrate": 25000000,
+  "video": {"codec": "hevc", "width": 3840, "height": 1608, "hdr": "dolby_vision", "frame_rate": 23.976, "bit_depth": 10},
+  "audio": [{"index": 1, "codec": "truehd", "channels": 8, "language": "eng", "title": "Atmos", "default": true}],
+  "subtitles": [
+    {"index": 3, "codec": "subrip", "language": "deu", "title": null, "forced": false, "hearing_impaired": false, "text": true, "external": false},
+    {"index": null, "codec": "subrip", "language": "eng", "title": null, "forced": false, "hearing_impaired": true, "text": true, "external": true}
+  ],
+  "analysis_state": "analyzed", "analysis_error": null,
+  "path": null
+}
+```
+
+`path` (the server path) only for holders of `libraries.manage`.
+`analysis_state`: `pending`, `analyzed` or `failed` (`analysis_error` is a
+Media Engine code such as `media_unreadable`).
+
+| Endpoint | Notes |
+| --- | --- |
+| `GET /api/v1/items` | Filters: `library_id`, `kind` (repeatable), `parent_id`, `genre`, `year`, `unwatched=true`, `q` (title search, 1–200 characters; `%` and `_` are literal). `sort`: `title` (default), `-added_at`, `-year`, `release_date`, `-last_played_at`. Cursor pages (`limit` up to 200) |
+| `GET /api/v1/items/{item_id}` | Detail |
+| `GET /api/v1/items/{item_id}/children` | Seasons of a show, episodes of a season, albums of an artist, tracks of an album, in order; one page |
+| `PATCH /api/v1/items/{item_id}` | `libraries.manage`: `title`, `sort_title`, `original_title`, `year`, `overview`, `age_rating`, `genres`. Sets `metadata_state` to `manual`, which scans keep. An age rating on a show applies to its seasons and episodes, on an album to its tracks, on an artist to its albums and tracks; seasons, episodes and tracks answer `422 age_rating_inherited` |
+| `GET /api/v1/home` | `{"continue_watching", "next_up", "recently_added": {library_id: [...]}}` for the active profile (up to 20 each). Continue watching and next up are empty without an active profile |
+
+### Watch progress (WP-B10)
+
+Progress belongs to the active profile; without one these endpoints answer
+`409 profile_required`.
+
+| Endpoint | Notes |
+| --- | --- |
+| `PUT /api/v1/items/{item_id}/progress` | `{position_seconds, completed?, played_at?}` for movies, episodes, tracks and videos (others: `422 item_not_playable`). Without `completed`, the last 5 % or 3 minutes count as watched. `played_at` (RFC 3339 with a time zone; default now, future times count as now) lets offline clients sync later: a report older than the stored one changes nothing. Answers the stored progress, `{position_seconds, completed, play_count, last_played_at}` |
+| `DELETE /api/v1/items/{item_id}/progress` | Mark unwatched; on a show, season, artist or album every episode or track in it |
+| `POST /api/v1/items/{item_id}/watched` | Mark watched, the same way |
+
+`play_count` grows by one each time an item becomes completed.
+
 ### Account recovery
 
 When nobody who could reset a password can sign in, the host command
@@ -666,6 +805,6 @@ Work package ids refer to [TASKS.md](TASKS.md).
 | --- | --- |
 | Jobs (status, cancellation): the job framework is in place; the endpoints follow | B5 |
 | Server settings, audit log, diagnostics | B7 |
-| Libraries, import, metadata, artwork, collections, search | B9–B14 |
+| Metadata providers and matching, artwork, collections | B11–B14 |
 | Playback decisions, direct play, HLS streaming, progress | M6–M9 |
 | Sources, subscriptions, downloads, automations | S9 |

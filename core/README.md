@@ -120,6 +120,7 @@ PostgreSQL advisory lock so concurrent starts do not race.
 | `FRAMEHALL_JOB_RETENTION_DAYS` | `30` | Finished jobs are deleted after this many days |
 | `FRAMEHALL_WORKER_SHUTDOWN_GRACE_SECONDS` | `30` | On SIGTERM, how long running jobs may finish before they are returned to the queue |
 | `FRAMEHALL_EVENTS_REVALIDATE_SECONDS` | `60` | How often an open event socket reads its session, role and profile again, also without an event (up to 3600) |
+| `FRAMEHALL_MEDIA_ROOTS` | `/srv/framehall/media` | Comma-separated absolute folders that libraries may use (at most 64). Library roots must lie inside one of them after resolving symbolic links. A folder that contains or lies inside FRAMEHALL's own data folders is ignored with a warning. Mount them read-only |
 
 ## First run
 
