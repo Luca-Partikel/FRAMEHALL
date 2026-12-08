@@ -10,6 +10,23 @@ def test_sensitive_keys() -> None:
         assert not is_sensitive_key(key), key
 
 
+def test_keys_passphrases_and_netrc_are_sensitive() -> None:
+    for key in (
+        "passphrase",
+        "ssh_passphrase",
+        "netrc",
+        "netrc_file",
+        "key",
+        "private_key",
+        "signing-key",
+        "License.Key",
+        "API_KEY",
+    ):
+        assert is_sensitive_key(key), key
+    for key in ("keyword", "monkey", "keys_total", "key_count", "hotkey"):
+        assert not is_sensitive_key(key), key
+
+
 def test_redaction_is_recursive() -> None:
     event = {
         "event": "login",
