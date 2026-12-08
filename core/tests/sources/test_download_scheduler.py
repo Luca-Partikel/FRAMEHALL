@@ -121,6 +121,20 @@ def test_a_download_of_unknown_size_needs_some_room() -> None:
     assert ids(plan(downloads, limits, now=NOW, available_bytes={"movies": 1}).start) == ["unknown"]
 
 
+def test_a_download_past_its_announced_size_needs_some_room() -> None:
+    """MediathekView announces about half the size of some HD films."""
+    grown = replace(item("grown", size=500), bytes_done=800)  # a retry, past the estimate
+    assert grown.remaining_bytes == 0
+    limits = QueueLimits()
+    assert plan([grown], limits, now=NOW, available_bytes={"movies": 0}).start == ()
+    assert ids(plan([grown], limits, now=NOW, available_bytes={"movies": 1}).start) == ["grown"]
+    # The transfer's total (Content-Length) wins over the announced size.
+    real = replace(grown, id="real", bytes_total=2000)
+    tight = plan([real], limits, now=NOW, available_bytes={"movies": 1000})
+    assert ids(tight.waiting_for_storage) == ["real"]
+    assert ids(plan([real], limits, now=NOW, available_bytes={"movies": 1200}).start) == ["real"]
+
+
 def test_started_downloads_use_up_the_storage_budget() -> None:
     downloads = [
         item("a", size=400),

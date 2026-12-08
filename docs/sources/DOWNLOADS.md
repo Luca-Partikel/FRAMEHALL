@@ -99,7 +99,11 @@ transaction.
   a download starts only if it fits after what running downloads there
   will still write. One that does not fit is reported as
   `waiting_for_storage`; smaller ones behind it may start. A download of
-  unknown size needs some room above the reserve.
+  unknown size needs some room above the reserve, and so does every other
+  one: a retry that already wrote more than its announced size has "0
+  bytes left" but is still growing. The transfer's total
+  (`Content-Length`, from the progress reports) wins over the announced
+  size once known.
 - **Time limit** (`QueueLimits.time_limit`, default 6 h, 1 minute to 7
   days): `start` sets the attempt's deadline, and `plan` lists running
   downloads past it as `overdue` for the worker to stop and `expire`. They
@@ -128,7 +132,8 @@ keeps a reserve, the larger of `min_free_bytes` (default 2 GiB) and
 `min_free_percent` (default 2 %) of the volume, because the library, the
 database and the transcoder share the disk. `available` is what the
 scheduler gets per destination; `check_space` answers the same question for
-a single download.
+a single download, and never lets anything more be written once nothing is
+left above the reserve.
 
 ## 6. File name templates
 
@@ -277,8 +282,13 @@ attempt, and in the tick.
    rate; review note S5-3); every two seconds the progress is written to
    the row and the job, and the free space is checked again: a disk that
    fills up stops the attempt with `storage_full` / `insufficient_space`,
-   which is retried. The provider's result must be the one finished file in
-   the work directory.
+   which is retried. The rest still to write comes from the transfer's
+   total (`Content-Length`) when the provider reports one, else from the
+   announced size; a size the provider announced is an estimate
+   (MediathekView's film list gives about half the size of some HD films),
+   so once more than the total was written the rest counts as unknown and
+   the attempt stops as soon as the reserve is reached. The provider's
+   result must be the one finished file in the work directory.
 5. FFprobe (`framehall.media.analyze_file`) reads the file and its container
    decides the extension, never the provider or the URL (IR-5): `mp4`,
    `m4v`, `m4a`, `mov`, `3gp`, `matroska` (`.mkv`), `webm`, `mpegts`
