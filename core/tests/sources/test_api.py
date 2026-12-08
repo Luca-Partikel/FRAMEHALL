@@ -590,7 +590,7 @@ async def test_failed_tasks_show_only_an_error_code(
     admin = callers.headers["admin"]
     message = "/srv/framehall/secret https://x.example/?key=1"
     unavailable = "item_unavailable"
-    failures: tuple[tuple[object, str, str | None], ...] = (
+    failures: tuple[tuple[dict[str, Any], str, str | None], ...] = (
         (describe_failure(ItemUnavailableError("removed")), unavailable, "removed"),
         (
             describe_failure(ItemUnavailableError("sign_in_required")),

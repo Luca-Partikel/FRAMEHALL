@@ -346,9 +346,9 @@ async def test_wrong_port_is_reported_only_to_the_provider_it_concerns(
 ) -> None:
     await registry.configure("video-site", KEY)
     await registry.enable("video-site")
-    with pytest.raises(UrlRejectedError) as caught:
+    with pytest.raises(UrlRejectedError) as rejected:
         registry.find_for_url("https://videos.example.com:8443/watch?v=v1")
-    assert caught.value.reason is UrlRejection.PORT_NOT_ALLOWED
+    assert rejected.value.reason is UrlRejection.PORT_NOT_ALLOWED
     for raw in ("https://other.example.net:8443/watch", "https://videos.example.com:8443/about"):
         with pytest.raises(ProviderDisabledError) as caught:
             registry.find_for_url(raw)
