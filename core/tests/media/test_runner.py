@@ -187,4 +187,4 @@ async def test_copy_runs_write_pieces_and_publish_the_init(
     assert restart == RunStart(number=1, first=5, valid_from=6)
     assert layout.runs() == [first, restart]
     assert layout.init_path.read_bytes() == published
-    assert layout.find_piece(layout.runs(), 6) == layout.piece_path(first, 6)
+    assert layout.find_piece(layout.runs(), 6) == first

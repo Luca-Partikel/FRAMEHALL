@@ -360,6 +360,12 @@ def test_keyframe_fragments_need_copied_video(source: Path, library: Path, outpu
         HlsOptions(start_segment=2, gop_start=GopStart(ordinal=1, seconds=2.0))
 
 
+@pytest.mark.parametrize("seconds", [float("nan"), float("inf"), -0.5])
+def test_keyframe_times_must_be_real_positions(seconds: float) -> None:
+    with pytest.raises(ValueError, match="seconds"):
+        GopStart(ordinal=1, seconds=seconds)
+
+
 def test_seeking_past_the_end_is_refused(source: Path, library: Path, output: Path) -> None:
     analysis = media(videos=(video(),), duration=11.9)
     plan = decision(copy_video(), mode=PlaybackMode.REMUX)

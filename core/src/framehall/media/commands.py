@@ -174,7 +174,9 @@ class GopStart(_Model):
 
     ordinal: int = Field(ge=0, description="Number of the first keyframe (0 = first of the file)")
     seconds: float = Field(
-        description="Presentation time of that keyframe on the file's timeline (as FFprobe reports)"
+        ge=0,
+        allow_inf_nan=False,
+        description="Presentation time of that keyframe on the file's timeline (FFprobe's value)",
     )
 
 
