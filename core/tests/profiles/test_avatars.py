@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+import errno
 import io
 import os
+import signal
 import socket
 import struct
 import subprocess
 import sys
+import tempfile
 import uuid
 import zlib
 from collections.abc import AsyncIterator
@@ -40,6 +43,7 @@ from framehall.profiles.picture import (
     BrokenImageError,
     ImageTooLargeError,
     UnsupportedImageError,
+    jpeg_size,
     render,
 )
 from framehall.users.models import User, UserRole
@@ -165,6 +169,23 @@ def test_huge_broken_and_disguised_images_are_refused(data: bytes) -> None:
         render(data)
 
 
+@pytest.mark.parametrize(
+    ("data", "size"),
+    [
+        (_image("JPEG", (321, 123)), (321, 123)),
+        (_image("JPEG", (321, 123), progressive=True), (321, 123)),
+        (b"\xff\xd8\xff" + _image("JPEG", (40, 30))[2:], (40, 30)),  # a fill byte
+        (_image("JPEG")[:-2], None),  # no end marker
+        (_image("PNG"), None),
+        (b"\xff\xd8\xff\xda\x00\x02\xff\xd9", None),  # a scan before any frame
+        (b"\xff\xd8\xff\xc0\x00\x04\xff\xd9", None),  # a frame header cut short
+        (b"\xff\xd8\xff\xd9", None),
+    ],
+)
+def test_only_whole_jpegs_have_a_size(data: bytes, size: tuple[int, int] | None) -> None:
+    assert jpeg_size(data) == size
+
+
 def test_png_and_webp_get_fewer_pixels_than_jpeg() -> None:
     """Security AV-2: a PNG or WebP is decoded whole, so 16 megapixels at most."""
     with pytest.raises(ImageTooLargeError):
@@ -194,6 +215,16 @@ def _python(code: str) -> tuple[str, ...]:
     return (sys.executable, "-I", "-c", code)
 
 
+def _writes_jpeg(size: int = AVATAR_SIZE, *, cut: int = 0, comment: str = "''") -> str:
+    """Child code that answers with a JPEG of ``size`` x ``size`` (less
+    ``cut`` bytes at the end), the way the renderer would."""
+    return (
+        "import io, os, sys; from PIL import Image; out = io.BytesIO(); "
+        f"Image.new('RGB', ({size}, {size})).save(out, 'JPEG', comment={comment}); "
+        f"sys.stdout.buffer.write(out.getvalue()[:len(out.getvalue()) - {cut}])"
+    )
+
+
 async def test_the_child_renders_jpeg_png_and_webp(landlock: int) -> None:
     slots = decode_slots()
     for fmt in ("JPEG", "PNG", "WEBP"):
@@ -212,14 +243,35 @@ def test_the_locked_down_child_reads_no_file_and_connects_nowhere(
 ) -> None:
     secret = tmp_path / "secret"
     secret.write_text("database password")
-    with socket.socket() as server:
-        server.bind(("127.0.0.1", 0))
-        server.listen()
-        port = server.getsockname()[1]
+    with (
+        socket.socket() as tcp,
+        socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as udp,
+        socket.socket(socket.AF_UNIX) as unix,
+        tempfile.TemporaryDirectory(prefix="fh") as short,
+    ):
+        tcp.bind(("127.0.0.1", 0))
+        tcp.listen()
+        udp.bind(("127.0.0.1", 0))
+        udp.setblocking(False)
+        unix_path = str(Path(short) / "s")
+        unix.bind(unix_path)
+        unix.listen()
         probe = f"""
-import os, socket, sys
+import ctypes, os, socket, sys
 from framehall import sandbox
 sandbox.restrict()
+libc = ctypes.CDLL(None, use_errno=True)
+
+def fork():
+    if os.fork() == 0:
+        os._exit(0)
+
+def io_uring():
+    params = ctypes.create_string_buffer(120)
+    if libc.syscall(425, 4, params) < 0:
+        number = ctypes.get_errno()
+        raise OSError(number, os.strerror(number))
+
 results = []
 for attempt in (
     lambda: open({str(secret)!r}).read(),
@@ -227,7 +279,14 @@ for attempt in (
     lambda: open("/proc/self/environ", "rb").read(),
     lambda: open({str(tmp_path / "new")!r}, "w"),
     lambda: os.execv("/bin/sh", ["sh", "-c", "true"]),
-    lambda: socket.socket().connect(("127.0.0.1", {port})),
+    lambda: socket.socket().connect(("127.0.0.1", {tcp.getsockname()[1]})),
+    lambda: socket.socket(socket.AF_INET, socket.SOCK_DGRAM).sendto(
+        b"x", ("127.0.0.1", {udp.getsockname()[1]})
+    ),
+    lambda: socket.socket(socket.AF_UNIX).connect({unix_path!r}),
+    lambda: socket.socketpair(),
+    fork,
+    io_uring,
 ):
     try:
         attempt()
@@ -241,12 +300,78 @@ print(",".join(results))
         done = subprocess.run(  # noqa: S603 - this interpreter with a fixed script
             _python(probe), capture_output=True, text=True, env={}, check=True, timeout=30
         )
-    results = done.stdout.strip().split(",")
-    files, connect = results[:5], results[5]
-    assert files == ["refused"] * 5, done.stdout
-    # TCP is covered from Landlock ABI 4 (Linux 6.7) on.
-    assert connect == ("refused" if landlock >= 4 else "allowed"), done.stdout
+        with pytest.raises(BlockingIOError):
+            udp.recv(1)
+    # Files and programs: Landlock. TCP, UDP, UNIX sockets, processes and
+    # io_uring: the seccomp filter, whatever the Landlock ABI (AV-5, AV-6).
+    assert done.stdout.strip().split(",") == ["refused"] * 11, done.stdout
     assert not (tmp_path / "new").exists()
+
+
+# getpid through the i386 entry point of an x86_64 kernel (int 0x80), which
+# is how a 64-bit process reaches the 32-bit system calls, socketcall among them.
+_I386_GETPID = """
+import ctypes, mmap
+code = mmap.mmap(-1, 4096, prot=mmap.PROT_READ | mmap.PROT_WRITE | mmap.PROT_EXEC)
+code.write(b"\\xb8\\x14\\x00\\x00\\x00\\xcd\\x80\\xc3")  # mov eax, 20; int 0x80; ret
+i386_getpid = ctypes.CFUNCTYPE(ctypes.c_long)(ctypes.addressof(ctypes.c_char.from_buffer(code)))
+"""
+_X32_GETPID = """
+import ctypes
+x32_getpid = lambda: ctypes.CDLL(None).syscall(0x40000000 | 39)
+"""
+
+
+@pytest.mark.skipif(os.uname().machine != "x86_64", reason="x32 and i386 calls exist on x86_64")
+@pytest.mark.parametrize(
+    ("setup", "call"), [(_X32_GETPID, "x32_getpid"), (_I386_GETPID, "i386_getpid")]
+)
+def test_system_calls_of_another_abi_kill_the_locked_down_child(
+    landlock: int, setup: str, call: str
+) -> None:
+    unlocked = subprocess.run(  # noqa: S603 - this interpreter with a fixed script
+        _python(f"{setup}\nimport os\nprint({call}() == os.getpid())"),
+        capture_output=True,
+        text=True,
+        env={},
+        check=False,
+        timeout=30,
+    )
+    if call == "i386_getpid" and unlocked.stdout != "True\n":
+        pytest.skip("this kernel runs no 32-bit system calls")
+    probe = f"""
+{setup}
+import resource
+from framehall import sandbox
+resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
+sandbox.restrict()
+print("locked", flush=True)
+{call}()
+print("survived", flush=True)
+"""
+    done = subprocess.run(  # noqa: S603 - this interpreter with a fixed script
+        _python(probe), capture_output=True, text=True, env={}, check=False, timeout=30
+    )
+    assert (done.returncode, done.stdout) == (-signal.SIGSYS, "locked\n")
+
+
+def test_a_machine_without_a_filter_is_not_locked_down_halfway(
+    landlock: int, tmp_path: Path
+) -> None:
+    secret = tmp_path / "secret"
+    secret.write_text("database password")
+    probe = f"""
+from framehall import sandbox
+sandbox._ARCHES.clear()
+try:
+    sandbox.restrict()
+except sandbox.SandboxUnavailableError as error:
+    print(error, open({str(secret)!r}).read(), sep=",")
+"""
+    done = subprocess.run(  # noqa: S603 - this interpreter with a fixed script
+        _python(probe), capture_output=True, text=True, env={}, check=True, timeout=30
+    )
+    assert done.stdout == f"no system call filter for {os.uname().machine},database password\n"
 
 
 def test_the_renderer_locks_itself_down_before_it_reads_the_upload(
@@ -266,7 +391,11 @@ def attempt(data):
         opened = "refused"
     no_new_privs = ctypes.CDLL(None).prctl(39, 0, 0, 0, 0)
     limits = [resource.getrlimit(limit) for limit in (
-        resource.RLIMIT_AS, resource.RLIMIT_CPU, resource.RLIMIT_CORE, resource.RLIMIT_FSIZE
+        resource.RLIMIT_AS,
+        resource.RLIMIT_CPU,
+        resource.RLIMIT_CORE,
+        resource.RLIMIT_FSIZE,
+        resource.RLIMIT_NPROC,
     )]
     return repr((len(data), opened, no_new_privs, limits)).encode()
 
@@ -279,22 +408,67 @@ sys.exit(render.main())
     )
     memory = 768 * 1024 * 1024
     assert done.stdout.decode() == repr(
-        (len(upload), "refused", 1, [(memory, memory), (10, 11), (0, 0), (0, 0)])
+        (len(upload), "refused", 1, [(memory, memory), (10, 11), (0, 0), (0, 0), (0, 0)])
     )
+
+
+def test_the_renderer_starts_no_process(landlock: int) -> None:
+    """Security AV-6: nothing the child starts could outlive it. Before the
+    lock (warming up) the process limit refuses, after it seccomp does too.
+    Root ignores the process limit, so the child runs as nobody there."""
+    probe = """
+import os, sys
+from framehall.profiles import picture, render
+
+def fork():
+    try:
+        pid = os.fork()
+    except OSError as error:
+        return f"refused {error.errno}"
+    if pid == 0:
+        os._exit(0)
+    os.waitpid(pid, 0)
+    return "allowed"
+
+prepare = picture.prepare
+attempts = []
+
+def fork_instead_of_rendering(data):
+    attempts.append(fork())
+    return repr(attempts).encode()
+
+def prepare_then_fork():
+    prepare()  # renders its samples under the process limit
+    attempts.append(fork())
+    picture.render = fork_instead_of_rendering
+
+picture.prepare = prepare_then_fork
+sys.exit(render.main())
+"""
+    nobody: dict[str, Any] = (
+        {"user": 65534, "group": 65534, "extra_groups": []} if os.geteuid() == 0 else {}
+    )
+    done = subprocess.run(  # noqa: S603 - this interpreter with a fixed script
+        _python(probe),
+        input=_image("PNG"),
+        capture_output=True,
+        env={},
+        check=True,
+        timeout=60,
+        **nobody,
+    )
+    assert done.stdout.decode() == repr([f"refused {errno.EAGAIN}", f"refused {errno.EPERM}"])
 
 
 async def test_the_renderer_gets_no_environment(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setenv("FRAMEHALL_INHERITED", "from Core")
-    show = (
-        "import os, sys; "
-        "sys.stdout.buffer.write(b'\\xff\\xd8\\xff' + ' '.join(os.environ).encode())"
-    )
+    show = _writes_jpeg(comment="' '.join(os.environ) or None")
     monkeypatch.setattr(avatars, "_COMMAND", _python(show))
-    shown = await render_avatar(_image("PNG"), decode_slots())
+    shown = _decoded(await render_avatar(_image("PNG"), decode_slots()))
     # Python itself may set LC_CTYPE (PEP 538); nothing comes from Core.
-    assert set(shown[3:].decode().split()) <= {"LC_CTYPE"}
+    assert set(shown.info.get("comment", b"").decode().split()) <= {"LC_CTYPE"}
 
 
 @pytest.mark.parametrize(
@@ -307,6 +481,10 @@ async def test_the_renderer_gets_no_environment(
         ("sys.exit(1)", InvalidAvatarError, "cannot be read"),
         ("os.kill(os.getpid(), signal.SIGKILL)", InvalidAvatarError, "cannot be read"),
         ("sys.stdout.write('not a picture')", InvalidAvatarError, "cannot be read"),
+        # Only a whole 512 x 512 JPEG is stored (AV-7).
+        (_writes_jpeg(64), InvalidAvatarError, "cannot be read"),
+        (_writes_jpeg(cut=2), InvalidAvatarError, "cannot be read"),
+        ("sys.stdout.buffer.write(b'\\xff\\xd8\\xff')", InvalidAvatarError, "cannot be read"),
         # Endless output: stopped at 2 MiB.
         (
             "while True: sys.stdout.buffer.write(b'\\xff\\xd8\\xff' * 4096)",
@@ -331,7 +509,7 @@ async def test_a_slow_child_is_stopped(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 async def test_at_most_two_children_run_at_a_time(monkeypatch: pytest.MonkeyPatch) -> None:
-    slow = "import sys, time; time.sleep(0.6); sys.stdout.buffer.write(b'\\xff\\xd8\\xff')"
+    slow = f"import time; time.sleep(0.6); {_writes_jpeg()}"
     monkeypatch.setattr(avatars, "_COMMAND", _python(slow))
     slots = decode_slots()
     rendered: list[bytes] = []
@@ -345,7 +523,7 @@ async def test_at_most_two_children_run_at_a_time(monkeypatch: pytest.MonkeyPatc
                 group.start_soon(upload)
             await anyio.sleep(0.3)
             assert (slots.value, slots.statistics().tasks_waiting) == (0, 1)
-    assert rendered == [b"\xff\xd8\xff"] * 3
+    assert [jpeg_size(picture) for picture in rendered] == [(AVATAR_SIZE, AVATAR_SIZE)] * 3
 
 
 async def test_a_cancelled_upload_keeps_its_slot_until_the_child_is_gone(

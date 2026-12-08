@@ -614,9 +614,11 @@ image, turned as its EXIF orientation says, with transparent parts on the
 app background. Nothing else of the upload is kept: no EXIF (location),
 comments or colour profile. 30 uploads per account and hour
 (`429 rate_limited`). The image is decoded in a short-lived child process
-locked down with Linux Landlock (no files, no programs, no connections);
-on a kernel without Landlock uploads answer `503
-avatar_processing_unavailable` and pictures cannot be set. Changes are audited (`profile.avatar.changed`,
+locked down with Linux Landlock and a seccomp filter (no files, no
+programs, no processes, no sockets). On a kernel without Landlock, or a
+machine other than amd64 or arm64, uploads answer `503
+avatar_processing_unavailable` and pictures cannot be set. Core stores
+only what is a whole 512 x 512 JPEG. Changes are audited (`profile.avatar.changed`,
 `profile.avatar.removed`) and announced as `profiles.changed` (`updated`). `DELETE`
 answers `204`, also when there is no picture. Deleting a profile or an
 account deletes its pictures.

@@ -5,9 +5,10 @@ Core runs ``python -I -B -m framehall.profiles.render`` for every upload
 files other than its pipes: the upload arrives on standard input, the
 stored JPEG leaves on standard output, and the exit status says what went
 wrong (``EXIT_*``). Before it reads a byte of the upload, the process caps
-its memory and CPU time, loads every image module it may need and locks
-itself down (``framehall.sandbox``): a decoder bug then reaches no file,
-starts no program and, on newer kernels, connects to nothing.
+its memory and CPU time, gives up starting processes, loads every image
+module it may need and locks itself down (``framehall.sandbox``): a decoder
+bug then reaches no file, starts no program, opens no socket and leaves
+nothing behind that outlives the child.
 
 Only the standard library, Pillow and the two modules above are imported.
 """
@@ -38,6 +39,10 @@ def _limit() -> None:
     resource.setrlimit(resource.RLIMIT_CPU, (CPU_LIMIT_SECONDS, CPU_LIMIT_SECONDS + 1))
     resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
     resource.setrlimit(resource.RLIMIT_FSIZE, (0, 0))
+    # No new process or thread (Security AV-6): the user already has some, so
+    # fork and clone fail with EAGAIN. Root and CAP_SYS_RESOURCE ignore it;
+    # the seccomp filter of sandbox.restrict() refuses them for everyone.
+    resource.setrlimit(resource.RLIMIT_NPROC, (0, 0))
 
 
 def main() -> int:
