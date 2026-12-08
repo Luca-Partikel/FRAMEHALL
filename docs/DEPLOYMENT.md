@@ -252,7 +252,11 @@ addresses, such as SSH or a NAS interface. The four internal networks
 (`backend`, `downloader-backend`, `downloader-gateway`, `metadata-backend`)
 therefore use the bridge gateway mode `isolated`, which gives the host no
 address on them (Security GW-7). It needs Docker Engine 28.0, FRAMEHALL's
-minimum: 27 refuses the mode and 26 ignores it. `framehall-installer update`
+minimum: 27 refuses the mode and 26 ignores it, so `framehall-installer`
+refuses `update` and `repair` on an older Engine too. IPv6 is off on these
+networks even where the daemon's default network options turn it on, so
+containers get no link-local address on their bridges either (II-2).
+`framehall-installer update`
 stops the stack with `docker compose down`, which removes the networks, so
 the new version creates them isolated; after a manual update, run
 `docker compose down` before `up` for the same effect. The metadata worker's
@@ -600,8 +604,10 @@ checks:
   and the metadata worker read the TMDB key, the worker, the transcoder and
   the downloader do not have it; Core, the worker and the metadata worker see
   the same metadata settings;
-- the four internal networks are in gateway mode `isolated` and the host has
-  no address on their bridges (the test refuses an Engine older than 28.0); a listener
+- the four internal networks are in gateway mode `isolated` with IPv6 off,
+  and the host has no address on their bridges (the test refuses an Engine
+  older than 28.0); the downloader, the worker and the transcoder have no
+  IPv6 address but the loopback's; a listener
   on all of the host's addresses, which the gateway reaches over `egress`,
   is reachable from neither the downloader, the worker, the transcoder nor
   the metadata worker over an internal network;

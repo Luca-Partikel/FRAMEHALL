@@ -8,6 +8,7 @@ from datetime import UTC, datetime
 from typing import Protocol
 
 from framehall_installer import __version__
+from framehall_installer.detect.report import SystemReport
 from framehall_installer.plan.commands import Commands
 from framehall_installer.plan.ownership import OwnershipProblem, path_problems
 from framehall_installer.plan.plan import Plan, StepKind
@@ -49,6 +50,8 @@ class Installation:
     now: Callable[[], datetime] = field(default=_utc_now)
     # Problems that would let another user change ``path`` (a backup to restore).
     path_check: PathCheck = field(default=_root_only)
+    # What the installer found on this system (Docker's version among it).
+    report: SystemReport | None = None
     state_path: str = STATE_PATH
 
     @property

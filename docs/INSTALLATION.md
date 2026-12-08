@@ -36,7 +36,8 @@ Docker Engine 28.0 and Compose 2.26, 1 GiB of memory (2 GiB recommended), and
 
 Docker Engine 28.0 is the first that keeps containers on FRAMEHALL's internal
 networks away from services on the server, so the installer refuses an older
-Engine. Debian 13's own `docker.io` package (26.1) is older: remove it
+Engine; so do `update` and `repair`, because an older Engine would start the
+new version with the networks open to the server again. Debian 13's own `docker.io` package (26.1) is older: remove it
 (`apt remove docker.io`) and run the installer again, which then installs the
 current Docker Engine from Docker's APT repository, as it does on a system
 without Docker.
@@ -309,7 +310,10 @@ If the new version does not become ready, the update rolls back by itself:
 previous version starts again. Without `--image` the image stays and only
 the Compose files of the bundle change; if nothing would change, `update`
 says so and stops. The new `.env` keeps every line that sets a variable the
-installer does not manage, such as `FRAMEHALL_SEARCH_LOOKUPS=false`.
+installer does not manage, such as `FRAMEHALL_SEARCH_LOOKUPS=false`; without
+`--yes`, `update` names these variables (not their values), because such a
+line wins over the bundle, for example `FRAMEHALL_POSTGRES_IMAGE` over the
+image the bundle pins by digest.
 
 `rollback` goes back later by hand, to the version and data of a
 `before-update` backup (the latest unless one is named). Changes made since

@@ -234,7 +234,7 @@ def _check_docker(report: SystemReport) -> list[Finding]:
             severity=Severity.ERROR,
             topic=Topic.DOCKER,
             message=_sentence(problem),
-            hint=_engine_hint(docker.source) if problem.startswith("Docker Engine ") else "",
+            hint=engine_hint(docker.source) if problem.startswith("Docker Engine ") else "",
         )
         for problem in docker.problems
     ]
@@ -250,7 +250,7 @@ def _check_docker(report: SystemReport) -> list[Finding]:
     return found
 
 
-def _engine_hint(source: str) -> str:
+def engine_hint(source: str) -> str:
     """How to get Docker Engine 28, which isolates FRAMEHALL's internal networks."""
     if source == "distribution":
         return (
@@ -264,6 +264,22 @@ def _engine_hint(source: str) -> str:
         "from services on this server. Update Docker Engine "
         "(https://docs.docker.com/engine/install/)."
     )
+
+
+def engine_problem(report: SystemReport) -> str | None:
+    """Docker Engine older than FRAMEHALL's minimum, with the way out (Security II-1).
+
+    Installing checks it with the rest of the system; update and repair
+    refuse with it too, because Docker 26 silently ignores the isolated
+    gateway mode of the internal networks, and 27 refuses the project.
+    """
+    docker = report.docker
+    if docker is None:
+        return None
+    for problem in docker.problems:
+        if problem.startswith("Docker Engine "):
+            return f"{_sentence(problem)} {engine_hint(docker.source)}"
+    return None
 
 
 def _sentence(text: str) -> str:

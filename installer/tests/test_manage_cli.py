@@ -12,6 +12,7 @@ import pytest
 from framehall_installer import cli
 from framehall_installer.detect.docker import DockerState
 from framehall_installer.detect.host import DiskUsage
+from framehall_installer.detect.versions import Version
 from framehall_installer.manage import backup, diagnose
 from framehall_installer.manage import cli as manage_cli
 from framehall_installer.manage.backup import RESERVE_BYTES, list_backups
@@ -139,11 +140,76 @@ def test_update_says_when_there_is_nothing_to_update(
     assert "Changed in the Compose project: .env" in out
 
 
+def test_update_names_the_settings_it_keeps_from_the_env_file(
+    installation: Installation, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # A kept image variable wins over the bundle's digest on every update
+    # (Security II-3): the update says which variables it keeps, not values.
+    env = Path(installation.compose_dir, ".env")
+    env.parent.mkdir(parents=True, exist_ok=True)
+    env.write_text(
+        "FRAMEHALL_IMAGE=old\nFRAMEHALL_POSTGRES_IMAGE=postgres:16\n"
+        "FRAMEHALL_SEARCH_LOOKUPS=false\nFRAMEHALL_POSTGRES_IMAGE=postgres:15\n",
+        encoding="utf-8",
+    )
+    assert main("update", "--image", "framehall-core:new") == EXIT_BLOCKED
+    out = capsys.readouterr().out
+    assert (
+        "Kept as set in .env, over the bundle's defaults: FRAMEHALL_POSTGRES_IMAGE, "
+        "FRAMEHALL_SEARCH_LOOKUPS\n"
+    ) in out
+    assert "postgres:1" not in out
+    env.write_text("FRAMEHALL_IMAGE=old\n", encoding="utf-8")
+    main("update", "--image", "framehall-core:new")
+    assert "Kept as set" not in capsys.readouterr().out
+
+
 def test_update_refuses_an_image_the_env_file_cannot_carry(
     installation: Installation, capsys: pytest.CaptureFixture[str]
 ) -> None:
     assert main("update", "--image", "bad'image") == 1
     assert "--image" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(
+    ("argv", "title"),
+    [
+        (("update", "--image", "framehall-core:new", "--yes"), "Update FRAMEHALL to"),
+        (("repair", "--yes"), "Repair FRAMEHALL"),
+    ],
+)
+def test_update_and_repair_refuse_a_docker_engine_older_than_28(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    argv: tuple[str, ...],
+    title: str,
+) -> None:
+    # Docker 26 ignores the isolated gateway mode of the internal networks:
+    # an update there would give the host an address on them again (II-1).
+    report, _ = fixture_report()
+    assert report.docker is not None
+    old_docker = replace(
+        report.docker,
+        server_version=Version(26, 1, 5),
+        source="distribution",
+        problems=("Docker Engine 26.1.5 is older than 28.0.0",),
+    )
+    current = replace(make_installation(tmp_path), report=report)
+    old = replace(current, report=replace(report, docker=old_docker))
+    monkeypatch.setattr(manage_cli, "run_printed", _no_run)
+
+    monkeypatch.setattr(manage_cli, "load_installation", lambda *_a, **_k: (old, None))
+    assert main(*argv) == 1
+    err = capsys.readouterr().err
+    assert "Docker Engine 26.1.5 is older than 28.0.0." in err
+    assert "apt remove docker.io" in err
+    assert ran == []
+
+    monkeypatch.setattr(manage_cli, "load_installation", lambda *_a, **_k: (current, None))
+    assert main(*argv) == EXIT_OK
+    assert len(ran) == 1
+    assert ran[0].startswith(title)
 
 
 def test_rollback_takes_the_latest_before_update_backup(
