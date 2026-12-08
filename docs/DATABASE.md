@@ -236,7 +236,7 @@ States: `queued`, `running`, `paused`, `retry_scheduled`, `succeeded`,
 | `idempotency_key` | varchar(200), null | Unique per `type` among unfinished jobs (`uq_jobs_type_idempotency_key`, partial) |
 | `progress` | jsonb, null | `{"current", "total", "message"}` |
 | `result` | jsonb, null | Result model of a succeeded job |
-| `error` | jsonb, null | `{"type", "message"}` of the last failure |
+| `error` | jsonb, null | `{"type", "message"}` of the last failure. Only declared errors (`JobError`, `AppError`, `SourceError`) keep their code and message; any other exception is `internal_error` with a fixed message |
 | `created_by_user_id` | uuid, null | FK `users`, `ON DELETE SET NULL`. Indexed |
 | `started_at`, `finished_at` | timestamptz, null | `finished_at` is set exactly in final states |
 | `created_at`, `updated_at` | timestamptz | |

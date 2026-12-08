@@ -36,6 +36,7 @@ from sqlalchemy import select, update
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from framehall.api.errors import AppError
 from framehall.jobs.models import WAITING_STATES, Job, JobInterruption, JobState
 from framehall.jobs.service import (
     WAKE_CHANNEL,
@@ -46,17 +47,23 @@ from framehall.jobs.service import (
 from framehall.jobs.types import (
     JOB_TYPES,
     JobContext,
+    JobError,
     JobType,
     JobTypeRegistry,
     PermanentJobError,
     Progress,
     check_queue,
 )
+from framehall.sources.errors import SourceError
 
 log = structlog.get_logger(__name__)
 
 MAX_CONCURRENCY = 64
 ERROR_MESSAGE_MAX = 500
+INTERNAL_ERROR = "internal_error"
+INTERNAL_ERROR_MESSAGE = (
+    "The job failed because of an internal error. The server log has the details."
+)
 _RECOVERY_BATCH = 100
 _WORKER_NAME_MAX = 200
 # Losing the database (or Redis) is an outage to ride out, not a bug.
@@ -289,7 +296,7 @@ class Worker:
                 return
             except PermanentJobError as exc:
                 running.finishing = True
-                await self._fail(running, _describe(exc), retry=False)
+                await self._fail(running, error_details(exc.code, exc.message), retry=False)
                 return
             except TimeoutError:
                 running.finishing = True
@@ -298,13 +305,15 @@ class Worker:
                 return
             except Exception as exc:  # every handler failure is recorded on the job
                 running.finishing = True
+                # The traceback stays in the server log; the job keeps a safe summary.
                 self._log.warning(
                     "job_handler_failed",
                     job_id=str(running.job_id),
                     job_type=job_type.name,
+                    error=type(exc).__name__,
                     exc_info=exc,
                 )
-                await self._fail(running, _describe(exc), retry=True)
+                await self._fail(running, describe_failure(exc), retry=True)
                 return
             running.finishing = True
             await self._succeed(running, result)
@@ -562,8 +571,17 @@ class Worker:
         await asyncio.gather(*tasks, return_exceptions=True)
 
 
-def _describe(exc: BaseException) -> dict[str, str]:
-    return error_details(type(exc).__name__, str(exc) or type(exc).__name__)
+def describe_failure(exc: Exception) -> dict[str, str]:
+    """What the job records about a handler exception: never the text of an unknown one.
+
+    Only exceptions that declare a public code and message keep them. Any other
+    text can carry SQL parameters, tokens, URLs or server paths.
+    """
+    if isinstance(exc, JobError | SourceError):
+        return error_details(exc.code, exc.message)
+    if isinstance(exc, AppError):
+        return error_details(exc.code, exc.detail or exc.title)
+    return error_details(INTERNAL_ERROR, INTERNAL_ERROR_MESSAGE)
 
 
 async def run_worker(

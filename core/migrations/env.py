@@ -42,7 +42,7 @@ def _run_with_connection(connection: Connection) -> None:
 
 
 async def _run_async() -> None:
-    engine = create_async_engine(_database_url())
+    engine = create_async_engine(_database_url(), hide_parameters=True)
     try:
         async with engine.connect() as connection:
             await connection.run_sync(_run_with_connection)

@@ -43,8 +43,29 @@ PROGRESS_MESSAGE_MAX = 200
 type Handler[P: BaseModel] = Callable[[P, JobContext], Awaitable[BaseModel | None]]
 
 
-class PermanentJobError(Exception):
-    """Raised by a handler for a failure that retrying cannot fix: the job fails at once."""
+class JobError(Exception):
+    """A handler failure whose code and message are safe to store and show to users.
+
+    The worker records ``code`` and ``message`` on the job and retries it. Any
+    exception that is not a ``JobError`` (nor an ``AppError`` or ``SourceError``,
+    which declare the same) is recorded only as ``internal_error``: library
+    messages carry SQL parameters, URLs and server paths, so their text stays in
+    the server log. ``message`` must not contain secrets, URLs or paths.
+    """
+
+    code: str = "job_error"
+
+    def __init__(self, message: str, *, code: str | None = None) -> None:
+        super().__init__(message)
+        self.message = message
+        if code is not None:
+            self.code = code
+
+
+class PermanentJobError(JobError):
+    """A ``JobError`` that retrying cannot fix: the job fails at once."""
+
+    code = "permanent_error"
 
 
 def check_queue(queue: str) -> str:

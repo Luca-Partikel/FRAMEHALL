@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import uuid
 from collections import defaultdict
 from datetime import timedelta
@@ -10,13 +11,16 @@ from datetime import timedelta
 import pytest
 from pydantic import BaseModel
 from redis.asyncio import Redis
-from sqlalchemy import update
+from sqlalchemy import text, update
+from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
+from framehall.api.errors import AppError
 from framehall.config import Settings
 from framehall.db.session import create_sessionmaker
 from framehall.jobs import (
     JobContext,
+    JobError,
     JobState,
     JobStateConflictError,
     JobType,
@@ -30,8 +34,15 @@ from framehall.jobs import (
 from framehall.jobs.models import Job
 from framehall.jobs.service import WAKE_CHANNEL
 from framehall.jobs.types import JobTypeRegistry
-from framehall.jobs.worker import Worker, WorkerConfig
+from framehall.jobs.worker import (
+    ERROR_MESSAGE_MAX,
+    INTERNAL_ERROR_MESSAGE,
+    Worker,
+    WorkerConfig,
+    describe_failure,
+)
 from framehall.logging import configure_logging
+from framehall.sources.errors import NoProviderForUrlError
 from tests.jobs.conftest import (
     Echo,
     Note,
@@ -105,8 +116,8 @@ async def test_jobs_run_by_priority_then_age(
     async def handle(payload: Note, context: JobContext) -> None:
         order.append(payload.text)
 
-    for text, priority in [("low-1", -5), ("normal-1", 0), ("high", 10), ("normal-2", 0)]:
-        await _enqueue(sessionmaker, note, Note(text=text), priority=priority)
+    for label, priority in [("low-1", -5), ("normal-1", 0), ("high", 10), ("normal-2", 0)]:
+        await _enqueue(sessionmaker, note, Note(text=label), priority=priority)
     await Worker(sessionmaker, fast_config(), registry=registry).run(burst=True)
     assert order == ["high", "normal-1", "normal-2", "low-1"]
 
@@ -145,7 +156,7 @@ async def test_failed_attempts_retry_with_backoff(
         calls.append(asyncio.get_running_loop().time())
         if context.attempt < 3:
             msg = f"temporary failure {context.attempt}"
-            raise ConnectionError(msg)
+            raise JobError(msg, code="provider_busy")
         assert context.is_last_attempt
         return Count(count=context.attempt)
 
@@ -156,7 +167,7 @@ async def test_failed_attempts_retry_with_backoff(
     assert stored.attempts == 3
     assert stored.result == {"count": 3}
     # The last failure stays on record.
-    assert stored.error == {"type": "ConnectionError", "message": "temporary failure 2"}
+    assert stored.error == {"type": "provider_busy", "message": "temporary failure 2"}
     # Waits of at least half the backoff: 0.4 s, then 0.8 s.
     assert calls[1] - calls[0] >= 0.2
     assert calls[2] - calls[1] >= 0.4
@@ -170,7 +181,7 @@ async def test_failed_attempts_retry_with_backoff(
         "running",
         "succeeded",
     ]
-    assert history[2].details["error"] == "ConnectionError"
+    assert history[2].details["error"] == "provider_busy"
     assert [event.attempt for event in history] == [0, 1, 1, 2, 2, 3, 3]
 
 
@@ -188,7 +199,7 @@ async def test_jobs_fail_after_their_last_attempt(
     async with running(Worker(sessionmaker, fast_config(), registry=registry)):
         stored = await wait_for_state(sessionmaker, job_id, JobState.FAILED)
     assert stored.attempts == 2
-    assert stored.error == {"type": "RuntimeError", "message": "disk on fire"}
+    assert stored.error == {"type": "internal_error", "message": INTERNAL_ERROR_MESSAGE}
     assert stored.finished_at is not None
     assert await transitions(sessionmaker, job_id) == [
         "queued",
@@ -225,12 +236,87 @@ async def test_permanent_errors_do_not_retry(
     assert stored.error is not None
     if kind == "permanent":
         assert calls == ["hello"]
-        assert stored.error == {"type": "PermanentJobError", "message": "the file is not a video"}
+        assert stored.error == {"type": "permanent_error", "message": "the file is not a video"}
     else:
         assert calls == []  # the handler never sees a payload that does not validate
         assert stored.error["type"] == "invalid_payload"
         assert "Note" in stored.error["message"]
         assert "7" not in stored.error["message"]  # no payload values in errors
+
+
+async def test_the_text_of_an_unknown_exception_stays_out_of_the_job(
+    sessionmaker: Sessions,
+    registry: JobTypeRegistry,
+    settings: Settings,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    configure_logging(settings)  # log to the captured stderr of this test
+    token, email = "fhs_SECRET-session-token", "alice@example.org"
+    note = JobType("test.query", Note, max_attempts=1, registry=registry)
+    seen: list[str] = []
+
+    @note.handler
+    async def handle(payload: Note, context: JobContext) -> None:
+        async with sessionmaker() as db:
+            try:
+                await db.execute(
+                    text("SELECT CAST(:token AS integer), :email"), {"token": token, "email": email}
+                )
+            except DBAPIError as exc:
+                seen.append(str(exc))
+                raise
+
+    job_id = await _enqueue(sessionmaker, note)
+    await Worker(sessionmaker, fast_config(), registry=registry).run(burst=True)
+
+    assert token in seen[0]  # the exception text does carry the values
+    assert email in seen[0]
+    stored = await load(sessionmaker, job_id)
+    assert stored.state == JobState.FAILED
+    assert stored.error == {"type": "internal_error", "message": INTERNAL_ERROR_MESSAGE}
+    recorded = json.dumps(
+        [stored.error] + [event.details for event in await events(sessionmaker, job_id)]
+    )
+    assert token not in recorded
+    assert email not in recorded
+    output = capsys.readouterr()
+    logged = output.out + output.err
+    assert "job_handler_failed" in logged  # the details stay in the server log
+    assert str(job_id) in logged
+
+
+@pytest.mark.parametrize(
+    ("exc", "expected"),
+    [
+        (JobError("The provider is busy."), ("job_error", "The provider is busy.")),
+        (JobError("Try later.", code="provider_busy"), ("provider_busy", "Try later.")),
+        (PermanentJobError("Not a video."), ("permanent_error", "Not a video.")),
+        (
+            AppError(409, "media_locked", "The media is locked."),
+            ("media_locked", "The media is locked."),
+        ),
+        (AppError(404, "media_not_found"), ("media_not_found", "Not Found")),
+        (
+            NoProviderForUrlError(),
+            ("no_provider_for_url", "No enabled provider supports this URL."),
+        ),
+        (
+            RuntimeError("/srv/framehall/media/secret.mkv"),
+            ("internal_error", INTERNAL_ERROR_MESSAGE),
+        ),
+        (OSError(2, "No such file", "/srv/x"), ("internal_error", INTERNAL_ERROR_MESSAGE)),
+    ],
+)
+def test_only_declared_errors_keep_their_code_and_message(
+    exc: Exception, expected: tuple[str, str]
+) -> None:
+    code, message = expected
+    assert describe_failure(exc) == {"type": code, "message": message}
+
+
+def test_stored_error_messages_are_capped() -> None:
+    error = describe_failure(JobError("x" * 2000))
+    assert len(error["message"]) == ERROR_MESSAGE_MAX
 
 
 async def test_a_timeout_is_a_failed_attempt(
