@@ -32,7 +32,9 @@ from framehall.media.commands import (
     FfmpegProgress,
     GopStart,
     HlsOptions,
+    MergeAudio,
     ProgressParser,
+    build_audio_merge_command,
     build_copy_command,
     build_hls_command,
     build_subtitle_command,
@@ -41,6 +43,7 @@ from framehall.media.commands import (
     hls_segment_name,
     output_directory,
     run_ffmpeg,
+    video_stream_hash,
 )
 from framehall.media.decision import (
     AudioPlan,
@@ -238,6 +241,7 @@ __all__ = [
     "MediaToolOutputError",
     "MediaToolTimeoutError",
     "MediaTools",
+    "MergeAudio",
     "OpenMediaFile",
     "OtherStream",
     "PieceKind",
@@ -268,6 +272,7 @@ __all__ = [
     "VideoPlan",
     "VideoStream",
     "analyze_file",
+    "build_audio_merge_command",
     "build_copy_command",
     "build_hls_command",
     "build_subtitle_command",
@@ -314,4 +319,5 @@ __all__ = [
     "stream_headers",
     "subtitle_playlist",
     "tool_version",
+    "video_stream_hash",
 ]

@@ -18,6 +18,7 @@ so originals are never written to.
 from __future__ import annotations
 
 import math
+import os
 import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
@@ -43,6 +44,7 @@ from framehall.media.hwaccel import (
     profile_args,
     upload_filters,
 )
+from framehall.media.languages import normalize_language
 from framehall.media.models import (
     ContentLightLevel,
     HdrFormat,
@@ -550,6 +552,176 @@ def _mp4_language(language: str | None) -> str:
     if language is None or not re.fullmatch(r"[a-z]{3}", language):
         return "und"
     return language
+
+
+# Joining language versions (Source Manager)
+
+# Codecs a joined MP4 file takes as they are (stream copy).
+MERGE_VIDEO_CODECS = frozenset({"h264", "hevc", "av1"})
+MERGE_AUDIO_CODECS = frozenset({"aac", "ac3", "eac3", "mp3", "alac"})
+MAX_MERGE_AUDIO = 8
+_SHA256_LINE = re.compile(r"SHA256=([0-9a-f]{64})")
+
+
+@dataclass(frozen=True, slots=True)
+class MergeAudio:
+    """One audio stream of a joined file: from ``file``, stream ``stream_index``.
+
+    ``analysis`` is :func:`~framehall.media.analysis.analyze_file`'s result for
+    ``file``, and ``stream_index`` the index it reports for the stream.
+    """
+
+    file: str | Path
+    analysis: MediaAnalysis
+    stream_index: int
+    language: str | None
+
+
+def build_audio_merge_command(
+    video_file: str | Path,
+    video_analysis: MediaAnalysis,
+    audio: Sequence[MergeAudio],
+    output: str | Path,
+    *,
+    input_root: Path,
+    max_file_bytes: int,
+    tools: MediaTools | None = None,
+) -> FfmpegCommand:
+    """FFmpeg command that joins language versions of one film into an MP4 file.
+
+    The first video stream of ``video_file`` and the ``audio`` streams, in
+    that order, are copied without decoding: the first audio stream is the
+    default one, the others are not, so players enable only it. Tracks carry
+    their language (ISO 639-2/T, else ``und``) and nothing else of the
+    files: no titles, tags or chapters. The index goes to the front
+    (faststart) and FFmpeg stops at ``max_file_bytes``.
+
+    Inputs must be regular files below ``input_root``. ``output`` is a new
+    ``.mp4`` file in an existing folder: FFmpeg never replaces a file (``-n``).
+    If one takes the name after this check, FFmpeg 6.1 writes nothing and
+    still exits with status 0, so check the joined file with
+    :func:`~framehall.media.analysis.analyze_file` before using it. Raises
+    :class:`MediaPathError` for paths and :class:`MediaCommandError` for
+    streams or codecs that cannot be joined this way.
+    """
+    tools = tools or MediaTools()
+    if max_file_bytes <= 0:
+        msg = "the size limit of a joined file must be positive"
+        raise MediaCommandError(msg)
+    if not 1 <= len(audio) <= MAX_MERGE_AUDIO:
+        msg = f"a joined file has 1 to {MAX_MERGE_AUDIO} audio streams"
+        raise MediaCommandError(msg)
+    video = video_analysis.video_streams[0] if video_analysis.video_streams else None
+    if video is None:
+        msg = "the video file has no video stream"
+        raise MediaCommandError(msg)
+    if video.codec not in MERGE_VIDEO_CODECS:
+        msg = f"{video.codec} video cannot be joined into MP4"
+        raise MediaCommandError(msg)
+
+    inputs: list[Path] = []
+
+    def input_number(file: str | Path) -> int:
+        path = resolve_media_file(file, [input_root])
+        if path not in inputs:
+            inputs.append(path)
+        return inputs.index(path)
+
+    maps = ["-map", f"{input_number(video_file)}:{video.index}"]
+    stream_args: list[str] = []
+    for number, entry in enumerate(audio):
+        stream = next(
+            (found for found in entry.analysis.audio_streams if found.index == entry.stream_index),
+            None,
+        )
+        if stream is None:
+            msg = f"stream {entry.stream_index} is not an audio stream of its file"
+            raise MediaCommandError(msg)
+        if stream.codec not in MERGE_AUDIO_CODECS:
+            msg = f"{stream.codec} audio cannot be joined into MP4"
+            raise MediaCommandError(msg)
+        maps += ["-map", f"{input_number(entry.file)}:{stream.index}"]
+        if stream.codec == "aac":
+            # AAC from MPEG-TS has ADTS headers, which MP4 does not take.
+            stream_args += [f"-bsf:a:{number}", "aac_adtstoasc"]
+        stream_args += [
+            f"-metadata:s:a:{number}",
+            f"language={_mp4_language(normalize_language(entry.language))}",
+            f"-disposition:a:{number}",
+            "default" if number == 0 else "0",
+        ]
+
+    target = Path(output)
+    if not target.is_absolute():
+        msg = "the joined file must be an absolute path"
+        raise MediaPathError(msg)
+    directory = output_directory(target.parent, ())
+    target = directory / target.name
+    if target.suffix != ".mp4":
+        msg = "a joined file is an .mp4 file"
+        raise MediaCommandError(msg)
+    if os.path.lexists(target):
+        msg = "the joined file must not exist yet"
+        raise MediaPathError(msg, detail=target.name)
+
+    argv = [tools.nice, "-n", str(COPY_NICENESS), tools.ffmpeg]
+    # -n: never replace a file that appears at the output name.
+    argv += ["-nostdin", "-hide_banner", "-nostats", "-loglevel", "error", "-n"]
+    for path in inputs:
+        argv += [*input_options(), "-i", file_url(path)]
+    argv += [*maps, "-c", "copy", "-disposition:v:0", "default"]
+    if video.codec == "hevc":
+        argv += ["-tag:v", "hvc1"]  # Apple's players need hvc1, not hev1
+    if video.dolby_vision is not None:
+        argv += ["-strict", "unofficial"]  # FFmpeg writes dvcC only when asked
+    argv += [
+        *stream_args,
+        "-map_metadata",
+        "-1",
+        "-map_chapters",
+        "-1",
+        "-movflags",
+        "+faststart",
+        "-fs",
+        str(max_file_bytes),
+        "-f",
+        "mp4",
+        file_url(target),
+    ]
+    return FfmpegCommand(argv=tuple(argv), source=inputs[0], output=target)
+
+
+async def video_stream_hash(
+    file: str | Path,
+    *,
+    input_root: Path,
+    time_limit: float,
+    tools: MediaTools | None = None,
+) -> str:
+    """SHA-256 (hex) over the packets of the first video stream of ``file``.
+
+    Two files with bit-identical video have the same hash, whatever else
+    they hold. The packets are hashed as the container stores them, so the
+    same video in MP4 and in MPEG-TS hashes differently. Timestamps are not
+    part of the hash: compare the streams' start times separately. Raises
+    :class:`TranscodeError` when FFmpeg fails or the file has no video.
+    """
+    tools = tools or MediaTools()
+    path = resolve_media_file(file, [input_root])
+    argv = [tools.nice, "-n", str(COPY_NICENESS), tools.ffmpeg]
+    argv += ["-nostdin", "-hide_banner", "-nostats", "-loglevel", "error"]
+    argv += [*input_options(), "-i", file_url(path)]
+    argv += ["-map", "0:v:0", "-c", "copy", "-f", "hash", "-hash", "sha256", "pipe:1"]
+    result = await run_tool(argv, time_limit=time_limit, max_stdout_bytes=4096)
+    if result.returncode != 0:
+        lines = clean_stderr(result.stderr_text(), path)
+        msg = f"FFmpeg failed with exit status {result.returncode}"
+        raise TranscodeError(msg, detail="\n".join(lines[-20:]) or None)
+    found = _SHA256_LINE.fullmatch(result.stdout.decode("ascii", "replace").strip())
+    if found is None:
+        msg = "FFmpeg wrote no video hash"
+        raise TranscodeError(msg)
+    return found.group(1)
 
 
 def hls_segment_name(number: int) -> str:
