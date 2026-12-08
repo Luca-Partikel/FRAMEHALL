@@ -10,8 +10,10 @@ profile:
 - another profile with a ``max_age_rating`` sees content up to that rating
   and unrated content;
 - a profile without a limit sees everything;
-- a CHILD account without a selected profile sees only content rated 0
-  (the strictest setting) until a profile is selected.
+- a session without an active profile gets ``409 profile_required`` if the
+  account has any child profile (a CHILD account always has), so a device
+  whose child profile was deleted is not left unrestricted; other accounts
+  see everything until they pick a profile.
 
 Usage::
 
@@ -25,9 +27,10 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any
 
-from sqlalchemy import ColumnElement, and_, true
+from sqlalchemy import ColumnElement, and_, exists, select, true
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from framehall.api.errors import AppError
 from framehall.auth.dependencies import Principal
 from framehall.profiles.models import Profile
 from framehall.users.models import UserRole
@@ -60,12 +63,19 @@ class ContentRestriction:
 
 
 UNRESTRICTED = ContentRestriction()
-CHILD_WITHOUT_PROFILE = ContentRestriction(max_age_rating=0, hide_unrated=True)
+STRICTEST = ContentRestriction(max_age_rating=0, hide_unrated=True)
 
 
-def restriction_of(profile: Profile | None, role: UserRole) -> ContentRestriction:
-    if profile is None:
-        return CHILD_WITHOUT_PROFILE if role == UserRole.CHILD else UNRESTRICTED
+class ProfileRequiredError(AppError):
+    def __init__(self) -> None:
+        super().__init__(
+            409, "profile_required", "Select a profile first (POST /api/v1/profiles/{id}/select)."
+        )
+
+
+def restriction_of(profile: Profile, role: UserRole) -> ContentRestriction:
+    if role == UserRole.CHILD and not profile.is_child:
+        return STRICTEST  # cannot happen through the API; never lift a CHILD account's limit
     if profile.is_child:
         return ContentRestriction(max_age_rating=profile.max_age_rating, hide_unrated=True)
     return ContentRestriction(max_age_rating=profile.max_age_rating)
@@ -82,5 +92,17 @@ async def active_profile(db: AsyncSession, principal: Principal) -> Profile | No
 
 
 async def restriction_for(db: AsyncSession, principal: Principal) -> ContentRestriction:
-    """The restriction of the caller's active profile, read fresh for each request."""
-    return restriction_of(await active_profile(db, principal), principal.role)
+    """The restriction of the caller's active profile, read fresh for each request.
+
+    Raises ``ProfileRequiredError`` when no profile is active and the account
+    has a child profile (AUTH_REQUIREMENTS AZ-5).
+    """
+    profile = await active_profile(db, principal)
+    if profile is not None:
+        return restriction_of(profile, principal.role)
+    has_child_profile = await db.scalar(
+        select(exists().where(Profile.user_id == principal.user_id, Profile.is_child.is_(True)))
+    )
+    if principal.role == UserRole.CHILD or has_child_profile:
+        raise ProfileRequiredError
+    return UNRESTRICTED

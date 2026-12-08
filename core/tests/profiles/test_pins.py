@@ -2,12 +2,16 @@
 
 from __future__ import annotations
 
+import os
 import stat
+import threading
+from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 
 from framehall.config import Settings
 from framehall.profiles.pins import (
+    InvalidPepperError,
     InvalidPinFormatError,
     check_pin_format,
     hash_pin,
@@ -15,6 +19,7 @@ from framehall.profiles.pins import (
     pepper_path,
     verify_pin,
 )
+from tests.conftest import SettingsFactory
 
 
 @pytest.mark.parametrize("pin", ["0000", "1234", "12345678"])
@@ -47,3 +52,42 @@ async def test_pin_hashes_depend_on_the_pepper() -> None:
     assert not await verify_pin(other, stored, "2468")  # a database dump alone is not enough
     assert not await verify_pin(pepper, stored, "24a8")
     assert await hash_pin(pepper, "2468") != stored  # salted
+
+
+@pytest.mark.parametrize("content", ["", "\n", "abcd\n", "zz" * 32, "ab" * 31, "ab" * 33])
+def test_a_damaged_pepper_is_refused(settings: Settings, content: str) -> None:
+    path = pepper_path(settings)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(content, encoding="ascii")
+    path.chmod(0o600)
+    with pytest.raises(InvalidPepperError):
+        load_pepper(settings)
+
+
+def test_a_pepper_readable_by_others_is_made_private(settings: Settings) -> None:
+    pepper = load_pepper(settings)
+    path = pepper_path(settings)
+    path.chmod(0o644)
+    assert load_pepper(settings) == pepper
+    assert stat.S_IMODE(path.stat().st_mode) == 0o600
+
+
+def test_concurrent_first_use_agrees_on_one_complete_pepper(make_settings: SettingsFactory) -> None:
+    """Processes starting together never read a partly written pepper (B4-2)."""
+    for _ in range(20):
+        settings = make_settings()
+        start = threading.Barrier(8)
+
+        def load(settings: Settings = settings, start: threading.Barrier = start) -> bytes:
+            start.wait()
+            return load_pepper(settings)
+
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            peppers = list(pool.map(lambda _: load(), range(8)))
+        assert len(set(peppers)) == 1
+        assert len(peppers[0]) == 32
+        leftovers = [
+            name for name in os.listdir(pepper_path(settings).parent) if "pin-pepper-" in name
+        ]
+        assert leftovers == []
+        pepper_path(settings).unlink()

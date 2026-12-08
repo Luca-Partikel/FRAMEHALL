@@ -128,7 +128,8 @@ credentials masked.
 The first profile PIN creates `$FRAMEHALL_CONFIG_DIR/pin-pepper` (mode
 0600), a random server secret that PIN hashes depend on. Back it up with the
 configuration: without it every PIN stops working (profiles stay usable once
-a new PIN is set).
+a new PIN is set). A pepper file that is not exactly 32 hex-encoded bytes is
+refused, and one readable by others is set back to 0600.
 
 ## Account recovery
 
