@@ -1,6 +1,6 @@
 # Provider interface, registry, URL safety and the first providers
 
-Status: **implemented and tested (WP-S2, security fixes, WP-S4, MediathekView, egress proxy, WP-S3 YouTube, WP-S5 domain logic), 2026-12-08.** Code:
+Status: **implemented and tested (WP-S2, security fixes, WP-S4, MediathekView, egress proxy, WP-S3 YouTube, WP-S5 domain logic and download jobs), 2026-12-08.** Code:
 `core/src/framehall/sources/`; tests: `core/tests/sources/`. Decision record:
 [ADR-0010](../adr/0010-source-manager.md). Provider research and the
 download permission of each provider: [PROVIDERS.md](PROVIDERS.md).
@@ -9,8 +9,8 @@ This package is the base for every source integration. It ships four
 providers: direct URLs and local directories (WP-S4, section 7),
 MediathekView ([MEDIATHEKVIEW.md](MEDIATHEKVIEW.md)) and YouTube through
 yt-dlp (WP-S3, [YOUTUBE.md](YOUTUBE.md)).
-Persistence of provider state in PostgreSQL and the API come later (see
-"Limitations").
+Provider state is stored in PostgreSQL (`source_providers`); the API comes
+with WP-S9 (see "Limitations").
 
 ## 1. Modules
 
@@ -28,7 +28,10 @@ Persistence of provider state in PostgreSQL and the API come later (see
 | `paths.py` | Path safety for local files: `LocalRoot`, `resolve_inside`, `scan_directory`, `safe_filename` |
 | `media.py` | Media type detection from file extensions and `Content-Type` |
 | `numbers.py` | `parse_decimal`: ASCII-only number parsing for headers, cursors and provider data |
-| `downloads/` | Download manager domain logic: states, retries, queue, progress, time limits, storage, file name templates ([DOWNLOADS.md](DOWNLOADS.md)) |
+| `downloads/` | Download manager: states, retries, queue, progress, time limits, storage, file name templates, the service that creates and dispatches downloads, work directories ([DOWNLOADS.md](DOWNLOADS.md)) |
+| `jobs.py` | Handlers of the `sources.download`, `sources.tick` and `sources.cleanup` jobs |
+| `tables.py`, `store.py` | Tables `source_providers` and `source_downloads`; `PostgresProviderStateStore` |
+| `settings.py` | `SourcesSettings`: server settings `FRAMEHALL_SOURCES_*` |
 | `providers/` | Built-in providers (`BUILTIN_PROVIDERS`): direct URL, local directory, MediathekView (`providers/mediathekview/`) |
 | `errors.py` | Errors with stable codes; messages never contain URLs, paths or configuration values |
 
@@ -46,8 +49,18 @@ Other modules import only from `framehall.sources`.
 | `monitor` | (listings or searches with stable ids, used by monitoring jobs) | `list_playlist`, `list_channel`, `list_directory` or `search` |
 | `list_formats` | `list_formats(item)` | `resolve_item` or `search` |
 | `subtitles` | `list_subtitles(item)` | `resolve_item` or `search` |
-| `download` | provider-specific for now (section 7); the download manager (WP-S5) adds the common job interface | `resolve_item`, `search` or `list_directory`, and non-empty download rules |
+| `download` | `fetch(request, directory, progress=)` → `DownloadOutcome` (below) | `resolve_item`, `search` or `list_directory`, and non-empty download rules |
 | `external_link` | `external_link(item)` | `resolve_item` or `search` |
+
+`fetch` is the download manager's entry point. `DownloadRequest` carries
+the item id (for direct URLs the URL), the rights basis the administrator
+recorded and provider options (MediathekView: `quality`). `directory` is the
+download's own work directory: the provider keeps partial files there with
+a `.part` suffix (or in a folder of its own), gives the finished file its
+name only when it is complete, and returns it. It checks the download
+permission again and stops any thread or process it started when the
+attempt is cancelled. The download manager probes the file, chooses its
+extension and places it ([DOWNLOADS.md](DOWNLOADS.md) section 9).
 
 `SearchQuery` holds a text (at most 200 characters), optional exact channel
 and series filters, a duration range, whether future items are included and
@@ -356,10 +369,12 @@ FRAMEHALL. Details: [YOUTUBE.md](YOUTUBE.md).
 
 ## 8. Limitations
 
-- Provider state is kept in the in-memory store. The PostgreSQL store (table
-  `providers`) needs the first migration from WP-B1. Before it lands, secret
-  fields must be encrypted at rest with a key outside the database (security
-  review finding 3); that needs a cryptography dependency and an ADR.
+- Provider state is stored in `source_providers`
+  (`PostgresProviderStateStore`), as plain JSON. A provider with secret
+  settings cannot be stored there (`secret_storage_unavailable`) until
+  secret fields are encrypted at rest with a key outside the database
+  (security review finding 3); that needs a cryptography dependency and an
+  ADR.
 - yt-dlp opens its own connections, so `check_destination` does not cover
   them; the YouTube provider sends all of its traffic through `EgressProxy`
   and refuses external downloaders, so FFmpeg never reads URLs
@@ -367,17 +382,17 @@ FRAMEHALL. Details: [YOUTUBE.md](YOUTUBE.md).
   what the tool does with the data. yt-dlp runs inside the Core process;
   a separate tool process in a network whose only route is the proxy is a
   later hardening step (security review E-2).
-- Network facts (own addresses, attached networks) are detected once, when
-  the registry is built; a network attached later is refused only after a
-  restart. Inside a Docker bridge network the host's own LAN address is not
+- Network facts (own addresses, attached networks) are detected when the
+  registry is built: for every download attempt in the worker, once at
+  start elsewhere. Inside a Docker bridge network the host's own LAN address is not
   visible, so the installer should pass it as a deny list entry, and the
   settings should suggest listing single hosts rather than the whole LAN.
-- Downloads are provider methods. The download manager's rules (queue,
-  retries, limits, progress, time limit and minimum rate per attempt,
-  storage checks, file name templates) are in `downloads/`
-  ([DOWNLOADS.md](DOWNLOADS.md)); running them as persistent jobs waits for
-  the job framework (WP-B5). Provider caches (the MediathekView index) live
-  in files under `state_directory`, not in PostgreSQL.
+- Downloads run as jobs in the `downloader` container
+  ([DOWNLOADS.md](DOWNLOADS.md)). Before a release enables them, the
+  downloader gets its own database role (DL-1) and reaches the internet
+  only through a separate egress proxy service (DL-2). Provider caches (the
+  MediathekView index) live in files under `state_directory`, not in
+  PostgreSQL.
 - Paths are checked before they are opened, and a directory on a share
   others can write to can be swapped in between. Local source files are
   therefore opened only through `open_inside` (`paths.py`), which checks the

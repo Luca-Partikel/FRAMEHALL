@@ -98,9 +98,10 @@ Revisions `ae1695b47301` (WP-B1), `1bef4a907893` (WP-B2), `5c1e0a7d2f43`
 `c574852fce7c` (WP-B9, WP-B10, library), `9489c6ca2b51` (WP-B10, playback
 sessions and keyframes), `68ed4bc18a2d` (episodes' own age rating),
 `7079a1db8054` (watchlists), `b3f1c2a9d0e4` (scans asked for during a
-scan) and `b19017ef7648` (the downloader's database role, see
-[Database roles](#database-roles)). All ids are UUIDv7, all timestamps
-`timestamptz`.
+scan), `b19017ef7648` (the downloader's database role, see
+[Database roles](#database-roles)) and `20a8d612299a` (WP-S5, source
+providers, downloads and import roots). All ids are UUIDv7, all
+timestamps `timestamptz`.
 
 ### `server_instance`
 
@@ -404,6 +405,75 @@ SHA-256; the Media Engine's stream router and worker serve on top of this.
 | `created_at`, `last_request_at`, `ended_at` | timestamptz | `last_request_at` indexed where not ended (idle sweep) |
 | `expires_at` | timestamptz | Absolute end: duration plus 4 hours, at most 24 hours; after `created_at` |
 
+### `source_providers`
+
+The Source Manager's provider settings (`framehall.sources.store`). Until
+secret settings are encrypted at rest (security review finding 3), a
+provider with secret settings is never stored here.
+
+| Column | Type | Notes |
+| --- | --- | --- |
+| `provider_id` | varchar(40) | Primary key; `^[a-z][a-z0-9-]{1,39}$` |
+| `enabled` | boolean | |
+| `config` | jsonb, null | The provider's validated settings |
+| `updated_at` | timestamptz | |
+
+### `source_downloads`
+
+Downloads from source providers ([sources/DOWNLOADS.md](sources/DOWNLOADS.md)).
+States: `queued`, `running`, `paused`, `retry_scheduled`, `succeeded`,
+`failed`, `cancelled`, the rules of `framehall.sources.downloads.model`.
+One `sources.download` job runs one attempt. The `source_` prefix keeps the
+table apart from the apps' offline downloads.
+
+| Column | Type | Notes |
+| --- | --- | --- |
+| `id` | uuid | |
+| `provider_id` | varchar(40) | Not a foreign key: a download outlives a provider that is removed |
+| `external_id` | text | The item's id at the provider (for direct URLs the URL); 1 to 2,048 characters |
+| `title` | varchar(500) | |
+| `destination_root` | text | Absolute: the downloads folder or an import root |
+| `target_key` | varchar(64) | SHA-256 hex of provider, item and destination. Unique among unfinished downloads (`uq_source_downloads_active_target`, partial) |
+| `library_id` | uuid, null | The import root's library. FK `libraries`, `ON DELETE SET NULL`. Indexed |
+| `target_stem` | text | Rendered file name template, relative, without extension |
+| `relative_path` | text, null | Where the file was placed, relative to `destination_root` |
+| `options` | jsonb, null | Provider options (MediathekView: `quality`) |
+| `rights_basis` | varchar(32), null | `rights_holder` or `written_permission`. Set together with `rights_recorded_at` (`ck_source_downloads_rights_recorded`); written only at creation |
+| `rights_recorded_by_user_id` | uuid, null | FK `users`, `ON DELETE SET NULL`. Indexed |
+| `rights_recorded_by_name` | varchar(32), null | The recording user's name, kept when the user is deleted |
+| `rights_recorded_at` | timestamptz, null | |
+| `priority` | smallint | 0 (low) to 2 (high); default 1 |
+| `state` | varchar(32) | Check constraint `ck_source_downloads_state` |
+| `attempts`, `failures` | integer | Attempts started and failed; `failures <= attempts` |
+| `expected_bytes`, `bytes_done`, `bytes_total` | bigint | Announced size, progress, size the provider reports |
+| `created_at` | timestamptz | |
+| `started_at`, `deadline_at` | timestamptz, null | The current attempt; both set while `running` |
+| `next_attempt_at` | timestamptz, null | Set while `retry_scheduled` |
+| `finished_at` | timestamptz, null | |
+| `failure_code`, `failure_reason` | varchar(64), null | Cleaned codes (`[a-z0-9_]`), never messages, URLs or paths |
+| `failure_retryable` | boolean, null | Set together with `failure_code` |
+| `job_id` | uuid, null | The current or last attempt's job. FK `jobs`, `ON DELETE SET NULL`. Indexed |
+| `created_by_user_id` | uuid, null | FK `users`, `ON DELETE SET NULL`. Indexed |
+
+Index `ix_source_downloads_state_priority` (`state`, `priority`,
+`created_at`) for the queue.
+
+### `source_import_roots`
+
+The folder Core sees at each import root (security note IR-10). Docker
+follows a link in a bind mount's source when a container starts, so a link
+put in an import root's place would give the downloader another host
+folder. Core, which mounts the media root read-only and sees the link
+itself, records the real folder whenever it accepts a download into the
+root; the downloader compares its own descriptor of the root with this
+record before it writes there. Written by Core only.
+
+| Column | Type | Notes |
+| --- | --- | --- |
+| `path` | text | Primary key; the import root as configured, absolute |
+| `device`, `inode` | numeric(20, 0) | `st_dev` and `st_ino` (unsigned 64-bit) |
+| `recorded_at` | timestamptz | |
+
 ## Database roles
 
 Core, the worker and the transcoder connect as the database's owner. The
@@ -417,6 +487,9 @@ that can use only what those jobs need:
 | `job_events` | `SELECT`, `INSERT` | Record transitions. They are deleted with their job by the foreign key, which runs as the table owner |
 | `libraries` | `SELECT`, `UPDATE` | Find the library of an import root and ask for its scan (`scan_state`, `scan_job_id`, `scan_again`) |
 | `library_roots` | `SELECT` | Check the import root (Security IR-1) |
+| `source_providers` | `SELECT` | Load the providers' settings for each attempt |
+| `source_downloads` | `SELECT`, `UPDATE` | Claim attempts, write progress and results; Core creates the rows |
+| `source_import_roots` | `SELECT` | Compare the mounted import root with what Core recorded (Security IR-10) |
 
 Nothing else: no accounts, sessions, profiles, audit log or catalogue.
 `CONNECT` on the database and `USAGE` on `public` are granted with the first
@@ -458,7 +531,7 @@ detail here when its migration lands.
 | Jobs | `jobs`, `job_events` (implemented) | B5 |
 | Library | `libraries`, `library_roots`, `media_items`, `media_versions` (implemented), `artwork`, `collections` | B9–B14, M6 |
 | Playback | `watch_progress`, `playback_sessions`, `media_version_keyframes`, `watchlist_entries` (implemented) | B10, M7 |
-| Sources | `providers`, `sources`, `subscriptions`, `source_items`, `downloads`, `automation_rules` | S2–S7 |
+| Sources | `source_providers`, `source_downloads`, `source_import_roots` (implemented), `sources`, `subscriptions`, `source_items`, `automation_rules` | S2–S7 |
 
 Content queries are filtered by the active profile's age restriction in the
 service layer, on the server: `framehall.profiles.restrictions.restriction_for()`
