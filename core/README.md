@@ -17,7 +17,7 @@ Foundation skeleton plus the database foundation (WP-B1) and authentication
   migration: `server_instance`, `users`, `profiles`, `auth_sessions`,
   `audit_events` (schema in [`docs/DATABASE.md`](../docs/DATABASE.md)), plus
   `record_audit_event()` for writing audit records
-- the CLI: `framehall serve | migrate | check-config | setup-token`
+- the CLI: `framehall serve | migrate | check-config | setup-token | users reset-password`
 - first-run setup with a one-time setup token, login, refresh token rotation
   with reuse detection, logout and session management for bearer (apps) and
   cookie + CSRF (browser) clients, Argon2id hashing and Redis rate limits
@@ -95,6 +95,8 @@ PostgreSQL advisory lock so concurrent starts do not race.
 | `FRAMEHALL_LOG_LEVEL` | `INFO` | `DEBUG`, `INFO`, `WARNING`, `ERROR` |
 | `FRAMEHALL_LOG_FORMAT` | `json` | `json` or `console` |
 | `FRAMEHALL_TRUSTED_PROXIES` | empty | Comma-separated IP addresses or networks (`10.0.0.2`, `172.16.0.0/12`) of reverse proxies whose `X-Forwarded-*` headers are trusted. `*` trusts every client and, like `0.0.0.0/0` and `::/0`, is refused in production; anything else that is not an address or network is refused at startup |
+| `FRAMEHALL_SESSION_MAX_AGE_WEB_DAYS` | `90` | Absolute lifetime of browser sessions in days (1–3650), however often they refresh |
+| `FRAMEHALL_SESSION_MAX_AGE_APP_DAYS` | `365` | Absolute lifetime of app sessions (iOS, iPadOS, tvOS, other) in days |
 | `FRAMEHALL_COOKIE_SECURE` | `always` in production, else `auto` | `Secure` flag of session cookies: `always`, `auto` (when the request used HTTPS) or `never`. In production, `auto` or `never` is the explicit opt-in to browser sessions over plain HTTP and logs a warning at every start |
 
 ## First run
@@ -108,3 +110,17 @@ still open.
 
 `uv run framehall check-config` prints the effective settings with
 credentials masked.
+
+## Account recovery
+
+When nobody who could reset a password can sign in, run on the server host
+(in the container with Docker):
+
+```sh
+uv run framehall users reset-password <username> [--enable]
+```
+
+It prints a temporary password once, signs out every session of the account
+and writes an audit event; the owner must choose a new password at the next
+sign-in. `--enable` also enables a disabled account. Access to the host is
+the authorisation, so keep shell access to the server restricted.
