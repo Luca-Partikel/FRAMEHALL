@@ -1557,7 +1557,7 @@ export interface paths {
     put?: never;
     /**
      * Download an item for offline use
-     * @description `original` is the library file itself and is `ready` at once. The same item, version, quality and device name again answer `200` with the existing download. `403 downloads_not_allowed` when the server settings turn downloads off for the caller's role; `409 profile_required` without an active profile; `409 download_limit_reached` beyond 500 per profile; `501 not_implemented` for transcoded qualities until the server makes download copies.
+     * @description `original` is the library file itself and is `ready` at once. `high`, `medium`, `low` and `compatible` are MP4 copies the server makes for the device's `capabilities`: `ready` at once when the copy exists, else `preparing` with `download.updated` events until `ready` or `failed`. The same item, version, quality and device name again answer `200` with the existing download (asking again for a `failed` copy). `403 downloads_not_allowed` when the server settings turn downloads off for the caller's role; `409 profile_required` without an active profile; `409 download_limit_reached` beyond 500 per profile; `422 copy_not_possible` when no copy can be made for the device; `409 copy_failed` within an hour of a failed copy; `429 copies_busy` when the server makes as many copies as it allows.
      */
     post: operations["create_offline_download"];
     delete?: never;
@@ -1862,11 +1862,11 @@ export interface components {
        */
       version_id?: string | null;
       /**
-       * @description `original` is the library file itself. The transcoded qualities answer `501 not_implemented` until the server makes download copies.
+       * @description `original` is the library file itself; `high` (1080p), `medium` (720p), `low` (480p) and `compatible` (1080p H.264 for older devices) are MP4 copies the server makes.
        * @default original
        */
       quality: components["schemas"]["DownloadQuality"];
-      /** @description What the device plays; used for transcoded qualities. */
+      /** @description What the device plays; the copy of a transcoded quality is made for it (HEVC when the device plays it, else H.264). */
       capabilities?: components["schemas"]["ClientCapabilities"] | null;
       /**
        * Device Name
@@ -1900,14 +1900,14 @@ export interface components {
       progress: number | null;
       /**
        * Size Bytes
-       * @description Exact size of the file the URL serves.
+       * @description Exact size of the file the URL serves; `null` while a copy is `preparing`.
        */
-      size_bytes: number;
+      size_bytes: number | null;
       /**
        * Etag
-       * @description The file's strong entity tag, as `ETag` sends it.
+       * @description The file's strong entity tag, as `ETag` sends it; `null` while a copy is `preparing`.
        */
-      etag: string;
+      etag: string | null;
       /** File Name */
       file_name: string;
       /** Content Type */
@@ -1919,7 +1919,7 @@ export interface components {
       url: string;
       /**
        * Subtitles
-       * @description Separate subtitle files. Empty for `original`: its subtitle tracks are inside the file.
+       * @description Separate subtitle files. Empty: the subtitle tracks are inside the file (text subtitles of a copy as `mov_text`).
        */
       subtitles: components["schemas"]["DownloadSubtitle"][];
       /**
@@ -1927,6 +1927,11 @@ export interface components {
        * @description Stream indexes of picture subtitles a transcoded copy leaves out.
        */
       omitted_subtitles: number[];
+      /**
+       * Error Code
+       * @description Why the copy failed, when `failed`: `file_changed`, `copy_no_space`, `copy_timeout`, `media_transcode_failed`, `copy_failed` and others; else `null`.
+       */
+      error_code?: string | null;
       /** Device Name */
       device_name: string | null;
       /**
@@ -1936,7 +1941,7 @@ export interface components {
       created_at: string;
       /**
        * Expires At
-       * @description When the server deletes a transcoded copy nobody requested; `null` for `original`.
+       * @description When the server deletes a ready copy nobody requested (7 days after it was made or its file was last requested); `null` for `original` and while preparing.
        */
       expires_at: string | null;
     };
@@ -2409,7 +2414,7 @@ export interface components {
       max_attempts: number;
       /**
        * References
-       * @description The payload's ids (`*_id`), flags and whole numbers, such as `library_id`; no text. Empty for playback jobs.
+       * @description The payload's ids (`*_id`), flags and whole numbers, such as `library_id`, at most 16 under lowercase keys; no text. Empty for playback jobs.
        */
       references: {
         [key: string]: string | boolean | number;
@@ -2441,7 +2446,7 @@ export interface components {
       worker: string | null;
       /**
        * Created By User Id
-       * @description Who asked for it; `null` for playback jobs.
+       * @description Who asked for it; `null` for playback jobs, the Source Manager's jobs and library scans.
        */
       created_by_user_id: string | null;
       /**
@@ -2526,7 +2531,7 @@ export interface components {
       max_attempts: number;
       /**
        * References
-       * @description The payload's ids (`*_id`), flags and whole numbers, such as `library_id`; no text. Empty for playback jobs.
+       * @description The payload's ids (`*_id`), flags and whole numbers, such as `library_id`, at most 16 under lowercase keys; no text. Empty for playback jobs.
        */
       references: {
         [key: string]: string | boolean | number;
@@ -2558,7 +2563,7 @@ export interface components {
       worker: string | null;
       /**
        * Created By User Id
-       * @description Who asked for it; `null` for playback jobs.
+       * @description Who asked for it; `null` for playback jobs, the Source Manager's jobs and library scans.
        */
       created_by_user_id: string | null;
       /**
@@ -10947,8 +10952,8 @@ export interface operations {
           "application/json": components["schemas"]["ProblemDetails"];
         };
       };
-      /** @description Not Implemented */
-      501: {
+      /** @description Too Many Requests */
+      429: {
         headers: {
           [name: string]: unknown;
         };
