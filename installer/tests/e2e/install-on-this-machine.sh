@@ -116,6 +116,14 @@ docker inspect framehall-metadata-1 --format '{{range .Config.Env}}{{println .}}
     fail "config/secrets/tmdb_api_key is not an empty file of uid 10001 with mode 0400"
 grep -qF 'tmdb-key --yes' "$work/install.out" || fail "the summary does not say how to add a TMDB key"
 echo "metadata worker running with de-DE and DE, empty TMDB key file"
+# The downloader's only way out is the egress gateway, on the default subnet.
+[ "$(docker inspect framehall-gateway-1 --format '{{.State.Health.Status}}')" = healthy ] ||
+    fail "the egress gateway is not healthy"
+[ "$(docker network inspect framehall_downloader-gateway --format '{{.Internal}} {{range .IPAM.Config}}{{.Subnet}}{{end}}')" = "true 10.217.38.0/28" ] ||
+    fail "the downloader-gateway network is not internal with the subnet 10.217.38.0/28"
+docker exec framehall-downloader-1 printenv FRAMEHALL_SOURCES_EGRESS_GATEWAY | grep -qx 'gateway:3128' ||
+    fail "the downloader does not use the egress gateway"
+echo "egress gateway healthy on 10.217.38.0/28, used by the downloader"
 
 log "2. a second installation is refused"
 if installer --yes --data-root "$data_root" --image "$image" >"$work/again.out" 2>&1; then

@@ -10,10 +10,15 @@
 #      FFprobe and FFmpeg; Core, the worker and the transcoder see the media
 #      at the same path, read-only; the transcoder writes transcode/, which
 #      Core reads but cannot change, and has process and memory limits; the downloader takes the sources queue,
-#      is the only service on the egress network, writes downloads/ and
-#      sources/ and the import root media/Downloads, which Core reads and
-#      cannot change, sees no other media, and has process and memory limits
-#      and no proxy or cookie settings; the metadata worker takes the metadata
+#      is only on internal networks, has no route out and resolves no public
+#      name, writes downloads/ and sources/ and the import root
+#      media/Downloads, which Core reads and cannot change, sees no other
+#      media, and has process and memory limits and no proxy or cookie
+#      settings; the egress gateway is alone on the egress network, serves
+#      exactly the downloader's fixed subnet, which nothing else joins, has no
+#      folders, secrets or database, its limits and a working health check,
+#      and refuses the host's bridge addresses, Core, 169.254.169.254 and
+#      other ports while it lets a public address through; the metadata worker takes the metadata
 #      queue, mounts only metadata/ and its own secrets, the TMDB key among
 #      them, shares no network with Core, the other workers or the downloader
 #      and cannot reach them, has its own way out, limits and the metadata
@@ -39,6 +44,9 @@ set -eu
 
 repo=$(cd "$(dirname "$0")/../.." && pwd)
 project="framehall-stacktest-$$"
+# The downloader's network has a fixed subnet (compose.yaml); one of its own
+# keeps the test apart from an installation on the same machine.
+gateway_subnet="10.217.$(($$ % 200 + 40)).16/28"
 
 log() { printf '==> %s\n' "$*"; }
 fail() { printf 'FAIL: %s\n' "$*" >&2; exit 1; }
@@ -116,6 +124,7 @@ write_env() {
         printf 'COMPOSE_FILE=%s\n' "$1"
         printf 'FRAMEHALL_DATA_ROOT=%s\n' "$root"
         printf 'FRAMEHALL_IMAGE=%s\n' "$FRAMEHALL_IMAGE"
+        printf 'FRAMEHALL_GATEWAY_SUBNET=%s\n' "$gateway_subnet"
         shift
         printf '%s\n' "$@"
     } | $sudo tee "$compose_dir/.env" >/dev/null
@@ -159,6 +168,46 @@ check_unpublished() {
     esac
 }
 
+# members NETWORK: the containers on a network, sorted.
+members() {
+    $sudo docker network inspect --format '{{range .Containers}}{{.Name}}{{"\n"}}{{end}}' \
+        "${project}_$1" | sed '/^$/d' | sort | tr '\n' ' '
+}
+# ips SERVICE: the container's addresses on all its networks.
+ips() {
+    $sudo docker inspect --format '{{range .NetworkSettings.Networks}}{{.IPAddress}} {{end}}' \
+        "$(compose ps --quiet "$1")"
+}
+# connect_from SERVICE PORT ADDRESS...: "open" or the error, one line per address.
+connect_from() {
+    service=$1
+    port=$2
+    shift 2
+    python_in "$service" "
+import socket, sys
+for address in sys.argv[1:]:
+    try:
+        socket.create_connection((address, $port), timeout=3).close()
+        print(address, 'open')
+    except OSError as exc:
+        print(address, type(exc).__name__)
+" "$@"
+}
+# python_in SERVICE CODE [ARGUMENT...]: Python in the service, as its own user.
+python_in() {
+    service=$1
+    code=$2
+    shift 2
+    compose exec -T "$service" /opt/framehall/venv/bin/python -c "$code" "$@"
+}
+# networks_of SERVICE: the networks of its container, by name.
+networks_of() {
+    # shellcheck disable=SC2016 # a Go template, not shell
+    $sudo docker inspect \
+        --format '{{range $name, $_ := .NetworkSettings.Networks}}{{$name}} {{end}}' \
+        "$(compose ps --quiet "$1")"
+}
+
 # --- 1. direct mode ----------------------------------------------------------
 core_port=$(free_port)
 write_env "compose.yaml:compose.direct.yaml" \
@@ -180,6 +229,7 @@ check_unpublished worker
 check_unpublished transcoder
 check_unpublished downloader
 check_unpublished metadata
+check_unpublished gateway
 
 log "checking the container hardening (user, read-only, capabilities)"
 check_hardening core 10001
@@ -187,6 +237,7 @@ check_hardening worker 10001
 check_hardening transcoder 10001
 check_hardening downloader 10001
 check_hardening metadata 10001
+check_hardening gateway 10001
 check_hardening postgres 999
 check_hardening valkey 999
 
@@ -203,10 +254,7 @@ check_worker() {
         *"\"queues\": {$2}"*) ;;
         *) fail "$1 did not start on the queues {$2}" ;;
     esac
-    # shellcheck disable=SC2016 # a Go template, not shell
-    networks=$($sudo docker inspect \
-        --format '{{range $name, $_ := .NetworkSettings.Networks}}{{$name}} {{end}}' \
-        "$(compose ps --quiet "$1")")
+    networks=$(networks_of "$1")
     printf '%s networks: %s\n' "$1" "$networks"
     service=$1
     shift 2
@@ -222,20 +270,163 @@ check_worker worker '"default": 2, "media": 1' backend
 compose exec -T worker ffprobe -hide_banner -version | sed -n 1p
 check_worker transcoder '"transcode": 16' backend
 compose exec -T transcoder ffmpeg -hide_banner -version | sed -n 1p
-check_worker downloader '"sources": 4' backend egress
+check_worker downloader '"sources": 4' backend downloader-gateway
 check_worker metadata '"metadata": 1' metadata-backend metadata-egress
 compose exec -T downloader yt-dlp --version
 
-log "checking the egress network: not internal, and only the downloader on it"
+log "checking the egress gateway's networks (Security DL-2): alone on egress, the downloader's subnet fixed"
 [ "$($sudo docker network inspect --format '{{.Internal}}' "${project}_egress")" = false ] \
     || fail "the egress network is internal"
-on_egress=$($sudo docker network inspect --format '{{range .Containers}}{{.Name}} {{end}}' \
-    "${project}_egress")
-printf 'on egress: %s\n' "$on_egress"
-case $on_egress in
-    "${project}-downloader-1 ") ;;
-    *) fail "other containers than the downloader are on the egress network" ;;
+[ "$(members egress)" = "${project}-gateway-1 " ] \
+    || fail "other containers than the gateway are on the egress network: $(members egress)"
+[ "$($sudo docker network inspect --format '{{.Internal}}' "${project}_downloader-gateway")" = true ] \
+    || fail "the downloader-gateway network is not internal"
+expected="${project}-downloader-1 ${project}-gateway-1 "
+[ "$(members downloader-gateway)" = "$expected" ] \
+    || fail "downloader-gateway holds $(members downloader-gateway), not $expected"
+[ "$(networks_of gateway)" = "${project}_downloader-gateway ${project}_egress " ] \
+    || fail "the gateway is on the networks $(networks_of gateway)"
+subnets=$($sudo docker network inspect --format '{{range .IPAM.Config}}{{.Subnet}} {{end}}' \
+    "${project}_downloader-gateway")
+[ "$subnets" = "$gateway_subnet " ] || fail "the downloader-gateway subnets are $subnets, not $gateway_subnet"
+[ "$(compose exec -T gateway printenv FRAMEHALL_GATEWAY_CLIENTS)" = "$gateway_subnet" ] \
+    || fail "the gateway does not serve exactly $gateway_subnet"
+printf 'on egress: %s\non downloader-gateway (%s): %s\n' \
+    "$(members egress)" "$gateway_subnet" "$(members downloader-gateway)"
+
+log "checking the egress gateway: no folders, secrets or database, its limits and health check"
+gateway_container=$(compose ps --quiet gateway)
+[ "$($sudo docker inspect --format '{{len .Mounts}}' "$gateway_container")" = 0 ] \
+    || fail "the gateway mounts something: $($sudo docker inspect --format '{{json .Mounts}}' "$gateway_container")"
+if compose exec -T gateway test -e /run/secrets; then fail "the gateway has secrets"; fi
+settings=$(compose exec -T gateway env | grep '^FRAMEHALL_' | sort | tr '\n' ' ')
+printf 'gateway settings: %s\n' "$settings"
+case $settings in
+    "FRAMEHALL_ENVIRONMENT=production FRAMEHALL_GATEWAY_CLIENTS=$gateway_subnet FRAMEHALL_GATEWAY_LISTEN=0.0.0.0:3128 FRAMEHALL_LOG_LEVEL=INFO ") ;;
+    *) fail "the gateway has other settings than its own" ;;
 esac
+limits=$($sudo docker inspect \
+    --format '{{.HostConfig.PidsLimit}} {{.HostConfig.Memory}} {{.HostConfig.MemorySwap}}' \
+    "$gateway_container")
+printf 'gateway pids, memory and memory+swap limits: %s\n' "$limits"
+[ "$limits" = "64 134217728 134217728" ] \
+    || fail "the gateway is not limited to 64 processes and 128 MiB without swap"
+[ "$($sudo docker inspect --format '{{.State.Health.Status}}' "$gateway_container")" = healthy ] \
+    || fail "the gateway is not healthy"
+compose exec -T gateway python -m framehall.sources.gateway --check \
+    || fail "the gateway's health check fails"
+echo "gateway healthy, without mounts, secrets or database settings"
+
+log "checking that the downloader reaches the internet only through the gateway"
+[ "$(compose exec -T downloader printenv FRAMEHALL_SOURCES_EGRESS_GATEWAY)" = gateway:3128 ] \
+    || fail "the downloader does not use the gateway"
+# default_route SERVICE: "yes" if the container has a default route.
+default_route() {
+    python_in "$1" '
+for line in open("/proc/net/route").read().splitlines()[1:]:
+    if line.split()[1] == "00000000":
+        print("yes")
+        break
+else:
+    print("no")
+'
+}
+[ "$(default_route gateway)" = yes ] || fail "the gateway has no default route (positive control)"
+[ "$(default_route downloader)" = no ] || fail "the downloader has a default route"
+# A direct connection fails at once: there is no route, not just no answer.
+direct=$(python_in downloader '
+import errno, socket, sys
+for address in sys.argv[1:]:
+    try:
+        socket.create_connection((address, 443), timeout=5).close()
+        print(address, "open")
+    except OSError as exc:
+        print(address, errno.errorcode.get(exc.errno, type(exc).__name__))
+' 1.1.1.1 9.9.9.9 2a00:1450:4001:80b::200e)
+printf 'downloader, direct: %s\n' "$(printf '%s' "$direct" | tr '\n' ',')"
+# IPv4: no route. IPv6: no route, or no IPv6 in the container at all.
+printf '%s\n' "$direct" | while read -r address answer; do
+    case "$address $answer" in
+        *.*" ENETUNREACH" | *:*" ENETUNREACH" | *:*" EAFNOSUPPORT" | *:*" EADDRNOTAVAIL") ;;
+        *) fail "the downloader reaches $address without the gateway: $answer" ;;
+    esac
+done
+# Names: the gateway's resolves, no public one.
+resolve_in() {
+    python_in "$1" '
+import socket, sys
+try:
+    socket.getaddrinfo(sys.argv[1], 443)
+    print("resolved")
+except OSError as exc:
+    print(type(exc).__name__)
+' "$2"
+}
+[ "$(resolve_in downloader gateway)" = resolved ] \
+    || fail "the downloader cannot resolve the gateway (positive control)"
+for name in example.org www.themoviedb.org; do
+    answer=$(resolve_in downloader "$name")
+    printf 'downloader resolves %s: %s\n' "$name" "$answer"
+    [ "$answer" != resolved ] || fail "the downloader resolves $name"
+done
+# Only the downloader's network may use the gateway; Core and the metadata
+# worker cannot even reach it.
+for service in core metadata; do
+    # shellcheck disable=SC2046 # one argument per address
+    reached=$(connect_from "$service" 3128 $(ips gateway))
+    case $reached in
+        *open*) fail "$service reaches the gateway" ;;
+    esac
+done
+# via_gateway TARGET...: the gateway's status and refusal reason for
+# CONNECT TARGET, asked from the downloader.
+via_gateway() {
+    python_in downloader '
+import socket, sys
+for target in sys.argv[1:]:
+    with socket.create_connection(("gateway", 3128), timeout=15) as connection:
+        connection.settimeout(15)
+        connection.sendall(f"CONNECT {target} HTTP/1.1\r\nHost: {target}\r\n\r\n".encode())
+        head = b""
+        while b"\r\n\r\n" not in head:
+            chunk = connection.recv(4096)
+            if not chunk:
+                break
+            head += chunk
+    lines = head.decode("latin-1").split("\r\n")
+    status = lines[0].split(" ")[1] if " " in lines[0] else "none"
+    reason = next(
+        (line.split(":", 1)[1].strip() for line in lines if line.lower().startswith("x-framehall-refusal:")),
+        "-",
+    )
+    print(target, status, reason)
+' "$@"
+}
+host_addresses=$($sudo docker network inspect --format '{{range .IPAM.Config}}{{.Gateway}} {{end}}' \
+    "${project}_egress" "${project}_downloader-gateway")
+targets=""
+for address in $host_addresses $(ips core) 169.254.169.254; do
+    targets="$targets $address:443"
+done
+# shellcheck disable=SC2086 # one argument per target
+refused=$(via_gateway $targets 1.1.1.1:22 1.1.1.1:5432)
+printf '%s\n' "$refused"
+printf '%s\n' "$refused" | while read -r target status reason; do
+    case "$status $reason" in
+        "403 address_not_allowed" | "403 port_not_allowed") ;;
+        *) fail "the gateway did not refuse $target: $status $reason" ;;
+    esac
+done
+[ "$(printf '%s\n' "$refused" | wc -l)" -ge 6 ] || fail "fewer answers than targets: $refused"
+# Positive control: a public address on 443 is let through (connected, or
+# unreachable where this machine has no internet), not refused.
+public=$(via_gateway 1.1.1.1:443)
+printf '%s\n' "$public"
+case $public in
+    "1.1.1.1:443 200 -" | "1.1.1.1:443 502 upstream_unreachable" | "1.1.1.1:443 504 upstream_timeout") ;;
+    *) fail "the gateway does not let a public address through: $public" ;;
+esac
+echo "the downloader has no way out but the gateway, which refuses the host, Core and 169.254.169.254"
 
 log "checking that the downloader writes downloads/ and sources/"
 for dir in downloads sources; do
@@ -281,11 +472,6 @@ done
 echo "no proxy or cookie settings in the downloader"
 
 log "checking the metadata worker's networks: its own way out, PostgreSQL and Valkey only"
-# members NETWORK: the containers on a network, sorted.
-members() {
-    $sudo docker network inspect --format '{{range .Containers}}{{.Name}}{{"\n"}}{{end}}' \
-        "${project}_$1" | sed '/^$/d' | sort | tr '\n' ' '
-}
 [ "$($sudo docker network inspect --format '{{.Internal}}' "${project}_metadata-egress")" = false ] \
     || fail "the metadata-egress network is internal"
 [ "$(members metadata-egress)" = "${project}-metadata-1 " ] \
@@ -312,33 +498,6 @@ while time.monotonic() < deadline:
     except TimeoutError:
         break
 '
-# ips SERVICE: the container's addresses on all its networks.
-ips() {
-    $sudo docker inspect --format '{{range .NetworkSettings.Networks}}{{.IPAddress}} {{end}}' \
-        "$(compose ps --quiet "$1")"
-}
-# connect_from SERVICE PORT ADDRESS...: "open" or the error, one line per address.
-connect_from() {
-    service=$1
-    port=$2
-    shift 2
-    python_in "$service" "
-import socket, sys
-for address in sys.argv[1:]:
-    try:
-        socket.create_connection((address, $port), timeout=3).close()
-        print(address, 'open')
-    except OSError as exc:
-        print(address, type(exc).__name__)
-" "$@"
-}
-# python_in SERVICE CODE [ARGUMENT...]: Python in the service, as its own user.
-python_in() {
-    service=$1
-    code=$2
-    shift 2
-    compose exec -T "$service" /opt/framehall/venv/bin/python -c "$code" "$@"
-}
 sleep 1
 # Positive controls: Core reaches the listener, the worker reaches Core.
 case $(connect_from core 18080 downloader) in
