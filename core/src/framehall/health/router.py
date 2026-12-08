@@ -44,7 +44,7 @@ class ReadyResponse(BaseModel):
 
 
 @router.get("/live")
-async def live() -> LiveResponse:
+async def health_live() -> LiveResponse:
     return LiveResponse()
 
 
@@ -81,7 +81,7 @@ async def _run_check(name: str, check: Callable[[], Awaitable[None]]) -> CheckRe
 
 
 @router.get("/ready", response_model=ReadyResponse, responses={503: {"model": ReadyResponse}})
-async def ready(request: Request) -> JSONResponse:
+async def health_ready(request: Request) -> JSONResponse:
     engine: AsyncEngine = request.app.state.engine
     redis: Redis = request.app.state.redis
     database, cache, migrations = await asyncio.gather(

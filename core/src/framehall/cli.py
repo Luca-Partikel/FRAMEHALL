@@ -1,6 +1,7 @@
 """Command line interface.
 
-``framehall serve | worker | migrate | check-config | setup-token | users reset-password``.
+``framehall serve | worker | migrate | check-config | setup-token |
+users reset-password | openapi``.
 """
 
 from __future__ import annotations
@@ -10,6 +11,7 @@ import asyncio
 import json
 import sys
 from collections.abc import Sequence
+from pathlib import Path
 
 from pydantic import ValidationError
 
@@ -153,6 +155,25 @@ def _worker(settings: Settings, queues_spec: str | None, *, burst: bool) -> int:
     return 0
 
 
+def _openapi(output: Path | None, check: Path | None) -> int:
+    from framehall.api import openapi
+
+    if check is not None:
+        if openapi.is_current(check):
+            return 0
+        print(
+            f"{check} does not match the API. Regenerate it: "
+            "uv run framehall openapi --output openapi.json",
+            file=sys.stderr,
+        )
+        return 1
+    if output is None:
+        sys.stdout.write(openapi.render(openapi.openapi_document()))
+    else:
+        openapi.export(output)
+    return 0
+
+
 def _check_config(settings: Settings) -> int:
     print(json.dumps(settings.redacted(), indent=2, sort_keys=True))
     return 0
@@ -190,11 +211,22 @@ def build_parser() -> argparse.ArgumentParser:
     )
     reset.add_argument("username", help="the account's username")
     reset.add_argument("--enable", action="store_true", help="also enable a disabled account")
+
+    spec = sub.add_parser(
+        "openapi", help="print or write the OpenAPI document (needs no configuration)"
+    )
+    target = spec.add_mutually_exclusive_group()
+    target.add_argument("--output", type=Path, help="write the document to this file")
+    target.add_argument(
+        "--check", type=Path, help="exit 1 if this file differs from the current document"
+    )
     return parser
 
 
 def main(argv: Sequence[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
+    if args.command == "openapi":
+        return _openapi(args.output, args.check)
     settings = _load_settings()
     if settings is None:
         return 2

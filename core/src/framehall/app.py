@@ -14,6 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from framehall import __version__
 from framehall.api.errors import register_error_handlers
 from framehall.api.middleware import NoStoreMiddleware, RequestIdMiddleware
+from framehall.api.openapi import operation_id
 from framehall.api.router import api_router
 from framehall.auth.rate_limit import RateLimiter
 from framehall.auth.setup import ensure_setup_token
@@ -76,6 +77,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         openapi_url="/api/v1/openapi.json",
         docs_url="/api/docs",
         redoc_url=None,
+        generate_unique_id_function=operation_id,
     )
     app.state.settings = settings
     app.add_middleware(NoStoreMiddleware)
