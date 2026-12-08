@@ -118,7 +118,7 @@ struct PersonPageTests {
         #expect(try properties("Suggestions") == ["looked_up", "items"])
         #expect(try properties("LookedUp").isSuperset(of: ["title", "year", "kind"]))
         #expect(try properties("Suggestion") == ["item", "because"])
-        #expect(try properties("Reason") == ["kind", "role", "name"])
+        #expect(try properties("SuggestionReason") == ["kind", "role", "name"])
         #expect(try properties("PersonPage") == ["id", "name", "image", "known_for", "items"])
         #expect(try properties("PersonItem") == ["item", "roles", "character"])
         for (path, schema) in [("/api/v1/search", "SearchResults"), ("/api/v1/people/{person_id}", "PersonPage")] {

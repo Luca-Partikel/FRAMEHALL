@@ -55,9 +55,9 @@ from framehall.library.search_schemas import (
     PersonItem,
     PersonPage,
     PersonResult,
-    Reason,
     SearchResults,
     Suggestion,
+    SuggestionReason,
     Suggestions,
     YearResult,
 )
@@ -634,20 +634,20 @@ async def _candidates(
     return profiles
 
 
-def _reason(reason: SimilarReason, language: str) -> Reason:
+def _reason(reason: SimilarReason, language: str) -> SuggestionReason:
     match reason.kind:
         case "person":
-            return Reason(
+            return SuggestionReason(
                 kind="person",
                 role=PersonRole(reason.role) if reason.role else None,
                 name=reason.name,
             )
         case "genre":
-            return Reason(kind="genre", name=reason.label(language))
+            return SuggestionReason(kind="genre", name=reason.label(language))
         case "keyword":
-            return Reason(kind="keyword", name=reason.name)
+            return SuggestionReason(kind="keyword", name=reason.name)
         case _:
-            return Reason(kind=reason.kind)
+            return SuggestionReason(kind=reason.kind)
 
 
 # The endpoint ----------------------------------------------------------------
@@ -709,7 +709,7 @@ async def search(
     genre_ids = collected.add(genre[1]) if genre else []
 
     looked_up: LookedUp | None = None
-    suggestion_rows: list[tuple[MediaItem, list[Reason]]] = []
+    suggestion_rows: list[tuple[MediaItem, list[SuggestionReason]]] = []
     wants_suggestions = len(titles) < SUGGEST_BELOW
     if wants_suggestions:
         exclude = set(title_ids)
@@ -751,7 +751,7 @@ async def search(
             )
         elif query:
             suggestion_rows = [
-                (item, [Reason(kind="spelling")])
+                (item, [SuggestionReason(kind="spelling")])
                 for item in await _spelling(db, restriction, query, exclude)
             ]
         collected.add(item for item, _ in suggestion_rows)

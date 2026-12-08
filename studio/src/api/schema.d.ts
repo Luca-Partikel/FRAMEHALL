@@ -2210,7 +2210,7 @@ export interface components {
        * Reasons
        * @default []
        */
-      reasons: components["schemas"]["framehall__media__decision__Reason"][];
+      reasons: components["schemas"]["Reason"][];
     };
     /**
      * PlaybackMode
@@ -2318,7 +2318,7 @@ export interface components {
       /** Start Seconds */
       start_seconds: number;
       /** Reasons */
-      reasons: components["schemas"]["framehall__media__decision__Reason"][];
+      reasons: components["schemas"]["Reason"][];
       decision: components["schemas"]["PlaybackDecision"];
       /**
        * Expires At
@@ -2499,6 +2499,14 @@ export interface components {
       checks: {
         [key: string]: components["schemas"]["CheckResult"];
       };
+    };
+    /** Reason */
+    Reason: {
+      code: components["schemas"]["ReasonCode"];
+      /** Stream Index */
+      stream_index?: number | null;
+      /** Message */
+      message: string;
     };
     /**
      * ReasonCode
@@ -3119,7 +3127,23 @@ export interface components {
        * Because
        * @description At most two, strongest first.
        */
-      because: components["schemas"]["framehall__library__search_schemas__Reason"][];
+      because: components["schemas"]["SuggestionReason"][];
+    };
+    /** SuggestionReason */
+    SuggestionReason: {
+      /**
+       * Kind
+       * @description Clients ignore kinds they do not know.
+       * @enum {string}
+       */
+      kind: "same_title" | "person" | "genre" | "keyword" | "year" | "spelling";
+      /** @description For `person`. */
+      role?: components["schemas"]["PersonRole"] | null;
+      /**
+       * Name
+       * @description For `person` (the name), `genre` (in the server's metadata language) and `keyword`. Plain text.
+       */
+      name?: string | null;
     };
     /** Suggestions */
     Suggestions: {
@@ -3443,30 +3467,6 @@ export interface components {
       text: boolean;
       /** External */
       external: boolean;
-    };
-    /** Reason */
-    framehall__library__search_schemas__Reason: {
-      /**
-       * Kind
-       * @description Clients ignore kinds they do not know.
-       * @enum {string}
-       */
-      kind: "same_title" | "person" | "genre" | "keyword" | "year" | "spelling";
-      /** @description For `person`. */
-      role?: components["schemas"]["PersonRole"] | null;
-      /**
-       * Name
-       * @description For `person` (the name), `genre` (in the server's metadata language) and `keyword`. Plain text.
-       */
-      name?: string | null;
-    };
-    /** Reason */
-    framehall__media__decision__Reason: {
-      code: components["schemas"]["ReasonCode"];
-      /** Stream Index */
-      stream_index?: number | null;
-      /** Message */
-      message: string;
     };
     /** SubtitleOut */
     framehall__playback__schemas__SubtitleOut: {

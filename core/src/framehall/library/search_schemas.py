@@ -42,7 +42,7 @@ class LookedUp(BaseModel):
     provider: str
 
 
-class Reason(BaseModel):
+class SuggestionReason(BaseModel):
     kind: ReasonKind = Field(description="Clients ignore kinds they do not know.")
     role: PersonRole | None = Field(default=None, description="For `person`.")
     name: str | None = Field(
@@ -54,7 +54,7 @@ class Reason(BaseModel):
 
 class Suggestion(BaseModel):
     item: ItemSummary
-    because: list[Reason] = Field(description="At most two, strongest first.")
+    because: list[SuggestionReason] = Field(description="At most two, strongest first.")
 
 
 class Suggestions(BaseModel):
