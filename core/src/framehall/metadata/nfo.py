@@ -11,7 +11,9 @@ the metadata as it is (``<lockdata>``).
 
 The input is untrusted: it is capped at :data:`MAX_NFO_BYTES`, files with a
 document type or entity declaration are not parsed as XML (entity expansion
-attacks), and every text value is trimmed and length-limited.
+attacks), only text encodings are honoured, every text value is trimmed and
+length-limited, and the work for one file is linear in its size: list fields,
+repeated elements and link searches stop after fixed counts.
 """
 
 from __future__ import annotations
@@ -21,6 +23,7 @@ import re
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass, field
 from datetime import date
+from itertools import islice
 from typing import Final, Literal
 
 from framehall.metadata.ids import clean_external_ids
@@ -31,6 +34,16 @@ MAX_PEOPLE: Final = 100
 MAX_LIST_ITEMS: Final = 30
 _MAX_SHORT_TEXT: Final = 500
 _MAX_LONG_TEXT: Final = 20_000
+# Upper bounds for the work on one file: elements visited per list field,
+# characters of one list element, ``<uniqueid>`` elements, episode roots and
+# provider links looked at.
+_MAX_LIST_ELEMENTS: Final = 200
+_MAX_LIST_TEXT: Final = 2_000
+_MAX_UNIQUE_IDS: Final = 50
+_MAX_EPISODES: Final = 50
+_MAX_LINK_HITS: Final = 20
+_MAX_LINK_PATH: Final = 200
+_MAX_DECLARATION: Final = 200
 
 type NfoKind = Literal["movie", "show", "season", "episode", "video"]
 
@@ -43,12 +56,28 @@ _ROOTS: Final[dict[str, NfoKind]] = {
 }
 _DECLARATION: Final = re.compile(r"^\s*<\?xml[^>]*\?>", re.IGNORECASE)
 _ENCODING: Final = re.compile(rb"""^\s*<\?xml[^>]*encoding\s*=\s*["']([A-Za-z0-9._-]{1,40})["']""")
+# Codec names (as ``codecs.lookup`` spells them) that decode text. Anything
+# else a file declares (``zlib``, ``base64``, ``idna``, ``undefined`` ...) is
+# read as UTF-8.
+_TEXT_CODECS: Final = re.compile(
+    r"utf-(?:8|8-sig|16|16-le|16-be|32|32-le|32-be)|ascii|iso8859-\d{1,2}|cp\d{3,5}"
+    r"|mac-[a-z]+|koi8-[a-z]|shift_jis(?:_2004|x0213)?|euc_(?:jp|kr|jis_2004|jisx0213)"
+    r"|gb2312|gbk|gb18030|big5(?:hkscs)?|tis-620"
+)
 _FORBIDDEN: Final = re.compile(r"<!\s*(?:DOCTYPE|ENTITY)", re.IGNORECASE)
+# Each link pattern is tried only where its fixed prefix occurs, at most
+# _MAX_LINK_HITS times, and reads at most _MAX_LINK_PATH characters there.
 _URL_IDS: Final = (
-    ("tmdb", re.compile(r"themoviedb\.org/(?:movie|tv)/(\d{1,12})", re.IGNORECASE)),
-    ("imdb", re.compile(r"imdb\.com/title/(tt\d{7,10})", re.IGNORECASE)),
-    ("tvdb", re.compile(r"thetvdb\.com/[^\s<>\"']*?[?&/]id[=/](\d{1,12})", re.IGNORECASE)),
-    ("tvdb", re.compile(r"thetvdb\.com/dereferrer/series/(\d{1,12})", re.IGNORECASE)),
+    ("tmdb", "themoviedb.org/", re.compile(r"themoviedb\.org/(?:movie|tv)/(\d{1,12})")),
+    ("imdb", "imdb.com/title/", re.compile(r"imdb\.com/title/(tt\d{7,10})")),
+    (
+        "tvdb",
+        "thetvdb.com/",
+        re.compile(
+            rf"thetvdb\.com/(?:dereferrer/series/|[^\s<>\"']{{0,{_MAX_LINK_PATH}}}?[?&/]id[=/])"
+            r"(\d{1,12})"
+        ),
+    ),
 )
 _UNIQUEID_TYPES: Final = {
     "tmdb": "tmdb",
@@ -58,7 +87,7 @@ _UNIQUEID_TYPES: Final = {
 }
 _LEGACY_ID_TAGS: Final = {"tmdbid": "tmdb", "imdbid": "imdb", "imdb_id": "imdb", "tvdbid": "tvdb"}
 _IMDB_ID: Final = re.compile(r"tt\d{7,10}")
-_LIST_SEPARATOR: Final = re.compile(r"\s+/\s+")
+_LIST_SEPARATOR: Final = " / "
 
 
 @dataclass(frozen=True, slots=True)
@@ -118,19 +147,32 @@ def _decode(data: bytes) -> str:
     if data.startswith((codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE)):
         return data.decode("utf-16", errors="replace")
     encoding = "utf-8"
-    if (declared := _ENCODING.match(data)) is not None:
+    if (declared := _ENCODING.match(data[:_MAX_DECLARATION])) is not None:
         try:
-            encoding = codecs.lookup(declared.group(1).decode("ascii")).name
+            name = codecs.lookup(declared.group(1).decode("ascii")).name
         except LookupError:
-            encoding = "utf-8"
-    return data.decode(encoding, errors="replace")
+            name = "utf-8"
+        if _TEXT_CODECS.fullmatch(name):
+            encoding = name
+    try:
+        return data.decode(encoding, errors="replace")
+    except (LookupError, UnicodeError):
+        return data.decode("utf-8", errors="replace")
 
 
 def _ids_from_urls(text: str) -> dict[str, str]:
+    lowered = text.lower()
     found: dict[str, str] = {}
-    for key, pattern in _URL_IDS:
-        if key not in found and (match := pattern.search(text)) is not None:
-            found[key] = match.group(1)
+    for key, prefix, pattern in _URL_IDS:
+        position = lowered.find(prefix)
+        hits = 0
+        while position >= 0 and hits < _MAX_LINK_HITS:
+            window = lowered[position : position + len(prefix) + _MAX_LINK_PATH + 64]
+            if (match := pattern.match(window)) is not None:
+                found[key] = match.group(1)
+                break
+            hits += 1
+            position = lowered.find(prefix, position + 1)
     return clean_external_ids(found)
 
 
@@ -190,18 +232,26 @@ def _date(value: str | None) -> date | None:
 
 
 def _list(element: ET.Element, tag: str) -> tuple[str, ...]:
-    values: list[str] = []
-    for child in element.findall(tag):
-        for part in _LIST_SEPARATOR.split(child.text or ""):
+    values: dict[str, None] = {}
+    for index, child in enumerate(element.iterfind(tag)):
+        if index >= _MAX_LIST_ELEMENTS:
+            break
+        collapsed = " ".join((child.text or "")[:_MAX_LIST_TEXT].split())
+        for part in collapsed.split(_LIST_SEPARATOR):
             cleaned = _clean_text(part)
-            if cleaned is not None and cleaned not in values:
-                values.append(cleaned)
-    return tuple(values[:MAX_LIST_ITEMS])
+            if cleaned is not None:
+                values.setdefault(cleaned)
+            if len(values) >= MAX_LIST_ITEMS:
+                return tuple(values)
+    return tuple(values)
 
 
 def _external_ids(element: ET.Element, kind: NfoKind) -> dict[str, str]:
     found: dict[str, str] = {}
-    unique = sorted(element.findall("uniqueid"), key=lambda child: child.get("default") != "true")
+    unique = sorted(
+        islice(element.iterfind("uniqueid"), _MAX_UNIQUE_IDS),
+        key=lambda child: child.get("default") != "true",
+    )
     for child in unique:
         key = _UNIQUEID_TYPES.get((child.get("type") or "").strip().lower())
         if key is not None and child.text:
@@ -229,7 +279,7 @@ def _season_number(element: ET.Element) -> int | None:
 
 def _people(element: ET.Element) -> tuple[NfoPerson, ...]:
     people: list[NfoPerson] = []
-    for actor in element.findall("actor")[:MAX_PEOPLE]:
+    for actor in islice(element.iterfind("actor"), MAX_PEOPLE):
         name = _text(actor, "name")
         if name is None:
             continue
@@ -247,7 +297,7 @@ def _certification(element: ET.Element, country: str | None) -> tuple[str | None
     raw = _text(element, "mpaa") or _text(element, "certification")
     if raw is None:
         return None, None
-    entries = [entry for entry in _LIST_SEPARATOR.split(raw) if entry.strip()]
+    entries = [entry for entry in raw.split(_LIST_SEPARATOR) if entry.strip()]
     wanted = (country or "").upper()
     ages: list[int] = []
     for entry in entries:
@@ -265,7 +315,7 @@ def _from_roots(roots: list[ET.Element], url_ids: dict[str, str], country: str |
     kind = _ROOTS[first.tag.lower()]
     episodes: list[int] = []
     if kind == "episode":
-        for root in roots:
+        for root in roots[:_MAX_EPISODES]:
             number = _int(_text(root, "episode"), maximum=100_000)
             if number is not None and number not in episodes:
                 episodes.append(number)

@@ -99,7 +99,11 @@ episode numbers, directors, cast and provider ids (`<uniqueid type="tmdb">`).
 A file that only contains a link to a TMDB, IMDb or TheTVDB page gives that
 id. `<lockdata>true</lockdata>` keeps FRAMEHALL from replacing the metadata
 with provider data. Files over 512 KiB and files with document type or
-entity declarations are not parsed.
+entity declarations are not parsed. The declared encoding is used when it is a
+text encoding (UTF-8, UTF-16, Latin-1, Windows code pages and the common East
+Asian ones); anything else is read as UTF-8. At most 30 genres, studios and
+directors and 100 actors are kept, and multi-episode files give up to 50
+episode numbers.
 
 ## Ignored files
 

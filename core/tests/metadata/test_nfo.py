@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import time
+from collections.abc import Callable
 from datetime import date
 
 import pytest
@@ -144,6 +146,101 @@ def test_unknown_encoding_falls_back_to_utf8() -> None:
     parsed = read_nfo(b'<?xml version="1.0" encoding="no-such"?><movie><title>A</title></movie>')
     assert parsed is not None
     assert parsed.title == "A"
+
+
+@pytest.mark.parametrize(
+    "encoding", ["zlib", "rot13", "base64", "hex", "uu", "bz2", "undefined", "idna", "utf-7"]
+)
+def test_declared_non_text_encodings_fall_back_to_utf8(encoding: str) -> None:
+    data = f'<?xml version="1.0" encoding="{encoding}"?><movie><title>Ü</title></movie>'
+    parsed = read_nfo(data.encode())
+    assert parsed is not None
+    assert parsed.title == "Ü"
+
+
+@pytest.mark.parametrize("encoding", ["windows-1252", "cp850", "koi8-r", "shift_jis", "utf-16-le"])
+def test_declared_text_encodings_are_used(encoding: str) -> None:
+    title = "Шрек" if encoding == "koi8-r" else "千と千尋" if encoding == "shift_jis" else "Café"
+    declaration = f'<?xml version="1.0" encoding="{encoding}"?>'
+    body = f"<movie><title>{title}</title></movie>"
+    if encoding == "utf-16-le":
+        data = (declaration + body).encode("utf-16-le")
+        # Without a byte order mark the declaration is not found in UTF-16
+        # bytes: the file is unusable rather than misread.
+        assert read_nfo(data) is None
+        return
+    parsed = read_nfo(declaration.encode() + body.encode(encoding))
+    assert parsed is not None
+    assert parsed.title == title
+
+
+def _at_cap(make: Callable[[int], str]) -> bytes:
+    count = 1
+    while len(make(count * 2).encode()) <= MAX_NFO_BYTES:
+        count *= 2
+    low, high = count, count * 2
+    while low + 1 < high:
+        middle = (low + high) // 2
+        if len(make(middle).encode()) <= MAX_NFO_BYTES:
+            low = middle
+        else:
+            high = middle
+    data = make(low).encode()
+    assert MAX_NFO_BYTES - 64 <= len(data) <= MAX_NFO_BYTES
+    return data
+
+
+@pytest.mark.parametrize(
+    "make",
+    [
+        pytest.param(lambda n: "thetvdb.com/" * n, id="tvdb-prefix-run"),
+        pytest.param(lambda n: "themoviedb.org/" * n, id="tmdb-prefix-run"),
+        pytest.param(lambda n: "imdb.com/title/" * n, id="imdb-prefix-run"),
+        pytest.param(lambda n: f"<movie><genre>a{' ' * n}b</genre></movie>", id="space-run"),
+        pytest.param(lambda n: f"<movie><genre>{' / ' * n}</genre></movie>", id="separator-run"),
+        pytest.param(
+            lambda n: "<movie>" + "".join(f"<genre>g{i}</genre>" for i in range(n)) + "</movie>",
+            id="many-genres",
+        ),
+        pytest.param(
+            lambda n: "<movie>" + '<uniqueid type="tmdb">1</uniqueid>' * n + "</movie>",
+            id="many-ids",
+        ),
+        pytest.param(
+            lambda n: "".join(
+                f"<episodedetails><episode>{i}</episode></episodedetails>" for i in range(n)
+            ),
+            id="many-episodes",
+        ),
+        pytest.param(
+            lambda n: "<movie><title>" + "\u00e9" * n + "</title></movie>", id="long-title"
+        ),
+    ],
+)
+def test_hostile_files_at_the_cap_are_fast(make: Callable[[int], str]) -> None:
+    data = _at_cap(make)
+    started = time.perf_counter()
+    read_nfo(data)
+    assert time.perf_counter() - started < 1.0
+
+
+def test_lists_stop_at_the_limits() -> None:
+    genres = "".join(f"<genre>Genre {index % 40}</genre>" for index in range(5000))
+    parsed = read_nfo(f"<movie>{genres}<genre>Late</genre></movie>".encode())
+    assert parsed is not None
+    assert parsed.genres == tuple(f"Genre {index}" for index in range(30))
+    spaced = read_nfo(b"<movie><genre>  Drama \n /   Comedy  /Crime</genre></movie>")
+    assert spaced is not None
+    assert spaced.genres == ("Drama", "Comedy /Crime")
+
+
+def test_links_after_many_empty_prefixes_are_ignored() -> None:
+    noise = "thetvdb.com/x " * 30
+    assert read_nfo(f"{noise}https://thetvdb.com/?tab=series&id=81189".encode()) is None
+    near = "thetvdb.com/x " * 5
+    assert read_nfo(f"{near}https://thetvdb.com/?tab=series&id=81189".encode()) == NfoData(
+        external_ids={"tvdb": "81189"}
+    )
 
 
 @pytest.mark.parametrize(
