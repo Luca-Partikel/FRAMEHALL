@@ -28,6 +28,8 @@ EXPECTED_TABLES = {
     "auth_sessions",
     "auth_rotated_refresh_tokens",
     "audit_events",
+    "jobs",
+    "job_events",
 }
 
 
