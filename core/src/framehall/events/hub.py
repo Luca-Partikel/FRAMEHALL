@@ -74,6 +74,8 @@ class SocketState:
                 return False
             if self.child_profile_active or not has_permission(self.role, permission):
                 return False
+        if audience.profiles and self.profile_id not in audience.profiles:
+            return False
         return not audience.content or (
             self.restriction is not None and self.restriction.allows(audience.age_rating)
         )
