@@ -1,8 +1,8 @@
 """The installation plan: every step the installer would take, for review first.
 
 The plan describes the deployment from ``deploy/`` (docs/DEPLOYMENT.md,
-"Production Compose"). The executor that carries it out follows with WP-I6;
-until then the installer only shows it.
+"Production Compose"). The preview runner walks through it; the executor
+(``executor.py``) carries it out.
 """
 
 from __future__ import annotations
@@ -12,6 +12,7 @@ from enum import StrEnum
 
 from framehall_installer.detect.docker import DockerState
 from framehall_installer.detect.report import SystemReport
+from framehall_installer.plan.ready import ready_target
 from framehall_installer.plan.settings import AccessMode, InstallSettings, TlsIssuer
 
 CA_ROOT_CERTIFICATE = "config/caddy/data/caddy/pki/authorities/local/root.crt"
@@ -186,7 +187,8 @@ def build_plan(settings: InstallSettings, report: SystemReport) -> Plan:
         Step(
             kind=StepKind.CHECK_READY,
             title="Check that FRAMEHALL is ready",
-            details=(f"GET {urls[0]}health/ready" if urls else "GET /health/ready",),
+            # The address the executor asks, from this machine (plan/ready.py).
+            details=(f"GET {ready_target(settings, None).url}",),
         )
     )
     certificate = (

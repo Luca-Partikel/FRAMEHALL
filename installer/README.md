@@ -10,25 +10,31 @@ Debian 12).
 | Part | Work package | Maturity |
 | --- | --- | --- |
 | System detection library and `framehall-installer detect` | WP-I4 | implemented, tested on recorded systems |
-| Interactive installer (Textual): checks, settings, plan review, live log | WP-I5 | implemented as a preview, tested with screen snapshots |
-| Deployment executor | WP-I6 | planned |
+| Interactive installer (Textual): checks, settings, plan review, live log | WP-I5 | implemented, tested with screen snapshots |
+| Deployment executor: Docker, data root, project, images, start, readiness, setup token; unattended and resumable | WP-I6 | implemented, unit tests plus real installations in CI and on disposable machines |
 | Update, repair, backup, restore, uninstall | WP-I7 | planned |
 
-The installer cannot install FRAMEHALL yet: the interactive installer shows
-the complete plan and runs a preview that changes nothing.
+No release yet: the installer installs an image built from source
+([INSTALLATION.md](../docs/INSTALLATION.md#installing-from-source)).
 
-## Interactive installer (preview)
+## Interactive installer
 
 ```sh
 sudo framehall-installer                        # same as: framehall-installer install
-framehall-installer install --replay system.json   # on a recorded system
+sudo framehall-installer install --resume       # continue an interrupted installation
+sudo framehall-installer install --yes ...      # unattended; see --help
+framehall-installer install --preview           # changes nothing, no root needed
+framehall-installer install --replay system.json   # preview on a recorded system
 ```
 
-From a source checkout: `uv run framehall-installer` in this directory.
+From a source checkout: `sudo .venv/bin/framehall-installer` after `uv sync`
+in this directory. The deployment bundle (the Compose files) is `deploy/` of
+the checkout, or `--deploy-dir`.
 
 Flow: start screen (install with recommended settings, custom installation,
 or only check the system) → system check → storage and network (custom
-installation only) → review of every step and the `.env` file → live log.
+installation only) → review of every step and the `.env` file →
+confirmation → live log → result with the addresses and the setup token.
 `F1` shows help for the current screen, `Escape` goes back, `Ctrl+Q` quits
 after asking. Errors from the checks disable the install button; the line
 below each error says how to fix it.
@@ -40,10 +46,15 @@ addresses (ADR-0015). Custom installations can choose a separate media
 directory, a public certificate, other ports, or the direct port mode
 (behind an existing reverse proxy, or plain HTTP as an explicit opt-in).
 
-Code layout: `plan/` holds the settings, the checks, the plan and the runners
-as plain Python without user interface code; `tui/` only renders that state
-and collects choices. The preview runner logs what each step would do; the
-executor that changes the system follows with WP-I6.
+Code layout: `plan/` holds the settings, the checks, the plan, the runners
+and the executor as plain Python without user interface code; `tui/` only
+renders that state and collects choices; `unattended.py` prints the same
+events without a terminal UI. The executor (`plan/executor.py`) runs system
+commands through `plan/commands.py` (fixed argument lists, no shell, a time
+limit, a clean environment) and records progress in
+`/var/lib/framehall-installer/state.json`. Tests replace the commands with
+fakes (`tests/test_executor.py`); `tests/e2e/install-on-this-machine.sh`
+installs for real on a disposable machine.
 
 ## System detection
 

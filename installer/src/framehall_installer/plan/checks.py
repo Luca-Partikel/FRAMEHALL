@@ -90,8 +90,12 @@ def _size(value: int) -> str:
     return f"{value / GIB:.1f} GiB"
 
 
-def check_system(report: SystemReport) -> tuple[Finding, ...]:
-    """Findings about the machine itself, independent of the settings."""
+def check_system(report: SystemReport, *, resuming: bool = False) -> tuple[Finding, ...]:
+    """Findings about the machine itself, independent of the settings.
+
+    ``resuming``: the installer continues its own interrupted installation,
+    so the traces of that installation are expected.
+    """
     found: list[Finding] = []
 
     def add(severity: Severity, topic: Topic, message: str, hint: str = "") -> None:
@@ -147,7 +151,14 @@ def check_system(report: SystemReport) -> tuple[Finding, ...]:
         )
     found.extend(_check_docker(report))
     existing = report.existing_installation
-    if existing is not None and existing.found:
+    if existing is not None and existing.found and resuming:
+        add(
+            Severity.NOTE,
+            Topic.SYSTEM,
+            f"Continuing the interrupted installation in {existing.data_root}.",
+            "Steps that already finished find nothing left to do.",
+        )
+    elif existing is not None and existing.found:
         add(
             Severity.ERROR,
             Topic.SYSTEM,
@@ -211,13 +222,24 @@ def _sentence(text: str) -> str:
 
 
 def check_settings(
-    settings: InstallSettings, report: SystemReport, measure: Measure
+    settings: InstallSettings, report: SystemReport, measure: Measure, *, resuming: bool = False
 ) -> tuple[Finding, ...]:
-    """Findings about the chosen storage and network settings on this system."""
+    """Findings about the chosen storage and network settings on this system.
+
+    ``resuming``: while FRAMEHALL's own containers from the interrupted run
+    are running, its ports are expected to be in use. They are held by
+    ``docker-proxy``, or by an unknown process when ``ss`` cannot name it.
+    """
+    existing = report.existing_installation
+    own_ports = (
+        resuming
+        and existing is not None
+        and any(container.state == "running" for container in existing.containers)
+    )
     return (
         *_check_storage(settings, measure),
         *_check_media(settings, measure),
-        *_check_network(settings, report),
+        *_check_network(settings, report, own_ports=own_ports),
     )
 
 
@@ -343,7 +365,9 @@ def _valid_address(text: str) -> bool:
     return is_ip_address(text) or bool(_HOSTNAME.match(text))
 
 
-def _check_port(found: list[Finding], report: SystemReport, port: int, purpose: str) -> None:
+def _check_port(
+    found: list[Finding], report: SystemReport, port: int, purpose: str, *, own_ports: bool
+) -> None:
     if not 0 < port < 65536:
         found.append(
             Finding(
@@ -355,7 +379,11 @@ def _check_port(found: list[Finding], report: SystemReport, port: int, purpose: 
         return
     if report.ports is None:
         return
-    listeners = [item for item in report.ports.listeners if item.port == port]
+    listeners = [
+        item
+        for item in report.ports.listeners
+        if item.port == port and not (own_ports and item.process in (None, "docker-proxy"))
+    ]
     if listeners:
         owners = ", ".join(
             f"{item.process or 'an unknown process'} on {item.address}" for item in listeners
@@ -371,7 +399,9 @@ def _check_port(found: list[Finding], report: SystemReport, port: int, purpose: 
         )
 
 
-def _check_network(settings: InstallSettings, report: SystemReport) -> list[Finding]:
+def _check_network(
+    settings: InstallSettings, report: SystemReport, *, own_ports: bool = False
+) -> list[Finding]:
     found: list[Finding] = []
     if settings.access is AccessMode.HTTPS:
         if not settings.site_addresses:
@@ -447,8 +477,8 @@ def _check_network(settings: InstallSettings, report: SystemReport) -> list[Find
                 )
             )
         else:
-            _check_port(found, report, settings.http_port, "HTTP")
-            _check_port(found, report, settings.https_port, "HTTPS")
+            _check_port(found, report, settings.http_port, "HTTP", own_ports=own_ports)
+            _check_port(found, report, settings.https_port, "HTTPS", own_ports=own_ports)
         if report.caddy is not None and report.caddy.installed:
             found.append(
                 Finding(
@@ -459,7 +489,7 @@ def _check_network(settings: InstallSettings, report: SystemReport) -> list[Find
                 )
             )
     else:
-        _check_port(found, report, settings.core_port, "FRAMEHALL")
+        _check_port(found, report, settings.core_port, "FRAMEHALL", own_ports=own_ports)
         if not _valid_address(settings.core_bind):
             found.append(
                 Finding(

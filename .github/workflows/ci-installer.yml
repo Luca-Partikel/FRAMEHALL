@@ -4,17 +4,15 @@ on:
   pull_request:
     paths:
       - "installer/**"
-      # The installer writes .env for these files and its tests compare them.
-      - "deploy/.env.example"
-      - "deploy/compose*.yaml"
+      # The installer deploys these files (its bundle) and its tests use them.
+      - "deploy/**"
       - ".github/workflows/ci-installer.yml"
   push:
     branches: ["**"]
     paths:
       - "installer/**"
-      # The installer writes .env for these files and its tests compare them.
-      - "deploy/.env.example"
-      - "deploy/compose*.yaml"
+      # The installer deploys these files (its bundle) and its tests use them.
+      - "deploy/**"
       - ".github/workflows/ci-installer.yml"
   workflow_dispatch:
 
@@ -24,6 +22,9 @@ permissions:
 concurrency:
   group: installer-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
+
+env:
+  SHELLCHECK_IMAGE: docker.io/koalaman/shellcheck:v0.11.0@sha256:61862eba1fcf09a484ebcc6feea46f1782532571a34ed51fedf90dd25f925a8d
 
 jobs:
   checks:
@@ -99,3 +100,72 @@ jobs:
           print("detection complete:", report["operating_system"]["pretty_name"])
           EOF
             '
+
+  docker-install:
+    # Docker's APT repository with the key bundled in the installer, on each
+    # supported system, twice (the second run must change nothing).
+    name: Install Docker on ${{ matrix.image }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        image: ["debian:12", "debian:13", "ubuntu:24.04"]
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install Docker in the container with the installer's own steps
+        env:
+          IMAGE: ${{ matrix.image }}
+        run: |
+          docker run --rm -v "$PWD/installer:/src:ro" -w /src -e PYTHONPATH=/src/src \
+            -e PYTHONDONTWRITEBYTECODE=1 "$IMAGE" sh -euc '
+              apt-get update -qq
+              DEBIAN_FRONTEND=noninteractive apt-get install -qq -y --no-install-recommends \
+                python3 >/dev/null
+              for run in first second; do
+                echo "== $run run"
+                python3 - <<EOF
+          from framehall_installer.detect import LocalHost, collect_system_report
+          from framehall_installer.plan.commands import LocalCommands
+          from framehall_installer.plan.docker_install import install_docker, repository_for
+          system = collect_system_report(LocalHost()).operating_system
+          repository = repository_for(system.id, system.version_codename, system.architecture)
+          install_docker(repository, LocalCommands(), print, systemd=False)
+          EOF
+              done
+              docker --version
+              docker compose version
+            '
+
+  install:
+    # A real installation on the runner, a disposable VM: HTTPS, refusal of a
+    # second installation, --resume, direct mode. The procedure for VMs is in
+    # docs/INSTALLATION.md ("Testing the installer").
+    name: Install, resume and remove on the runner
+    needs: checks
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Check the test script
+        run: docker run --rm -v "$PWD:/mnt:ro" -w /mnt "$SHELLCHECK_IMAGE" installer/tests/e2e/install-on-this-machine.sh
+
+      - name: Tool versions
+        run: |
+          docker version --format 'Docker Engine {{.Server.Version}}'
+          docker compose version
+          python3 --version
+
+      - name: Build the Core image
+        run: docker build --tag framehall-core:local core/
+
+      - name: Install end to end
+        run: sudo env FRAMEHALL_E2E_DISPOSABLE=yes installer/tests/e2e/install-on-this-machine.sh

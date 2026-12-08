@@ -30,6 +30,7 @@ from framehall_installer.plan.settings import (
     InstallSettings,
     default_settings,
 )
+from framehall_installer.plan.state import InstallState
 from framehall_installer.tui.screens import (
     ConfirmScreen,
     HelpScreen,
@@ -60,12 +61,16 @@ class InstallerApp(App[None]):
         measure: Measure,
         runner: Runner,
         core_image: str = DEVELOPMENT_CORE_IMAGE,
+        resume: InstallState | None = None,
     ) -> None:
         super().__init__()
         self.report = report
         self.measure = measure
         self.runner = runner
         self.core_image = core_image
+        # An interrupted installation that can continue with its saved settings.
+        self.resume_state = resume
+        self.resuming = False
         self.system_findings = check_system(report)
         self.settings = self._defaults(InstallMode.STANDARD)
         if runner.preview:
@@ -82,6 +87,15 @@ class InstallerApp(App[None]):
         self.settings = self._defaults(mode)
         self.push_screen(SystemScreen(in_flow=True))
 
+    def resume_installation(self) -> None:
+        """Continue the interrupted installation with its saved settings."""
+        if self.resume_state is None:
+            return
+        self.resuming = True
+        self.settings = self.resume_state.settings
+        self.system_findings = check_system(self.report, resuming=True)
+        self.push_screen(ReviewScreen())
+
     def after_system(self) -> None:
         if self.settings.mode is InstallMode.ADVANCED:
             self.push_screen(StorageScreen())
@@ -90,7 +104,7 @@ class InstallerApp(App[None]):
 
     # --- state ------------------------------------------------------------------
     def settings_findings(self, topic: Topic | None = None) -> tuple[Finding, ...]:
-        found = check_settings(self.settings, self.report, self.measure)
+        found = check_settings(self.settings, self.report, self.measure, resuming=self.resuming)
         return found if topic is None else findings_for(found, topic)
 
     def all_findings(self) -> tuple[Finding, ...]:

@@ -1,0 +1,479 @@
+"""The executor with recorded systems and fake commands.
+
+The commands are recorded instead of run, and every file is written below a
+temporary directory. Real runs on a disposable machine are described in
+docs/INSTALLATION.md ("Testing the installer"); CI runs one on its runner.
+"""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass, field, replace
+from pathlib import Path
+
+import pytest
+
+from framehall_installer.detect.docker import DockerState
+from framehall_installer.detect.report import SystemReport
+from framehall_installer.plan.commands import CommandFailedError, OnLine
+from framehall_installer.plan.docker_install import KEYRING_PATH, SOURCES_PATH, docker_key
+from framehall_installer.plan.executor import DeployRunner
+from framehall_installer.plan.plan import CA_ROOT_CERTIFICATE, StepKind, build_plan
+from framehall_installer.plan.ready import NotReadyError, ReadyTarget
+from framehall_installer.plan.runner import EventKind, RunEvent
+from framehall_installer.plan.settings import (
+    AccessMode,
+    InstallMode,
+    InstallSettings,
+    TlsIssuer,
+    default_settings,
+)
+from framehall_installer.plan.state import InstallStatus, load_state
+from tests.tui_support import fixture_report
+
+DEPLOY = Path(__file__).resolve().parents[2] / "deploy"
+TOKEN = "setup-token-for-tests-0123456789"  # noqa: S105 - a fixed test value
+
+
+@dataclass
+class FakeCommands:
+    """Records commands; ``fail`` maps an argv prefix to an error message."""
+
+    calls: list[tuple[tuple[str, ...], str | None, dict[str, str]]] = field(default_factory=list)
+    fail: dict[tuple[str, ...], str] = field(default_factory=dict)
+    outputs: dict[tuple[str, ...], str] = field(default_factory=dict)
+    missing_images: set[str] = field(default_factory=set)
+
+    def _check(self, argv: Sequence[str]) -> None:
+        for prefix, message in self.fail.items():
+            if tuple(argv[: len(prefix)]) == prefix:
+                raise CommandFailedError(argv, message)
+
+    def run(
+        self,
+        argv: Sequence[str],
+        *,
+        on_line: OnLine,
+        cwd: str | None = None,
+        env: Mapping[str, str] | None = None,
+        timeout: float = 600.0,
+    ) -> None:
+        self.calls.append((tuple(argv), cwd, dict(env or {})))
+        on_line(f"ran {argv[0]}")
+        self._check(argv)
+
+    def output(
+        self,
+        argv: Sequence[str],
+        *,
+        cwd: str | None = None,
+        env: Mapping[str, str] | None = None,
+        timeout: float = 60.0,
+    ) -> str:
+        self.calls.append((tuple(argv), cwd, dict(env or {})))
+        if argv[:3] == ["docker", "image", "inspect"] and argv[-1] in self.missing_images:
+            raise CommandFailedError(argv, "No such image")
+        self._check(argv)
+        for prefix, text in self.outputs.items():
+            if tuple(argv[: len(prefix)]) == prefix:
+                return text
+        return "ok\n"
+
+    def argvs(self) -> list[tuple[str, ...]]:
+        return [argv for argv, _, _ in self.calls]
+
+
+@dataclass
+class Clock:
+    now: float = 0.0
+
+    def time(self) -> float:
+        return self.now
+
+    def sleep(self, seconds: float) -> None:
+        self.now += seconds
+
+
+@dataclass
+class Setup:
+    runner: DeployRunner
+    commands: FakeCommands
+    settings: InstallSettings
+    report: SystemReport
+    tmp: Path
+    checks: list[ReadyTarget]
+    events: list[RunEvent] = field(default_factory=list)
+
+    @property
+    def data_root(self) -> Path:
+        return Path(self.settings.data_root)
+
+    @property
+    def state_path(self) -> str:
+        return str(self.tmp / "state" / "state.json")
+
+    @property
+    def log_path(self) -> Path:
+        return self.tmp / "installer.log"
+
+    def run(self, abort_after: int | None = None) -> None:
+        plan = build_plan(self.settings, self.report)
+        finished = 0
+
+        def emit(event: RunEvent) -> None:
+            nonlocal finished
+            self.events.append(event)
+            if event.kind is EventKind.STEP_FINISHED:
+                finished += 1
+
+        self.runner.run(plan, emit, lambda: abort_after is not None and finished >= abort_after)
+
+    def kinds(self) -> list[EventKind]:
+        return [event.kind for event in self.events]
+
+
+def make_setup(
+    tmp_path: Path,
+    *,
+    report_name: str = "debian-12-docker.json",
+    ready: Sequence[Exception | None] = (None,),
+    change: dict[str, object] | None = None,
+    commands: FakeCommands | None = None,
+    docker_missing: bool = False,
+    bundle: Path = DEPLOY,
+) -> Setup:
+    report, _ = fixture_report(report_name)
+    if docker_missing and report.docker is not None:
+        report = replace(report, docker=replace(report.docker, state=DockerState.NOT_INSTALLED))
+    values: dict[str, object] = {
+        "data_root": str(tmp_path / "srv"),
+        "site_addresses": ("framehall.test", "192.0.2.10"),
+        **(change or {}),
+    }
+    settings = replace(default_settings(report, InstallMode.STANDARD), **values)  # type: ignore[arg-type]
+    fake = commands or FakeCommands()
+    answers = list(ready)
+    checks: list[ReadyTarget] = []
+
+    def check(target: ReadyTarget) -> object:
+        checks.append(target)
+        answer = answers.pop(0) if len(answers) > 1 else answers[0]
+        if answer is not None:
+            raise answer
+        return {"status": "ready"}
+
+    clock = Clock()
+    (tmp_path / "system").mkdir()
+    runner = DeployRunner(
+        report=report,
+        bundle=str(bundle),
+        commands=fake,
+        state_path=str(tmp_path / "state" / "state.json"),
+        log_path=str(tmp_path / "installer.log"),
+        ready_timeout=10,
+        check=check,
+        clock=clock.time,
+        sleep=clock.sleep,
+        systemd=True,
+        system_root=str(tmp_path / "system"),
+    )
+    setup = Setup(
+        runner=runner, commands=fake, settings=settings, report=report, tmp=tmp_path, checks=checks
+    )
+    # Caddy creates its certificate authority when it starts; the fake run does not.
+    ca = setup.data_root / CA_ROOT_CERTIFICATE
+    ca.parent.mkdir(parents=True)
+    ca.write_text("root certificate")
+    return setup
+
+
+# --- a complete installation ---------------------------------------------------------------
+
+
+def test_installation_runs_every_step_and_reports_the_outcome(tmp_path: Path) -> None:
+    setup = make_setup(tmp_path)
+    token_file = setup.data_root / "config/core/setup-token"
+    token_file.parent.mkdir(parents=True)
+    token_file.write_text(TOKEN + "\n")
+
+    setup.run()
+
+    assert setup.kinds()[-1] is EventKind.FINISHED
+    outcome = setup.events[-1].outcome
+    assert outcome is not None
+    assert outcome.setup_token == TOKEN
+    assert outcome.setup_token_file == str(token_file)
+    assert outcome.access_urls == ("https://framehall.test/", "https://192.0.2.10/")
+    assert outcome.certificate_path == f"{setup.data_root}/{CA_ROOT_CERTIFICATE}"
+
+    compose_dir = str(setup.data_root / "config/compose")
+    argvs = setup.commands.argvs()
+    assert argvs[0] == ("sh", str(DEPLOY / "scripts/init-data-root.sh"), str(setup.data_root))
+    assert ("docker", "image", "inspect", "--format", "{{.Id}}", "framehall-core:local") in argvs
+    run_calls = {argv: cwd for argv, cwd, _ in setup.commands.calls}
+    pull = ("docker", "compose", "--progress", "plain", "pull", "--policy", "missing")
+    assert run_calls[pull] == compose_dir
+    up = next(argv for argv in argvs if argv[4:5] == ("up",))
+    assert {"--detach", "--wait", "--remove-orphans"} <= set(up)
+    assert run_calls[up] == compose_dir
+
+    # The project: bundle files unchanged, the .env from the settings.
+    for name in ("compose.yaml", "compose.caddy.yaml", "caddy/Caddyfile"):
+        assert (Path(compose_dir) / name).read_bytes() == (DEPLOY / name).read_bytes()
+    assert not (Path(compose_dir) / "compose.direct.yaml").exists()
+    env = (Path(compose_dir) / ".env").read_text()
+    assert "COMPOSE_FILE=compose.yaml:compose.caddy.yaml" in env
+    assert f"FRAMEHALL_DATA_ROOT={setup.data_root}" in env
+
+    # The readiness check speaks to this machine under the first site address.
+    target = setup.checks[0]
+    assert (target.scheme, target.connect_host, target.port) == ("https", "127.0.0.1", 443)
+    assert target.server_name == "framehall.test"
+    assert target.ca_file == outcome.certificate_path
+
+    state = load_state(setup.state_path)
+    assert state is not None
+    assert state.status is InstallStatus.COMPLETE
+    assert state.settings == setup.settings
+    assert state.completed_steps == tuple(
+        step.value
+        for step in (
+            StepKind.PREPARE_DATA_ROOT,
+            StepKind.WRITE_PROJECT,
+            StepKind.PULL_IMAGES,
+            StepKind.START,
+            StepKind.CHECK_READY,
+        )
+    )
+    assert Path(setup.state_path).stat().st_mode & 0o777 == 0o600
+
+
+def test_the_setup_token_never_reaches_the_log(tmp_path: Path) -> None:
+    setup = make_setup(tmp_path)
+    token_file = setup.data_root / "config/core/setup-token"
+    token_file.parent.mkdir(parents=True)
+    token_file.write_text(TOKEN)
+
+    setup.run()
+
+    log = setup.log_path.read_text()
+    assert "finished: FRAMEHALL is installed and ready." in log
+    assert "step_started step 1: Prepare" in log
+    assert TOKEN not in log
+    assert all(TOKEN not in event.message for event in setup.events)
+    assert setup.log_path.stat().st_mode & 0o777 == 0o600
+    assert TOKEN not in Path(setup.state_path).read_text()
+
+
+def test_without_a_setup_token_the_outcome_says_why(tmp_path: Path) -> None:
+    setup = make_setup(tmp_path)
+    setup.run()
+    outcome = setup.events[-1].outcome
+    assert outcome is not None
+    assert outcome.setup_token is None
+    assert any("no setup token" in note for note in outcome.notes)
+
+
+def test_direct_mode_writes_the_direct_file_and_checks_plain_http(tmp_path: Path) -> None:
+    setup = make_setup(
+        tmp_path,
+        change={"access": AccessMode.DIRECT, "core_port": 8096, "allow_plain_http": True},
+    )
+    setup.run()
+    compose_dir = setup.data_root / "config/compose"
+    assert (compose_dir / "compose.direct.yaml").is_file()
+    assert not (compose_dir / "caddy").exists()
+    assert "FRAMEHALL_COOKIE_SECURE=auto" in (compose_dir / ".env").read_text()
+    target = setup.checks[0]
+    assert (target.scheme, target.connect_host, target.port) == ("http", "127.0.0.1", 8096)
+    outcome = setup.events[-1].outcome
+    assert outcome is not None
+    assert any("Plain HTTP" in note for note in outcome.notes)
+
+
+# --- idempotence and resuming --------------------------------------------------------------
+
+
+def test_a_second_run_changes_nothing_and_keeps_edited_files(tmp_path: Path) -> None:
+    setup = make_setup(tmp_path)
+    setup.run()
+    compose_dir = setup.data_root / "config/compose"
+    caddyfile = compose_dir / "caddy/Caddyfile"
+    caddyfile.write_text("# edited by hand\n")
+    setup.events.clear()
+
+    setup.run()
+
+    logs = [event.message for event in setup.events if event.kind is EventKind.LOG]
+    assert f"unchanged {compose_dir}/compose.yaml" in logs
+    assert any(line.startswith(f"updated   {caddyfile}") for line in logs)
+    assert caddyfile.read_bytes() == (DEPLOY / "caddy/Caddyfile").read_bytes()
+    assert Path(f"{caddyfile}.previous").read_text() == "# edited by hand\n"
+    assert setup.kinds()[-1] is EventKind.FINISHED
+
+
+def test_abort_stops_between_steps_and_can_resume(tmp_path: Path) -> None:
+    setup = make_setup(tmp_path)
+    setup.run(abort_after=2)
+
+    assert setup.kinds()[-1] is EventKind.ABORTED
+    assert "--resume" in setup.events[-1].message
+    state = load_state(setup.state_path)
+    assert state is not None
+    assert state.status is InstallStatus.FAILED
+    assert state.completed_steps == ("prepare_data_root", "write_project")
+    assert not any(argv[4:5] == ("up",) for argv in setup.commands.argvs())
+
+
+def test_a_failed_start_logs_diagnostics_and_records_the_failure(tmp_path: Path) -> None:
+    commands = FakeCommands(
+        fail={("docker", "compose", "--progress", "plain", "up"): "exit status 1"},
+        outputs={("docker", "compose", "ps"): "core: Up 3 minutes (unhealthy)\n"},
+    )
+    setup = make_setup(tmp_path, commands=commands)
+    setup.run()
+
+    assert setup.kinds()[-1] is EventKind.FAILED
+    assert "Start FRAMEHALL" in setup.events[-1].message
+    logs = [event.message for event in setup.events if event.kind is EventKind.LOG]
+    assert "core: Up 3 minutes (unhealthy)" in logs
+    state = load_state(setup.state_path)
+    assert state is not None
+    assert state.status is InstallStatus.FAILED
+    assert "exit status 1" in state.message
+    assert not setup.checks
+
+
+# --- images ----------------------------------------------------------------------------------
+
+
+def test_a_local_image_that_is_missing_stops_with_a_build_hint(tmp_path: Path) -> None:
+    setup = make_setup(tmp_path, commands=FakeCommands(missing_images={"framehall-core:local"}))
+    setup.run()
+    assert setup.kinds()[-1] is EventKind.FAILED
+    assert "docker build --tag framehall-core:local core/" in setup.events[-1].message
+
+
+def test_a_registry_image_is_pulled_even_when_missing_locally(tmp_path: Path) -> None:
+    image = "ghcr.io/luca-partikel/framehall-core@sha256:" + "0" * 64
+    setup = make_setup(
+        tmp_path,
+        change={"core_image": image},
+        commands=FakeCommands(missing_images={image}),
+    )
+    setup.run()
+    assert setup.kinds()[-1] is EventKind.FINISHED
+
+
+# --- readiness ---------------------------------------------------------------------------
+
+
+def test_readiness_is_retried_until_it_answers(tmp_path: Path) -> None:
+    setup = make_setup(tmp_path, ready=(NotReadyError("HTTP 503"), NotReadyError("HTTP 503"), None))
+    setup.run()
+    assert setup.kinds()[-1] is EventKind.FINISHED
+    assert len(setup.checks) == 3
+
+
+def test_readiness_that_never_answers_fails_the_step(tmp_path: Path) -> None:
+    setup = make_setup(tmp_path, ready=(NotReadyError("HTTP 503, status 'not_ready'"),))
+    setup.run()
+    assert setup.kinds()[-1] is EventKind.FAILED
+    assert "not ready after 10 s: HTTP 503" in setup.events[-1].message
+
+
+def test_without_a_public_certificate_acme_installations_finish_with_a_warning(
+    tmp_path: Path,
+) -> None:
+    setup = make_setup(
+        tmp_path,
+        change={"tls_issuer": TlsIssuer.ACME, "site_addresses": ("media.example.org",)},
+        ready=(NotReadyError("certificate verify failed"),),
+    )
+    setup.run()
+    assert setup.kinds()[-1] is EventKind.FINISHED
+    logs = [event.message for event in setup.events if event.kind is EventKind.LOG]
+    assert any(line.startswith("warning: no valid public certificate yet") for line in logs)
+    assert setup.checks[0].ca_file is None
+
+
+# --- Docker --------------------------------------------------------------------------------
+
+
+def test_docker_is_installed_from_dockers_repository_when_missing(tmp_path: Path) -> None:
+    setup = make_setup(tmp_path, report_name="debian-12-minimal.json", docker_missing=True)
+    report, _ = fixture_report("debian-12-minimal.json")
+    assert report.operating_system is not None
+    codename = report.operating_system.version_codename
+    architecture = report.operating_system.architecture
+
+    setup.run()
+
+    assert setup.kinds()[-1] is EventKind.FINISHED
+    argvs = setup.commands.argvs()
+    assert argvs[:5] == [
+        ("apt-get", "update"),
+        ("apt-get", "install", "--yes", "--no-install-recommends", "ca-certificates"),
+        ("apt-get", "update"),
+        (
+            "apt-get",
+            "install",
+            "--yes",
+            "docker-ce",
+            "docker-ce-cli",
+            "containerd.io",
+            "docker-buildx-plugin",
+            "docker-compose-plugin",
+        ),
+        ("systemctl", "enable", "--now", "docker.service"),
+    ]
+    assert all(
+        env == {"DEBIAN_FRONTEND": "noninteractive"}
+        for argv, _, env in setup.commands.calls
+        if argv[0] == "apt-get"
+    )
+    system = tmp_path / "system"
+    assert (system / KEYRING_PATH.lstrip("/")).read_bytes() == docker_key()
+    sources = (system / SOURCES_PATH.lstrip("/")).read_text()
+    assert "URIs: https://download.docker.com/linux/debian\n" in sources
+    assert f"Suites: {codename}\n" in sources
+    assert f"Architectures: {architecture}\n" in sources
+    assert f"Signed-By: {KEYRING_PATH}\n" in sources
+
+
+def test_docker_is_not_installed_when_it_is_present(tmp_path: Path) -> None:
+    setup = make_setup(tmp_path)
+    setup.run()
+    assert not any(argv[0] == "apt-get" for argv in setup.commands.argvs())
+
+
+def test_state_file_is_valid_json_without_secrets(tmp_path: Path) -> None:
+    setup = make_setup(tmp_path)
+    setup.run()
+    data = json.loads(Path(setup.state_path).read_text())
+    assert data["status"] == "complete"
+    assert data["settings"]["data_root"] == str(setup.data_root)
+    assert "password" not in json.dumps(data).lower()
+
+
+@pytest.mark.parametrize("missing", ["compose.yaml", "scripts/init-data-root.sh"])
+def test_an_incomplete_bundle_fails_the_first_step_that_needs_it(
+    tmp_path: Path, missing: str
+) -> None:
+    bundle = tmp_path / "bundle"
+    for name in (
+        "compose.yaml",
+        "compose.caddy.yaml",
+        "compose.direct.yaml",
+        "caddy/Caddyfile",
+        "scripts/init-data-root.sh",
+    ):
+        (bundle / name).parent.mkdir(parents=True, exist_ok=True)
+        (bundle / name).write_bytes((DEPLOY / name).read_bytes())
+    (bundle / missing).unlink()
+    setup = make_setup(tmp_path, bundle=bundle)
+    setup.run()
+    assert setup.kinds()[-1] is EventKind.FAILED
+    assert "not a FRAMEHALL deployment bundle" in setup.events[-1].message
+    assert missing in setup.events[-1].message
