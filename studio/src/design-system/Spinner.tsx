@@ -1,3 +1,4 @@
+import { useTranslation } from "react-i18next";
 import { ProgressBar } from "react-aria-components";
 
 import { cx } from "./cx";
@@ -9,9 +10,14 @@ export interface SpinnerProps {
 }
 
 /** Indeterminate progress indicator. Use for waits under a few seconds; use skeletons for content. */
-export function Spinner({ label = "Loading", className }: SpinnerProps) {
+export function Spinner({ label, className }: SpinnerProps) {
+  const { t } = useTranslation();
   return (
-    <ProgressBar aria-label={label} isIndeterminate className={cx("inline-flex", className)}>
+    <ProgressBar
+      aria-label={label ?? t("common.loading")}
+      isIndeterminate
+      className={cx("inline-flex", className)}
+    >
       <svg
         viewBox="0 0 24 24"
         fill="none"

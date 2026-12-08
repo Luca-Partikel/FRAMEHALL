@@ -1,14 +1,18 @@
 import { House, SwatchBook, type LucideIcon } from "lucide-react";
 
+import type en from "../i18n/locales/en.json";
+
 export interface NavEntry {
   to: string;
-  label: string;
+  /** Catalog key of the entry's name. */
+  label: `app.nav.${keyof typeof en.app.nav}`;
   icon: LucideIcon;
   /** Match only the exact path (for the start page). */
   end?: boolean;
 }
 
 export interface NavGroup {
+  /** A name, the same in every language. */
   label: string;
   items: NavEntry[];
 }
@@ -21,8 +25,8 @@ export const navigation: NavGroup[] = [
   {
     label: "Studio",
     items: [
-      { to: "/", label: "Overview", icon: House, end: true },
-      { to: "/design-system", label: "Design system", icon: SwatchBook },
+      { to: "/", label: "app.nav.overview", icon: House, end: true },
+      { to: "/design-system", label: "app.nav.designSystem", icon: SwatchBook },
     ],
   },
 ];

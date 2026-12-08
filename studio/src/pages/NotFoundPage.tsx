@@ -1,21 +1,23 @@
 import { ArrowLeft, MapPinOff } from "lucide-react";
+import { useTranslation } from "react-i18next";
 
 import { usePageTitle } from "../app/use-page-title";
 import { LinkButton } from "../design-system/Button";
 import { EmptyState } from "../design-system/StatePanel";
 
 export function NotFoundPage() {
-  usePageTitle("Page not found");
+  const { t } = useTranslation();
+  usePageTitle(t("notFound.pageTitle"));
   return (
     <>
-      <h1 className="sr-only">Page not found</h1>
+      <h1 className="sr-only">{t("notFound.pageTitle")}</h1>
       <EmptyState
         icon={<MapPinOff />}
-        title="This page does not exist"
-        description="The address may be mistyped, or the page has moved."
+        title={t("notFound.title")}
+        description={t("notFound.description")}
         action={
           <LinkButton href="/" variant="secondary" icon={<ArrowLeft aria-hidden="true" />}>
-            Go to the overview
+            {t("notFound.action")}
           </LinkButton>
         }
         className="mx-auto mt-12 max-w-xl"

@@ -10,8 +10,10 @@ import {
   ToggleButton,
   type TextFieldProps as AriaTextFieldProps,
 } from "react-aria-components";
+import { useTranslation } from "react-i18next";
 
 import { cx } from "./cx";
+import { useValidationText } from "./field-messages";
 import { fieldDescription, fieldError, fieldInput, fieldLabel } from "./field-styles";
 
 export interface PasswordFieldProps extends Omit<
@@ -39,6 +41,8 @@ export function PasswordField({
   className,
   ...props
 }: PasswordFieldProps) {
+  const { t } = useTranslation();
+  const validationText = useValidationText();
   const [visible, setVisible] = useState(false);
   return (
     <AriaTextField
@@ -56,7 +60,7 @@ export function PasswordField({
           autoCorrect="off"
         />
         <ToggleButton
-          aria-label="Show password"
+          aria-label={t("fields.showPassword")}
           isSelected={visible}
           onChange={setVisible}
           className={cx(
@@ -80,7 +84,7 @@ export function PasswordField({
         {(validation) => (
           <>
             <CircleAlert aria-hidden="true" className="size-3.5 shrink-0" />
-            {errorMessage ?? validation.validationErrors.join(" ")}
+            {errorMessage ?? validationText(validation)}
           </>
         )}
       </FieldError>

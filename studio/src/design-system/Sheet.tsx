@@ -1,5 +1,6 @@
 import { X } from "lucide-react";
 import { type ReactNode } from "react";
+import { useTranslation } from "react-i18next";
 import {
   Dialog as AriaDialog,
   Heading,
@@ -18,6 +19,7 @@ export interface SheetProps extends Omit<ModalOverlayProps, "className" | "child
 
 /** A panel that slides in from the start edge: navigation and filters on small screens. */
 export function Sheet({ title, children, ...overlayProps }: SheetProps) {
+  const { t } = useTranslation();
   return (
     <ModalOverlay
       {...overlayProps}
@@ -32,7 +34,11 @@ export function Sheet({ title, children, ...overlayProps }: SheetProps) {
                 <Heading slot="title" className="text-body font-semibold text-fg">
                   {title}
                 </Heading>
-                <IconButton aria-label="Close" onPress={close} icon={<X aria-hidden="true" />} />
+                <IconButton
+                  aria-label={t("common.close")}
+                  onPress={close}
+                  icon={<X aria-hidden="true" />}
+                />
               </div>
               <div className="min-h-0 flex-1 overflow-y-auto">
                 {typeof children === "function" ? children(close) : children}

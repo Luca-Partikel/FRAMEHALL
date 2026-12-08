@@ -1,0 +1,105 @@
+import { type Page, type TestInfo } from "@playwright/test";
+
+import { expectNoAxeViolations, expectNoHorizontalOverflow } from "./checks";
+import { expect, test } from "./fixtures";
+
+/** German words run long: every German screen must still fit and pass axe. */
+async function expectGermanScreenFits(page: Page) {
+  await expect(page.locator("html")).toHaveAttribute("lang", "de");
+  await expectNoAxeViolations(page);
+  await expectNoHorizontalOverflow(page);
+}
+
+/** The account menu's button, wherever the layout puts it. */
+function accountButton(page: Page, testInfo: TestInfo) {
+  const name = testInfo.project.name === "desktop" ? "Anna anna · Eigentümer" : "Konto: Anna";
+  return page.getByRole("button", { name, exact: true });
+}
+
+test.describe("on a German device", () => {
+  test.use({ locale: "de-DE" });
+
+  test.describe("first-run setup", () => {
+    test.use({ coreOptions: { setupRequired: true } });
+
+    test("speaks German from the first screen", async ({ page, core }) => {
+      await page.goto("/");
+      await expect(
+        page.getByRole("heading", { level: 1, name: "Richte deinen Server ein." }),
+      ).toBeVisible();
+      await expect(page.getByText("Ersteinrichtung, Schritt 1 von 2")).toBeVisible();
+      await expectGermanScreenFits(page);
+
+      // An empty required field speaks Studio's language, not the browser's.
+      await page.getByRole("button", { name: "Weiter" }).click();
+      await expect(page.getByText("Füll dieses Feld aus.")).toBeVisible();
+      await page.getByLabel("Einrichtungscode").fill(core.setupToken);
+      await page.getByRole("button", { name: "Weiter" }).click();
+      await expect(
+        page.getByRole("heading", { level: 1, name: "Leg den Administrator an." }),
+      ).toBeVisible();
+      await page.getByLabel("Passwort", { exact: true }).fill("kurz");
+      await page.getByRole("button", { name: "Konto erstellen und anmelden" }).click();
+      await expect(page.getByText("Nutze mindestens 15 Zeichen.")).toBeVisible();
+      await expectGermanScreenFits(page);
+    });
+  });
+
+  test.describe("sign-in and profiles", () => {
+    test.use({ coreOptions: { signedIn: false } });
+
+    test("signs in, asks for the PIN and opens Studio in German", async ({ page, core }) => {
+      const anna = core.users[0];
+      if (!anna) throw new Error("fake Core has no user");
+      const kids = core.makeProfile("Kids", { pin: "2468", isChild: true });
+      core.profilesOf(anna).push(kids);
+
+      await page.goto("/");
+      await expect(
+        page.getByRole("heading", { level: 1, name: "Willkommen zurück." }),
+      ).toBeVisible();
+      await expectGermanScreenFits(page);
+      await page.getByRole("textbox", { name: "Benutzername" }).fill("anna");
+      const password = page.getByLabel("Passwort", { exact: true });
+      await password.fill("a-long-test-passphrase");
+      await password.press("Enter");
+
+      await expect(
+        page.getByRole("heading", { level: 1, name: "Wer schaut gerade?" }),
+      ).toBeVisible();
+      await expect(page.locator("[data-motion]")).toHaveAttribute("data-motion", "idle");
+      await expectGermanScreenFits(page);
+
+      await page.getByRole("button", { name: "Kids, mit PIN geschützt" }).click();
+      const form = page.getByRole("form", { name: "PIN für Kids eingeben" });
+      await expect(form.getByRole("textbox", { name: "PIN" })).toBeFocused();
+      await expect(page.locator("[data-motion]")).toHaveAttribute("data-motion", "idle");
+      await expectGermanScreenFits(page);
+      await page.keyboard.type("2468");
+
+      const nav = page.getByRole("navigation", { name: "Hauptnavigation" });
+      await expect(page.getByRole("heading", { level: 1, name: "Living room" })).toBeVisible();
+      await expect(page).toHaveTitle("Übersicht · FRAMEHALL Studio");
+      expect(core.activeProfile).toBe(kids.id);
+      if (await nav.isVisible()) {
+        await expect(nav.getByRole("link", { name: "Übersicht" })).toBeVisible();
+      }
+      await expectGermanScreenFits(page);
+    });
+  });
+
+  test("switches to English in the account menu and keeps it", async ({ page }, testInfo) => {
+    await page.goto("/");
+    await expect(page.getByRole("heading", { level: 2, name: "Zustand" })).toBeVisible();
+    await expectGermanScreenFits(page);
+
+    await accountButton(page, testInfo).click();
+    await page.getByRole("menuitemradio", { name: "English" }).click();
+    await expect(page.getByRole("heading", { level: 2, name: "Health" })).toBeVisible();
+    await expect(page.locator("html")).toHaveAttribute("lang", "en");
+
+    await page.reload();
+    await expect(page.getByRole("heading", { level: 2, name: "Health" })).toBeVisible();
+    await expect(page).toHaveTitle("Overview · FRAMEHALL Studio");
+  });
+});

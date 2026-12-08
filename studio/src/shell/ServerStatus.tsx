@@ -1,6 +1,8 @@
+import { useTranslation } from "react-i18next";
+
 import { cx } from "../design-system/cx";
 import { Skeleton } from "../design-system/Skeleton";
-import { serverStateLabels, useServerSummary, type ServerState } from "./server-state";
+import { useServerSummary, type ServerState } from "./server-state";
 
 const dotTones: Record<ServerState, string> = {
   checking: "bg-fg-subtle",
@@ -36,15 +38,16 @@ export interface ServerStatusProps {
  * state are announced politely.
  */
 export function ServerStatus({ compact = false }: ServerStatusProps) {
+  const { t } = useTranslation();
   const { state, name } = useServerSummary();
-  const label = serverStateLabels[state];
+  const label = t(`server.state.${state}`);
 
   if (compact) {
     return (
       <div className="grid place-items-center py-4">
         <StatusDot state={state} />
         <span role="status" className="sr-only">
-          Server {name ?? ""}: {label}
+          {t("server.status", { name: name ?? "", state: label })}
         </span>
       </div>
     );
@@ -57,7 +60,9 @@ export function ServerStatus({ compact = false }: ServerStatusProps) {
         {name === undefined && state !== "unreachable" ? (
           <Skeleton shape="text" className="w-28 text-body-sm" />
         ) : (
-          <p className="truncate text-body-sm font-medium text-fg">{name ?? "Not connected"}</p>
+          <p className="truncate text-body-sm font-medium text-fg">
+            {name ?? t("server.notConnected")}
+          </p>
         )}
         <p role="status" className={cx("text-caption", labelTones[state])}>
           {label}

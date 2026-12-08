@@ -1,6 +1,8 @@
+import { type TFunction } from "i18next";
 import { LogOut } from "lucide-react";
 import { type ReactNode, type SyntheticEvent, useEffect, useId, useRef, useState } from "react";
 import { Form } from "react-aria-components";
+import { Trans, useTranslation } from "react-i18next";
 import { useLocation, useNavigate } from "react-router";
 
 import {
@@ -20,6 +22,7 @@ import { PasswordField } from "../../design-system/PasswordField";
 import { PIN_LENGTH, PinField } from "../../design-system/PinField";
 import { LoadingRegion } from "../../design-system/Skeleton";
 import { ErrorState } from "../../design-system/StatePanel";
+import { useFormat } from "../../i18n/format";
 import { FormAlert } from "./AuthLayout";
 import { type HallProfile, ProfileHall } from "./hall/ProfileHall";
 
@@ -27,8 +30,6 @@ const PIN = new RegExp(`^[0-9]{${PIN_LENGTH}}$`);
 
 /** How long to wait after a rate-limited PIN try that came without `Retry-After`. */
 const DEFAULT_PIN_WAIT_SECONDS = 60;
-
-const timeFormat = new Intl.DateTimeFormat(undefined, { timeStyle: "short" });
 
 /** Core counts tries made while rate limited toward the lock, so Studio waits them out. */
 interface RateLimit {
@@ -67,6 +68,8 @@ function PinForm({
   onLocked: (profile: Profile) => void;
   onSelected: (profile: Profile) => void;
 }) {
+  const { t } = useTranslation();
+  const format = useFormat();
   const select = useSelectProfile();
   const titleId = useId();
   const [pin, setPin] = useState("");
@@ -85,7 +88,7 @@ function PinForm({
         onError: (error) => {
           setPin("");
           if (error instanceof ApiProblem && error.code === "invalid_pin") {
-            setPinError("That PIN is not correct. Try again.");
+            setPinError(t("profiles.pin.wrong"));
           } else if (error instanceof ApiProblem && error.code === "profile_locked") {
             onLocked(profile);
           } else if (error instanceof ApiProblem && error.code === "rate_limited") {
@@ -97,7 +100,7 @@ function PinForm({
     );
   };
 
-  const tooShort = `Enter all ${PIN_LENGTH} digits.`;
+  const tooShort = t("profiles.pin.tooShort", { count: PIN_LENGTH });
 
   const submit = (event: SyntheticEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -122,18 +125,23 @@ function PinForm({
       validationErrors={pinError ? { pin: pinError } : {}}
       className="flex flex-col gap-4"
     >
-      <PanelHeading id={titleId} title={`Enter the PIN for ${profile.display_name}`}>
-        This profile is protected with a <span className="whitespace-nowrap">4-digit</span> PIN.
+      <PanelHeading id={titleId} title={t("profiles.pin.title", { name: profile.display_name })}>
+        <Trans
+          i18nKey="profiles.pin.text"
+          components={{ nowrap: <span className="whitespace-nowrap" /> }}
+        />
       </PanelHeading>
       {failure && <FormAlert title={failure.title}>{failure.description}</FormAlert>}
       {limited && (
-        <FormAlert title="Too many attempts">
-          You can try again at {timeFormat.format(rateLimit.until)}. Until then, every try would
-          count toward locking {profile.display_name}.
+        <FormAlert title={t("profiles.pin.limitedTitle")}>
+          {t("profiles.pin.limitedText", {
+            time: format.time(rateLimit.until),
+            name: profile.display_name,
+          })}
         </FormAlert>
       )}
       <PinField
-        label="PIN"
+        label={t("profiles.pin.label")}
         name="pin"
         value={pin}
         onChange={(value) => {
@@ -142,7 +150,6 @@ function PinForm({
         }}
         onComplete={check}
         isPending={select.isPending}
-        pendingLabel="Checking the PIN"
         // Read-only rather than disabled, so focus stays in the entry while it waits.
         isReadOnly={limited || select.isPending || select.isSuccess}
         isRequired
@@ -153,7 +160,7 @@ function PinForm({
       />
       {/* Alone under the slots, so its label lines up with them rather than its padding. */}
       <Button variant="ghost" onPress={onCancel} className="-ml-4 self-start">
-        Cancel
+        {t("common.cancel")}
       </Button>
     </Form>
   );
@@ -169,6 +176,7 @@ function UnlockForm({
   onCancel: () => void;
   onUnlocked: (profile: Profile) => void;
 }) {
+  const { t } = useTranslation();
   const reauthenticate = useReauthenticate();
   const titleId = useId();
   const [password, setPassword] = useState("");
@@ -184,7 +192,7 @@ function UnlockForm({
       onError: (error) => {
         setPassword("");
         if (error instanceof ApiProblem && error.code === "invalid_current_password") {
-          setPasswordError("That password is not correct.");
+          setPasswordError(t("profiles.unlock.wrong"));
         }
       },
     });
@@ -206,12 +214,12 @@ function UnlockForm({
       validationErrors={passwordError ? { password: passwordError } : {}}
       className="flex flex-col gap-4"
     >
-      <PanelHeading id={titleId} title={`${profile.display_name} is locked`}>
-        Too many wrong PINs were entered for this profile. Enter your account password to unlock it.
+      <PanelHeading id={titleId} title={t("profiles.unlock.title", { name: profile.display_name })}>
+        {t("profiles.unlock.text")}
       </PanelHeading>
       {failure && <FormAlert title={failure.title}>{failure.description}</FormAlert>}
       <PasswordField
-        label="Account password"
+        label={t("profiles.unlock.password")}
         name="password"
         value={password}
         onChange={(value) => {
@@ -229,35 +237,35 @@ function UnlockForm({
           type="submit"
           variant="primary"
           isPending={reauthenticate.isPending}
-          pendingLabel="Checking the password"
+          pendingLabel={t("profiles.unlock.submitting")}
         >
-          Unlock profile
+          {t("profiles.unlock.submit")}
         </Button>
         <Button variant="ghost" onPress={onCancel}>
-          Cancel
+          {t("common.cancel")}
         </Button>
       </div>
     </Form>
   );
 }
 
-function toHallProfile(profile: Profile): HallProfile {
-  const state = profile.pin_locked
-    ? "locked"
-    : profile.active
-      ? "current profile"
-      : profile.has_pin
-        ? "PIN protected"
-        : undefined;
+function toHallProfile(t: TFunction, profile: Profile): HallProfile {
+  const name = profile.display_name;
   return {
     id: profile.id,
-    name: profile.display_name,
-    label: state ? `${profile.display_name}, ${state}` : profile.display_name,
+    name,
+    label: profile.pin_locked
+      ? t("profiles.nameLocked", { name })
+      : profile.active
+        ? t("profiles.nameCurrent", { name })
+        : profile.has_pin
+          ? t("profiles.namePin", { name })
+          : name,
     pin: profile.has_pin || profile.pin_locked,
     note: profile.pin_locked
-      ? { text: "Locked", tone: "warning" }
+      ? { text: t("profiles.locked"), tone: "warning" }
       : profile.active
-        ? { text: "Current profile", tone: "accent" }
+        ? { text: t("profiles.current"), tone: "accent" }
         : undefined,
   };
 }
@@ -278,7 +286,8 @@ function failureOf(error: Error | null) {
  * account password for a locked profile) is entered beside the chosen profile.
  */
 export function ProfilePickerPage() {
-  usePageTitle("Choose a profile");
+  const { t } = useTranslation();
+  usePageTitle(t("profiles.pageTitle"));
   const location = useLocation();
   const navigate = useNavigate();
   const me = useMe();
@@ -393,9 +402,9 @@ export function ProfilePickerPage() {
     status = {
       delay: true,
       content: (
-        <LoadingRegion label={opensAlone ? "Opening your profile" : "Loading profiles"}>
+        <LoadingRegion label={opensAlone ? t("profiles.opening") : t("profiles.loading")}>
           <p aria-hidden="true" className="text-body text-fg-muted">
-            {opensAlone ? "Opening your profile…" : "Loading profiles…"}
+            {opensAlone ? t("profiles.openingText") : t("profiles.loadingText")}
           </p>
         </LoadingRegion>
       ),
@@ -404,11 +413,11 @@ export function ProfilePickerPage() {
 
   return (
     <ProfileHall
-      profiles={list && !opensAlone ? list.map(toHallProfile) : undefined}
+      profiles={list && !opensAlone ? list.map((profile) => toHallProfile(t, profile)) : undefined}
       initialFocus={Math.max(0, list?.findIndex((profile) => profile.active) ?? 0)}
       intro={intro}
-      heading="Who is watching?"
-      context={me.data ? `Signed in as ${me.data.user.username}` : undefined}
+      heading={t("profiles.heading")}
+      context={me.data ? t("common.signedInAs", { username: me.data.user.username }) : undefined}
       alert={failure && <FormAlert title={failure.title}>{failure.description}</FormAlert>}
       status={intro && opensAlone ? undefined : status}
       onChoose={(index) => {
@@ -468,21 +477,21 @@ export function ProfilePickerPage() {
                 else finish();
               }}
             >
-              Keep the current profile
+              {t("profiles.keepCurrent")}
             </Button>
           )}
           <Button
             variant="ghost"
             icon={<LogOut aria-hidden="true" />}
             isPending={signOut.isPending}
-            pendingLabel="Signing out"
+            pendingLabel={t("common.signingOut")}
             onPress={() => {
               signOut.mutate(undefined, {
                 onSettled: () => void navigate("/sign-in", { replace: true }),
               });
             }}
           >
-            Sign out
+            {t("common.signOut")}
           </Button>
         </>
       }

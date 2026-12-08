@@ -9,6 +9,7 @@ import {
   useSyncExternalStore,
 } from "react";
 import { Button as AriaButton } from "react-aria-components";
+import { useTranslation } from "react-i18next";
 
 import { intro as introMedia } from "../../../brand/assets";
 import { revealApp } from "../../../brand/start";
@@ -430,6 +431,7 @@ export function ProfileHall({
   panel,
   onPanelCancel,
 }: ProfileHallProps) {
+  const { t } = useTranslation();
   const reduced = useMediaQuery("(prefers-reduced-motion: reduce)");
   const [withIntro] = useState(intro);
   const [videoOrientation] = useState<Orientation>(() =>
@@ -889,7 +891,7 @@ export function ProfileHall({
                 className="col-start-2 leading-[1.3] font-[450] text-fg-muted"
                 style={{ fontSize: layout.lockup.tag, marginTop: layout.lockup.tagGap }}
               >
-                Your Personal Cinema.
+                {t("profiles.tagline")}
               </span>
             </div>
           )}
@@ -1067,7 +1069,7 @@ export function ProfileHall({
             className="fixed right-0 bottom-0 z-10 p-6 sm:p-10"
           >
             <Button variant="secondary" size="sm" onPress={skip}>
-              Skip intro
+              {t("intro.skip")}
             </Button>
           </div>
         )}

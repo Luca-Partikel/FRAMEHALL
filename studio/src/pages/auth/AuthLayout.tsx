@@ -4,6 +4,7 @@ import { useSystemInfo } from "../../api/system";
 import { HallBackdrop } from "../../brand/HallBackdrop";
 import { cx } from "../../design-system/cx";
 import { Wordmark } from "../../design-system/Wordmark";
+import { LanguageSwitch } from "../../i18n/LanguageMenu";
 
 export interface AuthLayoutProps {
   title: string;
@@ -19,7 +20,8 @@ export interface AuthLayoutProps {
 /**
  * Full-screen layout for setup, sign-in and the password change: one narrow column on the
  * hall backdrop, on its dark left side on wide screens. The footer names the server Studio
- * is talking to. (The profile choice is a scene of its own: hall/ProfileHall.tsx.)
+ * is talking to and offers the language. (The profile choice is a scene of its own:
+ * hall/ProfileHall.tsx.)
  */
 export function AuthLayout({ title, description, context, children }: AuthLayoutProps) {
   const info = useSystemInfo();
@@ -50,14 +52,17 @@ export function AuthLayout({ title, description, context, children }: AuthLayout
           </div>
         </div>
       </main>
-      <footer className="border-t border-line px-6 py-4 text-caption text-fg-subtle sm:px-10">
-        {info.data ? (
-          <>
-            {info.data.server_name} · {info.data.product} Core {info.data.version}
-          </>
-        ) : (
-          "FRAMEHALL Studio"
-        )}
+      <footer className="flex items-center justify-between gap-4 border-t border-line px-6 py-2 text-caption text-fg-subtle sm:px-10">
+        <p className="min-w-0 truncate">
+          {info.data ? (
+            <>
+              {info.data.server_name} · {info.data.product} Core {info.data.version}
+            </>
+          ) : (
+            "FRAMEHALL Studio"
+          )}
+        </p>
+        <LanguageSwitch className="-mr-3 shrink-0" />
       </footer>
     </div>
   );

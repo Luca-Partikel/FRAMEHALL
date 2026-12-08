@@ -1,9 +1,10 @@
 import { type SyntheticEvent, useState } from "react";
+import { useTranslation } from "react-i18next";
 import { Form } from "react-aria-components";
 import { Navigate, useLocation, useNavigate } from "react-router";
 
 import { useChangePassword, useMe, useSignOut } from "../../api/auth";
-import { ApiProblem, describeError } from "../../api/problem";
+import { ApiProblem, coreText, describeError } from "../../api/problem";
 import { safeNext } from "../../app/next-path";
 import { usePageTitle } from "../../app/use-page-title";
 import { Button } from "../../design-system/Button";
@@ -17,7 +18,8 @@ const FIELD_CODES = new Set(["invalid_current_password", "weak_password"]);
  * Until then, Core answers every other request with `password_change_required`.
  */
 export function ChangePasswordPage() {
-  usePageTitle("Choose a new password");
+  const { t } = useTranslation();
+  usePageTitle(t("changePassword.pageTitle"));
   const location = useLocation();
   const navigate = useNavigate();
   const me = useMe();
@@ -46,10 +48,10 @@ export function ChangePasswordPage() {
         onError: (error) => {
           if (!(error instanceof ApiProblem)) return;
           if (error.code === "invalid_current_password") {
-            setServerErrors({ current_password: "This is not the current password." });
+            setServerErrors({ current_password: t("changePassword.notCurrent") });
             setCurrent("");
           } else if (error.code === "weak_password") {
-            setServerErrors({ new_password: error.detail ?? "Choose a stronger password." });
+            setServerErrors({ new_password: coreText(error.detail, t("password.weak")) });
           }
         },
       },
@@ -63,66 +65,66 @@ export function ChangePasswordPage() {
 
   return (
     <AuthLayout
-      context={user ? `Signed in as ${user.username}` : undefined}
-      title="Choose your own password."
-      description="Someone else set the password of this account. Choose a new one that only you know to continue."
+      context={user ? t("common.signedInAs", { username: user.username }) : undefined}
+      title={t("changePassword.title")}
+      description={t("changePassword.description")}
     >
       <Form onSubmit={submit} validationErrors={serverErrors} className="flex flex-col gap-5">
         {failure && <FormAlert title={failure.title}>{failure.description}</FormAlert>}
         <PasswordField
-          label="Current password"
+          label={t("changePassword.current")}
           name="current_password"
           value={current}
           onChange={setCurrent}
           autoComplete="current-password"
           isRequired
-          description="The temporary password you signed in with."
+          description={t("changePassword.currentHelp")}
         />
         <PasswordField
-          label="New password"
+          label={t("changePassword.new")}
           name="new_password"
           value={next}
           onChange={setNext}
           autoComplete="new-password"
           isRequired
           validate={(value) => {
-            if (value.length < minimum) return `Use at least ${minimum} characters.`;
-            if (value === current) return "Choose a password different from the current one.";
+            if (value.length < minimum) return t("password.tooShort", { count: minimum });
+            if (value === current) return t("changePassword.sameAsCurrent");
             return null;
           }}
-          description={`At least ${minimum} characters. A few unrelated words work well.`}
+          description={t("changePassword.newHelp", { count: minimum })}
         />
         <PasswordField
-          label="Repeat the new password"
+          label={t("changePassword.repeat")}
           name="confirmation"
           value={confirmation}
           onChange={setConfirmation}
           autoComplete="new-password"
           isRequired
-          validate={(value) => (value === next ? null : "The passwords do not match.")}
+          validate={(value) => (value === next ? null : t("password.mismatch"))}
         />
         <Button
           type="submit"
           variant="primary"
           size="lg"
           isPending={change.isPending}
-          pendingLabel="Saving the password"
+          pendingLabel={t("changePassword.submitting")}
           className="mt-2 w-full"
         >
-          Save and continue
+          {t("changePassword.submit")}
         </Button>
         <Button
           variant="ghost"
           isDisabled={change.isPending}
           isPending={signOut.isPending}
-          pendingLabel="Signing out"
+          pendingLabel={t("common.signingOut")}
           onPress={() => {
             signOut.mutate(undefined, {
               onSettled: () => void navigate("/sign-in", { replace: true }),
             });
           }}
         >
-          Sign out instead
+          {t("changePassword.signOutInstead")}
         </Button>
       </Form>
     </AuthLayout>

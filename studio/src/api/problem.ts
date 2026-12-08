@@ -1,3 +1,5 @@
+import { currentLanguage, i18n } from "../i18n";
+
 /**
  * Errors from Core are RFC 9457 problem documents with a stable `code` (docs/API.md).
  * Studio branches on `code`, never on `title` or `detail`.
@@ -130,68 +132,75 @@ export interface ProblemMessage {
   code: string | undefined;
 }
 
+/**
+ * Text that Core wrote (a problem `detail`, a field message). Core writes English, so other
+ * languages get Studio's own `fallback` instead.
+ */
+export function coreText(text: string | undefined, fallback: string): string {
+  return text && currentLanguage() === "en" ? text : fallback;
+}
+
 /** A human explanation of any error thrown by the API layer, for ErrorState and toasts. */
 export function describeError(error: unknown): ProblemMessage {
+  const t = i18n.t;
   if (error instanceof NetworkError) {
     return {
-      title: "Studio cannot reach the server",
-      description:
-        "FRAMEHALL Core did not answer. Check that the server is running and that this device is on its network.",
+      title: t("errors.network.title"),
+      description: t("errors.network.description"),
       code: undefined,
     };
   }
   if (error instanceof ApiProblem) {
     const known = knownProblems[error.code];
-    if (known) return { ...known, code: error.code };
+    if (known) {
+      return {
+        title: t(`errors.${known}.title`),
+        description: t(`errors.${known}.description`),
+        code: error.code,
+      };
+    }
     return { title: titleFor(error), description: descriptionFor(error), code: error.code };
   }
   return {
-    title: "Something went wrong",
-    description: "Studio ran into an unexpected problem. Reloading usually helps.",
+    title: t("errors.unexpected.title"),
+    description: t("errors.unexpected.description"),
     code: undefined,
   };
 }
 
-/** Codes whose meaning does not depend on the request that failed. */
-const knownProblems: Partial<Record<string, Omit<ProblemMessage, "code">>> = {
-  https_required: {
-    title: "A secure connection is needed",
-    description:
-      "This server only accepts sign-ins over HTTPS. Open Studio with the server's https:// address.",
-  },
-  csrf_failed: {
-    title: "The request was blocked",
-    description:
-      "The server only accepts changes made from Studio itself. Reload the page and try again.",
-  },
+/** Codes whose meaning does not depend on the request that failed, by catalog entry. */
+const knownProblems: Partial<Record<string, "httpsRequired" | "csrfFailed">> = {
+  https_required: "httpsRequired",
+  csrf_failed: "csrfFailed",
 };
 
 function titleFor(problem: ApiProblem): string {
-  if (problem.status === 401) return "Please sign in again";
-  if (problem.status === 403) return "Not allowed";
-  if (problem.status === 404) return "Not found";
-  if (problem.status === 429) return "Too many attempts";
-  if (problem.status >= 500) return "The server ran into a problem";
-  return problem.title;
+  const t = i18n.t;
+  if (problem.status === 401) return t("errors.unauthorized.title");
+  if (problem.status === 403) return t("errors.forbidden.title");
+  if (problem.status === 404) return t("errors.notFound.title");
+  if (problem.status === 429) return t("errors.rateLimited.title");
+  if (problem.status >= 500) return t("errors.server.title");
+  return coreText(problem.title, t("errors.rejected.title"));
 }
 
 function descriptionFor(problem: ApiProblem): string {
+  const t = i18n.t;
   if (problem.status === 429) {
     return problem.retryAfterSeconds === undefined
-      ? "Wait a moment, then try again."
-      : `Try again in ${formatSeconds(problem.retryAfterSeconds)}.`;
+      ? t("errors.rateLimited.wait")
+      : t("errors.rateLimited.retryIn", { time: formatSeconds(problem.retryAfterSeconds) });
   }
-  if (problem.status === 401) return "Your session has ended. Sign in to continue.";
-  if (problem.status === 403) return "Your account does not have permission for this.";
-  if (problem.detail) return problem.detail;
+  if (problem.status === 401) return t("errors.unauthorized.description");
+  if (problem.status === 403) return t("errors.forbidden.description");
   if (problem.status >= 500) {
-    return "Try again in a moment. If it keeps happening, the server log has the details.";
+    return coreText(problem.detail, t("errors.server.description"));
   }
-  return problem.title;
+  if (problem.status === 404) return coreText(problem.detail, t("errors.notFound.description"));
+  return coreText(problem.detail ?? problem.title, t("errors.rejected.description"));
 }
 
 function formatSeconds(seconds: number): string {
-  if (seconds < 90) return `${seconds} ${seconds === 1 ? "second" : "seconds"}`;
-  const minutes = Math.ceil(seconds / 60);
-  return `${minutes} minutes`;
+  if (seconds < 90) return i18n.t("errors.seconds", { count: seconds });
+  return i18n.t("errors.minutes", { count: Math.ceil(seconds / 60) });
 }
