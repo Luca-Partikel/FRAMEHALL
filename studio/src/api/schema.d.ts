@@ -354,7 +354,7 @@ export interface paths {
     get: operations["get_avatar"];
     /**
      * Set the picture of a profile
-     * @description The body is the image itself (`Content-Type` `image/jpeg`, `image/png` or `image/webp`, at most 10 MiB and 40 megapixels). It is cut to a square and stored as a new 512 x 512 JPEG without the upload's metadata. 30 uploads per account and hour.
+     * @description The body is the image itself (`Content-Type` `image/jpeg`, `image/png` or `image/webp`, at most 10 MiB, 40 megapixels for JPEG, 16 for PNG and WebP, and 10,000 pixels on a side). It is cut to a square and stored as a new 512 x 512 JPEG without the upload's metadata. 30 uploads per account and hour.
      */
     put: operations["set_avatar"];
     post?: never;
@@ -5005,6 +5005,16 @@ export interface operations {
       };
       /** @description Too Many Requests */
       429: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": unknown;
+          "application/json": components["schemas"]["ProblemDetails"];
+        };
+      };
+      /** @description Service Unavailable */
+      503: {
         headers: {
           [name: string]: unknown;
         };
