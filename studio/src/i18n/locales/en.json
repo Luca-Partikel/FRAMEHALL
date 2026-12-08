@@ -658,8 +658,8 @@
       "removeFor": "Remove the entries of {{path}}",
       "removing": "Removing",
       "confirmTitle": "Remove the entries of this folder?",
-      "confirmText_one": "{{count}} entry leaves FRAMEHALL with its watch progress and My List entries. Your files are not touched. FRAMEHALL looks at the folder once more first and keeps everything if files are back.",
-      "confirmText_other": "{{count}} entries leave FRAMEHALL with their watch progress and My List entries. Your files are not touched. FRAMEHALL looks at the folder once more first and keeps everything if files are back.",
+      "confirmText_one": "{{count}} entry leaves FRAMEHALL with its watch progress and My List entries. Your files are not touched. FRAMEHALL looks at the folder once more first and keeps everything if files are back. If this is a network share, mount it first.",
+      "confirmText_other": "{{count}} entries leave FRAMEHALL with their watch progress and My List entries. Your files are not touched. FRAMEHALL looks at the folder once more first and keeps everything if files are back. If this is a network share, mount it first.",
       "removeStarted": "Scanning {{name}} to remove the entries"
     },
     "delete": {
