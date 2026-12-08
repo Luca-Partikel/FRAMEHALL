@@ -685,6 +685,146 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/v1/items/{item_id}/artwork/{kind}": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * An item's image
+     * @description JPEG, PNG or WebP as downloaded from the metadata provider. URLs come from `artwork` in item responses; their `v` changes with the image.
+     */
+    get: operations["get_artwork"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/people/{person_id}/image": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * A person's photo
+     * @description Shown to profiles that may see at least one item the person is credited in.
+     */
+    get: operations["get_person_image"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/items/{item_id}/match-candidates": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Candidates of an uncertain match
+     * @description What the last search found for a movie or show when no candidate was certain enough (`metadata_state` `needs_confirmation`). Needs `libraries.manage`.
+     */
+    get: operations["get_match_candidates"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/items/{item_id}/match": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Match a movie or show to a provider entry
+     * @description Queues a job that applies the entry's details and artwork, also to an item an administrator edited. Needs `libraries.manage`.
+     */
+    post: operations["post_match"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/items/{item_id}/metadata/refresh": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Fetch a movie's or show's metadata again
+     * @description Identifies it again when it is not matched. Items an administrator edited are left alone. Needs `libraries.manage`.
+     */
+    post: operations["post_item_refresh"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/libraries/{library_id}/metadata/refresh": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Fetch the metadata of a library's movies and shows again
+     * @description Also searches again for every unmatched item. Needs `libraries.manage`.
+     */
+    post: operations["post_library_refresh"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/about/attributions": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Credits of the metadata providers in use
+     * @description Show them on About screens: the providers' terms require it. Plain text.
+     */
+    get: operations["get_attributions"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/v1/playback/sessions": {
     parameters: {
       query?: never;
@@ -754,14 +894,42 @@ export interface components {
      * @enum {string}
      */
     AnalysisState: "pending" | "analyzed" | "failed";
-    /** ArtworkOut */
+    /**
+     * ArtworkKind
+     * @enum {string}
+     */
+    ArtworkKind: "poster" | "backdrop" | "logo" | "thumb";
+    /**
+     * ArtworkOut
+     * @description Image URLs on this server (send the same Authorization as for the API).
+     *
+     *     The ``v`` in a URL changes when the image does: cache by URL for good.
+     *     Seasons and episodes without their own poster or backdrop show their
+     *     season's or show's.
+     */
     ArtworkOut: {
       /** Poster */
       poster?: string | null;
       /** Backdrop */
       backdrop?: string | null;
-      /** Thumb */
+      /** Logo */
+      logo?: string | null;
+      /**
+       * Thumb
+       * @description Episode still.
+       */
       thumb?: string | null;
+    };
+    /** AttributionOut */
+    AttributionOut: {
+      /** Provider */
+      provider: string;
+      /** Text */
+      text: string;
+      /** Url */
+      url: string;
+      /** License */
+      license: string | null;
     };
     /**
      * AudioCodecSupport
@@ -927,7 +1095,7 @@ export interface components {
       age_rating: number | null;
       /** Duration Seconds */
       duration_seconds: number | null;
-      /** @description Image URLs; null until artwork is available (metadata providers, B12). */
+      /** @description Image URLs; each null until the metadata providers have one. */
       artwork: components["schemas"]["ArtworkOut"];
       /** @description The active profile's progress. */
       progress: components["schemas"]["ProgressOut"] | null;
@@ -1086,7 +1254,7 @@ export interface components {
       age_rating: number | null;
       /** Duration Seconds */
       duration_seconds: number | null;
-      /** @description Image URLs; null until artwork is available (metadata providers, B12). */
+      /** @description Image URLs; each null until the metadata providers have one. */
       artwork: components["schemas"]["ArtworkOut"];
       /** @description The active profile's progress. */
       progress: components["schemas"]["ProgressOut"] | null;
@@ -1113,8 +1281,26 @@ export interface components {
       added_at: string;
       /** Original Title */
       original_title: string | null;
-      /** Overview */
+      /**
+       * Overview
+       * @description Plain text.
+       */
       overview: string | null;
+      /**
+       * Tagline
+       * @description Plain text.
+       */
+      tagline: string | null;
+      /**
+       * Runtime Minutes
+       * @description As the metadata provider gives it.
+       */
+      runtime_minutes: number | null;
+      /**
+       * Certification
+       * @description Certification in the server's metadata country, as the provider spells it (FSK 12 is "12"); `age_rating` is what restrictions use.
+       */
+      certification: string | null;
       /** Genres */
       genres: string[];
       /** Studios */
@@ -1126,6 +1312,18 @@ export interface components {
         [key: string]: string;
       };
       metadata_state: components["schemas"]["MetadataState"];
+      /**
+       * People
+       * @description Cast in billing order, then directors, creators and writers. Movies and shows only.
+       */
+      people: components["schemas"]["PersonCredit"][];
+      /** Ratings */
+      ratings: components["schemas"]["RatingOut"][];
+      /**
+       * Links
+       * @description The item's pages at the metadata providers.
+       */
+      links: components["schemas"]["LinkOut"][];
       /** Versions */
       versions: components["schemas"]["VersionOut"][];
     };
@@ -1181,7 +1379,7 @@ export interface components {
       age_rating: number | null;
       /** Duration Seconds */
       duration_seconds: number | null;
-      /** @description Image URLs; null until artwork is available (metadata providers, B12). */
+      /** @description Image URLs; each null until the metadata providers have one. */
       artwork: components["schemas"]["ArtworkOut"];
       /** @description The active profile's progress. */
       progress: components["schemas"]["ProgressOut"] | null;
@@ -1300,6 +1498,13 @@ export interface components {
        */
       roots?: string[] | null;
     };
+    /** LinkOut */
+    LinkOut: {
+      /** Source */
+      source: string;
+      /** Url */
+      url: string;
+    };
     /** LiveResponse */
     LiveResponse: {
       /**
@@ -1330,13 +1535,73 @@ export interface components {
       /** Password */
       password: string;
     };
+    /** MatchCandidateOut */
+    MatchCandidateOut: {
+      /** Provider */
+      provider: string;
+      /** Provider Id */
+      provider_id: string;
+      /** Media Type */
+      media_type: string;
+      /**
+       * Title
+       * @description Plain text.
+       */
+      title: string;
+      /** Original Title */
+      original_title: string | null;
+      /** Year */
+      year: number | null;
+      /**
+       * Overview
+       * @description Plain text, shortened.
+       */
+      overview: string | null;
+      /** Score */
+      score: number;
+    };
+    /** MatchCandidatesOut */
+    MatchCandidatesOut: {
+      metadata_state: components["schemas"]["MetadataState"];
+      /**
+       * Provider
+       * @description The matched entry's provider, if matched.
+       */
+      provider: string | null;
+      /** Provider Id */
+      provider_id: string | null;
+      /**
+       * Candidates
+       * @description What the last search found when no candidate was certain enough.
+       */
+      candidates: components["schemas"]["MatchCandidateOut"][];
+    };
+    /** MatchRequest */
+    MatchRequest: {
+      /**
+       * Provider
+       * @enum {string}
+       */
+      provider: "tmdb" | "tvmaze";
+      /** Provider Id */
+      provider_id: string;
+    };
     /** MeResponse */
     MeResponse: {
       user: components["schemas"]["UserSummary"];
       session: components["schemas"]["SessionInfo"];
     };
+    /** MetadataAccepted */
+    MetadataAccepted: {
+      /**
+       * Job Id
+       * Format: uuid
+       */
+      job_id: string;
+    };
     /**
      * MetadataState
+     * @description Where an item's title, overview, artwork and people come from.
      * @enum {string}
      */
     MetadataState: "unmatched" | "matched" | "needs_confirmation" | "manual";
@@ -1368,6 +1633,35 @@ export interface components {
       /** New Password */
       new_password: string;
     };
+    /** PersonCredit */
+    PersonCredit: {
+      /**
+       * Id
+       * Format: uuid
+       */
+      id: string;
+      /**
+       * Name
+       * @description Plain text.
+       */
+      name: string;
+      role: components["schemas"]["PersonRole"];
+      /**
+       * Character
+       * @description Cast only. Plain text.
+       */
+      character: string | null;
+      /**
+       * Image
+       * @description Photo URL on this server, or null.
+       */
+      image: string | null;
+    };
+    /**
+     * PersonRole
+     * @enum {string}
+     */
+    PersonRole: "cast" | "director" | "writer" | "creator";
     /** PinBody */
     PinBody: {
       /**
@@ -1654,6 +1948,18 @@ export interface components {
        * @description When this was played (offline clients syncing later); the newest wins. Defaults to now; times in the future count as now.
        */
       played_at?: string | null;
+    };
+    /** RatingOut */
+    RatingOut: {
+      /**
+       * Source
+       * @description tmdb, tvmaze or imdb.
+       */
+      source: string;
+      /** Value */
+      value: number;
+      /** Votes */
+      votes: number | null;
     };
     /** ReadyResponse */
     ReadyResponse: {
@@ -5052,6 +5358,453 @@ export interface operations {
       };
       /** @description Unprocessable Content */
       422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": unknown;
+          "application/json": components["schemas"]["ProblemDetails"];
+        };
+      };
+    };
+  };
+  get_artwork: {
+    parameters: {
+      query?: {
+        /** @description Version from the URL. */
+        v?: number | null;
+      };
+      header?: never;
+      path: {
+        item_id: string;
+        kind: components["schemas"]["ArtworkKind"];
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The image; cache it by URL. */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "image/jpeg": unknown;
+          "image/png": unknown;
+          "image/webp": unknown;
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": unknown;
+          "application/json": components["schemas"]["ProblemDetails"];
+        };
+      };
+      /** @description Not Found */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": unknown;
+          "application/json": components["schemas"]["ProblemDetails"];
+        };
+      };
+      /** @description Conflict */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": unknown;
+          "application/json": components["schemas"]["ProblemDetails"];
+        };
+      };
+      /** @description Unprocessable Content */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": unknown;
+          "application/json": components["schemas"]["ProblemDetails"];
+        };
+      };
+    };
+  };
+  get_person_image: {
+    parameters: {
+      query?: {
+        /** @description Version from the URL. */
+        v?: number | null;
+      };
+      header?: never;
+      path: {
+        person_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The image; cache it by URL. */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "image/jpeg": unknown;
+          "image/png": unknown;
+          "image/webp": unknown;
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": unknown;
+          "application/json": components["schemas"]["ProblemDetails"];
+        };
+      };
+      /** @description Not Found */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": unknown;
+          "application/json": components["schemas"]["ProblemDetails"];
+        };
+      };
+      /** @description Conflict */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": unknown;
+          "application/json": components["schemas"]["ProblemDetails"];
+        };
+      };
+      /** @description Unprocessable Content */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": unknown;
+          "application/json": components["schemas"]["ProblemDetails"];
+        };
+      };
+    };
+  };
+  get_match_candidates: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        item_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["MatchCandidatesOut"];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": unknown;
+          "application/json": components["schemas"]["ProblemDetails"];
+        };
+      };
+      /** @description Forbidden */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": unknown;
+          "application/json": components["schemas"]["ProblemDetails"];
+        };
+      };
+      /** @description Not Found */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": unknown;
+          "application/json": components["schemas"]["ProblemDetails"];
+        };
+      };
+      /** @description Unprocessable Content */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": unknown;
+          "application/json": components["schemas"]["ProblemDetails"];
+        };
+      };
+    };
+  };
+  post_match: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        item_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["MatchRequest"];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      202: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["MetadataAccepted"];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": unknown;
+          "application/json": components["schemas"]["ProblemDetails"];
+        };
+      };
+      /** @description Forbidden */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": unknown;
+          "application/json": components["schemas"]["ProblemDetails"];
+        };
+      };
+      /** @description Not Found */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": unknown;
+          "application/json": components["schemas"]["ProblemDetails"];
+        };
+      };
+      /** @description Conflict */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": unknown;
+          "application/json": components["schemas"]["ProblemDetails"];
+        };
+      };
+      /** @description Unprocessable Content */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": unknown;
+          "application/json": components["schemas"]["ProblemDetails"];
+        };
+      };
+    };
+  };
+  post_item_refresh: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        item_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      202: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["MetadataAccepted"];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": unknown;
+          "application/json": components["schemas"]["ProblemDetails"];
+        };
+      };
+      /** @description Forbidden */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": unknown;
+          "application/json": components["schemas"]["ProblemDetails"];
+        };
+      };
+      /** @description Not Found */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": unknown;
+          "application/json": components["schemas"]["ProblemDetails"];
+        };
+      };
+      /** @description Conflict */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": unknown;
+          "application/json": components["schemas"]["ProblemDetails"];
+        };
+      };
+      /** @description Unprocessable Content */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": unknown;
+          "application/json": components["schemas"]["ProblemDetails"];
+        };
+      };
+    };
+  };
+  post_library_refresh: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        library_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      202: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["MetadataAccepted"];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": unknown;
+          "application/json": components["schemas"]["ProblemDetails"];
+        };
+      };
+      /** @description Forbidden */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": unknown;
+          "application/json": components["schemas"]["ProblemDetails"];
+        };
+      };
+      /** @description Not Found */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": unknown;
+          "application/json": components["schemas"]["ProblemDetails"];
+        };
+      };
+      /** @description Conflict */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": unknown;
+          "application/json": components["schemas"]["ProblemDetails"];
+        };
+      };
+      /** @description Unprocessable Content */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": unknown;
+          "application/json": components["schemas"]["ProblemDetails"];
+        };
+      };
+    };
+  };
+  get_attributions: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["AttributionOut"][];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
         headers: {
           [name: string]: unknown;
         };
