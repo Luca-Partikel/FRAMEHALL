@@ -95,8 +95,8 @@ the identity, session, server and audit tables described under
 
 Revisions `ae1695b47301` (WP-B1), `1bef4a907893` (WP-B2), `5c1e0a7d2f43`
 (WP-B3), `cdc9598b6147` (WP-B5, jobs), `249a384ddf87` (WP-B4) and
-`c574852fce7c` (WP-B9, WP-B10, library). All ids are UUIDv7, all timestamps
-`timestamptz`.
+`c574852fce7c` (WP-B9, WP-B10, library) and `9489c6ca2b51` (WP-B10, playback
+sessions and keyframes). All ids are UUIDv7, all timestamps `timestamptz`.
 
 ### `server_instance`
 
@@ -345,6 +345,50 @@ One file of a movie, episode, track or video.
 | `last_played_at` | timestamptz | When the client says it played; the newest report wins. Indexed with `profile_id` |
 | `updated_at` | timestamptz | |
 
+### `media_version_keyframes`
+
+Keyframe times of a version's video, for copied (remuxed) HLS. A table of
+its own so that browse queries never load the list.
+
+| Column | Type | Notes |
+| --- | --- | --- |
+| `version_id` | uuid | Primary key. FK `media_versions`, `ON DELETE CASCADE` |
+| `stream_index` | integer | The video stream, ≥ 0 |
+| `file_fingerprint` | varchar(64) | `size:mtime_ns` of the file they were read from; valid only while it equals the version's |
+| `times` | double precision[] | Presentation times in seconds, ascending, at least one |
+| `stream_starts` | jsonb | Object: first timestamp of every stream by index |
+| `source` | varchar(32) | `index` (container index) or `packets` (every packet read) |
+| `created_at` | timestamptz | |
+
+### `playback_sessions`
+
+One player playing one version. The stream token is stored only as its
+SHA-256; the Media Engine's stream router and worker serve on top of this.
+
+| Column | Type | Notes |
+| --- | --- | --- |
+| `id` | uuid | In the stream URL |
+| `account_id` | uuid | FK `users`, `ON DELETE CASCADE`. Indexed where not ended |
+| `profile_id` | uuid | FK `profiles`, `ON DELETE CASCADE`. Indexed |
+| `auth_session_id` | uuid | FK `auth_sessions`, `ON DELETE CASCADE`: the sign-in session it ends with. Indexed where not ended |
+| `item_id`, `version_id` | uuid | FKs `media_items`, `media_versions`, `ON DELETE CASCADE`. Indexed |
+| `file_fingerprint` | varchar(64) | The version's `size:mtime_ns` at the start |
+| `token_hash` | bytea | SHA-256 of the stream token, 32 bytes, unique |
+| `mode` | varchar(32) | `direct_play`, `remux`, `direct_stream`, `transcode`. Indexed with `state` |
+| `delivery` | varchar(32) | `file`, `hls` |
+| `start_seconds` | double | ≥ 0 |
+| `request`, `decision` | jsonb | The Media Engine's `PlaybackRequest` and `PlaybackDecision` |
+| `plan` | jsonb, null | The frozen `SegmentPlan`; set exactly for `hls` |
+| `video_encoder` | jsonb, null | Encoder the worker chose |
+| `transcode_job_id` | uuid, null | FK `jobs`, `ON DELETE SET NULL`: the current FFmpeg run, cancelled when the session ends |
+| `output_dir` | text, null | One folder name inside the transcode cache, never a path |
+| `state` | varchar(32) | `starting`, `active`, `ended` |
+| `ended_reason` | varchar(32), null | `stopped`, `idle`, `expired`, `signed_out`, `profile_changed`, `replaced`, `file_changed`, `failed`; with `ended_at` exactly when `ended` |
+| `error_code` | varchar(64), null | Media Engine code when `failed` |
+| `position_seconds`, `player_state` | double, varchar(32), null | From progress reports (`playing`, `paused`, `buffering`) |
+| `created_at`, `last_request_at`, `ended_at` | timestamptz | `last_request_at` indexed where not ended (idle sweep) |
+| `expires_at` | timestamptz | Absolute end: duration plus 4 hours, at most 24 hours; after `created_at` |
+
 ## Planned schema overview
 
 Mirrors [ARCHITECTURE.md](ARCHITECTURE.md) §5. Every group is documented in
@@ -356,7 +400,7 @@ detail here when its migration lands.
 | Server | `server_instance` (implemented), `server_settings` | B1, B7 |
 | Jobs | `jobs`, `job_events` (implemented) | B5 |
 | Library | `libraries`, `library_roots`, `media_items`, `media_versions` (implemented), `artwork`, `collections` | B9–B14, M6 |
-| Playback | `watch_progress` (implemented), `watchlist_entries`, `playback_sessions` | B10, M7 |
+| Playback | `watch_progress`, `playback_sessions`, `media_version_keyframes` (implemented), `watchlist_entries` | B10, M7 |
 | Sources | `providers`, `sources`, `subscriptions`, `source_items`, `downloads`, `automation_rules` | S2–S7 |
 
 Content queries are filtered by the active profile's age restriction in the
