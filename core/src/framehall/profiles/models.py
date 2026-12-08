@@ -1,0 +1,59 @@
+"""Profiles: the people or viewing contexts that share one account."""
+
+from __future__ import annotations
+
+import uuid
+
+from sqlalchemy import (
+    CheckConstraint,
+    ForeignKey,
+    SmallInteger,
+    String,
+    Text,
+    UniqueConstraint,
+    false,
+)
+from sqlalchemy.orm import Mapped, mapped_column
+
+from framehall.db.base import Base, Timestamps, UUIDPrimaryKey
+from framehall.users.models import User
+
+DISPLAY_NAME_MAX_LENGTH = 50
+# Minimum viewer age in years; covers FSK, PEGI, BBFC, MPA and similar systems.
+MAX_AGE_RATING_LIMIT = 21
+# BCP 47 language tag, e.g. "de", "en-US", "zh-Hant-TW".
+LANGUAGE_PATTERN = r"^[A-Za-z]{2,3}(-[A-Za-z0-9]{2,8})*$"
+LANGUAGE_MAX_LENGTH = 35
+
+
+class Profile(UUIDPrimaryKey, Timestamps, Base):
+    """A profile of an account.
+
+    ``max_age_rating`` is the highest minimum age (in years) of content the
+    profile may see; ``NULL`` means unrestricted. Child profiles must have a
+    limit. Enforcement happens in the service layer (ADR-0006).
+    """
+
+    __tablename__ = "profiles"
+    __table_args__ = (
+        UniqueConstraint("user_id", "display_name"),
+        CheckConstraint(
+            f"char_length(display_name) BETWEEN 1 AND {DISPLAY_NAME_MAX_LENGTH}",
+            name="display_name_length",
+        ),
+        CheckConstraint(
+            f"max_age_rating BETWEEN 0 AND {MAX_AGE_RATING_LIMIT}", name="max_age_rating_range"
+        ),
+        CheckConstraint("NOT is_child OR max_age_rating IS NOT NULL", name="child_age_rating"),
+        CheckConstraint(f"language ~ '{LANGUAGE_PATTERN}'", name="language_format"),
+        CheckConstraint("pin_hash LIKE '$argon2id$%'", name="pin_hash_argon2id"),
+    )
+
+    # The unique constraint on (user_id, display_name) also indexes user_id.
+    user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey(User.id, ondelete="CASCADE"))
+    display_name: Mapped[str] = mapped_column(String(DISPLAY_NAME_MAX_LENGTH))
+    is_child: Mapped[bool] = mapped_column(default=False, server_default=false())
+    max_age_rating: Mapped[int | None] = mapped_column(SmallInteger)
+    language: Mapped[str | None] = mapped_column(String(LANGUAGE_MAX_LENGTH))
+    # Argon2id hash of the PIN; NULL when the profile has no PIN.
+    pin_hash: Mapped[str | None] = mapped_column(Text)

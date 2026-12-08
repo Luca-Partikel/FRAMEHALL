@@ -14,10 +14,11 @@ from alembic import context
 from sqlalchemy import Connection
 from sqlalchemy.ext.asyncio import create_async_engine
 
-from framehall.db.base import Base
+from framehall.db.registry import load_models
 
 config = context.config
-target_metadata = Base.metadata
+# Import every model module so autogenerate sees the complete schema.
+target_metadata = load_models()
 
 
 def _database_url() -> str:
