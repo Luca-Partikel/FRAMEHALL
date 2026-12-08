@@ -10,7 +10,9 @@
 #   - Core runs as uid 10001 with a read-only root filesystem,
 #   - the media tools work as the container user with a read-only root
 #     filesystem (deploy/tests/media-tools-check.sh: FFmpeg and FFprobe,
-#     encoders, tone mapping, subtitle burn-in with a font, HLS).
+#     encoders, tone mapping, subtitle burn-in with a font, HLS),
+#   - deno runs scripts the way yt-dlp starts it, without permissions
+#     (deploy/tests/js-runtime-check.sh).
 #
 # Usage: deploy/tests/core-image-smoke.sh
 # Needs: docker with the compose plugin, curl, python3. Leaves nothing
@@ -64,11 +66,20 @@ compose config --quiet
 
 log "image: $FRAMEHALL_IMAGE ($(docker image inspect --format '{{.Size}}' "$FRAMEHALL_IMAGE") bytes)"
 
+# run_check SCRIPT: a check script from deploy/tests inside the image, as the
+# container user, with no network and a read-only root filesystem.
+run_check() {
+    docker run --rm --network none --read-only --tmpfs /tmp \
+        --user 10001:10001 --cap-drop ALL --security-opt no-new-privileges:true \
+        --volume "$repo/deploy/tests/$1:/opt/checks/$1:ro" \
+        --entrypoint sh "$FRAMEHALL_IMAGE" "/opt/checks/$1"
+}
+
 log "checking the media tools as the container user (no network, read-only root)"
-docker run --rm --network none --read-only --tmpfs /tmp \
-    --user 10001:10001 --cap-drop ALL --security-opt no-new-privileges:true \
-    --volume "$repo/deploy/tests/media-tools-check.sh:/opt/checks/media-tools-check.sh:ro" \
-    --entrypoint sh "$FRAMEHALL_IMAGE" /opt/checks/media-tools-check.sh
+run_check media-tools-check.sh
+
+log "checking the JavaScript runtime as the container user"
+run_check js-runtime-check.sh
 
 log "starting PostgreSQL and Valkey"
 compose up --detach --wait --wait-timeout 120 postgres valkey

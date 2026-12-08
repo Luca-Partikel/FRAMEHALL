@@ -13,8 +13,11 @@
 
 ARG PYTHON_IMAGE=docker.io/library/python:3.13-slim-trixie@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7
 ARG UV_IMAGE=docker.io/astral/uv:0.13.13@sha256:b22461f453ec935bce4a4c3f81f6a0b108868936a28d19ba268187a561bb27af
+# Deno's official image that holds only the deno binary (linux/amd64 and arm64).
+ARG DENO_IMAGE=docker.io/denoland/deno:bin-2.9.8@sha256:b507583d3c68ba69f3ed2ce5969ae5b8b70f43421c781279c7aea06435263543
 
 FROM ${UV_IMAGE} AS uv
+FROM ${DENO_IMAGE} AS deno
 
 # --- build: resolve the locked dependencies into a virtual environment -------
 FROM ${PYTHON_IMAGE} AS build
@@ -83,6 +86,12 @@ RUN apt-get update \
     && fc-cache --force --system-only \
     && rm -rf /var/lib/apt/lists/*
 
+# JavaScript runtime for the YouTube provider: yt-dlp solves YouTube's
+# JavaScript challenges in deno, which it starts without network, file,
+# environment or process permissions. deno needs no home directory or cache
+# for that, and writes nothing. deploy/tests/js-runtime-check.sh checks it.
+COPY --from=deno /deno /usr/local/bin/deno
+
 COPY --from=build /opt/framehall/venv /opt/framehall/venv
 
 # Health check without extra packages (no curl in the slim base). Proxies from
@@ -108,6 +117,7 @@ EOF
 ENV PATH=/opt/framehall/venv/bin:$PATH \
     PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1 \
+    DENO_NO_UPDATE_CHECK=1 \
     FRAMEHALL_ENVIRONMENT=production
 
 WORKDIR /opt/framehall
