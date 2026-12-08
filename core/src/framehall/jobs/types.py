@@ -14,6 +14,11 @@ and lists the module in ``framehall.jobs.registry.JOB_MODULES``. Handlers are
 coroutines; blocking work goes through ``asyncio.to_thread`` or a subprocess.
 A handler may run more than once for the same job (after a crash or a
 retry), so it must be idempotent.
+
+Work that recurs declares ``every``: the workers that serve its queue keep
+one job of the type waiting, each due ``every`` after the previous one ended
+(succeeded, failed or cancelled), so the cycle goes on after failures and
+outages without anyone enqueueing it. Its payload is the model's defaults.
 """
 
 from __future__ import annotations
@@ -26,7 +31,7 @@ from dataclasses import dataclass, field
 from datetime import timedelta
 from typing import Any
 
-from pydantic import BaseModel
+from pydantic import BaseModel, ValidationError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from framehall.config import Settings
@@ -41,6 +46,9 @@ from framehall.jobs.models import (
 _JOB_TYPE = re.compile(JOB_TYPE_PATTERN)
 _QUEUE = re.compile(QUEUE_PATTERN)
 PROGRESS_MESSAGE_MAX = 200
+# The shortest cycle of a periodic job type. Workers look for missing periodic
+# jobs on every recovery pass (about every 5 s), which bounds shorter cycles.
+MIN_EVERY = timedelta(seconds=1)
 
 type Handler[P: BaseModel] = Callable[[P, JobContext], Awaitable[BaseModel | None]]
 
@@ -111,6 +119,18 @@ class JobTypeRegistry:
             if job_type.queue == queue and job_type.has_handler
         )
 
+    def periodic(self, queues: Iterable[str]) -> list[JobType[Any]]:
+        """The periodic job types on ``queues`` that have a handler, by name."""
+        wanted = set(queues)
+        return sorted(
+            (
+                job_type
+                for job_type in self._types.values()
+                if job_type.every is not None and job_type.queue in wanted and job_type.has_handler
+            ),
+            key=lambda job_type: job_type.name,
+        )
+
 
 JOB_TYPES = JobTypeRegistry()
 
@@ -124,6 +144,8 @@ class JobType[P: BaseModel]:
     ``pausable`` job types may be paused while running: their handler is
     cancelled and runs again from the start on resume, so it must be able to
     continue from where it stopped (a download that resumes, for example).
+    ``every`` makes the type periodic (see the module documentation); pausing
+    its waiting job pauses the cycle until it is resumed.
     """
 
     def __init__(
@@ -138,6 +160,7 @@ class JobType[P: BaseModel]:
         retry_delay: timedelta = timedelta(seconds=10),
         max_retry_delay: timedelta = timedelta(hours=1),
         pausable: bool = False,
+        every: timedelta | None = None,
         registry: JobTypeRegistry = JOB_TYPES,
     ) -> None:
         if not _JOB_TYPE.fullmatch(name) or len(name) > JOB_TYPE_MAX_LENGTH:
@@ -152,6 +175,15 @@ class JobType[P: BaseModel]:
         if retry_delay < timedelta(0) or max_retry_delay < retry_delay:
             msg = "retry delays must satisfy 0 <= retry_delay <= max_retry_delay"
             raise ValueError(msg)
+        if every is not None:
+            if every < MIN_EVERY:
+                msg = f"every must be at least {MIN_EVERY}"
+                raise ValueError(msg)
+            try:
+                payload.model_validate({})
+            except ValidationError as exc:
+                msg = f"periodic job type {name!r} needs a payload whose fields all have defaults"
+                raise ValueError(msg) from exc
         self.name = name
         self.payload = payload
         self.queue = check_queue(queue)
@@ -161,6 +193,7 @@ class JobType[P: BaseModel]:
         self.retry_delay = retry_delay
         self.max_retry_delay = max_retry_delay
         self.pausable = pausable
+        self.every = every
         self._handler: Handler[P] | None = None
         registry.add(self)
 
