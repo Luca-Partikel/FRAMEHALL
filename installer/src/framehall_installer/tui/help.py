@@ -76,6 +76,12 @@ Devices that connect by IP address get the certificate named under
 **Direct port.** Core listens on a port without TLS. Use it behind a reverse
 proxy you already run (enter its address), or allow plain HTTP. Plain HTTP
 sends passwords unencrypted: anyone on the same network can read them.
+
+**Downloader's network.** Downloads reach the internet only through FRAMEHALL's
+egress gateway, over a small private network with fixed addresses
+(10.217.38.0/28 unless you change it). Change it only if your network
+already uses these addresses: the installer says so when it finds a clash.
+Any free private /28 works, such as 10.217.39.0/28.
 """
 
 METADATA = """

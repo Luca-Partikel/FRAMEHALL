@@ -186,6 +186,12 @@ configuration management, CI), so it names the file with the setup token
 (`Setup token: in <data>/config/core/setup-token (root only)`) instead of
 printing the token. `--show-setup-token` prints the token itself.
 
+`--gateway-subnet CIDR` changes the private network between the downloader
+and its egress gateway (default `10.217.38.0/28`, a `/16` to `/29` inside
+10.0.0.0/8, 172.16.0.0/12 or 192.168.0.0/16). The installer refuses a subnet
+that overlaps a network of the server, Docker's bridges included, and names
+the clash; a custom installation shows the field on its network screen.
+
 `--tmdb-key-file FILE` reads the TMDB key from a file (one line), so it stays
 out of the command line and the shell history; the installer checks it
 before it changes anything and never prints it. Delete the file afterwards.

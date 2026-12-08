@@ -12,17 +12,17 @@
   ▐●▌ FR█    • Own certificate authority: for a server on your local network. Each         █
   ▐●▌ Pu█      device trusts the authority's root certificate once; the installer          █
         █      shows where to find it.                                                     █
-  Certif█    • Public certificate: for a domain name that points to this server, with      █
+  Certif█    • Public certificate: for a domain name that points to this server, with  ▁▁  █
   172.17█      ports 80 and 443 reachable from the internet.                               █
-        █                                                                              ▄▄  █
+        █                                                                                  █
   HTTP p█    Enter every host name and IP address that devices use for this server.        █
         █    Devices that connect by IP address get the certificate named under            █
-  Findin█    "Certificate for access by IP address".                                       █
-  i Cert█                                                                                  █
-    Each█    Direct port. Core listens on a port without TLS. Use it behind a reverse      █
-        █    proxy you already run (enter its address), or allow plain HTTP. Plain         █
-        █    HTTP sends passwords unencrypted: anyone on the same network can read         █
-        █    them.                                                                         █
+  Downlo█    "Certificate for access by IP address".                                       █
+  10.217█                                                                                  █
+        █    Direct port. Core listens on a port without TLS. Use it behind a reverse      █
+  Findin█    proxy you already run (enter its address), or allow plain HTTP. Plain         █
+  i Cert█    HTTP sends passwords unencrypted: anyone on the same network can read         █
+    Each█    them.                                                                         █
         █                                                                                  █
         █                                                                                  █
         █                                                                ▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔  █

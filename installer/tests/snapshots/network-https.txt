@@ -17,12 +17,12 @@
 
   HTTP port 80           HTTPS port 443
 
+  Downloader's network to its gateway (change only if in use here)
+  10.217.38.0/28
+
   Findings
   i Certificates come from FRAMEHALL's own certificate authority.
     Each device trusts its root certificate once; the installer shows where to find it.
-
-
-
 
 
 

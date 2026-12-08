@@ -149,6 +149,32 @@ def test_network_screen_switches_modes() -> None:
     run_app(make_app(), ["#advanced", "#continue", "#continue"], check)
 
 
+def test_the_downloaders_network_can_be_changed_on_the_network_screen() -> None:
+    async def check(app: InstallerApp, pilot: Pilot[None]) -> None:
+        screen = app.screen
+        assert isinstance(screen, NetworkScreen)
+        subnet = screen.query_one("#gateway-subnet", Input)
+        assert subnet.value == "10.217.38.0/28"
+        subnet.value = "10.217.38.0/30"
+        await settle(pilot)
+        assert app.settings.gateway_subnet == "10.217.38.0/30"
+        assert _button(app, "#continue").disabled
+        assert "The downloader's network:" in screen_text(app)
+        subnet.value = " 10.217.39.0/28 "
+        await settle(pilot)
+        assert app.settings.gateway_subnet == "10.217.39.0/28"
+        assert not _button(app, "#continue").disabled
+        assert "FRAMEHALL_GATEWAY_SUBNET='10.217.39.0/28'" in app.plan().env_file
+        await pilot.click("#continue")
+        await settle(pilot)
+        await pilot.click("#continue")
+        await settle(pilot)
+        assert isinstance(app.screen, ReviewScreen)
+        assert "Downloader network  10.217.39.0/28" in screen_text(app)
+
+    run_app(make_app(), ["#advanced", "#continue", "#continue"], check)
+
+
 def test_public_certificate_for_an_ip_address_is_refused() -> None:
     async def check(app: InstallerApp, pilot: Pilot[None]) -> None:
         screen = app.screen

@@ -8,6 +8,7 @@ import pytest
 from framehall_installer.detect.docker import DockerState
 from framehall_installer.detect.host import DiskUsage
 from framehall_installer.detect.installation import ContainerSummary, ExistingInstallation
+from framehall_installer.detect.network import Address, Interface
 from framehall_installer.detect.osinfo import SupportLevel
 from framehall_installer.detect.ports import Listener, PortsInfo
 from framehall_installer.detect.report import SectionError, SystemReport
@@ -345,3 +346,70 @@ def test_media_directory_is_checked_even_when_space_is_unknown(report: SystemRep
     assert "The media directory must be an absolute path: relative/media" in _messages(
         findings, Severity.ERROR
     )
+
+
+# --- the downloader's network to its gateway ------------------------------------------------
+
+
+def _with_interface(report: SystemReport, name: str, address: str, prefix: int) -> SystemReport:
+    assert report.network is not None
+    interface = Interface(
+        name=name,
+        state="up",
+        mac=None,
+        kind="ethernet",
+        addresses=(Address(address=address, prefix_length=prefix, family="ipv4", kind="private"),),
+    )
+    network = replace(report.network, interfaces=(*report.network.interfaces, interface))
+    return replace(report, network=network)
+
+
+def test_the_default_gateway_subnet_is_free_on_the_recorded_system(report: SystemReport) -> None:
+    findings = _network(_settings(), report)
+    assert not [f for f in findings if "downloader's network" in f.message]
+
+
+@pytest.mark.parametrize(
+    ("subnet", "fragment"),
+    [
+        ("10.217.38.1/28", "is an address in 10.217.38.0/28"),
+        ("10.217.38.0", "has no prefix length"),
+        ("10.0.0.0/8", "is not from /16 to /29"),
+        ("8.8.8.0/28", "is not in 10.0.0.0/8"),
+        ("my network", "is not an IPv4 network"),
+    ],
+)
+def test_a_wrong_gateway_subnet_is_an_error(
+    report: SystemReport, subnet: str, fragment: str
+) -> None:
+    errors = _messages(_network(_settings(gateway_subnet=subnet), report), Severity.ERROR)
+    assert any(
+        message.startswith("The downloader's network: ") and fragment in message
+        for message in errors
+    ), errors
+
+
+@pytest.mark.parametrize(
+    ("address", "prefix", "clash"),
+    [
+        ("10.217.0.5", 16, "10.217.0.0/16"),  # the LAN holds the whole subnet
+        ("10.217.38.9", 29, "10.217.38.8/29"),  # a smaller network inside it
+        ("10.217.38.1", 28, None),  # its own bridge, on a second run
+        ("10.217.39.1", 28, None),  # next door
+        ("192.168.1.20", 24, None),
+    ],
+)
+def test_a_gateway_subnet_in_use_on_the_server_is_an_error(
+    report: SystemReport, address: str, prefix: int, clash: str | None
+) -> None:
+    changed = _with_interface(report, "enp3s0", address, prefix)
+    errors = _messages(_network(_settings(), changed), Severity.ERROR)
+    clashes = [message for message in errors if "overlaps" in message]
+    expected = [f"The downloader's network 10.217.38.0/28 overlaps {clash} on enp3s0."]
+    assert clashes == (expected if clash else []), errors
+
+
+def test_another_gateway_subnet_avoids_the_clash(report: SystemReport) -> None:
+    changed = _with_interface(report, "enp3s0", "10.217.0.5", 16)
+    findings = _network(_settings(gateway_subnet="10.218.38.0/28"), changed)
+    assert not has_errors(findings)

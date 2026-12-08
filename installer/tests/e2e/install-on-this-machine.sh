@@ -9,8 +9,8 @@
 #   4. tmdb-key stores a TMDB key, Core and the metadata worker get it, and
 #      removes it again
 #   5. direct mode with plain HTTP and an existing media directory, a
-#      server name with $ and # that Compose must pass on literally, and a
-#      TMDB key from --tmdb-key-file
+#      server name with $ and # that Compose must pass on literally, a
+#      TMDB key from --tmdb-key-file and another gateway subnet
 #   6. a data directory that another user owns is refused before any change
 # Every run checks the state file, the log file and that the setup token,
 # when Core creates one, reaches neither the log nor the unattended output;
@@ -187,7 +187,8 @@ mkdir -p /srv/framehall-e2e-media/movies
 server_name='Kino $HOME #1'
 installer --yes --data-root "$data_root" --image "$image" --access direct --core-port 8080 \
     --allow-plain-http --media-root /srv/framehall-e2e-media --server-name "$server_name" \
-    --metadata-language fr --metadata-country fr --tmdb-key-file "$work/tmdb-token" |
+    --metadata-language fr --metadata-country fr --tmdb-key-file "$work/tmdb-token" \
+    --gateway-subnet 10.217.39.0/28 |
     tee "$work/direct.out"
 grep -q '^FRAMEHALL is installed and ready\.$' "$work/direct.out" || fail "direct mode failed"
 check_state complete
@@ -208,6 +209,15 @@ echo "metadata language and country from the options: fr, FR"
 check_tmdb_key "$tmdb_token" "$work/direct.out"
 if grep -qF 'tmdb-key --yes' "$work/direct.out"; then fail "the summary asks for a TMDB key that was given"; fi
 echo "TMDB key from --tmdb-key-file stored for Core and the metadata worker, not printed or logged"
+grep -qx "FRAMEHALL_GATEWAY_SUBNET='10.217.39.0/28'" "$data_root/config/compose/.env" ||
+    fail "the .env does not have the gateway subnet from --gateway-subnet"
+[ "$(docker network inspect framehall_downloader-gateway --format '{{range .IPAM.Config}}{{.Subnet}}{{end}}')" = 10.217.39.0/28 ] ||
+    fail "the downloader-gateway network does not have the subnet from --gateway-subnet"
+[ "$(docker exec framehall-gateway-1 printenv FRAMEHALL_GATEWAY_CLIENTS)" = 10.217.39.0/28 ] ||
+    fail "the gateway does not serve the subnet from --gateway-subnet"
+[ "$(docker inspect framehall-downloader-1 --format '{{.State.Health.Status}}')" = healthy ] ||
+    fail "the downloader is not healthy on the other subnet"
+echo "gateway subnet from --gateway-subnet: 10.217.39.0/28"
 
 log "6. a data directory that another user owns is refused"
 remove_installation
