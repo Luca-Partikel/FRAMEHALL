@@ -187,7 +187,7 @@ releases first; an inspect-before-run path is always offered.
 
 | Topic | Status | Owner |
 | --- | --- | --- |
-| Job library: in-house on PostgreSQL vs. Procrastinate | Evaluate in Backend WP-B5, record in ADR-0005 | Backend |
+| Job library: in-house on PostgreSQL vs. Procrastinate | Decided in WP-B5 ([ADR-0005](adr/0005-job-system.md)): in-house | Backend |
 | Studio router/component library details | Decided in WP-F1 ([ADR-0008](adr/0008-frontend-stack.md)) | Frontend |
 | Mediathek download permissions per provider | Research before implementation | Source Manager |
 | YouTube terms of service and download legality per jurisdiction | Document; downloads only where permitted | Source Manager + owner |
