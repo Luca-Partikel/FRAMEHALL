@@ -477,10 +477,11 @@ Text subtitle streams (SubRip, ASS/SSA, mov_text, WebVTT inside the file)
 are served as WebVTT for both kinds of session (`streaming/subtitles.py`).
 Picture subtitles (PGS, VobSub, DVB) are only burned into a transcode.
 
-- **Conversion** (job `media.subtitles`, transcode queue, priority 10, two
-  attempts, 1 h). Reading a file for its subtitles means reading all of
-  it, so one FFmpeg pass converts every text stream of the file
-  (`build_subtitles_command`). The worker writes into
+- **Conversion** (job `media.subtitles`, transcode queue, priority -10,
+  below the stream runs, two attempts, 1 h). Reading a file for its
+  subtitles means reading all of it, so one FFmpeg pass converts every text
+  stream of the file (`build_subtitles_command`). FFmpeg stops writing a
+  file just past 16 MiB (`-fs` per output). The worker writes into
   `subtitles/<version>/.work-<job>/` below the transcode cache, checks each
   file (WebVTT, at most 16 MiB) and renames the folder to
   `subtitles/<version>/<key>/` in one step. `key` comes from the file's
@@ -490,7 +491,16 @@ Picture subtitles (PGS, VobSub, DVB) are only burned into a transcode.
   - When FFmpeg fails, an empty key folder is published: the file's
     subtitles are not offered again until the file changes. A missing file,
     a library folder outside the media folders or a timeout publish
-    nothing, so a later request tries again.
+    nothing. The same state of the file is then not converted again for an
+    hour (`SUBTITLE_FAILURE_PAUSE`), and requests answer `404` meanwhile.
+- **Limits** (Security SB-1). Each conversion reads a whole file, and any
+  viewer can ask for one, so `request_subtitles` (under an advisory lock)
+  allows at most 2 conversions queued or running per server and 1 per
+  account; the job's creator is the account. Joining the conversion of the
+  same file is always possible. A conversion does not start, and stops
+  FFmpeg within 10 s, once no live session plays the file
+  (`skipped: no_session`). A session ended by replacing it therefore
+  frees its account's place quickly.
 - **Timeline.** FFmpeg shifts the cues by the file's start time, as the HLS
   runs do (`-start_at_zero`). Every file starts with
   `X-TIMESTAMP-MAP=MPEGTS:90000,LOCAL:00:00:00.000`, which puts cue time 0
@@ -500,15 +510,20 @@ Picture subtitles (PGS, VobSub, DVB) are only burned into a transcode.
   - `subtitles/<index>.vtt` waits at most 30 s for the conversion, then
     answers `503 stream_not_ready` with `Retry-After: 2`. The request queues
     the conversion itself, once per state of the file, and counts as one of
-    the session's 6 open requests. Players must retry a `503`; a browser
-    `<track>` does not do that by itself.
+    the session's 6 open requests. While the limits are reached, it asks
+    again every second without queueing. Players must retry a `503`; a
+    browser `<track>` does not do that by itself.
   - When the conversion is over without a file, it answers `404`.
   - `text/vtt; charset=utf-8`, with the same cache and security headers as
     the other stream files.
 - **HLS.** `master.m3u8` lists every text stream as a `SUBTITLES`
   rendition (`subtitles/<index>.m3u8`, a single-segment VOD playlist of
   the whole duration):
-  - names are the stream title, else the language tag, made unique;
+  - names are the stream title, else the language tag, made unique (in
+    linear time). File tags are untrusted (Security SB-2): names keep no
+    control, format (bidi), separator, private-use or surrogate characters
+    and no `#`, since some players split lines at U+2028 or find tags
+    inside a line, and have at most 128 characters;
   - a forced stream is `FORCED=YES` and `AUTOSELECT=YES`;
   - the stream the player chose in the session request is `DEFAULT=YES`.
 
@@ -518,8 +533,9 @@ Picture subtitles (PGS, VobSub, DVB) are only burned into a transcode.
   own. The `.vtt` URLs stay available.
 
   An HLS session on a file with text subtitles queues their conversion
-  5 s after its first run, so they are usually ready when the player asks.
-  Requesting a subtitle playlist queues it too.
+  5 s after its first run, so they are usually ready when the player asks;
+  past the limits it leaves that to the player's request. Requesting a
+  subtitle playlist queues it too.
 - **Sweep.** The stream sweep also removes subtitles of files that are gone
   (after 2 minutes), of earlier states of a file, and work folders older
   than 2 hours. Names that are not version ids are left alone, and links
