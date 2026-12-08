@@ -148,6 +148,35 @@ async def test_hls_sessions_offer_their_text_subtitles(
         assert refused.json()["code"] == "stream_not_found"
 
 
+async def test_players_that_draw_subtitles_leave_them_out_of_hls(
+    client: httpx.AsyncClient,
+    viewer: dict[str, str],
+    films: Films,
+    sessions: Sessions,
+    settings: Settings,
+) -> None:
+    await select_profile(client, viewer)
+    body = await start_session(
+        client,
+        viewer,
+        sessions,
+        settings,
+        item_id=str(films.hevc),
+        request={"subtitle_renditions": False},
+    )
+    assert [entry["index"] for entry in body["subtitles"]] == [3, 4]  # still listed
+    row = await session_row(sessions, body["id"])
+    await run_stream_job(sessions, settings, row.transcode_job_id)  # type: ignore[arg-type]
+    base = _base(body["url"])
+    master = await client.get(f"{base}/master.m3u8")
+    assert master.status_code == 200
+    assert "#EXT-X-MEDIA" not in master.text
+    assert "SUBTITLES" not in master.text
+    [job] = await _subtitle_jobs(sessions)
+    await run_subtitles_job(sessions, settings, job.id)
+    assert (await client.get(f"{base}/subtitles/3.vtt")).status_code == 200
+
+
 async def test_direct_play_subtitles_wait_for_their_conversion(
     client: httpx.AsyncClient,
     viewer: dict[str, str],

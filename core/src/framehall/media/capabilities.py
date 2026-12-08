@@ -152,6 +152,11 @@ class PlaybackRequest(_Model):
     max_bitrate: int | None = Field(default=None, gt=0, description="Quality limit in bits/s")
     max_height: int | None = Field(default=None, gt=0, description="Quality limit, e.g. 720")
     allow_direct_play: bool = True
+    subtitle_renditions: bool = Field(
+        default=True,
+        description="HLS: list the text subtitles as renditions of the master playlist. "
+        "Players that draw subtitles from the WebVTT URLs themselves turn this off.",
+    )
 
     @field_validator("audio_languages")
     @classmethod
