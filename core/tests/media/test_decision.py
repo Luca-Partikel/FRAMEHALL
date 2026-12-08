@@ -933,3 +933,30 @@ def test_baseline_is_conservative() -> None:
     assert support.dynamic_ranges == (HdrFormat.SDR,)
     assert BASELINE_CAPABILITIES.hls
     assert not BASELINE_CAPABILITIES.audio_track_selection
+
+
+def test_eac3_encodes_are_limited_to_5_1() -> None:
+    """FFmpeg's E-AC-3 encoder writes at most six channels."""
+    client = ClientCapabilities(
+        containers=("mp4",),
+        video_codecs=(VideoCodecSupport(codec="h264"),),
+        audio_codecs=(AudioCodecSupport(codec="eac3", max_channels=8),),
+    )
+    source = media(audios=(audio(codec="truehd", channels=8, sample_rate=48000),))
+    decision = decide_playback(source, client, settings=TranscodeSettings(audio_encoders=("eac3",)))
+    assert decision.audio is not None
+    assert (decision.audio.codec, decision.audio.channels) == ("eac3", 6)
+
+
+@pytest.mark.parametrize(("width", "height"), [(1920, 817), (1279, 719), (3, 3)])
+def test_transcoded_sizes_are_even(width: int, height: int) -> None:
+    source = media(videos=(video(codec="mpeg2video", width=width, height=height),))
+    decision = decide_playback(source, BASELINE_CAPABILITIES)
+    assert decision.video is not None
+    assert decision.video.action is StreamAction.TRANSCODE
+    assert decision.video.width is not None
+    assert decision.video.height is not None
+    assert decision.video.width % 2 == 0
+    assert decision.video.height % 2 == 0
+    assert width - 1 <= decision.video.width <= width
+    assert height - 1 <= decision.video.height <= height
