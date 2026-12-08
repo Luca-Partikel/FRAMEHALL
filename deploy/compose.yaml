@@ -18,10 +18,11 @@
 #                    (FRAMEHALL_MEDIA_ROOT puts it elsewhere, e.g. a NAS)
 #     Downloads/     import root: the downloader writes finished       10001
 #                    downloads here, everyone else reads it
-#   metadata/ transcode/ cache/ downloads/ sources/                   10001
+#   metadata/ profiles/ transcode/ cache/ downloads/ sources/          10001
 #                    (transcode/: written by the transcoder, read-only for Core;
 #                    downloads/ and sources/: only the downloader mounts them;
-#                    metadata/: artwork from the metadata worker, served by Core)
+#                    metadata/: artwork from the metadata worker, served by Core;
+#                    profiles/: profile pictures, only Core mounts it)
 #   backups/ logs/                                                     root
 #
 # Every container runs as a non-root user with a read-only root filesystem,
@@ -45,6 +46,8 @@ x-logging: &logging
 x-hardening: &hardening
   read_only: true
   cap_drop: [ALL]
+  # Docker's default seccomp profile stays: it allows the Landlock calls with
+  # which Core locks the process that decodes profile pictures (Security AV-1).
   security_opt: ["no-new-privileges:true"]
 
 # What every FRAMEHALL process needs: the database, Valkey and its folders.
@@ -188,6 +191,9 @@ services:
       - ${FRAMEHALL_DATA_ROOT}/config/core:/srv/framehall/config
       - ${FRAMEHALL_MEDIA_ROOT:-${FRAMEHALL_DATA_ROOT}/media}:/srv/framehall/media:ro
       - ${FRAMEHALL_DATA_ROOT}/metadata:/srv/framehall/metadata
+      # Profile pictures: Core alone mounts them (Security AV-3), not the
+      # metadata worker, which writes metadata/ and talks to the internet.
+      - ${FRAMEHALL_DATA_ROOT}/profiles:/srv/framehall/profiles
       # Core serves HLS segments that the transcoder writes; it never writes here.
       - ${FRAMEHALL_DATA_ROOT}/transcode:/srv/framehall/transcode:ro
       - ${FRAMEHALL_DATA_ROOT}/cache:/srv/framehall/cache

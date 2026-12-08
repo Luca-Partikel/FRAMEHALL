@@ -14,6 +14,7 @@ UNAME_ARGV = ("uname", "-srm")
 DPKG_ARCH_ARGV = ("dpkg", "--print-architecture")
 DETECT_VM_ARGV = ("systemd-detect-virt", "--vm")
 DETECT_CONTAINER_ARGV = ("systemd-detect-virt", "--container")
+SECURITY_MODULES_PATH = "/sys/kernel/security/lsm"
 
 # Kernel machine names (uname -m) to Debian architecture names.
 _MACHINE_TO_ARCH = {
@@ -56,6 +57,9 @@ class OperatingSystem:
     init_system: str | None
     virtualization: str | None
     container: str | None
+    # The kernel's active security modules (/sys/kernel/security/lsm), or
+    # None when they cannot be read.
+    security_modules: tuple[str, ...] | None = None
 
 
 def parse_os_release(text: str) -> dict[str, str]:
@@ -196,4 +200,12 @@ def detect_operating_system(host: Host) -> OperatingSystem:
         init_system="systemd" if host.exists("/run/systemd/system") else None,
         virtualization=_detect_vm(host),
         container=_detect_container(host),
+        security_modules=_security_modules(host),
     )
+
+
+def _security_modules(host: Host) -> tuple[str, ...] | None:
+    text = host.read_text(SECURITY_MODULES_PATH)
+    if text is None:
+        return None
+    return tuple(name for name in (part.strip() for part in text.split(",")) if name)

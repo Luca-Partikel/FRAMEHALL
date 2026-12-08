@@ -17,10 +17,12 @@ from dataclasses import dataclass
 
 from framehall_installer import __version__
 from framehall_installer.detect.docker import DockerState
+from framehall_installer.detect.installation import PROFILES_MOVE
 from framehall_installer.detect.report import SystemReport
 from framehall_installer.manage.backup import RESERVE_BYTES, list_backups, size_text
 from framehall_installer.manage.maintenance import LEFTOVER_PATTERNS
 from framehall_installer.plan.certificate import file_fingerprint, short_fingerprint
+from framehall_installer.plan.checks import engine_hint
 from framehall_installer.plan.commands import CommandFailedError, Commands
 from framehall_installer.plan.executor import compose_argv
 from framehall_installer.plan.ownership import OwnershipProblem
@@ -94,6 +96,12 @@ def _system(report: SystemReport, ownership: Sequence[OwnershipProblem]) -> Sect
     else:
         compose = docker.compose.version
         findings.append(Finding(f"Docker {docker.server_version}, Compose {compose}"))
+        # update and repair refuse such an Engine (Security II-1).
+        findings.extend(
+            Finding(problem, True, engine_hint(docker.source))
+            for problem in docker.problems
+            if problem.startswith("Docker Engine ")
+        )
     space = report.data_root_space
     if space is not None:
         free = space.usage.free_bytes
@@ -118,7 +126,8 @@ def _system(report: SystemReport, ownership: Sequence[OwnershipProblem]) -> Sect
 IMPORT_ROOT = "Downloads"
 CORE_UID = 10001
 DATA_DIRECTORIES = (
-    "config", "database", "metadata", "cache", "transcode", "downloads", "sources", "logs",
+    "config", "database", "metadata", "profiles", "cache", "transcode", "downloads", "sources",
+    "logs",
 )  # fmt: skip
 
 
@@ -150,8 +159,24 @@ def _data_root(state: InstallState) -> Section:
         "Data root",
         (
             Finding(f"{root} has every directory FRAMEHALL uses"),
+            *_profiles_move(root),
             *_shared_writes(downloads, "the downloads folder"),
             _import_root(os.path.join(state.settings.effective_media_root, IMPORT_ROOT)),
+        ),
+    )
+
+
+def _profiles_move(root: str) -> tuple[Finding, ...]:
+    """Profile pictures that an interrupted move left in the root-only folder."""
+    path = os.path.join(root, PROFILES_MOVE)
+    if not os.path.lexists(path):
+        return ()
+    return (
+        Finding(
+            f"{path} holds profile pictures from an interrupted move to profiles/",
+            True,
+            "Run: framehall-installer repair, which finishes the move. If it says "
+            f"{root}/profiles/avatars exists, move the folders in {path} into it by hand",
         ),
     )
 

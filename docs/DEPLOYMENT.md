@@ -49,6 +49,7 @@ disks):
 ├── downloads/    Source Manager downloads before import
 ├── transcode/    temporary HLS segments
 ├── metadata/     artwork and metadata cache
+├── profiles/     profile pictures, which only Core reads and writes
 ├── cache/        other disposable caches
 ├── sources/      Source Manager state: film-list index, yt-dlp cache
 ├── backups/      database dumps and configuration backups
@@ -60,15 +61,16 @@ deletes original media files without explicit authorisation.
 
 ### Backups and updates
 
-Backups cover the database dump plus `config/` and `metadata/` (ADR-0014).
+Backups cover the database dump plus `config/`, `metadata/` and `profiles/`
+(ADR-0014).
 Media and downloads are the user's responsibility. The installer makes and
 restores them, and every update takes a backup first and rolls back to it if
 the new version does not become ready:
 [INSTALLATION.md](INSTALLATION.md#maintaining-an-installation). A manual
 setup can do the same by hand: `docker compose exec -T postgres pg_dump
 --format=custom --username=framehall --dbname=framehall > database.dump`
-with the stack running, and an archive of `config/` and `metadata/` that
-keeps numeric owners.
+with the stack running, and an archive of `config/`, `metadata/` and
+`profiles/` that keeps numeric owners.
 
 ## Core image
 
@@ -209,7 +211,11 @@ Core. Only the transcoder writes `transcode/`; Core serves the HLS segments
 from it and has it read-only. Only the downloader mounts `downloads/` (one
 volume, because a download is staged and hard-linked inside it) and
 `sources/`. The metadata worker mounts only `metadata/`, where it stores
-artwork; Core reads it from there.
+artwork; Core reads it from there. Only Core mounts `profiles/`, at
+`/srv/framehall/profiles`, where it keeps the profile pictures people upload
+(`profiles/avatars/<2 hex>/<32 hex>.jpg`, mode 0600): no worker sees them, in
+particular not the metadata worker, which writes `metadata/` and talks to
+the internet (Security AV-3).
 
 The downloader writes exactly one media folder, the import root
 `Downloads/` inside the media folder, mounted read-write at
@@ -400,7 +406,7 @@ with these owners:
 ├── database/                                                   999      0700
 ├── media/         movies, series, documentaries, music, personal  root  0755
 │   └── Downloads/ import root, written by the downloader       10001    0750
-├── downloads/ metadata/ transcode/ cache/ sources/             10001    0750
+├── downloads/ metadata/ profiles/ transcode/ cache/ sources/   10001    0750
 ├── backups/                                                    root     0700
 └── logs/                                                       root     0750
 ```
@@ -422,6 +428,27 @@ server: there, only the FRAMEHALL account (the one mapped to uid 10001) may
 write `Downloads/`. Then mount an SMB share with `uid=10001,dir_mode=0750`
 (or `dir_mode=1777`), not `dir_mode=0777`; NFS with `anonuid=10001` on the
 server when it does not keep owners.
+
+Profile pictures live in `profiles/avatars/<2 hex>/<32 hex>.jpg` (files 0600,
+folders 0750, uid 10001), which only Core mounts. Versions before `profiles/`
+kept them in `metadata/avatars/`, which the metadata worker can write.
+`init-data-root.sh` moves them once, while `profiles/avatars/` does not
+exist: regular files with one link and those names; everything else stays in
+`metadata/avatars/`. Because containers may run meanwhile (`repair`), nothing
+follows a path through a folder they can change: each picture is renamed
+into `.profiles-moving/` in the data root, which only root can reach, checked
+there and copied into a new file of uid 10001 with mode 0600; the finished
+tree takes the place of `profiles/avatars/` with one rename. An interrupted
+move goes on at the next run, and `framehall-installer diagnose` names a
+leftover `.profiles-moving/`. Restoring an older backup without `profiles/`
+onto the installed version moves its pictures the same way.
+
+Core decodes an uploaded profile picture in a short-lived child process that
+locks itself with Landlock. The kernel must have Landlock active (Linux 5.13
+or later with `landlock` in `/sys/kernel/security/lsm`); the installer warns
+when it is missing, and uploads then fail while everything else works. Core
+keeps Docker's default seccomp profile, which allows the Landlock calls; do
+not give it `seccomp=unconfined` or a profile without them.
 
 | Secret file | Read by | Content |
 | --- | --- | --- |

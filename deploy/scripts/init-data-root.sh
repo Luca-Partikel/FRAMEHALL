@@ -8,8 +8,9 @@
 #
 # Creates the missing directories with the owners the containers run as and
 # generates the missing secret files. It never changes, overwrites or deletes
-# anything that already exists, so it is safe to run again. The installer
-# (WP-I6) runs it.
+# anything that already exists, so it is safe to run again; the one exception
+# moves profile pictures from metadata/ to profiles/ (see move_avatars). The
+# installer (WP-I6) runs it.
 set -eu
 
 CORE_UID=10001        # core/Dockerfile
@@ -133,9 +134,101 @@ fi
 refuse_shared_writes "$imports" "the import root" "$share_hint"
 make_dir "$root/downloads" "$CORE_UID:$CORE_UID" 0750
 refuse_shared_writes "$root/downloads" "the downloads folder"
-for dir in metadata transcode cache sources; do
+for dir in metadata profiles transcode cache sources; do
     make_dir "$root/$dir" "$CORE_UID:$CORE_UID" 0750
 done
+
+# Profile pictures were stored in metadata/avatars/, which the metadata
+# worker, a container that talks to the internet, can read and write. Core
+# now keeps them in profiles/avatars/, which only Core mounts (Security
+# AV-3). They move once, while profiles/avatars does not exist yet. Moved:
+# regular files with one link and the names Core gives them,
+# avatars/<2 hex>/<32 hex>.jpg. Everything else stays in metadata/.
+#
+# The folders on both sides can be changed by a container while this runs
+# (repair runs it with FRAMEHALL up), so nothing here follows a path through
+# them: a picture is renamed out of metadata/ into a folder only root can
+# reach, outside every mount; there it is checked and copied to a new file
+# with Core's owner and mode 0600, so no link or open file of the metadata
+# worker reaches the copy; and the finished tree takes the place of
+# profiles/avatars with one rename, which follows no link and fails when
+# something other than an empty folder is there. An interrupted move goes on
+# at the next run.
+# core_dir PATH: a folder of Core's (10001, 0750) inside the root-only one.
+core_dir() {
+    if [ ! -d "$1" ]; then
+        mkdir "$1"
+        chown "$CORE_UID:$CORE_UID" "$1"
+        chmod 0750 "$1"
+    fi
+}
+
+move_avatars() {
+    from="$root/metadata/avatars"
+    to="$root/profiles/avatars"
+    work="$root/.profiles-moving"
+    if [ -L "$work" ] || { [ -e "$work" ] && [ ! -d "$work" ]; }; then
+        fail "$work is not a directory; remove it and run this script again"
+    fi
+    if [ -e "$to" ] || [ -L "$to" ]; then
+        if [ -d "$work" ]; then
+            printf 'init-data-root: %s holds profile pictures from an interrupted move, but %s exists; move them by hand\n' \
+                "$work" "$to" >&2
+        fi
+        return 0
+    fi
+    hex='[0-9a-f]'
+    hex8="$hex$hex$hex$hex$hex$hex$hex$hex"
+    if [ -d "$from" ] && [ ! -L "$from" ]; then
+        for shard in "$from"/*; do
+            prefix=${shard##*/}
+            # shellcheck disable=SC2254 # $hex is a pattern
+            case $prefix in
+                $hex$hex) ;;
+                *) continue ;;
+            esac
+            [ -d "$shard" ] && [ ! -L "$shard" ] || continue
+            for file in "$shard"/*.jpg; do
+                name=${file##*/}
+                # shellcheck disable=SC2254 # $hex8 is a pattern
+                case $name in
+                    $hex8$hex8$hex8$hex8.jpg) ;;
+                    *) continue ;;
+                esac
+                [ -f "$file" ] && [ ! -L "$file" ] \
+                    && [ "$(stat -c %h "$file" 2>/dev/null)" = 1 ] || continue
+                if [ ! -d "$work" ]; then
+                    mkdir -m 0700 "$work"
+                fi
+                mkdir -p "$work/in/$prefix"
+                [ ! -e "$work/in/$prefix/$name" ] || continue
+                mv -T "$file" "$work/in/$prefix/$name" || continue
+            done
+        done
+    fi
+    [ -d "$work" ] || return 0
+    core_dir "$work/avatars"
+    for file in "$work"/in/*/*; do
+        [ -e "$file" ] || [ -L "$file" ] || continue
+        name=${file##*/}
+        prefix=${file%/*}
+        prefix=${prefix##*/}
+        copy="$work/avatars/$prefix/$name"
+        if [ -f "$file" ] && [ ! -L "$file" ] && [ ! -e "$copy" ]; then
+            core_dir "$work/avatars/$prefix"
+            install -o "$CORE_UID" -g "$CORE_UID" -m 0600 "$file" "$copy"
+        fi
+        rm -rf "$file"
+    done
+    moved=$(find "$work/avatars" -type f | wc -l)
+    if [ "$moved" -gt 0 ]; then
+        mv -T "$work/avatars" "$to" \
+            || fail "cannot move the profile pictures in $work/avatars to $to; move them by hand"
+        printf 'moved    %s profile pictures from %s to %s\n' "$moved" "$from" "$to"
+    fi
+    rm -rf "$work"
+}
+move_avatars
 make_dir "$root/backups" root:root 0700
 make_dir "$root/logs" root:root 0750
 

@@ -37,6 +37,10 @@ def make_commands(**changes: object) -> FakeCommands:
     return commands
 
 
+# A profile picture as Core names it (profiles/avatars/<2 hex>/<32 hex>.jpg).
+PICTURE = "ab0123456789abcdef0123456789abcd.jpg"
+
+
 def make_data_root(root: Path) -> None:
     """The parts of a data root the maintenance operations read and write."""
     for directory in (
@@ -44,6 +48,7 @@ def make_data_root(root: Path) -> None:
         "config/secrets",
         "config/core",
         "metadata/artwork",
+        "profiles/avatars/ab",
         "media/movies",
         "media/Downloads",
         "downloads",
@@ -60,6 +65,7 @@ def make_data_root(root: Path) -> None:
     os.chmod(root / "config/secrets/postgres_password", 0o600)
     (root / "config/core/config.toml").write_text("name = 'old'\n")
     (root / "metadata/artwork/poster.jpg").write_bytes(b"poster-1")
+    (root / "profiles/avatars/ab" / PICTURE).write_bytes(b"picture-1")
     (root / "media/movies/film.mkv").write_bytes(b"film")
     (root / "downloads/part.bin").write_bytes(b"part")
     # Caddy's root certificate, created when Caddy first starts.

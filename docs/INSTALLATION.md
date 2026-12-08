@@ -235,7 +235,7 @@ means "shown, not run").
 
 | Command | What it does |
 | --- | --- |
-| `backup` | Backs up the database, `config/` and `metadata/` to `<data>/backups/` (FRAMEHALL keeps running) |
+| `backup` | Backs up the database, `config/`, `metadata/` and `profiles/` to `<data>/backups/` (FRAMEHALL keeps running) |
 | `backups` | Lists the backups with their reason, size and image |
 | `restore BACKUP` | Puts a backup's data back; the installed version stays |
 | `update [--image IMAGE]` | Updates to this bundle and image; backs up first and rolls back by itself if the new version does not become ready |
@@ -261,9 +261,11 @@ installation from before it, run `update` with this installer first.
 A backup is a directory `framehall-<time>-<reason>` in `<data>/backups/`
 (root only) with `database.dump` (`pg_dump`, custom format), `config.tar`
 (the Compose project, secrets, Core's configuration and Caddy's certificate
-authority, with owners and modes), `metadata.tar` and `manifest.json`
-(time, reason, settings, image, schema revision, PostgreSQL version and a
-SHA-256 for every file). Media and downloads are not included: back them up
+authority, with owners and modes), `metadata.tar`, `profiles.tar` (profile
+pictures) and `manifest.json` (format, time, reason, settings, image, schema
+revision, PostgreSQL version and a SHA-256 for every file). Backups of
+format 1, from installers before `profiles/`, have no `profiles.tar` and
+still restore. Media and downloads are not included: back them up
 with your usual tools. The reasons are `manual`, `before-update`,
 `before-restore`, `before-uninstall`. A backup holds the database and
 Valkey passwords and the private key of FRAMEHALL's certificate authority:
@@ -282,9 +284,13 @@ directory above it, every file in it is a regular file of root's that group
 and others cannot write, and every checksum matches. It keeps the checked
 files open and reads only from them, so replacing a file afterwards changes
 nothing. Then it makes a safety backup (`--no-safety-backup` skips it), stops
-FRAMEHALL, swaps `config/` and `metadata/` for the backup's (the current
-Compose project stays), replaces the database in one transaction and starts
-FRAMEHALL again. If any step fails, the previous directories and the safety
+FRAMEHALL, swaps `config/`, `metadata/` and `profiles/` for the backup's
+(the current Compose project stays), prepares the data directory for the
+installed version as `repair` does, replaces the database in one transaction
+and starts FRAMEHALL again. A backup of format 1 keeps its profile pictures
+in `metadata/avatars/`: `profiles/` starts empty and the pictures move there
+(see [DEPLOYMENT.md](DEPLOYMENT.md#data-root-and-secrets)); `rollback` leaves them
+where the older version looks for them. If any step fails, the previous directories and the safety
 backup's database come back. A restore keeps Caddy's certificate authority
 from the backup, so devices that trusted it keep working.
 
@@ -306,7 +312,7 @@ downloads its images while FRAMEHALL keeps running. Then it stops
 FRAMEHALL, makes a `before-update` backup, switches to the new project,
 starts the new version (which migrates the database) and checks readiness.
 If the new version does not become ready, the update rolls back by itself:
-`config/`, `metadata/` and the database come back from the backup and the
+`config/`, `metadata/`, `profiles/` and the database come back from the backup and the
 previous version starts again. Without `--image` the image stays and only
 the Compose files of the bundle change; if nothing would change, `update`
 says so and stops. The new `.env` keeps every line that sets a variable the
@@ -321,8 +327,10 @@ that backup are replaced; the safety backup keeps them.
 
 ### Repair and diagnostics
 
-`diagnose` reports the installation state, Docker, free space, the data
-directory and the media directory's `Downloads/` import root, each
+`diagnose` reports the installation state, Docker (an Engine older than
+28.0 is a problem), free space, the data directory (with a
+`.profiles-moving/` left by an interrupted move of profile pictures) and the
+media directory's `Downloads/` import root, each
 container's health, readiness, the root certificate's
 fingerprint and its short form, backups and leftovers of earlier restores; it exits with 1 when
 it finds a problem. `--output FILE`
@@ -342,7 +350,8 @@ Data and version stay.
 directory stays, and installing again with `install --yes --reuse-data`
 continues with it. `uninstall --remove-data` first makes a
 `before-uninstall` backup (`--no-backup` skips it), then deletes `config/`,
-`database/`, `metadata/`, `cache/`, `transcode/`, `sources/` and `logs/`. It keeps
+`database/`, `metadata/`, `profiles/`, `cache/`, `transcode/`, `sources/` and
+`logs/`. It keeps
 `media/`, `downloads/`, `backups/` and a media directory elsewhere, also
 when the data directory is reached through a link. The installer refuses a
 media directory inside one of the deleted directories. Docker stays
