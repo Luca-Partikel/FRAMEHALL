@@ -12,10 +12,13 @@
 services:
   core:
     environment:
-      # Core is reachable only on the Compose networks, where Caddy is the
-      # only HTTP client, so its forwarded headers are trusted. Caddy replaces
-      # an X-Forwarded-For header sent by a client with the client's address.
-      FRAMEHALL_TRUSTED_PROXIES: "*"
+      # Core is not published in this mode: only containers on the Compose
+      # networks reach it, and Caddy is the only HTTP client among them.
+      # Docker gives those containers addresses from the private ranges, so
+      # forwarded headers are trusted from there. Core refuses '*' in
+      # production. Caddy replaces an X-Forwarded-For header sent by a client
+      # with the client's address, so a client cannot forge its own.
+      FRAMEHALL_TRUSTED_PROXIES: "10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,fc00::/7"
 
   caddy:
     image: ${FRAMEHALL_CADDY_IMAGE:-docker.io/library/caddy:2@sha256:4851e54a46b206517c574821bb5cc67f170d2156041e9fbc4c9193b45e84a75b}
