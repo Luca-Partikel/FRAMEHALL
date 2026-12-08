@@ -5,7 +5,9 @@
 # Compose project into it the way the installer will, and checks:
 #   1. direct mode: migrations run once, Core becomes healthy and ready, every
 #      container runs hardened as its own non-root user, PostgreSQL and Valkey
-#      are unpublished and Valkey requires its password;
+#      are unpublished and Valkey requires its password; the worker takes jobs
+#      from its queues, has no route out, runs FFprobe, and sees the media at
+#      the same path as Core, read-only in both;
 #   2. data survives `docker compose down` and a new `up`;
 #   3. managed Caddy mode: Core is unpublished and ready over HTTPS with a
 #      certificate from Caddy's internal CA, by host name and by IP address;
@@ -145,14 +147,56 @@ compose up --detach --wait --wait-timeout 180
     || fail "the migrate service did not exit with 0"
 check_ready "http://127.0.0.1:$core_port"
 
-log "checking that PostgreSQL and Valkey are not published"
+log "checking that PostgreSQL, Valkey and the worker are not published"
 check_unpublished postgres
 check_unpublished valkey
+check_unpublished worker
 
 log "checking the container hardening (user, read-only, capabilities)"
 check_hardening core 10001
+check_hardening worker 10001
 check_hardening postgres 999
 check_hardening valkey 999
+
+log "checking the worker"
+started=""
+for _ in $(seq 1 30); do
+    started=$(compose logs --no-color --no-log-prefix worker | grep -F worker_started || true)
+    [ -n "$started" ] && break
+    sleep 1
+done
+printf '%s\n' "$started"
+case $started in
+    *'"default": 2'*'"media": 1'* | *"'default': 2"*"'media': 1"*) ;;
+    *) fail "the worker did not start on the default and media queues" ;;
+esac
+# shellcheck disable=SC2016 # a Go template, not shell
+networks=$($sudo docker inspect --format '{{range $name, $_ := .NetworkSettings.Networks}}{{$name}} {{end}}' \
+    "$(compose ps --quiet worker)")
+printf 'worker networks: %s\n' "$networks"
+[ "$networks" = "${project}_backend " ] || fail "the worker is on other networks than backend"
+compose exec -T worker ffprobe -hide_banner -version | sed -n 1p
+
+log "checking that Core and the worker see the media read-only at the same path"
+$sudo sh -c "printf 'stack test\n' > '$root/media/stack-test-file.txt'"
+for service in core worker; do
+    seen=$(compose exec -T "$service" cat /srv/framehall/media/stack-test-file.txt) \
+        || fail "$service cannot read /srv/framehall/media"
+    [ "$seen" = "stack test" ] || fail "$service sees other media: $seen"
+    if denied=$(compose exec -T "$service" sh -c \
+        ': > /srv/framehall/media/written-by-container' 2>&1); then
+        fail "$service could write into the media folder"
+    fi
+    printf '%s: %s\n' "$service" "$denied"
+    case $denied in
+        *"Read-only file system"*) ;;
+        *) fail "$service: writing into the media folder failed for another reason" ;;
+    esac
+    roots=$(compose exec -T "$service" printenv FRAMEHALL_MEDIA_ROOTS)
+    [ "$roots" = /srv/framehall/media ] || fail "$service has FRAMEHALL_MEDIA_ROOTS=$roots"
+done
+$sudo test ! -e "$root/media/written-by-container" || fail "a container wrote into the media folder"
+$sudo rm "$root/media/stack-test-file.txt"
 
 log "checking that Valkey requires its password"
 reply=$(compose exec -T valkey valkey-cli ping 2>&1 || true)

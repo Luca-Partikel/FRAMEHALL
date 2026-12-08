@@ -82,7 +82,7 @@ docker build -t framehall-core:dev core/
 | Base | `python:3.13-slim-trixie` (Debian 13), pinned by digest |
 | Build | Multi-stage. `uv sync --locked --no-dev --no-editable` installs the locked dependencies and the `framehall` package into `/opt/framehall/venv`; the runtime stage contains no uv, no source tree and no build cache |
 | User | uid/gid `10001` (`framehall`), never root. Another `--user` works too, because the image needs no passwd entry |
-| Entrypoint | `framehall`; default command `serve` on port 8080. `migrate` applies the migrations and exits; the worker command follows with WP-B5 |
+| Entrypoint | `framehall`; default command `serve` on port 8080. `migrate` applies the migrations and exits; `worker` runs background jobs |
 | Health check | `framehall-healthcheck` requests `GET /health/ready` on `127.0.0.1:8080` (override with `FRAMEHALL_HEALTHCHECK_URL`). Worker containers serve no HTTP and override the check in Compose |
 | Environment | `FRAMEHALL_ENVIRONMENT=production`; everything else as in [core/README.md](../core/README.md#configuration) |
 | Writes | None in the image. Runs with a read-only root filesystem; give it a `tmpfs` on `/tmp` |
@@ -185,10 +185,17 @@ hand with an image built from source (see [Manual setup](#manual-setup)).
 | `valkey` | `valkey/valkey:8`, pinned by digest | uid 999 | Password required; no persistence, because Valkey holds no durable state (ADR-0004) |
 | `migrate` | Core image | uid 10001 | One-shot `framehall migrate`; Core starts only after it exited with 0 |
 | `core` | Core image (`FRAMEHALL_IMAGE`) | uid 10001 | `framehall serve`; media mounted read-only |
+| `worker` | Core image | uid 10001 | `framehall worker` on the `default` (2 at a time) and `media` (1) queues, for example library scans with FFprobe; media mounted read-only; no health check, because it serves no HTTP |
 | `caddy` | `caddy:2`, pinned by digest | uid 10002 | Only in the managed HTTPS mode |
 
-The worker (`framehall worker`, same image) joins with the job framework
-(WP-B5).
+Core and the worker see the media folder (`FRAMEHALL_MEDIA_ROOT`, by default
+`media/` in the data root) at the same path, `/srv/framehall/media`, mounted
+read-only in both: FRAMEHALL never writes into it. `FRAMEHALL_MEDIA_ROOTS`
+tells Core that libraries may only use folders inside it. The worker also
+writes `metadata/` and `cache/`, like Core. The `transcode` queue (with
+`transcode/` and GPU devices) and the `sources` queue (with `downloads/` and
+internet access) join the worker with their jobs; until then their jobs wait
+in the queue.
 
 Every container runs as a non-root user with a read-only root filesystem
 (`tmpfs` where a service needs scratch space), all capabilities dropped and
@@ -199,9 +206,9 @@ the `net.ipv4.ip_unprivileged_port_start` sysctl instead of a capability. No
 container mounts the Docker socket. Logs use the `json-file` driver with three
 files of 10 MB per container; services restart `unless-stopped`.
 
-PostgreSQL and Valkey are only on the `backend` network, which is `internal`
-(no published ports, no route out). Core is on `backend` and `frontend`;
-Caddy only on `frontend`.
+PostgreSQL, Valkey and the worker are only on the `backend` network, which is
+`internal` (no published ports, no route out). Core is on `backend` and
+`frontend`; Caddy only on `frontend`.
 
 ### Access modes
 
@@ -356,10 +363,13 @@ prepares a throwaway data root, installs the project into it as above and
 checks:
 
 - direct mode: the migrations run once, Core becomes healthy and every
-  readiness check is `ok`; Core, PostgreSQL and Valkey run as their own
-  non-root users with read-only root filesystems, no capabilities and
-  `no-new-privileges`; PostgreSQL and Valkey are not published; Valkey
-  refuses commands without its password;
+  readiness check is `ok`; Core, the worker, PostgreSQL and Valkey run as
+  their own non-root users with read-only root filesystems, no capabilities
+  and `no-new-privileges`; PostgreSQL, Valkey and the worker are not
+  published; Valkey refuses commands without its password; the worker starts
+  on the `default` and `media` queues, is only on the `backend` network and
+  runs FFprobe; Core and the worker read the same file in the media folder at
+  `/srv/framehall/media` and cannot write there;
 - a row written before `docker compose down` is still there after the next
   `up`;
 - managed HTTPS mode: Core is not published; Caddy runs hardened as uid
