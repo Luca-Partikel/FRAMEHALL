@@ -122,7 +122,7 @@ class AnyPublicUrlProvider(Provider):
         name="Any URL",
         description="Test provider for direct URLs.",
         capabilities=frozenset({Capability.RESOLVE_ITEM, Capability.DOWNLOAD}),
-        url_policy=UrlPolicy(),
+        url_policy=UrlPolicy(schemes=frozenset({"https", "http"}), ports=None),
         download_rules=DownloadRules(rights_bases=frozenset({RightsBasis.RIGHTS_HOLDER})),
     )
 
@@ -145,7 +145,9 @@ class LanProvider(AnyPublicUrlProvider):
         name="LAN",
         description="Test provider for the local network.",
         capabilities=frozenset({Capability.RESOLVE_ITEM, Capability.DOWNLOAD}),
-        url_policy=UrlPolicy(network_scope=NetworkScope.LOCAL),
+        url_policy=UrlPolicy(
+            schemes=frozenset({"https", "http"}), ports=None, network_scope=NetworkScope.LOCAL
+        ),
         download_rules=DownloadRules(own_storage=True),
     )
 

@@ -37,7 +37,13 @@ from framehall.sources.models import (
     SubtitleTrack,
     Thumbnail,
 )
-from framehall.sources.provider import Provider, ProviderConfig, ProviderInfo, SelfTestCheck
+from framehall.sources.provider import (
+    Provider,
+    ProviderConfig,
+    ProviderContext,
+    ProviderInfo,
+    SelfTestCheck,
+)
 from framehall.sources.registry import (
     AcceptedUrl,
     InMemoryProviderStateStore,
@@ -48,6 +54,7 @@ from framehall.sources.registry import (
     ProviderTestResult,
 )
 from framehall.sources.urls import (
+    NetworkRules,
     NetworkScope,
     UrlPolicy,
     ValidatedUrl,
@@ -73,11 +80,13 @@ __all__ = [
     "ItemReference",
     "LicenseInfo",
     "MediaFormat",
+    "NetworkRules",
     "NetworkScope",
     "NoProviderForUrlError",
     "Provider",
     "ProviderConfig",
     "ProviderConfigError",
+    "ProviderContext",
     "ProviderDisabledError",
     "ProviderInfo",
     "ProviderRegistrationError",

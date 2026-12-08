@@ -11,6 +11,7 @@ from framehall.sources.errors import UrlRejectedError, UrlRejection
 from framehall.sources.urls import (
     MAX_REDIRECTS,
     MAX_URL_LENGTH,
+    NetworkRules,
     NetworkScope,
     UrlPolicy,
     check_destination,
@@ -20,9 +21,17 @@ from framehall.sources.urls import (
 )
 from tests.sources.conftest import FakeResolver
 
-PUBLIC = UrlPolicy()
-LOCAL = UrlPolicy(network_scope=NetworkScope.LOCAL)
-VIDEO_SITE = UrlPolicy(schemes=frozenset({"https"}), hosts=frozenset({"videos.example.com"}))
+ANY = frozenset({"https", "http"})
+PUBLIC = UrlPolicy(schemes=ANY, ports=None)
+RULES = NetworkRules(
+    local_networks=frozenset(
+        ipaddress.ip_network(network)
+        for network in ("10.0.0.0/8", "192.168.0.0/16", "100.64.0.0/10", "fd00::/8")
+    ),
+    local_hosts=frozenset({"nas.local"}),
+)
+LOCAL = UrlPolicy(schemes=ANY, ports=None, network_scope=NetworkScope.LOCAL, network=RULES)
+VIDEO_SITE = UrlPolicy(hosts=frozenset({"videos.example.com"}))
 
 
 def rejection(raw: str, policy: UrlPolicy = PUBLIC) -> UrlRejection:
@@ -208,22 +217,33 @@ def test_host_allowlist_rejects_lookalikes(raw: str, reason: UrlRejection) -> No
     assert rejection(raw, VIDEO_SITE) is reason
 
 
+def test_defaults_accept_https_on_port_443_only() -> None:
+    assert validate_url("https://videos.example.com/", UrlPolicy()).port == 443
+    assert rejection("http://videos.example.com/", UrlPolicy()) is UrlRejection.SCHEME_NOT_ALLOWED
+    assert rejection("https://videos.example.com:8443/", UrlPolicy()) is (
+        UrlRejection.PORT_NOT_ALLOWED
+    )
+
+
 def test_port_allowlist() -> None:
-    policy = UrlPolicy(ports=frozenset({443}))
+    policy = UrlPolicy(schemes=ANY, ports=frozenset({443}))
     assert validate_url("https://videos.example.com/", policy).port == 443
     assert rejection("https://videos.example.com:8443/", policy) is UrlRejection.PORT_NOT_ALLOWED
     assert rejection("http://videos.example.com/", policy) is UrlRejection.PORT_NOT_ALLOWED
 
 
-def test_local_scope_allows_private_networks_only() -> None:
+def test_local_scope_reaches_only_listed_networks_and_hosts() -> None:
     for raw in [
         "http://192.168.1.20/",
-        "http://10.1.2.3:8096/",
+        "https://10.1.2.3/",
         "http://[fd12::1]/",
         "http://nas.local/",
     ]:
         validate_url(raw, LOCAL)
     for raw, reason in [
+        ("http://172.17.0.1/", UrlRejection.ADDRESS_NOT_ALLOWED),  # not listed
+        ("http://10.1.2.3:8096/", UrlRejection.PORT_NOT_ALLOWED),  # only 80 and 443
+        ("http://printer.lan/", UrlRejection.INTERNAL_HOST),  # not listed
         ("http://127.0.0.1/", UrlRejection.ADDRESS_NOT_ALLOWED),
         ("http://169.254.169.254/", UrlRejection.ADDRESS_NOT_ALLOWED),
         ("http://localhost/", UrlRejection.INTERNAL_HOST),
@@ -231,6 +251,64 @@ def test_local_scope_allows_private_networks_only() -> None:
         ("http://[::ffff:127.0.0.1]/", UrlRejection.ADDRESS_NOT_ALLOWED),
     ]:
         assert rejection(raw, LOCAL) is reason
+
+
+@pytest.mark.parametrize("scope", ["public", "local"])
+@pytest.mark.parametrize(
+    "raw",
+    [
+        "http://host.docker.internal:2375/containers/json",
+        "http://gateway.docker.internal/",
+        "http://host.containers.internal/",
+    ],
+)
+def test_container_host_names_are_always_refused(raw: str, scope: str) -> None:
+    policy = LOCAL if scope == "local" else PUBLIC
+    assert rejection(raw, policy) is UrlRejection.INTERNAL_HOST
+
+
+def test_empty_rules_make_the_local_scope_as_strict_as_public() -> None:
+    policy = UrlPolicy(schemes=ANY, ports=None, network_scope=NetworkScope.LOCAL)
+    assert rejection("http://192.168.1.20/", policy) is UrlRejection.ADDRESS_NOT_ALLOWED
+    assert rejection("http://nas.local/", policy) is UrlRejection.INTERNAL_HOST
+    validate_url("https://videos.example.com/", policy)
+
+
+def test_extra_local_ports() -> None:
+    rules = NetworkRules(
+        local_networks=frozenset({ipaddress.ip_network("10.0.0.0/8")}),
+        local_ports=frozenset({8096}),
+    )
+    policy = UrlPolicy(schemes=ANY, ports=None, network_scope=NetworkScope.LOCAL, network=rules)
+    validate_url("http://10.1.2.3:8096/", policy)
+    assert rejection("http://10.1.2.3/", policy) is UrlRejection.PORT_NOT_ALLOWED
+    validate_url("http://93.184.215.14:8080/", policy)  # public destinations are not limited
+
+
+def test_own_connected_and_denied_networks() -> None:
+    rules = NetworkRules(
+        local_networks=frozenset(
+            {ipaddress.ip_network("192.168.1.0/24"), ipaddress.ip_network("10.0.0.0/8")}
+        ),
+        own_addresses=frozenset({ipaddress.ip_address("192.168.1.5")}),
+        connected_networks=frozenset(
+            {ipaddress.ip_network("192.168.1.0/24"), ipaddress.ip_network("172.18.0.0/16")}
+        ),
+        denied_networks=frozenset(
+            {ipaddress.ip_network("10.9.0.0/16"), ipaddress.ip_network("93.184.215.0/24")}
+        ),
+    )
+    local = UrlPolicy(schemes=ANY, ports=None, network_scope=NetworkScope.LOCAL, network=rules)
+    public = UrlPolicy(schemes=ANY, ports=None, network=rules)
+    validate_url("http://192.168.1.20/", local)  # connected but listed
+    for raw, policy in [
+        ("http://192.168.1.5/", local),  # the server itself, even though listed
+        ("http://172.18.0.3/", local),  # FRAMEHALL's own Docker network
+        ("http://10.9.1.1/", local),  # denied wins over listed
+        ("http://93.184.215.14/", public),  # denied public range
+        ("http://[::ffff:192.168.1.5]/", local),
+    ]:
+        assert rejection(raw, policy) is UrlRejection.ADDRESS_NOT_ALLOWED
 
 
 @pytest.mark.parametrize(
@@ -256,8 +334,10 @@ def test_local_scope_allows_private_networks_only() -> None:
 )
 def test_address_rules(address: str, public: bool, local: bool) -> None:
     parsed = ipaddress.ip_address(address)
-    assert is_address_allowed(parsed, NetworkScope.PUBLIC) is public
-    assert is_address_allowed(parsed, NetworkScope.LOCAL) is local
+    assert is_address_allowed(parsed, NetworkScope.PUBLIC, RULES) is public
+    assert is_address_allowed(parsed, NetworkScope.LOCAL, RULES) is local
+    if not public:
+        assert not is_address_allowed(parsed, NetworkScope.LOCAL)  # nothing listed
 
 
 def test_scoped_ipv6_address_is_never_allowed() -> None:
@@ -367,7 +447,7 @@ class TestRedirects:
         assert caught.value.reason is UrlRejection.TOO_MANY_REDIRECTS
 
     def test_insecure_redirect_can_be_allowed_explicitly(self) -> None:
-        policy = UrlPolicy(allow_insecure_redirects=True)
+        policy = UrlPolicy(schemes=ANY, ports=None, allow_insecure_redirects=True)
         target = validate_redirect(self.current, "http://media.example.org/", policy, hops=0)
         assert target.scheme == "http"
 

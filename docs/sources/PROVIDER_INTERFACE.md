@@ -14,7 +14,8 @@ PostgreSQL and the API come later (see "Limitations").
 
 | Module | Contents |
 | --- | --- |
-| `urls.py` | `UrlPolicy`, `validate_url`, `check_destination`, `validate_redirect`, `is_address_allowed` |
+| `urls.py` | `UrlPolicy`, `NetworkRules`, `validate_url`, `check_destination`, `validate_redirect`, `is_address_allowed` |
+| `netinfo.py` | Detection of the server's own addresses and attached networks from `/proc/net` |
 | `capabilities.py` | `Capability`, `DownloadRules`, `RightsBasis`, `decide_download` with `DownloadReason` |
 | `models.py` | `RemoteItem`, `LicenseInfo`, `CollectionPage`, `ItemReference`, `MediaFormat`, `SubtitleTrack` |
 | `provider.py` | `Provider` base class, `ProviderInfo`, `ProviderConfig`, registration checks |
@@ -70,17 +71,20 @@ Every URL a user submits, and every redirect target, is checked twice.
 
 - At most 2048 characters; no whitespace, control characters, backslashes or
   invisible characters (header injection, parser confusion).
-- Scheme must be in the provider's allowlist and be `http` or `https`.
+- Scheme must be in the provider's allowlist and be `http` or `https`. The
+  default policy accepts only `https` on port 443; providers widen it
+  explicitly (for example the direct URL provider adds `http` and port 80).
 - No user name or password, and no `@` anywhere in the authority.
-- Ports 1–65535 only; optional per-provider port allowlist.
+- Ports 1–65535 only, within the provider's port allowlist.
 - Host names are converted to IDNA, lower-cased, and must be valid DNS
   labels. Numeric forms that resolvers read as IPv4 shorthand
   (`2130706433`, `0x7f000001`, `0177.0.0.1`, `127.1`) are refused as
   ambiguous.
 - Single-label hosts (`redis`, `postgres`: the Compose service names),
-  `localhost` and `*.localhost` are always refused; `.local`, `.lan`,
-  `.internal`, `.intranet`, `.home.arpa` and `.corp` are refused for public
-  providers.
+  `localhost`, `*.localhost`, `*.docker.internal` (Docker host gateway) and
+  `*.containers.internal` are always refused. `.local`, `.lan`, `.internal`,
+  `.intranet`, `.home.arpa` and `.corp` names are refused unless the provider
+  uses the local scope and the administrator listed the host.
 - Optional host allowlist: a URL matches a listed domain or its subdomains,
   never a look-alike (`videos.example.com.evil.example`).
 - IP literals are checked like resolved addresses (below). The normalised URL
@@ -94,10 +98,22 @@ rebinding) cannot redirect the connection.
 | Address class | Public providers | Local providers |
 | --- | --- | --- |
 | Globally routable unicast | allowed | allowed |
-| Private: 10/8, 172.16/12, 192.168/16, 100.64/10 (CGNAT), fc00::/7 | refused | allowed |
+| Private (10/8, 172.16/12, 192.168/16, 100.64/10, fc00::/7) and networks the server is attached to | refused | allowed only inside a network the administrator listed, on ports 80 and 443 plus listed ports |
+| The server's own addresses; administrator deny list | refused | refused |
 | Loopback, unspecified (0/8, ::), link-local incl. 169.254.169.254, multicast, reserved, broadcast, documentation, benchmarking | refused | refused |
 | IPv4-mapped (`::ffff:a.b.c.d`) and NAT64 (`64:ff9b::/96`) | as the embedded IPv4 | as the embedded IPv4 |
 | 6to4, Teredo, IPv4-compatible, scoped IPv6 (`%eth0`) | refused | refused |
+
+**Network rules.** `NetworkRules` hold the server-wide settings: the local
+networks, host names and extra ports that local-scope providers may reach
+(empty by default, so the local scope reaches nothing private until the
+administrator lists it), a deny list that wins over everything, and the
+detected facts. `detect_network_rules()` reads `/proc/net/route`,
+`/proc/net/fib_trie` and `/proc/net/if_inet6`: the server's own addresses
+are always refused, and the networks it is attached to (inside Docker: the
+FRAMEHALL service network with PostgreSQL and Valkey, and the host gateway)
+are refused unless the administrator lists them. The registry applies the
+rules to every provider's policy.
 
 **Redirects (`validate_redirect`)**: at most 5; relative targets are
 resolved against the current URL; the target is validated like a new URL
@@ -121,12 +137,22 @@ accepted = await registry.accept_url(raw)   # plus the DNS destination check
 
 - Configuration is a Pydantic model per provider (`extra="forbid"`, frozen).
   Validation errors list field locations and error types, never the
-  submitted values. Credentials use `SecretStr`; status output masks them.
+  submitted values. Credentials must use `SecretStr`: registration refuses
+  a configuration field with a sensitive name (`api_key`, `password`,
+  `token`, `cookies`, ...) of another type, also in nested models. Status
+  output masks secrets as `**********`; that mask is refused as a submitted
+  value, and a secret left out of `configure()` keeps its stored value.
 - Stored configuration that no longer validates (after an update) disables
   the provider and logs the failing fields; stored state for providers that
   are no longer registered is ignored with a warning.
 - Self-tests run with a 15 s timeout; exceptions and timeouts become failed
-  checks that name only the exception type.
+  checks that name only the exception type, and the log records only the
+  type (exception text can contain URLs with keys).
+- URLs that providers return (`RemoteItem.url`, thumbnails, licence links,
+  listing entries, `external_link()`) must be plain `http`/`https` links
+  without credentials; `javascript:`, `data:` and other schemes are refused
+  when the model is built. Local directory items use `local:<root>/<path>`
+  locators, which are never links.
 - URL routing reports an unsafe URL (`UrlRejectedError` with its reason)
   in preference to "no provider", so users see why a URL was refused.
 
@@ -145,13 +171,19 @@ accepted = await registry.accept_url(raw)   # plus the DNS destination check
 ## 7. Limitations
 
 - Provider state is kept in the in-memory store. The PostgreSQL store (table
-  `providers`) needs the first migration from WP-B1 and follows with WP-S5 or
-  WP-S9; stored secrets then need encryption at rest (to agree with the
-  Security workstream).
+  `providers`) needs the first migration from WP-B1. Before it lands, secret
+  fields must be encrypted at rest with a key outside the database (security
+  review finding 3); that needs a cryptography dependency and an ADR.
+- yt-dlp opens its own connections, so `check_destination` does not cover
+  them. The yt-dlp provider (WP-S3) ships only together with an egress proxy
+  that applies these network rules to every connection (security review
+  finding 2).
 - There is no transfer (download) method yet; WP-S4 adds the HTTP client
   that connects only to the addresses `check_destination` returned and
   re-checks every redirect.
+- The administrator settings in `NetworkRules` (local networks, hosts,
+  ports, deny list) are constructor arguments for now; they become server
+  settings with WP-B7 and the Source Manager API (WP-S9). Until then nothing
+  is listed, so local-scope providers reach no private address.
 - Rights bases are an input to `decide_download`; recording them per source
   (who, when) comes with subscriptions (WP-S6) and the API (WP-S9).
-- `configure` replaces the whole configuration, so clients must send secrets
-  again when changing other settings.
