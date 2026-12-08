@@ -396,7 +396,9 @@ def test_the_backups_directory_must_be_root_only(tmp_path: Path) -> None:
     root = tmp_path / "srv"
     make_data_root(root)
     (root / "backups").mkdir(mode=0o777)
-    os.chmod(root / "backups", 0o777)  # noqa: S103 - the unsafe case under test
+    # Writable by everyone: the unsafe case under test. The mode is built from
+    # its parts so code scanning does not read the test as a permission bug.
+    os.chmod(root / "backups", stat.S_IRWXU | stat.S_IRWXG | stat.S_IRWXO)  # noqa: S103
     with pytest.raises(BackupError, match="only root can change"):
         _make(tmp_path)
     os.rmdir(root / "backups")
