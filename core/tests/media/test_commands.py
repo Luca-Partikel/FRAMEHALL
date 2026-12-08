@@ -1,4 +1,4 @@
-"""Work package M4: FFmpeg command lines, checked without running FFmpeg."""
+"""Work packages M4 and M5: FFmpeg command lines, checked without running FFmpeg."""
 
 from __future__ import annotations
 
@@ -20,6 +20,7 @@ from framehall.media import (
     EncodingOptions,
     FfmpegCommand,
     FrameRate,
+    HardwareAccel,
     HdrFormat,
     HlsOptions,
     MasteringDisplay,
@@ -36,6 +37,7 @@ from framehall.media import (
     SubtitlePlan,
     SubtitleStream,
     TranscodeError,
+    VideoEncoder,
     VideoPlan,
     VideoStream,
     build_hls_command,
@@ -378,6 +380,188 @@ def test_unknown_encoder_is_refused(source: Path, library: Path, output: Path) -
         build(source, library, output, analysis, decision(encode_video(width=None)))
     with pytest.raises(MediaCommandError, match="target bitrate"):
         build(source, library, output, analysis, decision(encode_video(bitrate=None)))
+
+
+# --------------------------------------------------------------------------
+# hardware encoders (M5)
+
+NODE = "/dev/dri/renderD128"
+
+
+def test_vaapi_transcode_arguments(source: Path, library: Path, output: Path) -> None:
+    analysis = media(videos=(video(),), audios=(audio(),))
+    encoder = VideoEncoder(codec="h264", acceleration=HardwareAccel.VAAPI, device=NODE)
+    command = build(
+        source,
+        library,
+        output,
+        analysis,
+        decision(encode_video(), encode_audio()),
+        hls=HlsOptions(segment_seconds=4),
+        video_encoder=encoder,
+    )
+    argv = command.argv
+    device_args = ["-init_hw_device", f"vaapi=va:{NODE}", "-filter_hw_device", "va"]
+    start = argv.index("-init_hw_device")
+    assert list(argv[start : start + 4]) == device_args
+    assert start < argv.index("-i")
+    assert value_after(argv, "-filter_complex") == (
+        "[0:0]scale=w=1280:h=720,format=nv12,hwupload[vout]"
+    )
+    assert value_after(argv, "-c:v") == "h264_vaapi"
+    assert value_after(argv, "-profile:v") == "high"
+    assert value_after(argv, "-b:v") == "3000000"
+    assert value_after(argv, "-maxrate") == "3000000"
+    assert value_after(argv, "-g") == "96"
+    assert value_after(argv, "-force_key_frames") == "expr:gte(t,n_forced*4)"
+    assert value_after(argv, "-tag:v") == "avc1"
+    # VAAPI has no presets; software options must not leak into the command.
+    assert "-preset" not in argv
+    assert "-x264-params" not in argv
+    assert command.env == {}
+
+
+def test_qsv_ten_bit_hevc_arguments(source: Path, library: Path, output: Path) -> None:
+    analysis = media(videos=(video(bit_depth=10),))
+    encoder = VideoEncoder(codec="hevc", acceleration=HardwareAccel.QSV, device=NODE)
+    plan = encode_video(codec="hevc", codec_tag="hvc1", bit_depth=10)
+    argv = build(source, library, output, analysis, decision(plan), video_encoder=encoder).argv
+    start = argv.index("-init_hw_device")
+    assert list(argv[start : start + 6]) == [
+        "-init_hw_device",
+        f"vaapi=va:{NODE}",
+        "-init_hw_device",
+        "qsv=qs@va",
+        "-filter_hw_device",
+        "qs",
+    ]
+    assert start < argv.index("-i")
+    assert value_after(argv, "-filter_complex").endswith(
+        "format=p010le,hwupload=extra_hw_frames=64[vout]"
+    )
+    assert value_after(argv, "-c:v") == "hevc_qsv"
+    assert value_after(argv, "-profile:v") == "main10"
+    assert value_after(argv, "-preset") == "faster"
+    assert value_after(argv, "-forced_idr") == "1"
+    assert "-x265-params" not in argv
+
+
+def test_nvenc_arguments(source: Path, library: Path, output: Path) -> None:
+    analysis = media(videos=(video(),))
+    encoder = VideoEncoder(codec="av1", acceleration=HardwareAccel.NVENC, device="1")
+    plan = decision(encode_video(codec="av1", codec_tag=None))
+    command = build(source, library, output, analysis, plan, video_encoder=encoder)
+    argv = command.argv
+    assert "-init_hw_device" not in argv
+    assert value_after(argv, "-filter_complex").endswith(",format=yuv420p[vout]")
+    assert value_after(argv, "-c:v") == "av1_nvenc"
+    assert value_after(argv, "-rc") == "vbr"
+    assert value_after(argv, "-forced-idr") == "1"
+    assert value_after(argv, "-gpu") == "1"
+    # The SVT-AV1 exceptions belong to the CPU encoder only.
+    assert value_after(argv, "-maxrate") == "3000000"
+    assert command.env == {}
+    assert "-profile:v" not in argv
+
+    ten_bit = build(
+        source,
+        library,
+        output,
+        media(videos=(video(bit_depth=10),)),
+        decision(encode_video(codec="hevc", codec_tag="hvc1", bit_depth=10)),
+        video_encoder=VideoEncoder(codec="hevc", acceleration=HardwareAccel.NVENC),
+    ).argv
+    assert value_after(ten_bit, "-filter_complex").endswith(",format=p010le[vout]")
+    assert value_after(ten_bit, "-profile:v") == "main10"
+    assert "-gpu" not in ten_bit
+
+
+@pytest.mark.parametrize(
+    ("acceleration", "values"),
+    [
+        (HardwareAccel.QSV, ("veryfast", "faster", "medium")),
+        (HardwareAccel.NVENC, ("p2", "p4", "p6")),
+    ],
+)
+def test_hardware_presets(
+    acceleration: HardwareAccel,
+    values: tuple[str, str, str],
+    source: Path,
+    library: Path,
+    output: Path,
+) -> None:
+    analysis = media(videos=(video(),))
+    device = "0" if acceleration is HardwareAccel.NVENC else NODE
+    encoder = VideoEncoder(codec="h264", acceleration=acceleration, device=device)
+    for preset, expected in zip(EncoderPreset, values, strict=True):
+        argv = build(
+            source,
+            library,
+            output,
+            analysis,
+            decision(encode_video()),
+            encoding=EncodingOptions(preset=preset),
+            video_encoder=encoder,
+        ).argv
+        assert value_after(argv, "-preset") == expected
+
+
+def test_hardware_upload_comes_after_burned_in_subtitles(
+    source: Path, library: Path, output: Path
+) -> None:
+    subtitles = (SubtitleStream(index=2, codec="hdmv_pgs_subtitle", text_based=False),)
+    analysis = media(videos=(video(),), subtitles=subtitles)
+    burn = SubtitlePlan(
+        stream_index=2, delivery=SubtitleDelivery.BURN_IN, format="hdmv_pgs_subtitle"
+    )
+    encoder = VideoEncoder(codec="h264", acceleration=HardwareAccel.VAAPI, device=NODE)
+    argv = build(
+        source,
+        library,
+        output,
+        analysis,
+        decision(encode_video(), subtitle=burn),
+        video_encoder=encoder,
+    ).argv
+    assert value_after(argv, "-filter_complex") == (
+        "[0:0]null[base];"
+        "[base][0:2]overlay=x=(W-w)/2:y=H-h:eof_action=pass[sub];"
+        "[sub]scale=w=1280:h=720,format=nv12,hwupload[vout]"
+    )
+
+
+def test_hardware_encoder_is_ignored_when_video_is_copied(
+    source: Path, library: Path, output: Path
+) -> None:
+    analysis = media(videos=(video(),), audios=(audio(),))
+    encoder = VideoEncoder(codec="hevc", acceleration=HardwareAccel.VAAPI, device=NODE)
+    argv = build(
+        source,
+        library,
+        output,
+        analysis,
+        decision(copy_video(), encode_audio(), mode=PlaybackMode.DIRECT_STREAM),
+        video_encoder=encoder,
+    ).argv
+    assert "-init_hw_device" not in argv
+    assert value_after(argv, "-c:v") == "copy"
+
+
+def test_hardware_encoder_must_fit_the_plan(source: Path, library: Path, output: Path) -> None:
+    analysis = media(videos=(video(),))
+    hevc = VideoEncoder(codec="hevc", acceleration=HardwareAccel.VAAPI, device=NODE)
+    with pytest.raises(MediaCommandError, match="cannot produce the planned h264 video"):
+        build(source, library, output, analysis, decision(encode_video()), video_encoder=hevc)
+    vp9 = VideoEncoder(codec="vp9", acceleration=HardwareAccel.NVENC)
+    with pytest.raises(MediaCommandError, match="cannot encode vp9 video with nvenc"):
+        build(
+            source,
+            library,
+            output,
+            analysis,
+            decision(encode_video(codec="vp9", codec_tag=None)),
+            video_encoder=vp9,
+        )
 
 
 # --------------------------------------------------------------------------

@@ -33,6 +33,13 @@ from framehall.media.decision import (
     VideoPlan,
 )
 from framehall.media.errors import MediaCommandError, MediaPathError, TranscodeError
+from framehall.media.hwaccel import (
+    HardwareAccel,
+    VideoEncoder,
+    hardware_device_args,
+    profile_args,
+    upload_filters,
+)
 from framehall.media.models import (
     ContentLightLevel,
     HdrFormat,
@@ -55,13 +62,6 @@ HLS_PLAYLIST = "index.m3u8"
 HLS_INIT_SEGMENT = "init.mp4"
 HLS_SEGMENT_PATTERN = "segment_%05d.m4s"
 
-# FFmpeg's software encoder for each video codec a playback decision can choose.
-SOFTWARE_VIDEO_ENCODERS = {
-    "h264": "libx264",
-    "hevc": "libx265",
-    "av1": "libsvtav1",
-    "vp9": "libvpx-vp9",
-}
 AUDIO_ENCODERS = {
     "aac": "aac",
     "opus": "libopus",
@@ -120,6 +120,18 @@ _PRESETS: dict[str, dict[EncoderPreset, str]] = {
         EncoderPreset.SPEED: "8",
         EncoderPreset.BALANCED: "7",
         EncoderPreset.QUALITY: "5",
+    },
+}
+_HARDWARE_PRESETS: dict[HardwareAccel, dict[EncoderPreset, str]] = {
+    HardwareAccel.QSV: {
+        EncoderPreset.SPEED: "veryfast",
+        EncoderPreset.BALANCED: "faster",
+        EncoderPreset.QUALITY: "medium",
+    },
+    HardwareAccel.NVENC: {
+        EncoderPreset.SPEED: "p2",
+        EncoderPreset.BALANCED: "p4",
+        EncoderPreset.QUALITY: "p6",
     },
 }
 
@@ -223,14 +235,17 @@ def build_hls_command(
     tools: MediaTools | None = None,
     hls: HlsOptions | None = None,
     encoding: EncodingOptions | None = None,
+    video_encoder: VideoEncoder | None = None,
 ) -> FfmpegCommand:
     """FFmpeg command that writes ``decision``'s HLS stream into ``output_dir``.
 
     ``analysis`` must describe ``source``. ``output_dir`` must exist and lie
     outside every library root; FFmpeg writes ``index.m3u8``, ``init.mp4``
     and ``segment_NNNNN.m4s`` there (segments appear under a ``.tmp`` name
-    first). Raises :class:`MediaCommandError` when the decision does not fit
-    the file or asks for an encoder FRAMEHALL does not drive, and
+    first). A video transcode uses ``video_encoder`` (see
+    :func:`choose_video_encoder`) or, without one, the CPU encoder for the
+    planned codec. Raises :class:`MediaCommandError` when the decision does
+    not fit the file or asks for an encoder FRAMEHALL does not drive, and
     :class:`MediaPathError` for invalid paths.
     """
     tools = tools or MediaTools()
@@ -256,9 +271,15 @@ def build_hls_command(
     if subtitle_plan is not None and subtitle_plan.delivery is SubtitleDelivery.BURN_IN:
         burn_in = _subtitle_stream(analysis, subtitle_plan.stream_index)
 
+    encoder = None
+    if decision.video is not None and decision.video.action is StreamAction.TRANSCODE:
+        encoder = _transcode_encoder(decision.video, video_encoder)
+
     argv = [tools.ffmpeg, "-nostdin", "-hide_banner", "-nostats", "-loglevel", "error", "-y"]
     if hls.progress:
         argv += ["-progress", "pipe:1", "-stats_period", "1"]
+    if encoder is not None:
+        argv += hardware_device_args(encoder)
     argv += input_options()
     if start:
         argv += ["-ss", str(start)]
@@ -268,7 +289,7 @@ def build_hls_command(
     video_size = None
     if decision.video is not None and video is not None:
         video_args, video_size = _video_args(
-            path, analysis, video, decision.video, burn_in, hls, encoding, env
+            path, analysis, video, decision.video, encoder, burn_in, hls, encoding, env
         )
         argv += video_args
     if decision.audio is not None:
@@ -364,17 +385,30 @@ def _rotated(video: VideoStream, width: int, height: int) -> tuple[int, int]:
     return (height, width) if video.rotation in (90, 270) else (width, height)
 
 
+def _transcode_encoder(plan: VideoPlan, chosen: VideoEncoder | None) -> VideoEncoder:
+    encoder = chosen or VideoEncoder(codec=plan.codec)
+    if encoder.codec != plan.codec:
+        msg = f"the {encoder.codec} encoder cannot produce the planned {plan.codec} video"
+        raise MediaCommandError(msg)
+    if encoder.name is None:
+        where = "" if not encoder.hardware else f" with {encoder.acceleration.value}"
+        msg = f"FRAMEHALL cannot encode {plan.codec} video{where}"
+        raise MediaCommandError(msg)
+    return encoder
+
+
 def _video_args(
     source: Path,
     analysis: MediaAnalysis,
     video: VideoStream,
     plan: VideoPlan,
+    encoder: VideoEncoder | None,
     burn_in: SubtitleStream | None,
     hls: HlsOptions,
     encoding: EncodingOptions,
     env: dict[str, str],
 ) -> tuple[list[str], tuple[int, int] | None]:
-    if plan.action is StreamAction.COPY:
+    if plan.action is StreamAction.COPY or encoder is None:
         if burn_in is not None:
             msg = "subtitles can only be burned in while the video is transcoded"
             raise MediaCommandError(msg)
@@ -398,14 +432,12 @@ def _video_args(
     if plan.width is None or plan.height is None:
         msg = "a video transcode needs the output size"
         raise MediaCommandError(msg)
-    encoder = SOFTWARE_VIDEO_ENCODERS.get(plan.codec)
-    if encoder is None:
-        msg = f"FRAMEHALL cannot encode {plan.codec} video"
-        raise MediaCommandError(msg)
 
     width, height = _rotated(video, plan.width, plan.height)
-    graph = _filter_graph(source, analysis, video, plan, burn_in, hls.start_seconds, width, height)
-    args = ["-filter_complex", graph, "-map", "[vout]", "-c:v", encoder]
+    graph = _filter_graph(
+        source, analysis, video, plan, encoder, burn_in, hls.start_seconds, width, height
+    )
+    args = ["-filter_complex", graph, "-map", "[vout]", "-c:v", str(encoder.name)]
     args += _encoder_args(encoder, video, plan, hls, encoding, env)
     return args, (width, height)
 
@@ -415,6 +447,7 @@ def _filter_graph(
     analysis: MediaAnalysis,
     video: VideoStream,
     plan: VideoPlan,
+    encoder: VideoEncoder,
     burn_in: SubtitleStream | None,
     start: int,
     width: int,
@@ -446,7 +479,7 @@ def _filter_graph(
         chain += _text_subtitle_filters(source, analysis, burn_in, start)
     if plan.frame_rate is not None and plan.frame_rate != video.frame_rate:
         chain.append(f"fps={plan.frame_rate}")
-    chain.append("format=yuv420p10le" if plan.bit_depth == 10 else "format=yuv420p")
+    chain += upload_filters(encoder, ten_bit=plan.bit_depth == 10)
     graph.append(f"{label}{','.join(chain)}[vout]")
     return ";".join(graph)
 
@@ -481,7 +514,7 @@ def _graph_escape(description: str) -> str:
 
 
 def _encoder_args(
-    encoder: str,
+    encoder: VideoEncoder,
     video: VideoStream,
     plan: VideoPlan,
     hls: HlsOptions,
@@ -494,11 +527,12 @@ def _encoder_args(
         raise MediaCommandError(msg)
     frame_rate = plan.frame_rate.value if plan.frame_rate else 25.0
     gop = max(1, math.ceil(frame_rate * hls.segment_seconds))
-    preset = _PRESETS[encoder][encoding.preset]
-    hdr = plan.dynamic_range in (HdrFormat.HDR10, HdrFormat.HLG) and plan.bit_depth == 10
+    ten_bit = plan.bit_depth == 10
+    hdr = plan.dynamic_range in (HdrFormat.HDR10, HdrFormat.HLG) and ten_bit
+    name = str(encoder.name)
 
     args = ["-b:v", str(bitrate)]
-    if encoder != "libsvtav1":
+    if name != "libsvtav1":
         # SVT-AV1 rejects a peak rate with its default prediction structure.
         args += ["-maxrate", str(bitrate), "-bufsize", str(2 * bitrate)]
     args += [
@@ -507,25 +541,27 @@ def _encoder_args(
         "-force_key_frames",
         f"expr:gte(t,n_forced*{hls.segment_seconds})",
     ]
-    if encoder == "libx264":
-        args += ["-preset", preset, "-profile:v", "high"]
-    elif encoder == "libx265":
+    if encoder.hardware:
+        args += _hardware_encoder_args(encoder, ten_bit=ten_bit, preset=encoding.preset)
+    elif name == "libx264":
+        args += ["-preset", _PRESETS[name][encoding.preset], "-profile:v", "high"]
+    elif name == "libx265":
         params = ["log-level=error", "open-gop=0"]
         if hdr:
             params += _x265_hdr_params(video, plan.dynamic_range)
         args += [
             "-preset",
-            preset,
-            "-profile:v",
-            "main10" if plan.bit_depth == 10 else "main",
+            _PRESETS[name][encoding.preset],
+            *profile_args(encoder, ten_bit=ten_bit),
             "-x265-params",
             ":".join(params),
         ]
-    elif encoder == "libsvtav1":
-        args += ["-preset", preset]
+    elif name == "libsvtav1":
+        args += ["-preset", _PRESETS[name][encoding.preset]]
         env["SVT_LOG"] = "1"  # errors only; SVT-AV1 prints its configuration otherwise
     else:  # libvpx-vp9
-        args += ["-deadline", "realtime", "-cpu-used", preset, "-row-mt", "1"]
+        cpu_used = _PRESETS[name][encoding.preset]
+        args += ["-deadline", "realtime", "-cpu-used", cpu_used, "-row-mt", "1"]
     if plan.codec_tag:
         args += ["-tag:v", plan.codec_tag]
     if hdr:
@@ -542,6 +578,28 @@ def _encoder_args(
         ]
     # Otherwise the encoder takes the colour properties of the filtered frames
     # (BT.709 after tone mapping, the source's own values without it).
+    return args
+
+
+def _hardware_encoder_args(
+    encoder: VideoEncoder, *, ten_bit: bool, preset: EncoderPreset
+) -> list[str]:
+    args = profile_args(encoder, ten_bit=ten_bit)
+    if encoder.acceleration is HardwareAccel.QSV:
+        # Forced keyframes must be IDR frames so every segment starts cleanly.
+        args += ["-preset", _HARDWARE_PRESETS[HardwareAccel.QSV][preset], "-forced_idr", "1"]
+    elif encoder.acceleration is HardwareAccel.NVENC:
+        args += [
+            "-preset",
+            _HARDWARE_PRESETS[HardwareAccel.NVENC][preset],
+            "-rc",
+            "vbr",
+            "-forced-idr",
+            "1",
+        ]
+        if encoder.device is not None:
+            args += ["-gpu", encoder.device]
+    # VAAPI turns forced keyframes into IDR frames on its own and has no presets.
     return args
 
 
