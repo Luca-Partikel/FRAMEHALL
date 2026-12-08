@@ -13,6 +13,7 @@ from framehall.sources.capabilities import (
     RightsBasis,
     decide_download,
 )
+from framehall.sources.egress import EgressProxy
 from framehall.sources.errors import (
     CapabilityNotSupportedError,
     ConfigFieldError,
@@ -83,6 +84,7 @@ __all__ = [
     "DownloadNotPermittedError",
     "DownloadReason",
     "DownloadRules",
+    "EgressProxy",
     "InMemoryProviderStateStore",
     "InvalidCursorError",
     "ItemKind",
