@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import uuid
+from pathlib import Path
 from typing import Annotated, Any
 
 import anyio.to_thread
@@ -22,15 +23,21 @@ from framehall.api.pagination import (
 from framehall.auth.dependencies import CurrentPrincipal, Principal
 from framehall.config import Settings
 from framehall.db.session import get_session
+from framehall.jobs.service import wake_workers
 from framehall.library.pins import pinned_roots
 from framehall.media import (
     MediaError,
     MediaFileResponse,
+    MediaRoot,
+    OpenMediaFile,
     media_read_limiter,
     open_media_file,
     plan_file_reply,
 )
+from framehall.media.streaming.copy_cache import open_download_copy
+from framehall.media.streaming.streams import transcode_root
 from framehall.offline import service
+from framehall.offline.models import DownloadState
 from framehall.offline.schemas import DownloadCreate, DownloadOut
 from framehall.profiles.restrictions import restriction_for
 from framehall.server import settings as server_settings
@@ -58,16 +65,20 @@ async def _ensure_allowed(db: AsyncSession, principal: Principal, request: Reque
     "",
     status_code=status.HTTP_201_CREATED,
     summary="Download an item for offline use",
-    description="`original` is the library file itself and is `ready` at once. The same "
-    "item, version, quality and device name again answer `200` with the existing download. "
-    "`403 downloads_not_allowed` when the server settings turn downloads off for the "
-    "caller's role; `409 profile_required` without an active profile; "
+    description="`original` is the library file itself and is `ready` at once. `high`, "
+    "`medium`, `low` and `compatible` are MP4 copies the server makes for the device's "
+    "`capabilities`: `ready` at once when the copy exists, else `preparing` with "
+    "`download.updated` events until `ready` or `failed`. The same item, version, quality "
+    "and device name again answer `200` with the existing download (asking again for a "
+    "`failed` copy). `403 downloads_not_allowed` when the server settings turn downloads off "
+    "for the caller's role; `409 profile_required` without an active profile; "
     "`409 download_limit_reached` beyond "
-    f"{service.MAX_DOWNLOADS_PER_PROFILE} per profile; `501 not_implemented` for "
-    "transcoded qualities until the server makes download copies.",
+    f"{service.MAX_DOWNLOADS_PER_PROFILE} per profile; `422 copy_not_possible` when no copy "
+    "can be made for the device; `409 copy_failed` within an hour of a failed copy; "
+    "`429 copies_busy` when the server makes as many copies as it allows.",
     responses={
         200: {"model": DownloadOut, "description": "The existing download."},
-        **_problems(401, 403, 404, 409, 422, 501),
+        **_problems(401, 403, 404, 409, 422, 429),
     },
 )
 async def create_offline_download(
@@ -79,8 +90,11 @@ async def create_offline_download(
 ) -> DownloadOut:
     await _ensure_allowed(db, principal, request)
     restriction = await restriction_for(db, principal)
-    download, version, created = await service.create_download(db, principal, restriction, body)
+    download, version, created = await service.create_download(
+        db, request.app.state.settings, principal, restriction, body
+    )
     await db.commit()
+    await wake_workers(db, request.app.state.redis)
     if not created:
         response.status_code = status.HTTP_200_OK
     return service.describe(download, version)
@@ -95,6 +109,7 @@ async def create_offline_download(
 async def list_offline_downloads(
     principal: CurrentPrincipal,
     db: DbSession,
+    request: Request,
     cursor: CursorParam = None,
     limit: LimitParam = DEFAULT_LIMIT,
 ) -> Page[DownloadOut]:
@@ -102,6 +117,10 @@ async def list_offline_downloads(
     rows, last = await service.list_downloads(
         db, principal, restriction, after=decode_cursor(cursor), limit=limit
     )
+    if await service.settle_copies(
+        db, request.app.state.settings, [download for download, _ in rows]
+    ):
+        await db.commit()
     return Page[DownloadOut](
         items=[service.describe(download, version) for download, version in rows],
         next_cursor=encode_cursor(last) if last is not None else None,
@@ -114,10 +133,12 @@ async def list_offline_downloads(
     responses=_problems(401, 404, 409),
 )
 async def get_offline_download(
-    download_id: uuid.UUID, principal: CurrentPrincipal, db: DbSession
+    download_id: uuid.UUID, principal: CurrentPrincipal, db: DbSession, request: Request
 ) -> DownloadOut:
     restriction = await restriction_for(db, principal)
     download, version = await service.own_download(db, principal, restriction, download_id)
+    if await service.settle_copies(db, request.app.state.settings, [download]):
+        await db.commit()
     return service.describe(download, version)
 
 
@@ -169,18 +190,31 @@ async def _file(
     await _ensure_allowed(db, principal, request)
     restriction = await restriction_for(db, principal)
     settings: Settings = request.app.state.settings
-    found = await service.download_file(db, principal, restriction, download_id)
-    roots = await pinned_roots(db, settings)
-    # No database connection is held while the file is sent.
-    await db.commit()
-    release = SLOTS.take(principal.user_id)
+    found, download, version = await service.download_file(db, principal, restriction, download_id)
+    if found.copy_key is not None:
+        file = await _open_copy(found.copy_key, settings)
+        if file is None:
+            # The copy is gone (the cache was cleared): make it again.
+            await service.copy_lost(db, settings, download, version)
+            await db.commit()
+            await wake_workers(db, request.app.state.redis)
+            if download.state != DownloadState.READY or download.copy_key is None:
+                raise service.DownloadNotReadyError(download.state)
+            file = await _open_copy(download.copy_key, settings)
+            if file is None:
+                raise service.DownloadFileMissingError
+    elif found.path is not None:
+        file = await _open_original(found.path, await pinned_roots(db, settings))
+    else:
+        raise service.DownloadFileMissingError
     try:
-        try:
-            file = await anyio.to_thread.run_sync(
-                open_media_file, found.path, roots, limiter=media_read_limiter()
-            )
-        except MediaError:
-            raise service.DownloadFileMissingError from None
+        # No database connection is held while the file is sent.
+        await db.commit()
+        release = SLOTS.take(principal.user_id)
+    except BaseException:
+        file.close()
+        raise
+    try:
         reply = plan_file_reply(
             method=request.method,
             size=file.size,
@@ -194,5 +228,24 @@ async def _file(
         )
         return MediaFileResponse(file, reply, on_close=release)
     except BaseException:
+        file.close()
         release()
         raise
+
+
+async def _open_copy(key: str, settings: Settings) -> OpenMediaFile | None:
+    try:
+        return await anyio.to_thread.run_sync(
+            open_download_copy, transcode_root(settings), key, limiter=media_read_limiter()
+        )
+    except MediaError:
+        raise service.DownloadFileMissingError from None
+
+
+async def _open_original(path: Path, roots: list[MediaRoot]) -> OpenMediaFile:
+    try:
+        return await anyio.to_thread.run_sync(
+            open_media_file, path, roots, limiter=media_read_limiter()
+        )
+    except MediaError:
+        raise service.DownloadFileMissingError from None

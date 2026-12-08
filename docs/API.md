@@ -305,7 +305,7 @@ stolen access token keeps an open socket (but no API access) until then.
 | `items.changed` | Sockets whose active profile may see items of that age rating (one event per rating) | `library_id`, `item_ids` (at most 100), `change`: `added`, `updated` or `removed` |
 | `progress.updated` | The account's sockets where that profile is active, if it may still see the item | `profile_id`, `item_id`, `position_seconds`, `completed`. For a show, season, artist or album marked (un)watched, `item_id` is that item |
 | `watchlist.updated` | The account's sockets where that profile is active, if it may still see the item | `profile_id`, `item_id`, `on_watchlist` |
-| `download.updated` | The account's sockets where that profile is active, if it may still see the item | `download_id`, `state` (`preparing`, `ready`, `failed`, `expired`), `progress` (0 to 1 while `preparing`, else `null`). Sent when a download is created |
+| `download.updated` | The account's sockets where that profile is active, if it may still see the item | `download_id`, `state` (`preparing`, `ready`, `failed`, `expired`), `progress` (0 to 1 while `preparing`, else `null`). Sent when a download is created and while its copy is prepared, made or failed |
 | `jobs.changed` | Sockets whose role has `jobs.manage` | `jobs`: at most 100 of `{id, type, queue, state, progress, cancel_requested, pause_requested}`, each as it was when the change was committed (`progress` is `{current, total}` or `null`). Sent for new jobs, every state change, cancel and pause requests, and progress (at most once a second per running job). Jobs that the downloader runs are announced only when Core changes them (the downloader may not publish events) |
 | `settings.updated` | Every signed-in socket | `version`, `settings`: names of the settings whose value changed. Clients that show one of them reload `GET /system/info` (the server name) or retry what the setting allows |
 | `playback.session.ended` | The sockets of the sign-in session that started it | `session_id`, `reason`: `profile_changed` (another profile was selected, or the profile's limit became stricter), `replaced`, `stopped` (from another device), `expired` or `idle`. Not sent when the player stopped it itself or the sign-in ended |
@@ -1057,7 +1057,7 @@ out the account's role, creating a download and getting its file answer
 
 | Endpoint | Notes |
 | --- | --- |
-| `POST /api/v1/downloads` | `{item_id, version_id?, quality?, capabilities?, device_name?}`. Without `version_id` the version with the largest picture (the first part of a split movie). `quality` `original` (default) is the library file itself and `ready` at once; `high`, `medium`, `low` and `compatible` answer `501 not_implemented` until the server makes download copies. The same version, quality and device name again answer `200` with the existing download; a new one answers `201`. `device_name` (at most 100 characters, no control or invisible characters, spaces collapsed) is shown in the list. `404 item_not_found` for items the profile may not see, `404 version_not_found`, `422 item_not_playable` for shows, seasons, artists and albums, `409 download_limit_reached` beyond 500 downloads per profile |
+| `POST /api/v1/downloads` | `{item_id, version_id?, quality?, capabilities?, device_name?}`. Without `version_id` the version with the largest picture (the first part of a split movie). `quality` `original` (default) is the library file itself and `ready` at once; `high` (1080p), `medium` (720p), `low` (480p) and `compatible` (1080p H.264) are MP4 copies made for the device's `capabilities` (see below). The same version, quality and device name again answer `200` with the existing download (a `failed` copy is asked for again); a new one answers `201`. `device_name` (at most 100 characters, no control or invisible characters, spaces collapsed) is shown in the list. `404 item_not_found` for items the profile may not see, `404 version_not_found`, `422 item_not_playable` for shows, seasons, artists and albums, `409 download_limit_reached` beyond 500 downloads per profile, `422 copy_not_possible` when no copy can be made for the device (the file is not analysed yet, or it plays neither HEVC nor H.264), `409 copy_failed` within an hour of a failed copy, `429 copies_busy` (`Retry-After: 300`) while the account has 10 or the server 50 copies queued |
 | `GET /api/v1/downloads` | The profile's downloads, newest first, paginated (`cursor`, `limit`); items the profile may no longer see are left out |
 | `GET /api/v1/downloads/{download_id}` | One download |
 | `DELETE /api/v1/downloads/{download_id}` | `204`; the device deletes its copy itself, the server stops serving the file. Works whatever the item's rating is now |
@@ -1065,10 +1065,25 @@ out the account's role, creating a download and getting its file answer
 
 A download: `{id, item_id, version_id, quality, state, progress, size_bytes,
 etag, file_name, content_type, url, subtitles, omitted_subtitles,
-device_name, created_at, expires_at}`. `size_bytes` and `etag` describe the
-file the URL serves now; `subtitles` and `omitted_subtitles` are empty and
-`expires_at` is `null` for `original` (its subtitle tracks are inside the
-file).
+error_code, device_name, created_at, expires_at}`. `size_bytes` and `etag`
+describe the file the URL serves now; `subtitles` is empty (subtitle tracks
+are inside the file) and `expires_at` is `null` for `original`.
+
+Transcoded qualities: the transcode worker makes one MP4 copy per file,
+quality and plan, shared by every download that asks for the same one
+(HEVC when the device plays it, else H.264; text subtitles as `mov_text`;
+picture subtitles left out and listed in `omitted_subtitles`). A download
+is `ready` at once when its copy exists, else `preparing` with `progress`
+from 0 to 1 (in steps of 0.01) and `size_bytes`, `etag` `null`;
+`download.updated` announces every change until `ready` or `failed`
+(`error_code`, for example `file_changed`, `copy_no_space`,
+`copy_timeout`, `media_transcode_failed` or `copy_failed`). `file_name` is
+the library file's name with `.mp4`, `content_type` `video/mp4`. A ready
+copy stays on the server for 7 days after it was made or its file was last
+requested (`expires_at` moves with each request); after that the download
+is `expired` and the same request creates a new download. When the copy of
+a ready download is gone, the file request asks for it again and answers
+`409 download_not_ready` with `state` `preparing`.
 
 The file response sends `ETag`, `Last-Modified`, `Content-Length`,
 `Accept-Ranges: bytes` and `Content-Disposition: attachment` with an ASCII

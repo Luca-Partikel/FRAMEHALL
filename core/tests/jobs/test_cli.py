@@ -71,7 +71,13 @@ def test_worker_settings(monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.delenv(name, raising=False)
     defaults = Settings.model_validate({"database_url": DB_URL})
     # Downloads (sources) never run in a worker that did not ask for them.
-    assert defaults.worker_queues == {"default": 2, "media": 1, "transcode": 1, "metadata": 1}
+    assert defaults.worker_queues == {
+        "default": 2,
+        "media": 1,
+        "transcode": 1,
+        "metadata": 1,
+        "copies": 1,
+    }
     downloader = Settings.model_validate({"database_url": DB_URL, "worker_queues": "sources"})
     assert downloader.worker_queues == {"sources": 2}
     assert defaults.job_lease_seconds == 60
@@ -115,7 +121,8 @@ def test_a_worker_serves_downloads_only_when_asked(settings: Settings) -> None:
     output, _ = process.communicate(timeout=30)
     assert process.returncode == 0, output
     started = next(line for line in output.splitlines() if "worker_started" in line)
-    assert "{'default': 2, 'media': 1, 'transcode': 1, 'metadata': 1}" in started, started
+    queues = "{'default': 2, 'media': 1, 'transcode': 1, 'metadata': 1, 'copies': 1}"
+    assert queues in started, started
 
     process = _framehall(settings, "worker", "--burst", "--queues", "sources")
     output, _ = process.communicate(timeout=30)

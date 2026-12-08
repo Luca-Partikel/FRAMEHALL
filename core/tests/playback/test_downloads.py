@@ -14,6 +14,7 @@ from sqlalchemy import select, update
 from framehall.events.bus import Event
 from framehall.events.types import DOWNLOAD_UPDATED
 from framehall.library.models import ItemKind, MediaItem, MediaVersion
+from framehall.offline import copies as downloads_copies
 from framehall.offline import router as downloads_router
 from framehall.offline import service as downloads_service
 from framehall.offline.models import OfflineDownload
@@ -25,6 +26,7 @@ from tests.accounts import UserFactory, bearer, login
 from tests.playback.conftest import Movies, Sessions, select_profile
 
 DOWNLOADS = "/api/v1/downloads"
+VP9_ONLY: dict[str, Any] = {"containers": ["mp4"], "video_codecs": [{"codec": "vp9"}]}
 
 
 async def _create(
@@ -48,7 +50,7 @@ async def test_an_original_download_is_ready_and_resumes_with_ranges(
 ) -> None:
     sent: list[Event] = []
     monkeypatch.setattr(
-        downloads_service, "publish_after_commit", lambda _, event: sent.append(event)
+        downloads_copies, "publish_after_commit", lambda _, event: sent.append(event)
     )
     profile_id = await select_profile(client, viewer)
     created = await _create(
@@ -157,8 +159,11 @@ async def test_what_cannot_be_downloaded(
             404,
             "version_not_found",
         ),
-        ({"item_id": str(movies.hook), "quality": "high"}, 501, "not_implemented"),
-        ({"item_id": str(movies.hook), "quality": "compatible"}, 501, "not_implemented"),
+        (
+            {"item_id": str(movies.hook), "quality": "high", "capabilities": VP9_ONLY},
+            422,
+            "copy_not_possible",
+        ),
         ({"item_id": str(movies.hook), "device_name": "a\u202eb"}, 422, "validation_error"),
         ({"item_id": str(movies.hook), "quality": "best"}, 422, "validation_error"),
     ]

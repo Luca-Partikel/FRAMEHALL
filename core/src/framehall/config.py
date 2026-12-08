@@ -34,7 +34,7 @@ MAX_QUEUE_CONCURRENCY = 64
 # Queues of a plain ``framehall worker``. ``sources`` is left out on purpose: download
 # jobs run only in the downloader service (its own database role and Valkey user, egress
 # through the gateway), so a worker takes them only when ``sources`` is named explicitly.
-DEFAULT_WORKER_QUEUES = {"default": 2, "media": 1, "transcode": 1, "metadata": 1}
+DEFAULT_WORKER_QUEUES = {"default": 2, "media": 1, "transcode": 1, "metadata": 1, "copies": 1}
 # Concurrency of a queue named without ``=n``.
 QUEUE_CONCURRENCY = {**DEFAULT_WORKER_QUEUES, "sources": 2}
 METADATA_PROVIDERS = ("tmdb", "tvmaze")

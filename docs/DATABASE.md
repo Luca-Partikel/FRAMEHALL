@@ -517,7 +517,9 @@ SHA-256; the Media Engine's stream router and worker serve on top of this.
 
 A download one profile keeps on its devices (`framehall.offline`). For
 `original` the row only records it: the file served is the version's
-library file.
+library file. Other qualities point at a copy the transcode worker makes
+(`framehall.media.streaming.copy_jobs`); downloads of the same copy share
+it by `copy_key`.
 
 | Column | Type | Notes |
 | --- | --- | --- |
@@ -528,8 +530,13 @@ library file.
 | `state` | varchar(32) | `preparing`, `ready`, `failed`, `expired` |
 | `progress` | double, null | 0 to 1 while a copy is prepared |
 | `device_name` | varchar(100), null | 1 to 100 characters |
-| `expires_at` | timestamptz, null | When a transcoded copy nobody requested is deleted; null for `original` |
+| `expires_at` | timestamptz, null | Ready copies: 7 days after the copy was made or its file last requested; after it the download shows `expired` and the hourly sweep removes the copy. Null for `original` and while preparing |
 | `last_requested_at` | timestamptz, null | Last file request, written at most once a minute |
+| `copy_key` | varchar(32), null | The copy's key (32 hex digits); set for every quality but `original` and only then (checks). Partial index where not null |
+| `copy_capabilities` | jsonb, null | What the device plays, to ask for the same copy again when it is gone |
+| `copy_size_bytes`, `copy_etag` | bigint, varchar(64), null | The copy's size and `ETag` once it is made |
+| `omitted_subtitles` | integer[] | Stream indexes of picture subtitles the copy leaves out |
+| `error_code` | varchar(64), null | Why the copy failed (`^[a-z][a-z0-9_]{0,63}$`) |
 | `created_at`, `updated_at` | timestamptz | |
 
 ### `source_providers`
