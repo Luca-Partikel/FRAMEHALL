@@ -55,7 +55,7 @@ uv sync                                              # create .venv from uv.lock
 export FRAMEHALL_DATABASE_URL=postgresql+asyncpg://framehall:framehall@127.0.0.1:5432/framehall
 export FRAMEHALL_LOG_FORMAT=console
 uv run framehall migrate
-uv run framehall serve --port 8080                   # http://127.0.0.1:8080/api/docs
+uv run framehall serve --port 8080                   # API docs: http://127.0.0.1:8080/api/docs
 ```
 
 ## Checks
@@ -107,6 +107,8 @@ PostgreSQL advisory lock so concurrent starts do not race.
 | `FRAMEHALL_REDIS_URL_FILE` | – | File containing the Redis URL |
 | `FRAMEHALL_DOWNLOADER_DB_PASSWORD_FILE` | – | File with the password `framehall migrate` gives the downloader's database role `framehall_downloader` (16 to 512 printable ASCII characters, no spaces); unset, the role cannot log in. Or `FRAMEHALL_DOWNLOADER_DB_PASSWORD` |
 | `FRAMEHALL_ENVIRONMENT` | `development` | `development`, `test` or `production` |
+| `FRAMEHALL_API_DOCS` | on, off in production | `true` serves the interactive API documentation at `/api/docs`. Its page loads Swagger UI from a public CDN, so keep it off on servers where administrators use the Studio. `/api/v1/openapi.json` is always served |
+| `FRAMEHALL_STUDIO_DIR` | – | The built Studio; Core serves it from `/` (the server image sets it for the `core` service). Unset, Core serves only `/api` and `/health` |
 | `FRAMEHALL_DATA_DIR` | `/srv/framehall` | Root of FRAMEHALL data |
 | `FRAMEHALL_CONFIG_DIR` | `/srv/framehall/config` | Configuration directory |
 | `FRAMEHALL_SERVER_NAME` | `FRAMEHALL` | Name shown to clients |

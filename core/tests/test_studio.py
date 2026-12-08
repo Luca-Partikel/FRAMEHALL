@@ -161,12 +161,49 @@ async def test_core_still_answers_its_own_routes(studio: httpx.AsyncClient) -> N
     assert "content-security-policy" not in response.headers
 
 
-@pytest.mark.parametrize("path", ["/api/docs", "/docs/oauth2-redirect"])
-async def test_the_api_documentation_is_not_shadowed(studio: httpx.AsyncClient, path: str) -> None:
-    response = await studio.get(path)
+async def test_outside_production_the_api_documentation_is_not_shadowed(
+    studio: httpx.AsyncClient,
+) -> None:
+    response = await studio.get("/api/docs")
     assert response.status_code == 200
     assert response.content != INDEX
     assert "content-security-policy" not in response.headers
+    # No OAuth helper among the Studio's paths (F-01).
+    assert (await studio.get("/docs/oauth2-redirect")).content == INDEX
+
+
+@pytest.mark.parametrize(("api_docs", "served"), [(None, False), (False, False), (True, True)])
+async def test_production_serves_the_api_documentation_only_when_asked(
+    make_settings: SettingsFactory, studio_dir: Path, api_docs: bool | None, served: bool
+) -> None:
+    """Swagger UI comes from a public CDN; in the Studio's origin it would run with an
+    administrator's session (WEB-02)."""
+    settings = make_settings(environment="production", studio_dir=studio_dir, api_docs=api_docs)
+    async for client in open_client(create_app(settings)):
+        docs = await client.get("/api/docs")
+        helper = await client.get("/docs/oauth2-redirect")
+        document = await client.get("/api/v1/openapi.json")
+    if served:
+        assert docs.status_code == 200
+        assert b"swagger-ui" in docs.content
+    else:
+        assert docs.status_code == 404
+        assert docs.headers["content-type"] == "application/problem+json"
+    assert helper.content == INDEX
+    assert document.status_code == 200
+    assert document.json()["info"]["title"] == "FRAMEHALL Core"
+
+
+@pytest.mark.parametrize(
+    ("environment", "expected"), [("development", True), ("test", True), ("production", False)]
+)
+def test_the_api_documentation_is_off_in_production_by_default(
+    make_settings: SettingsFactory, environment: str, expected: bool
+) -> None:
+    assert make_settings(environment=environment).effective_api_docs is expected
+    assert make_settings(environment=environment, api_docs=not expected).effective_api_docs is (
+        not expected
+    )
 
 
 async def test_only_get_and_head_reach_the_studio(studio: httpx.AsyncClient) -> None:
