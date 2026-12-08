@@ -12,9 +12,10 @@ from __future__ import annotations
 import asyncio
 import time
 import typing
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any, Final, Protocol
 
 import httpx
@@ -195,9 +196,12 @@ class ProviderRegistry:
         self_test_timeout: float = SELF_TEST_TIMEOUT_SECONDS,
         network_rules: NetworkRules | None = None,
         http_transport: httpx.AsyncBaseTransport | None = None,
+        protected_paths: Iterable[Path] = (),
     ) -> None:
         """``network_rules`` defaults to the detected own addresses and attached
-        networks with an empty administrator allowlist."""
+        networks with an empty administrator allowlist. ``protected_paths``
+        are the configuration, data and database directories, which no local
+        source root may expose."""
         if network_rules is None:
             network_rules = detect_network_rules()
         self._store: ProviderStateStore = store or InMemoryProviderStateStore()
@@ -208,6 +212,7 @@ class ProviderRegistry:
             network_rules=network_rules,
             http_transport=http_transport,
             clock=clock,
+            protected_paths=frozenset(protected_paths),
         )
         self._self_test_timeout = self_test_timeout
         self._entries: dict[str, _Entry] = {}

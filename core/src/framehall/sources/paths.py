@@ -12,6 +12,7 @@ import os
 import re
 import stat
 import unicodedata
+from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from enum import StrEnum
@@ -50,6 +51,7 @@ class PathRejection(StrEnum):
     NOT_A_FILE = "not_a_file"
     SPECIAL_FILE = "special_file"
     ALREADY_EXISTS = "already_exists"
+    PROTECTED = "protected_directory"
 
 
 class PathRejectedError(SourceError):
@@ -98,7 +100,10 @@ class LocalRoot:
     path: Path
 
     @classmethod
-    def open(cls, name: str, path: Path) -> LocalRoot:
+    def open(cls, name: str, path: Path, *, protected: Iterable[Path] = ()) -> LocalRoot:
+        """Open a root. Refuses system directories and any directory that is,
+        contains or lies inside one of the ``protected`` directories (the
+        server's configuration and data directories)."""
         if not ROOT_NAME_PATTERN.fullmatch(name):
             raise _reject(PathRejection.INVALID)
         if not path.is_absolute():
@@ -111,10 +116,40 @@ class LocalRoot:
             raise _reject(PathRejection.INVALID) from None
         if not real.is_dir():
             raise _reject(PathRejection.NOT_A_DIRECTORY)
+        if is_protected_root(real, protected):
+            raise _reject(PathRejection.PROTECTED)
         return cls(name=name, path=real)
 
     def contains(self, path: Path) -> bool:
         return path == self.path or path.is_relative_to(self.path)
+
+
+# Never roots themselves; the trees below the second set are never roots either.
+_SYSTEM_DIRECTORIES: Final = frozenset(
+    Path(item)
+    for item in (
+        "/", "/bin", "/boot", "/dev", "/etc", "/home", "/lib", "/lib32", "/lib64", "/media",
+        "/mnt", "/opt", "/proc", "/root", "/run", "/sbin", "/srv", "/sys", "/tmp", "/usr",  # noqa: S108
+        "/var", "/var/lib", "/var/log",
+    )
+)  # fmt: skip
+_SYSTEM_TREES: Final = tuple(
+    Path(item) for item in ("/boot", "/dev", "/etc", "/proc", "/root", "/run", "/sys")
+)
+
+
+def is_protected_root(real: Path, protected: Iterable[Path] = ()) -> bool:
+    """Whether a resolved directory must not be a source root."""
+    if real in _SYSTEM_DIRECTORIES or any(real.is_relative_to(tree) for tree in _SYSTEM_TREES):
+        return True
+    for item in protected:
+        try:
+            guarded = item.resolve()
+        except (OSError, RuntimeError):
+            guarded = item
+        if real == guarded or guarded.is_relative_to(real) or real.is_relative_to(guarded):
+            return True
+    return False
 
 
 def resolve_inside(root: LocalRoot, relative: str, *, expect: Literal["file", "directory"]) -> Path:
@@ -154,6 +189,8 @@ def safe_filename(raw: str, *, fallback: str = "download", max_bytes: int = MAX_
     within ``max_bytes`` (255 by default) while preserving the extension.
     """
     name = unicodedata.normalize("NFC", raw).replace("\\", "/").rsplit("/", 1)[-1]
+    # Format characters (U+202E, U+200B) make a name display unlike what it is.
+    name = "".join(char for char in name if unicodedata.category(char) != "Cf")
     name = _FILENAME_UNSAFE.sub("_", name).strip().lstrip(".").rstrip(". ")
     if not name:
         return fallback

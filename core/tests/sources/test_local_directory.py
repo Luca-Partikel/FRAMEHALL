@@ -145,6 +145,23 @@ async def test_files_are_never_modified(media: Path) -> None:
     assert _modification_times(media) == before
 
 
+async def test_protected_directories_are_refused_as_roots(tmp_path: Path) -> None:
+    data = tmp_path / "data"
+    (data / "config").mkdir(parents=True)
+    registry = ProviderRegistry(network_rules=NetworkRules(), protected_paths=[data])
+    for cls in BUILTIN_PROVIDERS:
+        registry.register(cls)
+    await registry.configure("local-directory", {"roots": {"all": str(tmp_path)}})
+    await registry.enable("local-directory")
+    provider = registry.get("local-directory")
+    with pytest.raises(PathRejectedError) as caught:
+        await provider.list_directory("all")
+    assert caught.value.reason is PathRejection.PROTECTED
+    result = await registry.test("local-directory")
+    assert not result.passed
+    assert result.checks[0].detail == "protected_directory"
+
+
 async def test_self_test(media: Path, tmp_path: Path) -> None:
     registry = ProviderRegistry(network_rules=NetworkRules())
     for cls in BUILTIN_PROVIDERS:

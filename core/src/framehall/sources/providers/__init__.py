@@ -6,16 +6,12 @@ it comes last.
 """
 
 from framehall.sources.provider import Provider
-from framehall.sources.providers.direct_url import (
-    DirectUrlConfig,
-    DirectUrlProvider,
-    DownloadOutcome,
-    Probe,
-)
+from framehall.sources.providers.direct_url import DirectUrlConfig, DirectUrlProvider, Probe
 from framehall.sources.providers.local_directory import (
     LocalDirectoryConfig,
     LocalDirectoryProvider,
 )
+from framehall.sources.transfer import DownloadOutcome
 
 BUILTIN_PROVIDERS: tuple[type[Provider], ...] = (LocalDirectoryProvider, DirectUrlProvider)
 

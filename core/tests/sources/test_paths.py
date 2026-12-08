@@ -136,6 +136,32 @@ def test_root_must_be_an_absolute_existing_directory(tmp_path: Path) -> None:
         assert caught.value.reason is reason
 
 
+@pytest.mark.parametrize(
+    "system",
+    ["/", "/etc", "/proc", "/proc/self", "/sys/kernel", "/usr", "/tmp"],  # noqa: S108
+)
+def test_system_directories_are_never_roots(system: str) -> None:
+    with pytest.raises(PathRejectedError) as caught:
+        LocalRoot.open("media", Path(system))
+    assert caught.value.reason is PathRejection.PROTECTED
+
+
+def test_roots_must_not_expose_protected_directories(tmp_path: Path) -> None:
+    data = tmp_path / "srv" / "framehall"
+    config = data / "config"
+    config.mkdir(parents=True)
+    (data / "media").mkdir()
+    elsewhere = tmp_path / "nas"
+    elsewhere.mkdir()
+    for path in (tmp_path / "srv", data, config, config):
+        with pytest.raises(PathRejectedError) as caught:
+            LocalRoot.open("media", path, protected=[data, config])
+        assert caught.value.reason is PathRejection.PROTECTED
+    with pytest.raises(PathRejectedError):  # inside the data directory
+        LocalRoot.open("media", data / "media", protected=[data])
+    assert LocalRoot.open("media", elsewhere, protected=[data, config]).path == elsewhere
+
+
 def test_root_through_a_symlink_is_resolved(tmp_path: Path) -> None:
     (tmp_path / "real").mkdir()
     (tmp_path / "link").symlink_to(tmp_path / "real", target_is_directory=True)
@@ -214,6 +240,8 @@ def test_scan_refuses_traversal(root: LocalRoot) -> None:
         ("CON.mp4", "_CON.mp4"),
         ("lpt1", "_lpt1"),
         ("Cafe\u0301.mp3", "Café.mp3"),
+        ("film\u202evkm.exe", "filmvkm.exe"),  # right-to-left override dropped
+        ("zero\u200bwidth.mp4", "zerowidth.mp4"),
     ],
 )
 def test_safe_filename(raw: str, expected: str) -> None:

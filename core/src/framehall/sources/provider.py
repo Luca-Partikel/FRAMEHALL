@@ -16,6 +16,7 @@ from abc import ABC, abstractmethod
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import ClassVar, Final
 
 import httpx
@@ -84,6 +85,8 @@ class ProviderContext:
     network_rules: NetworkRules = field(default_factory=NetworkRules)
     http_transport: httpx.AsyncBaseTransport | None = None
     clock: Callable[[], datetime] = _utc_now
+    protected_paths: frozenset[Path] = frozenset()
+    """Directories no local source may expose (configuration, data, database)."""
 
 
 @dataclass(frozen=True, slots=True)

@@ -203,7 +203,9 @@ accepted = await registry.accept_url(raw)   # plus the DNS destination check
 - Redirects are followed by the client itself (at most 5): each target is
   validated with the provider's policy, resolved and checked again. Proxy
   variables from the environment are ignored (`trust_env=False`), because a
-  proxy would resolve names itself.
+  proxy would resolve names itself. Connections are not kept alive for
+  reuse: a pooled connection is matched by address and port only, so one
+  whose certificate was checked for one name could otherwise serve another.
 - `GET` and `HEAD` only; 30 s timeout (10 s to connect); a fixed
   `User-Agent`. `iter_bytes(max_bytes=)` stops a body at a size limit.
   Failures are `FetchError` with a code (`connection_failed`, `timeout`,
@@ -223,14 +225,24 @@ audio files on any public web server.
   `max_file_size_mib` (default 50 GiB) as `too_large`.
 - Downloads need a recorded rights basis (`rights_holder` or
   `written_permission`), see [PROVIDERS.md](PROVIDERS.md).
-- `download(url, directory, filename, progress=)` writes `<name>.part` and
-  resumes it with a range request when the server supports ranges; a server
-  that ignores the range restarts the file, a wrong range answer resets it.
-  The size limit also holds without `Content-Length`. The finished file is
-  published with a hard link (rename where links are unsupported) and never
-  replaces an existing file. File names pass `safe_filename` (no directory
-  parts, no control characters, at most 255 bytes, extension kept); partial
-  files are opened with `O_NOFOLLOW`, so a planted symbolic link is refused.
+- `download(url, directory, filename, progress=)` uses the shared transfer
+  code (`transfer.py`, also used by other file providers):
+  - Data goes to `<name>.part`; the server's validator (strong `ETag`, else
+    `Last-Modified`) is kept in `<name>.part.validator`. A later attempt
+    resumes with `Range` and `If-Range`, so a file that changed on the server
+    starts over instead of being spliced; without a validator it starts over.
+    A server that ignores the range restarts the file, a wrong range answer
+    resets it, and an already complete partial file is published.
+  - Requests ask for `Accept-Encoding: identity`; a content-encoded body is
+    refused, because byte offsets must refer to the file itself.
+  - The size limit also holds without `Content-Length`.
+  - Partial and validator files are opened without following symbolic links
+    and without blocking, and must be regular files with one link (no FIFO,
+    no planted link to another file).
+  - The finished file is published with a hard link (rename where links are
+    unsupported) and never replaces an existing file. File names pass
+    `safe_filename` (no directory parts, no control or format characters,
+    at most 255 bytes, extension kept).
 
 **Local directory** (`local-directory`, `providers/local_directory.py`):
 media files on the server or on mounted shares (NAS).
@@ -239,6 +251,10 @@ media files on the server or on mounted shares (NAS).
   "/srv/media/incoming"}`). Locations are `<root>/<relative path>`; items
   carry `local:<root>/<path>` locators, which are never links. It takes no
   URLs.
+- System directories (`/`, `/etc`, `/proc`, `/usr`, ...) are never roots,
+  nor anything that is, contains or lies inside the directories the registry
+  protects (`protected_paths`: the configuration, data and database
+  directories).
 - Paths are checked twice: as text (no absolute paths, `..`, NUL or control
   characters, at most 4096 bytes) and after resolving symbolic links, which
   must stay inside the root. Links that lead outside a root and special
@@ -265,8 +281,13 @@ media files on the server or on mounted shares (NAS).
   restart. Inside a Docker bridge network the host's own LAN address is not
   visible, so the installer should pass it as a deny list entry, and the
   settings should suggest listing single hosts rather than the whole LAN.
-- Downloads are provider methods for now; queueing, retries, limits and
-  progress reporting come with the download manager (WP-S5).
+- Downloads are provider methods for now; queueing, retries, limits,
+  progress reporting and an overall time limit per job come with the
+  download manager (WP-S5).
+- Paths are checked before they are opened. Whoever opens a local source
+  file (download manager, media import) must check the opened descriptor
+  again (device and inode match the checked path), because a directory on a
+  share others can write to can be swapped in between.
 - The administrator settings in `NetworkRules` (local networks, hosts,
   ports, deny list) are constructor arguments for now; they become server
   settings with WP-B7 and the Source Manager API (WP-S9). Until then nothing

@@ -180,6 +180,7 @@ async def test_download_resumes_a_partial_file(
     server: FakeServer, resolver: FakeResolver, tmp_path: Path
 ) -> None:
     (tmp_path / "Heat.mp4.part").write_bytes(BODY[:4000])
+    (tmp_path / "Heat.mp4.part.validator").write_text('"v1"')
     registry = await make_registry(server, resolver)
     provider, url = registry.find_for_url("https://videos.example.com/films/Heat%20(1995).mp4")
     assert isinstance(provider, DirectUrlProvider)
@@ -187,12 +188,16 @@ async def test_download_resumes_a_partial_file(
     assert outcome.resumed
     assert outcome.path.read_bytes() == BODY
     assert server.seen[-1].range == "bytes=4000-"
+    assert server.seen[-1].if_range == '"v1"'
+    assert server.seen[-1].accept_encoding == "identity"
+    assert not (tmp_path / "Heat.mp4.part.validator").exists()
 
 
 async def test_download_publishes_a_partial_file_that_is_already_complete(
     server: FakeServer, resolver: FakeResolver, tmp_path: Path
 ) -> None:
     (tmp_path / "Heat.mp4.part").write_bytes(BODY)
+    (tmp_path / "Heat.mp4.part.validator").write_text('"v1"')
     registry = await make_registry(server, resolver)
     provider, url = registry.find_for_url("https://videos.example.com/films/Heat%20(1995).mp4")
     assert isinstance(provider, DirectUrlProvider)
@@ -216,6 +221,7 @@ async def test_download_starts_over_after_an_unusable_range_answer(
     partial = tmp_path / "a.mp4.part"
     for handler, failure in [(wrong_part, FetchFailure.PROTOCOL), (gone, FetchFailure.HTTP_STATUS)]:
         partial.write_bytes(BODY[:4000])
+        (tmp_path / "a.mp4.part.validator").write_text('"v1"')
         server = FakeServer()
         server.route("videos.example.com", "/a.mp4", handler)
         registry = await make_registry(server, resolver)
@@ -232,6 +238,7 @@ async def test_download_restarts_when_the_server_ignores_ranges(
     server: FakeServer, resolver: FakeResolver, tmp_path: Path
 ) -> None:
     (tmp_path / "a.mp4.part").write_bytes(b"stale data")
+    (tmp_path / "a.mp4.part.validator").write_text('"v1"')
     registry = await make_registry(server, resolver)
     provider, url = registry.find_for_url("https://videos.example.com/norange.mp4")
     assert isinstance(provider, DirectUrlProvider)
