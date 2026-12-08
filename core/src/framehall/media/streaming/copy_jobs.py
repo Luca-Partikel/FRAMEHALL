@@ -82,6 +82,7 @@ __all__ = [
     "CopyResult",
     "CopySweepPayload",
     "CopySweepResult",
+    "CopyTimeoutError",
     "request_download_copy",
     "set_copy_reporter",
 ]
@@ -101,6 +102,8 @@ COPY_CHECK_SECONDS = 30.0
 # Progress goes to Backend at most this often.
 COPY_PROGRESS_SECONDS = 1.0
 COPY_TIME_LIMIT = timedelta(hours=12)
+# FFmpeg is stopped before the job's limit, so the downloads learn of it.
+COPY_RUN_LIMIT = COPY_TIME_LIMIT - timedelta(minutes=30)
 # Moving the index to the front (faststart) rewrites the file without progress.
 COPY_STALL_SECONDS = 900.0
 # Free space a copy needs: twice its expected size (faststart writes it twice)
@@ -188,6 +191,12 @@ COPY_SWEEP = JobType(
     timeout=timedelta(minutes=10),
     every=timedelta(hours=1),
 )
+
+
+class CopyTimeoutError(MediaError):
+    """FFmpeg did not finish the copy within :data:`COPY_RUN_LIMIT`."""
+
+    code = "copy_timeout"
 
 
 class CopiesBusyError(Exception):
@@ -337,8 +346,8 @@ async def make_download_copy(payload: CopyPayload, context: JobContext) -> CopyR
             raise PermanentJobError(msg, code="copy_no_space")
 
     started = time.monotonic()
-    work = await asyncio.to_thread(copy_work_directory, cache, context.job_id)
     try:
+        work = await asyncio.to_thread(copy_work_directory, cache, context.job_id)
         command = build_copy_command(
             source,
             analysis,
@@ -362,6 +371,13 @@ async def make_download_copy(payload: CopyPayload, context: JobContext) -> CopyR
         await _report_failed(context, key, exc.code)
         msg = "The download copy could not be made."
         raise PermanentJobError(msg, code=exc.code) from exc
+    except Exception:
+        # Tried again unless this was the last attempt: then the downloads
+        # must not wait for it.
+        await asyncio.to_thread(discard_copy_work, cache, context.job_id)
+        if context.is_last_attempt:
+            await _report_failed_quietly(context, key, "copy_failed")
+        raise
     except BaseException:
         await asyncio.to_thread(discard_copy_work, cache, context.job_id)
         raise
@@ -392,7 +408,12 @@ async def _run(
             # Finished only once published: the index is still to be written.
             await _report_progress(context, key, min(done / duration, 0.99))
 
-    await stream_ffmpeg(command, on_progress=on_progress, stall_seconds=COPY_STALL_SECONDS)
+    try:
+        async with asyncio.timeout(COPY_RUN_LIMIT.total_seconds()):
+            await stream_ffmpeg(command, on_progress=on_progress, stall_seconds=COPY_STALL_SECONDS)
+    except TimeoutError as exc:
+        msg = "the download copy took too long"
+        raise CopyTimeoutError(msg) from exc
 
 
 def _size_limit(expected: int | None) -> int:
@@ -446,6 +467,13 @@ async def _report_ready(context: JobContext, key: str, size_bytes: int, etag: st
     async with context.sessions() as db:
         await reporter.ready(db, key, size_bytes=size_bytes, etag=etag)
         await db.commit()
+
+
+async def _report_failed_quietly(context: JobContext, key: str, code: str) -> None:
+    try:
+        await _report_failed(context, key, code)
+    except Exception as exc:  # the job's own error is the one to raise
+        log.warning("media_copy_failure_not_reported", key=key, error=type(exc).__name__)
 
 
 async def _report_failed(context: JobContext, key: str, code: str) -> None:

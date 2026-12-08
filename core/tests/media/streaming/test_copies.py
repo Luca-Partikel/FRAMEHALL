@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import os
 import shutil
 import stat
@@ -9,7 +10,7 @@ import struct
 import uuid
 from collections.abc import Collection, Iterator
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -349,6 +350,11 @@ async def test_making_a_copy_with_subtitles(
         Track("sbtl", False, "tx3g", "deu", FORCED),
     ]
 
+    # Shared by accounts: no tag of the file (titles) comes along.
+    data = path.read_bytes()
+    for tag in (b"FRAMEHALL HEVC sample", b"English 5.1", b"Deutsch", b"Opening"):
+        assert tag not in data
+
     # The next download of the same copy is ready at once.
     again = await request(sessions, settings, films.hevc, Q.LOW, anna)
     assert again == CopyRequest(
@@ -481,6 +487,45 @@ async def test_failed_copies(
     assert again.job_id not in (None, queued.job_id)
 
 
+async def test_copies_that_take_too_long_or_fail_unexpectedly(
+    films: Films,
+    sessions: Sessions,
+    settings: Settings,
+    anna: uuid.UUID,
+    reporter: Reporter,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def slow(*_: object, **__: object) -> None:
+        await asyncio.sleep(30)
+
+    monkeypatch.setattr(copy_jobs, "stream_ffmpeg", slow)
+    monkeypatch.setattr(copy_jobs, "COPY_RUN_LIMIT", timedelta(seconds=0.2))
+    queued = await request(sessions, settings, films.short, Q.COMPATIBLE, anna)
+    assert queued.job_id is not None
+    with pytest.raises(PermanentJobError) as failed:
+        await run_copy_job(sessions, settings, queued.job_id)
+    assert failed.value.code == "copy_timeout"
+    assert reporter.reports() == [("failed", queued.key, "copy_timeout")]
+    assert _cache_names(settings) == []
+
+    # Anything else: tried again, and reported once no attempt is left.
+    def broken(*_: object, **__: object) -> None:
+        msg = "unexpected"
+        raise RuntimeError(msg)
+
+    monkeypatch.setattr(copy_jobs, "build_copy_command", broken)
+    payload = CopyPayload.model_validate((await job_row(sessions, queued.job_id)).payload)
+    reporter.calls.clear()
+    for attempt, reported in ((1, []), (2, [("failed", queued.key, "copy_failed")])):
+        context = job_context(sessions, settings, COPY)
+        context.job_id = queued.job_id
+        context.attempt, context.max_attempts = attempt, 2
+        with pytest.raises(RuntimeError):
+            await COPY.call(payload, context)
+        assert reporter.reports() == reported
+        assert _cache_names(settings) == []
+
+
 async def test_a_copy_needs_free_space(
     films: Films,
     sessions: Sessions,
@@ -597,8 +642,54 @@ def test_copies_are_opened_without_following_links(settings: Settings, tmp_path:
     (root / COPY_FOLDER / key / COPY_FILE).symlink_to(target / COPY_FILE)
     with pytest.raises(MediaPathError):
         open_download_copy(root, key)
+    # A hard link to a file elsewhere (the copy has a second name).
+    (root / COPY_FOLDER / key / COPY_FILE).unlink()
+    os.link(target / COPY_FILE, root / COPY_FOLDER / key / COPY_FILE)
+    with pytest.raises(MediaPathError, match="one name"):
+        open_download_copy(root, key)
+    (target / "other").unlink(missing_ok=True)
+    os.unlink(target / COPY_FILE)  # now its only name is below the cache
+    opened = open_download_copy(root, key)
+    assert opened is not None
+    with opened:
+        assert os.read(opened.fd, 16) == b"secret"
     with pytest.raises(ValueError, match="invalid"):
         open_download_copy(root, "../" + key)
+
+    # The downloads folder swapped for a link.
+    (root / COPY_FOLDER).rename(tmp_path / "moved")
+    (root / COPY_FOLDER).symlink_to(tmp_path / "moved")
+    with pytest.raises(MediaPathError):
+        open_download_copy(root, key)
+    assert find_copy_or_error(root, key) == "MediaPathError"
+
+
+def find_copy_or_error(root: Path, key: str) -> str:
+    try:
+        find_copy(root, key)
+    except MediaPathError as exc:
+        return type(exc).__name__
+    return "found"
+
+
+async def test_the_sweep_removes_a_link_in_place_of_its_folder(
+    sessions: Sessions, settings: Settings, tmp_path: Path
+) -> None:
+    root = transcode_root(settings)
+    outside = tmp_path / "outside"
+    key_folder = outside / ("f" * 32)
+    key_folder.mkdir(parents=True)
+    (key_folder / COPY_FILE).write_bytes(b"not ours")
+    root.mkdir(parents=True, exist_ok=True)
+    (root / COPY_FOLDER).symlink_to(outside)
+    set_copy_reporter(Reporter(wants=set()))
+    try:
+        swept = await run_job(sessions, settings, COPY_SWEEP, CopySweepPayload())
+    finally:
+        set_copy_reporter(None)
+    assert swept == CopySweepResult(removed=1)  # the link itself
+    assert not (root / COPY_FOLDER).exists()
+    assert (key_folder / COPY_FILE).read_bytes() == b"not ours"
 
 
 async def test_the_first_published_copy_stays(
