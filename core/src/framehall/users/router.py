@@ -31,6 +31,7 @@ from framehall.auth.schemas import SessionInfo
 from framehall.config import Settings
 from framehall.db.session import get_session
 from framehall.library.artwork import remove_artwork
+from framehall.server import settings as server_settings
 from framehall.users import service
 from framehall.users.models import UserRole
 from framehall.users.schemas import UserCreate, UserOut, UserUpdate
@@ -89,7 +90,7 @@ async def create_user(
         role=body.role,
         display_name=body.display_name,
         origin=_origin(request),
-        server_name=settings.server_name,
+        server_name=await server_settings.server_name(db, settings),
     )
     return UserOut.of(user)
 
@@ -123,7 +124,7 @@ async def update_user(
         user_id,
         changes=changes,
         origin=_origin(request),
-        server_name=settings.server_name,
+        server_name=await server_settings.server_name(db, settings),
     )
     return UserOut.of(user)
 

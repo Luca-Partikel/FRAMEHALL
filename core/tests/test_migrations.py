@@ -49,6 +49,7 @@ EXPECTED_TABLES = {
     "item_people",
     "item_ratings",
     "offline_downloads",
+    "server_settings",
 }
 
 

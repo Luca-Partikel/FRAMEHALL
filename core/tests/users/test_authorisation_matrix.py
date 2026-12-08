@@ -195,6 +195,11 @@ MATRIX = (
     Case("GET", "/api/v1/people/{person_id}/image", (401, 409, 404, 404, 404)),
     Case("GET", "/api/v1/people/{person_id}", (401, 409, 404, 404, 404)),
     Case("GET", "/api/v1/search", CONTENT, params={"q": "matrix"}),
+    Case("GET", "/api/v1/settings", ADMINS_ONLY_READ),
+    Case("PATCH", "/api/v1/settings", ADMINS_ONLY_READ, body={"version": 1, "settings": {}}),
+    Case("GET", "/api/v1/system/diagnostics", ADMINS_ONLY_READ),
+    # The audit log is for SUPERADMIN accounts only.
+    Case("GET", "/api/v1/audit", (401, 403, 403, 403, 200)),
     # Downloads belong to a profile; {download_id} names none.
     Case("POST", "/api/v1/downloads", PROGRESS, body={"item_id": "{item_id}"}),
     Case("GET", "/api/v1/downloads", PROGRESS),
@@ -398,6 +403,7 @@ def test_role_permissions() -> None:
         Permission.USERS_READ,
         Permission.USERS_MANAGE,
         Permission.SESSIONS_MANAGE,
+        Permission.SETTINGS_MANAGE,
         Permission.PROFILES_MANAGE,
         Permission.PROFILES_RESTRICT,
         Permission.LIBRARIES_MANAGE,

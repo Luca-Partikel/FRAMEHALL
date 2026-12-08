@@ -30,6 +30,10 @@ class Permission(enum.StrEnum):
     USERS_READ = "users.read"
     USERS_MANAGE = "users.manage"
     SESSIONS_MANAGE = "sessions.manage"
+    # Read and change the server settings, read diagnostics (WP-B7).
+    SETTINGS_MANAGE = "settings.manage"
+    # Read the audit log (SUPERADMIN only: it holds every account's sign-ins).
+    AUDIT_READ = "audit.read"
     # Create, rename and delete the profiles of one's own account, set their PINs.
     PROFILES_MANAGE = "profiles.manage"
     # Set content restrictions (``is_child``, ``max_age_rating``) and manage the
@@ -50,6 +54,7 @@ ROLE_PERMISSIONS: dict[UserRole, frozenset[Permission]] = {
             Permission.USERS_READ,
             Permission.USERS_MANAGE,
             Permission.SESSIONS_MANAGE,
+            Permission.SETTINGS_MANAGE,
             Permission.PROFILES_MANAGE,
             Permission.PROFILES_RESTRICT,
             Permission.LIBRARIES_MANAGE,
@@ -117,6 +122,8 @@ def require(
 UsersReader = Annotated[Principal, Depends(require(Permission.USERS_READ))]
 UsersManager = Annotated[Principal, Depends(require(Permission.USERS_MANAGE))]
 SessionsManager = Annotated[Principal, Depends(require(Permission.SESSIONS_MANAGE))]
+SettingsManager = Annotated[Principal, Depends(require(Permission.SETTINGS_MANAGE))]
+AuditReader = Annotated[Principal, Depends(require(Permission.AUDIT_READ))]
 ProfilesManager = Annotated[Principal, Depends(require(Permission.PROFILES_MANAGE))]
 ProfilesRestrictor = Annotated[Principal, Depends(require(Permission.PROFILES_RESTRICT))]
 LibrariesManager = Annotated[Principal, Depends(require(Permission.LIBRARIES_MANAGE))]

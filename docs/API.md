@@ -194,6 +194,8 @@ every request, so a role change applies to running sessions at once.
 | `profiles.manage`: create, rename and delete own profiles, set their PINs | yes | yes | yes | no |
 | `profiles.restrict`: set `is_child` and `max_age_rating`; manage other accounts' profiles | yes | of USER and CHILD accounts | no | no |
 | `libraries.manage`: create, change, scan and delete libraries; edit item metadata; see server paths | yes | yes | no | no |
+| `settings.manage`: read and change the server settings, read diagnostics | yes | yes | no | no |
+| `audit.read`: read the audit log | yes | no | no | no |
 
 Only a SUPERADMIN creates, changes or assigns SUPERADMIN and ADMIN accounts.
 No permission applies while the session's active profile is a child
@@ -303,6 +305,7 @@ stolen access token keeps an open socket (but no API access) until then.
 | `progress.updated` | The account's sockets where that profile is active, if it may still see the item | `profile_id`, `item_id`, `position_seconds`, `completed`. For a show, season, artist or album marked (un)watched, `item_id` is that item |
 | `watchlist.updated` | The account's sockets where that profile is active, if it may still see the item | `profile_id`, `item_id`, `on_watchlist` |
 | `download.updated` | The account's sockets where that profile is active, if it may still see the item | `download_id`, `state` (`preparing`, `ready`, `failed`, `expired`), `progress` (0 to 1 while `preparing`, else `null`). Sent when a download is created |
+| `settings.updated` | Every signed-in socket | `version`, `settings`: names of the settings whose value changed. Clients that show one of them reload `GET /system/info` (the server name) or retry what the setting allows |
 | `playback.session.ended` | The sockets of the sign-in session that started it | `session_id`, `reason`: `profile_changed` (another profile was selected, or the profile's limit became stricter), `replaced`, `stopped` (from another device), `expired` or `idle`. Not sent when the player stopped it itself or the sign-in ended |
 
 Sessions that end inside the host command `framehall users reset-password`
@@ -340,7 +343,7 @@ server before signing in.
 | `product` | Always `FRAMEHALL` |
 | `version` | Core version |
 | `api_version` | API version, `v1` |
-| `server_name` | Display name configured for this server |
+| `server_name` | The server's name: the server setting `server_name` when an administrator set one, else `FRAMEHALL_SERVER_NAME`. When the database cannot be read, the configured name |
 
 ### First-run setup
 
@@ -1046,7 +1049,9 @@ progress afterwards (`PUT /api/v1/items/{item_id}/progress` with
 only that profile, on any device signed in to the account, sees it and gets
 its file. Without an active profile these endpoints answer
 `409 profile_required`; a download id of another account or profile is
-`404 download_not_found`.
+`404 download_not_found`. When the server setting `download_roles` leaves
+out the account's role, creating a download and getting its file answer
+`403 downloads_not_allowed` (listing and deleting still work).
 
 | Endpoint | Notes |
 | --- | --- |
@@ -1075,6 +1080,62 @@ when the file cannot be read right now (a disconnected disk), `409
 download_not_ready` for a download that is not `ready`, and `429
 download_busy` with `Retry-After: 10` beyond 4 files sent at once per
 account by one server process.
+
+### Server settings (WP-B7)
+
+Settings that administrators change while the server runs. The database
+stores only the values an administrator set; every other setting has its
+default, which for `server_name` is `FRAMEHALL_SERVER_NAME`.
+
+| Setting | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `server_name` | string, 1 to 100 characters | `FRAMEHALL_SERVER_NAME` | Shown by every client and in `GET /system/info`. No control or invisible characters; spaces are collapsed |
+| `download_roles` | list of roles | every role | Roles whose accounts may download items for offline use (`403 downloads_not_allowed` otherwise). Sorted from SUPERADMIN to CHILD, without repeats |
+
+| Endpoint | Notes |
+| --- | --- |
+| `GET /api/v1/settings` | `{version, updated_at, updated_by, settings, defaults, customised}`: `settings` holds the values in effect, `defaults` what each would be unset, `customised` the names an administrator set. ADMIN and SUPERADMIN |
+| `PATCH /api/v1/settings` | `{"version": 3, "settings": {"server_name": "Wohnzimmer"}}`: the `version` that was loaded and only the settings to change; `null` returns a setting to its default, unknown names answer `422`. `409 settings_version_conflict` (with the current `version` in the body) when someone changed them in the meantime: load them again. Answers like `GET`. A change that changes no value keeps the version and is not audited. ADMIN and SUPERADMIN |
+
+Every change is audited as `settings.changed` (`details`: the new
+`version`, `changes` with the old and new value of every setting that
+changed, `customised`) and announced as `settings.updated`. A stored value
+that this version cannot read (one written by a newer version) is ignored
+and logged; its default applies until an administrator sets it again.
+
+### Audit log (WP-B7)
+
+`GET /api/v1/audit`, SUPERADMIN only: the log holds every account's
+sign-ins with their addresses. Newest first, paginated (`cursor`, `limit`).
+
+| Filter | Meaning |
+| --- | --- |
+| `action` | One action (`user.created`) or a group: `auth.*` is every action that starts with `auth.` |
+| `actor_user_id` | Who did it |
+| `target_type`, `target_id` | What it was done to, for example `user` and an account id |
+| `since`, `until` | RFC 3339 times with a time zone; `since` inclusive, `until` exclusive |
+
+An event: `{id, action, created_at, actor_user_id, actor_username,
+target_type, target_id, ip_address, request_id, details}`.
+`actor_username` is the actor's username now (`null` without an actor or
+once the account is deleted). `details` was masked when it was written: it
+never holds passwords, PINs or tokens. Events are written in the same
+transaction as the change and cannot be changed or deleted through the API.
+
+### Diagnostics (WP-B7)
+
+`GET /api/v1/system/diagnostics`, ADMIN and SUPERADMIN: what helps when
+something does not work. Every check has a 2 second limit; a check that fails
+says `error` and nothing else (the server log has the reason).
+
+| Field | Meaning |
+| --- | --- |
+| `version`, `server_id`, `checked_at` | Core version, the server's id, when the checks ran |
+| `database` | `status` (`ok` when reachable and the schema is at `expected_revisions`), `server_version`, `revisions`, `expected_revisions` |
+| `valkey` | `status` |
+| `profile_pictures` | `status`: `unavailable` when uploads answer `503` on this machine (no Landlock, or neither amd64 nor arm64); `landlock_abi` (0 without Landlock), `machine` |
+| `jobs` | Per queue with unfinished or recently failed jobs: `queued` (including retries due later), `running`, `paused`, `failed_last_day` |
+| `storage` | `folder`, `free_bytes`, `total_bytes` for each data folder that Core can see (other services' folders are not mounted in Core) |
 
 ### Account recovery
 
@@ -1120,6 +1181,7 @@ endpoint; shell access to the server is the authorisation).
 | 409 | `too_many_profiles` | The account has 20 profiles |
 | 409 | `last_profile` | An account keeps at least one profile |
 | 409 | `profile_required` | Content requests need an active profile when the account has a child profile |
+| 409 | `settings_version_conflict` | The server settings changed since they were loaded; `version` is the current one |
 | 422 | `weak_password` | The password breaks the password policy |
 | 422 | `invalid_restriction` | A child profile needs a `max_age_rating`; profiles of CHILD accounts are child profiles |
 | 423 | `profile_locked` | 10 wrong PINs within 24 hours: enter the account password (sign in again or `POST /auth/reauthenticate`) |
@@ -1137,7 +1199,6 @@ Work package ids refer to [TASKS.md](TASKS.md).
 | Area | Work package |
 | --- | --- |
 | Jobs (status, cancellation): the job framework is in place; the endpoints follow | B5 |
-| Server settings, audit log, diagnostics | B7 |
 | Metadata providers and matching, artwork, collections | B11–B14 |
 | Stream URLs: Direct Play files, HLS playlists, segments and subtitles | M7–M9 |
 | Automation rules (providers, lookups, downloads and subscriptions: [sources/API.md](sources/API.md)) | S7 |

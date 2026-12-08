@@ -1,9 +1,10 @@
 """Fixtures and helpers for API tests that work with accounts.
 
 These tests commit through the API, so every test starts and ends with empty
-account tables and an empty rate-limit database (Redis database 15 belongs to
-the test suite). A test package opts in by re-exporting ``clean_state`` (an
-autouse fixture) and ``create_user`` from its ``conftest.py``.
+account tables, default server settings and an empty rate-limit database
+(Redis database 15 belongs to the test suite). A test package opts in by
+re-exporting ``clean_state`` (an autouse fixture) and ``create_user`` from
+its ``conftest.py``.
 """
 
 from __future__ import annotations
@@ -32,6 +33,10 @@ ACCOUNT_TABLES = "users, profiles, auth_sessions, auth_rotated_refresh_tokens, a
 async def _reset(db_engine: AsyncEngine, redis_url: str) -> None:
     async with db_engine.begin() as connection:
         await connection.execute(text(f"TRUNCATE {ACCOUNT_TABLES} CASCADE"))
+        # Server settings back to their defaults (an administrator may change them).
+        await connection.execute(
+            text("UPDATE server_settings SET version = 1, document = '{}', updated_by = NULL")
+        )
     redis = Redis.from_url(redis_url)
     try:
         await redis.flushdb()

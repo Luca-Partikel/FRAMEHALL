@@ -1,4 +1,4 @@
-"""Server identity and the audit log."""
+"""Server identity, runtime settings and the audit log."""
 
 from __future__ import annotations
 
@@ -9,7 +9,7 @@ from sqlalchemy import CheckConstraint, String, text, true
 from sqlalchemy.dialects.postgresql import INET, JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
-from framehall.db.base import Base, CreatedAt, IPAddress, UUIDPrimaryKey
+from framehall.db.base import Base, CreatedAt, IPAddress, Timestamps, UUIDPrimaryKey
 
 # Dot-separated lowercase segments, at least two: ``user.created``, ``auth.login.failed``.
 AUDIT_ACTION_PATTERN = r"^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)+$"
@@ -28,6 +28,31 @@ class ServerInstance(UUIDPrimaryKey, CreatedAt, Base):
 
     # Always true; the unique constraint on it allows only one row.
     singleton: Mapped[bool] = mapped_column(default=True, server_default=true(), unique=True)
+
+
+class ServerSettingsRecord(UUIDPrimaryKey, Timestamps, Base):
+    """The settings administrators change at runtime: exactly one row (WP-B7).
+
+    ``document`` holds only the values an administrator set; every other
+    setting has its default (``framehall.server.settings``). ``version`` grows
+    by one with every change, so two administrators cannot overwrite each
+    other's change unseen. ``updated_by`` has no foreign key, like the audit
+    log: the account may be deleted later.
+    """
+
+    __tablename__ = "server_settings"
+    __table_args__ = (
+        CheckConstraint("singleton", name="singleton"),
+        CheckConstraint("version >= 1", name="version_positive"),
+        CheckConstraint("jsonb_typeof(document) = 'object'", name="document_is_object"),
+    )
+
+    singleton: Mapped[bool] = mapped_column(default=True, server_default=true(), unique=True)
+    version: Mapped[int] = mapped_column(default=1, server_default="1")
+    document: Mapped[dict[str, Any]] = mapped_column(
+        JSONB, default=dict, server_default=text("'{}'::jsonb")
+    )
+    updated_by: Mapped[uuid.UUID | None]
 
 
 class AuditEvent(UUIDPrimaryKey, CreatedAt, Base):

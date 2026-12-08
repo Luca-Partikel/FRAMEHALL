@@ -87,6 +87,15 @@ class DownloadLimitError(AppError):
         )
 
 
+class DownloadsNotAllowedError(AppError):
+    def __init__(self) -> None:
+        super().__init__(
+            403,
+            "downloads_not_allowed",
+            "Downloads for offline use are turned off for your account on this server.",
+        )
+
+
 class DownloadBusyError(AppError):
     def __init__(self) -> None:
         super().__init__(

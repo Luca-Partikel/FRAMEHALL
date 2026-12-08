@@ -252,6 +252,11 @@ def _refuse_system_calls(libc: ctypes.CDLL, arch: _Arch) -> None:
         raise SandboxUnavailableError(msg)
 
 
+def available() -> bool:
+    """Whether ``restrict()`` can lock a process down on this machine."""
+    return landlock_abi() >= MIN_ABI and os.uname().machine in _ARCHES
+
+
 def die_with_parent() -> None:
     """Have the kernel kill this process when its parent ends (Linux only)."""
     if not sys.platform.startswith("linux"):
