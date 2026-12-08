@@ -93,8 +93,8 @@ docker build -t framehall-core:dev core/
 The Media Engine runs FFmpeg as the container user. It writes HLS segments
 and transcodes only to its cache directories, never into the image or the
 media libraries, which stay read-only. Drivers for hardware encoding
-(VA-API, Quick Sync, NVENC) are not in the image yet; they follow with the
-worker container that runs the transcode queue
+(VA-API, Quick Sync, NVENC) are not in the image yet; they follow for the
+`transcoder` service, which runs the transcode queue
 ([ADR-0003](adr/0003-service-topology.md)).
 
 ### Run options
@@ -186,16 +186,17 @@ hand with an image built from source (see [Manual setup](#manual-setup)).
 | `migrate` | Core image | uid 10001 | One-shot `framehall migrate`; Core starts only after it exited with 0 |
 | `core` | Core image (`FRAMEHALL_IMAGE`) | uid 10001 | `framehall serve`; media mounted read-only |
 | `worker` | Core image | uid 10001 | `framehall worker` on the `default` (2 at a time) and `media` (1) queues, for example library scans with FFprobe; media mounted read-only; no health check, because it serves no HTTP |
+| `transcoder` | Core image | uid 10001 | `framehall worker` on the `transcode` queue (2 at a time): FFmpeg for HLS sessions writes segments into `transcode/`; media mounted read-only; the only service that will get GPU devices; no health check |
 | `caddy` | `caddy:2`, pinned by digest | uid 10002 | Only in the managed HTTPS mode |
 
-Core and the worker see the media folder (`FRAMEHALL_MEDIA_ROOT`, by default
-`media/` in the data root) at the same path, `/srv/framehall/media`, mounted
-read-only in both: FRAMEHALL never writes into it. `FRAMEHALL_MEDIA_ROOTS`
-tells Core that libraries may only use folders inside it. The worker also
-writes `metadata/` and `cache/`, like Core. The `transcode` queue (with
-`transcode/` and GPU devices) and the `sources` queue (with `downloads/` and
-internet access) join the worker with their jobs; until then their jobs wait
-in the queue.
+Core, the worker and the transcoder see the media folder
+(`FRAMEHALL_MEDIA_ROOT`, by default `media/` in the data root) at the same
+path, `/srv/framehall/media`, mounted read-only in all three: FRAMEHALL never
+writes into it. `FRAMEHALL_MEDIA_ROOTS` tells Core that libraries may only use
+folders inside it. The worker also writes `metadata/` and `cache/`, like
+Core. Only the transcoder writes `transcode/`; Core serves the HLS segments
+from it and has it read-only. The `sources` queue (with `downloads/` and
+internet access) joins with its jobs; until then its jobs wait in the queue.
 
 Every container runs as a non-root user with a read-only root filesystem
 (`tmpfs` where a service needs scratch space), all capabilities dropped and
@@ -206,8 +207,8 @@ the `net.ipv4.ip_unprivileged_port_start` sysctl instead of a capability. No
 container mounts the Docker socket. Logs use the `json-file` driver with three
 files of 10 MB per container; services restart `unless-stopped`.
 
-PostgreSQL, Valkey and the worker are only on the `backend` network, which is
-`internal` (no published ports, no route out). Core is on `backend` and
+PostgreSQL, Valkey, the worker and the transcoder are only on the `backend`
+network, which is `internal` (no published ports, no route out). Core is on `backend` and
 `frontend`; Caddy only on `frontend`.
 
 ### Access modes
@@ -363,12 +364,15 @@ prepares a throwaway data root, installs the project into it as above and
 checks:
 
 - direct mode: the migrations run once, Core becomes healthy and every
-  readiness check is `ok`; Core, the worker, PostgreSQL and Valkey run as
-  their own non-root users with read-only root filesystems, no capabilities
-  and `no-new-privileges`; PostgreSQL, Valkey and the worker are not
-  published; Valkey refuses commands without its password; the worker starts
-  on the `default` and `media` queues, is only on the `backend` network and
-  runs FFprobe; Core and the worker read the same file in the media folder at
+  readiness check is `ok`; Core, the worker, the transcoder, PostgreSQL and
+  Valkey run as their own non-root users with read-only root filesystems, no
+  capabilities and `no-new-privileges`; PostgreSQL, Valkey, the worker and
+  the transcoder are not published; Valkey refuses commands without its
+  password; the worker starts on the `default` and `media` queues and the
+  transcoder on `transcode`, both only on the `backend` network, running
+  FFprobe and FFmpeg; a file the transcoder writes into `transcode/` reads
+  back in Core, which cannot write there; Core, the worker and the
+  transcoder read the same file in the media folder at
   `/srv/framehall/media` and cannot write there;
 - a row written before `docker compose down` is still there after the next
   `up`;
