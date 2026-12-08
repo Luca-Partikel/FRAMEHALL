@@ -2,19 +2,50 @@ import AxeBuilder from "@axe-core/playwright";
 import { expect, type Page } from "@playwright/test";
 
 /**
- * Waits until every finite CSS animation and transition on the page has ended. axe measures
- * colours as they are drawn, so a dialog or sheet that is still fading in fails the contrast
- * check with text that is fine once it is fully shown. Endless animations (spinners) are skipped.
+ * Waits until the page holds still: no finite CSS animation or transition is running, no
+ * React Aria overlay is entering or exiting, and no open dialog is drawn see-through. axe
+ * measures colours as they are drawn, so a dialog that is still fading in fails the contrast
+ * check with text that is fine once it is fully shown. React Aria first mounts an overlay at
+ * opacity 0 and starts its enter animation a few frames later, so a single look at
+ * `document.getAnimations()` right after the dialog appears can find nothing to wait for. The
+ * page has to stay still for a few frames in a row. Endless animations (spinners) are skipped.
  */
 async function waitForAnimations(page: Page) {
-  await page.evaluate(() =>
-    Promise.all(
-      document
+  await page.evaluate(async () => {
+    const nextFrame = () =>
+      new Promise<void>((resolve) => {
+        requestAnimationFrame(() => {
+          resolve();
+        });
+      });
+    const seeThrough = (element: Element) => {
+      for (let node: Element | null = element; node; node = node.parentElement) {
+        if (getComputedStyle(node).opacity !== "1") return true;
+      }
+      return false;
+    };
+    const deadline = performance.now() + 10_000;
+    let stillFrames = 0;
+    while (stillFrames < 3 && performance.now() < deadline) {
+      await nextFrame();
+      const running = document
         .getAnimations()
-        .filter((animation) => animation.effect?.getComputedTiming().endTime !== Infinity)
-        .map((animation) => animation.finished.catch(() => undefined)),
-    ),
-  );
+        .filter(
+          (animation) =>
+            animation.playState === "running" &&
+            animation.effect?.getComputedTiming().endTime !== Infinity,
+        );
+      const settling =
+        document.querySelector("[data-entering], [data-exiting]") !== null ||
+        [...document.querySelectorAll("[role=dialog], [role=alertdialog]")].some(seeThrough);
+      if (running.length === 0 && !settling) {
+        stillFrames += 1;
+      } else {
+        stillFrames = 0;
+        await Promise.all(running.map((animation) => animation.finished.catch(() => undefined)));
+      }
+    }
+  });
 }
 
 /** Fails on any WCAG 2.2 A/AA violation axe can detect on the current page. */
