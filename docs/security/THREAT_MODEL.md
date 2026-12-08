@@ -55,8 +55,9 @@ authorisation controls are specified in detail in
 - Servers are often reachable from the internet (port forwarding, own
   domain, tunnels) so that phones and TVs work away from home. FRAMEHALL is
   designed for that case; a LAN-only installation is the easier case.
-- Plain HTTP on the LAN is supported by the deployment ADR; HTTPS is
-  optional. This conflicts with parts of the session design (AUTH-06, §7 D-1).
+- HTTPS is the default for every installation, including LAN-only ones;
+  plain HTTP is an explicit, warned opt-in
+  ([ADR-0015](../adr/0015-https-by-default.md), decision D-1).
 - The host operating system, the Docker daemon and everyone with host root or
   membership of the `docker` group are trusted and out of FRAMEHALL's control.
 
@@ -217,7 +218,7 @@ These controls apply to every component; the tables in §5 refer to them.
 | AUTH-03 | I | The setup token leaks through container logs or log shipping before the owner completes setup. | M/H | High | Log the token file path and the setup URL, not the token (installer reads the file); token invalid after use and after 24 hours. Changes ADR-0006, see D-3. | B2, I6 | open |
 | AUTH-04 | S | A stolen access or refresh token (XSS, device theft, logs, proxy logs, URLs) is used to impersonate the user. | M/H | High | Opaque tokens stored as hashes, 15-minute access tokens, refresh rotation with reuse detection that revokes the session family, tokens never in URLs, `HttpOnly` cookies, session list with revoke, revocation on password change (AUTH_REQUIREMENTS SE). | B2, B6, SEC3 | planned |
 | AUTH-05 | T | Cross-site request forgery against cookie-authenticated Studio requests. | M/H | High | `SameSite=Strict`, per-session CSRF token in a request header on unsafe methods, `Origin` and `Sec-Fetch-Site` checks; bearer-authenticated requests ignore cookies (AUTH_REQUIREMENTS BR-2, BR-3). | B2, F3, SEC3 | planned |
-| AUTH-06 | I | Plain HTTP on the LAN: passwords and tokens cross the network in clear, and browsers do not store `Secure` cookies for `http://<lan address>`, so the ADR-0006 cookie design cannot work there. | M/H | High | HTTPS by default, including an installer-managed certificate for LAN use; any plain-HTTP mode is an explicit, warned opt-in. Decision D-1. | B2, I6, SEC4 | open |
+| AUTH-06 | I | Plain HTTP on the LAN: passwords and tokens cross the network in clear, and browsers do not store `Secure` cookies for `http://<lan address>`, so the ADR-0006 cookie design cannot work there. | M/H | High | HTTPS by default, including an installer-managed certificate for LAN use; `Secure` cookies in production and `https_required` for browser logins over plain HTTP; plain HTTP only as an explicit, warned opt-in (ADR-0015). | B2, I6, SEC4 | planned |
 | AUTH-07 | I | Account enumeration through login, setup or user-name responses and timing. | M/L | Low | Identical responses for unknown user and wrong password, dummy hash verification for unknown users. | B2 | planned |
 | AUTH-08 | D | Parallel logins with Argon2id (64 MiB each) exhaust memory or CPU on small servers. | M/M | Medium | Rate limits before hashing, hashing in a bounded thread pool, password length cap (AUTH_REQUIREMENTS PW-2, PW-3). | B2 | planned |
 | AUTH-09 | E | Brute force of a 4–8 digit profile PIN lets a child select an adult profile. | M/M | Medium | PIN attempt limits with lockout per profile, peppered hashes, child accounts can never select non-child profiles (AUTH_REQUIREMENTS PIN, RL-4). | B4, SEC3 | planned |
@@ -388,7 +389,7 @@ pass pull request text through environment variables.
 
 | ID | Question | Recommendation | Decides |
 | --- | --- | --- | --- |
-| D-1 | How does Studio authenticate over plain HTTP on a LAN, where browsers refuse `Secure` cookies (AUTH-06)? | HTTPS by default, including LAN installations (installer-managed certificate, or an internal CA trusted once per device); a plain-HTTP mode only as an explicit opt-in with a permanent warning in Studio and the apps (AUTH_REQUIREMENTS BR-4). | Owner, CTO, Backend, Installer/DevOps |
+| D-1 | How does Studio authenticate over plain HTTP on a LAN, where browsers refuse `Secure` cookies (AUTH-06)? | **Decided 2026-12-08, [ADR-0015](../adr/0015-https-by-default.md):** HTTPS by default, including LAN installations; plain HTTP only as an explicit opt-in with a permanent warning in Studio and the apps (AUTH_REQUIREMENTS BR-4). | Decided |
 | D-2 | How does Studio authenticate the WebSocket when its access token is an `HttpOnly` cookie (WS-01)? | One-time socket ticket over REST, sent as the first message (AUTH_REQUIREMENTS BR-6); amend ADR-0007. | Backend, CTO |
 | D-3 | Is the setup token written to the log (ADR-0006) or only to the file (AUTH-03)? | File only; the log shows the file path and setup URL; the installer reads the file. | Backend, Installer/DevOps |
 | D-4 | Plugin isolation model (PLUG-01). | ADR before Phase 9 implementation (SEC7). | CTO, Security |
@@ -470,4 +471,4 @@ here.
 
 | Version | Date | Change |
 | --- | --- | --- |
-| 1 | 2026-12-08 | First version (WP-SEC1). |
+| 1 | 2026-12-08 | First version (WP-SEC1); D-1 decided in ADR-0015. |
