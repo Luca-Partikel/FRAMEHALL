@@ -2,7 +2,8 @@
 
 Commands run without a shell, with a fixed argument list and a time limit.
 Output is passed on line by line, so a long ``apt-get`` or ``docker compose``
-run shows progress in the installer's log while it happens.
+run shows progress in the installer's log while it happens. Binary data
+(database dumps) goes to and from files without passing through Python.
 """
 
 from __future__ import annotations
@@ -50,8 +51,11 @@ class Commands(Protocol):
         cwd: str | None = None,
         env: Mapping[str, str] | None = None,
         timeout: float = 600.0,
+        stdin_path: str | None = None,
     ) -> None:
-        """Run ``argv``; raise :class:`CommandFailedError` unless it exits with 0."""
+        """Run ``argv``; raise :class:`CommandFailedError` unless it exits with 0.
+
+        ``stdin_path``: a file to read standard input from (else none)."""
 
     def output(
         self,
@@ -62,6 +66,17 @@ class Commands(Protocol):
         timeout: float = 60.0,
     ) -> str:
         """Run ``argv`` and return its standard output; raise on failure."""
+
+    def to_file(
+        self,
+        argv: Sequence[str],
+        path: str,
+        *,
+        cwd: str | None = None,
+        env: Mapping[str, str] | None = None,
+        timeout: float = 3600.0,
+    ) -> None:
+        """Run ``argv`` with its standard output in a new file ``path`` (0600)."""
 
 
 def command_environment(extra: Mapping[str, str] | None = None) -> dict[str, str]:
@@ -83,13 +98,20 @@ class LocalCommands:
         cwd: str | None = None,
         env: Mapping[str, str] | None = None,
         timeout: float = 600.0,
+        stdin_path: str | None = None,
     ) -> None:
+        stdin = None
         try:
+            stdin = (
+                open(stdin_path, "rb")  # noqa: SIM115 - closed below
+                if stdin_path is not None
+                else None
+            )
             process = subprocess.Popen(  # noqa: S603 - fixed argument lists, no shell
                 list(argv),
                 cwd=cwd,
                 env=command_environment(env),
-                stdin=subprocess.DEVNULL,
+                stdin=stdin if stdin is not None else subprocess.DEVNULL,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.STDOUT,
                 text=True,
@@ -97,6 +119,8 @@ class LocalCommands:
                 bufsize=1,
             )
         except OSError as exc:
+            if stdin is not None:
+                stdin.close()
             raise CommandFailedError(argv, f"cannot start: {exc.strerror or exc}") from exc
         timed_out = threading.Event()
 
@@ -114,6 +138,8 @@ class LocalCommands:
             returncode = process.wait()
         finally:
             timer.cancel()
+            if stdin is not None:
+                stdin.close()
         if timed_out.is_set():
             raise CommandFailedError(argv, f"stopped after {timeout:.0f} seconds")
         if returncode != 0:
@@ -147,3 +173,36 @@ class LocalCommands:
             detail = result.stderr.strip().splitlines()[-1:] or [f"exit {result.returncode}"]
             raise CommandFailedError(argv, detail[0])
         return result.stdout
+
+    def to_file(
+        self,
+        argv: Sequence[str],
+        path: str,
+        *,
+        cwd: str | None = None,
+        env: Mapping[str, str] | None = None,
+        timeout: float = 3600.0,
+    ) -> None:
+        descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+        try:
+            try:
+                result = subprocess.run(  # noqa: S603 - fixed argument lists, no shell
+                    list(argv),
+                    cwd=cwd,
+                    env=command_environment(env),
+                    stdin=subprocess.DEVNULL,
+                    stdout=descriptor,
+                    stderr=subprocess.PIPE,
+                    timeout=timeout,
+                    check=False,
+                )
+            except subprocess.TimeoutExpired as exc:
+                raise CommandFailedError(argv, f"stopped after {timeout:.0f} seconds") from exc
+            except OSError as exc:
+                raise CommandFailedError(argv, f"cannot start: {exc.strerror or exc}") from exc
+            os.fsync(descriptor)
+        finally:
+            os.close(descriptor)
+        if result.returncode != 0:
+            errors = result.stderr.decode("utf-8", "replace").strip().splitlines()
+            raise CommandFailedError(argv, (errors[-1:] or [f"exit {result.returncode}"])[0])

@@ -8,7 +8,7 @@ docs/INSTALLATION.md ("Testing the installer"); CI runs one on its runner.
 from __future__ import annotations
 
 import json
-from collections.abc import Mapping, Sequence
+from collections.abc import Sequence
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
@@ -16,7 +16,6 @@ import pytest
 
 from framehall_installer.detect.docker import DockerState
 from framehall_installer.detect.report import SystemReport
-from framehall_installer.plan.commands import CommandFailedError, OnLine
 from framehall_installer.plan.docker_install import KEYRING_PATH, SOURCES_PATH, docker_key
 from framehall_installer.plan.executor import DeployRunner, OwnershipCheck
 from framehall_installer.plan.ownership import OwnershipProblem
@@ -31,6 +30,7 @@ from framehall_installer.plan.settings import (
     default_settings,
 )
 from framehall_installer.plan.state import InstallStatus, load_state
+from tests.fakes import FakeCommands
 from tests.tui_support import fixture_report
 
 
@@ -40,54 +40,6 @@ def no_problems(_path: str) -> tuple[OwnershipProblem, ...]:
 
 DEPLOY = Path(__file__).resolve().parents[2] / "deploy"
 TOKEN = "setup-token-for-tests-0123456789"  # noqa: S105 - a fixed test value
-
-
-@dataclass
-class FakeCommands:
-    """Records commands; ``fail`` maps an argv prefix to an error message."""
-
-    calls: list[tuple[tuple[str, ...], str | None, dict[str, str]]] = field(default_factory=list)
-    fail: dict[tuple[str, ...], str] = field(default_factory=dict)
-    outputs: dict[tuple[str, ...], str] = field(default_factory=dict)
-    missing_images: set[str] = field(default_factory=set)
-
-    def _check(self, argv: Sequence[str]) -> None:
-        for prefix, message in self.fail.items():
-            if tuple(argv[: len(prefix)]) == prefix:
-                raise CommandFailedError(argv, message)
-
-    def run(
-        self,
-        argv: Sequence[str],
-        *,
-        on_line: OnLine,
-        cwd: str | None = None,
-        env: Mapping[str, str] | None = None,
-        timeout: float = 600.0,
-    ) -> None:
-        self.calls.append((tuple(argv), cwd, dict(env or {})))
-        on_line(f"ran {argv[0]}")
-        self._check(argv)
-
-    def output(
-        self,
-        argv: Sequence[str],
-        *,
-        cwd: str | None = None,
-        env: Mapping[str, str] | None = None,
-        timeout: float = 60.0,
-    ) -> str:
-        self.calls.append((tuple(argv), cwd, dict(env or {})))
-        if argv[:3] == ["docker", "image", "inspect"] and argv[-1] in self.missing_images:
-            raise CommandFailedError(argv, "No such image")
-        self._check(argv)
-        for prefix, text in self.outputs.items():
-            if tuple(argv[: len(prefix)]) == prefix:
-                return text
-        return "ok\n"
-
-    def argvs(self) -> list[tuple[str, ...]]:
-        return [argv for argv, _, _ in self.calls]
 
 
 @dataclass
@@ -604,3 +556,25 @@ def test_an_existing_log_becomes_root_only(tmp_path: Path) -> None:
     assert setup.kinds()[-1] is EventKind.FINISHED
     assert log.stat().st_mode & 0o777 == 0o600
     assert log.read_text().startswith("earlier run\n")
+
+
+# --- single steps for the maintenance operations ----------------------------------------------
+
+
+def test_single_steps_can_write_and_pull_another_project_directory(tmp_path: Path) -> None:
+    setup = make_setup(tmp_path)
+    plan = build_plan(setup.settings, setup.report)
+    staged = tmp_path / "staged"
+    staged.mkdir()
+    lines: list[str] = []
+    setup.runner.run_step(StepKind.WRITE_PROJECT, plan, lines.append, directory=str(staged))
+    assert sorted(path.name for path in staged.iterdir()) == [
+        ".env",
+        "caddy",
+        "compose.caddy.yaml",
+        "compose.yaml",
+    ]
+    assert not (setup.data_root / "config/compose/compose.yaml").exists()
+    setup.runner.run_step(StepKind.PULL_IMAGES, plan, lines.append, directory=str(staged))
+    pulls = [cwd for argv, cwd, _ in setup.commands.calls if "pull" in argv]
+    assert pulls == [str(staged)]

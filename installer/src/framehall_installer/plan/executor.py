@@ -26,7 +26,6 @@ import time
 from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import TextIO
 
 from framehall_installer import __version__
 from framehall_installer.detect.report import SystemReport
@@ -51,6 +50,7 @@ from framehall_installer.plan.project import (
     write_project,
 )
 from framehall_installer.plan.ready import NotReadyError, ReadyTarget, check_ready, ready_target
+from framehall_installer.plan.runlog import LOG_PATH, logging_emit, open_log
 from framehall_installer.plan.runner import Emit, EventKind, Outcome, RunEvent, ShouldAbort
 from framehall_installer.plan.settings import AccessMode, TlsIssuer
 from framehall_installer.plan.state import (
@@ -61,7 +61,6 @@ from framehall_installer.plan.state import (
     save_state,
 )
 
-LOG_PATH = "/var/log/framehall-installer.log"
 # Written by Core while no administrator exists (a path, not a secret).
 SETUP_TOKEN_FILE = "config/core/setup-token"  # noqa: S105
 START_WAIT_SECONDS = 300
@@ -123,13 +122,13 @@ class DeployRunner:
 
     def run(self, plan: Plan, emit: Emit, should_abort: ShouldAbort) -> None:
         try:
-            log_file = self._open_log()
+            log_file = open_log(self._log_path)
         except OSError as exc:
             message = f"Cannot open the log file {self._log_path}: {exc}"
             emit(RunEvent(kind=EventKind.FAILED, message=message))
             return
         try:
-            self._run(plan, self._logging(emit, log_file), should_abort)
+            self._run(plan, logging_emit(emit, log_file), should_abort)
         finally:
             if log_file is not None:
                 log_file.close()
@@ -161,7 +160,7 @@ class DeployRunner:
                 emit(RunEvent(kind=EventKind.LOG, step=index, message=line))
 
             try:
-                self._step(step.kind, plan, log)
+                self.run_step(step.kind, plan, log)
             except (StepError, CommandFailedError, BundleError, DockerInstallError, OSError) as exc:
                 message = f"{step.title}: {exc}"
                 self._save(plan, InstallStatus.FAILED, completed, message)
@@ -198,15 +197,23 @@ class DeployRunner:
             f"{details} {problems[0].hint}"
         )
 
-    def _step(self, kind: StepKind, plan: Plan, log: Log) -> None:
+    def run_step(
+        self, kind: StepKind, plan: Plan, log: Log, *, directory: str | None = None
+    ) -> None:
+        """One step on its own; the maintenance operations reuse them.
+
+        ``directory``: write the Compose project to, or pull its images from,
+        this directory instead of the data root's (an update prepares the new
+        version next to the running one).
+        """
         if kind is StepKind.INSTALL_DOCKER:
             self._install_docker(log)
         elif kind is StepKind.PREPARE_DATA_ROOT:
             self._prepare_data_root(plan, log)
         elif kind is StepKind.WRITE_PROJECT:
-            self._write_project(plan, log)
+            self._write_project(plan, log, directory)
         elif kind is StepKind.PULL_IMAGES:
-            self._pull_images(plan, log)
+            self._pull_images(plan, log, directory)
         elif kind is StepKind.START:
             self._start(plan, log)
         elif kind is StepKind.CHECK_READY:
@@ -237,14 +244,14 @@ class DeployRunner:
         if media is not None and not os.path.isdir(media):
             raise StepError(f"the media directory {media} does not exist")
 
-    def _write_project(self, plan: Plan, log: Log) -> None:
-        for written in write_project(plan, self._bundle()):
+    def _write_project(self, plan: Plan, log: Log, directory: str | None = None) -> None:
+        for written in write_project(plan, self._bundle(), directory):
             line = f"{written.change.value:<9} {written.path}"
             if written.change is Change.UPDATED:
                 line += f" (previous version kept as {written.previous})"
             log(line)
 
-    def _pull_images(self, plan: Plan, log: Log) -> None:
+    def _pull_images(self, plan: Plan, log: Log, directory: str | None = None) -> None:
         image = plan.settings.core_image
         if not self._image_present(image) and "/" not in image and "@" not in image:
             raise StepError(
@@ -253,7 +260,7 @@ class DeployRunner:
             )
         self._commands.run(
             compose_argv("pull", "--policy", "missing"),
-            cwd=compose_directory(plan.settings.data_root),
+            cwd=directory or compose_directory(plan.settings.data_root),
             on_line=log,
             timeout=1800,
         )
@@ -378,33 +385,3 @@ class DeployRunner:
             ),
             self._state_path,
         )
-
-    def _open_log(self) -> TextIO | None:
-        if self._log_path is None:
-            return None
-        # No symbolic link (a writable /var/log must not redirect root's
-        # writes), and root-only even if the file existed with another mode.
-        descriptor = os.open(
-            self._log_path, os.O_WRONLY | os.O_CREAT | os.O_APPEND | os.O_NOFOLLOW, 0o600
-        )
-        try:
-            os.fchmod(descriptor, 0o600)
-        except OSError:
-            os.close(descriptor)
-            raise
-        return os.fdopen(descriptor, "a", encoding="utf-8")
-
-    @staticmethod
-    def _logging(emit: Emit, log_file: TextIO | None) -> Emit:
-        if log_file is None:
-            return emit
-
-        def logged(event: RunEvent) -> None:
-            stamp = datetime.now(UTC).isoformat(timespec="seconds")
-            step = "" if event.step is None else f" step {event.step + 1}"
-            # Only the message: the outcome (with the setup token) is never logged.
-            log_file.write(f"{stamp} {event.kind.value}{step}: {event.message}\n")
-            log_file.flush()
-            emit(event)
-
-        return logged
