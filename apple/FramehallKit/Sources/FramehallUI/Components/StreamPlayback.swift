@@ -42,8 +42,9 @@
     /// Plays a film or episode from the server full screen: asks for a playback session,
     /// waits while the server prepares or is busy, plays with the system player, shows the
     /// subtitle the profile picks at its position, reports progress every 10 seconds and
-    /// stops the session when it closes. Another audio track (or a picture subtitle, burned
-    /// into the video) starts a session that replaces this one, at the same position.
+    /// stops the session when it closes. A file played directly keeps all its audio tracks
+    /// for the system's own menu; a stream with one track (or a picture subtitle, burned
+    /// into the video) changes with a session that replaces this one, at the same position.
     public struct StreamPlayback: View {
         let model: AppModel
         let item: MediaItem
@@ -71,7 +72,7 @@
                             url: url, title: title, startAt: max(playback.startSeconds, startAt ?? 0),
                             session: session, tracks: tracks, allowsAirPlay: !session.isProxied,
                             position: SubtitlePreferences().position(profileID: model.activeProfile?.id ?? ""),
-                            profileID: model.activeProfile?.id)
+                            profileID: model.activeProfile?.id, onClose: onClose)
                             .ignoresSafeArea()
                     }
                 case .waiting(let code, let seconds):
@@ -102,15 +103,18 @@
             }
             #if os(iOS)
                 .overlay(alignment: .topLeading) {
-                    Button(action: onClose) {
-                        Image(systemName: "xmark")
-                            .font(.system(size: 17, weight: .semibold))
-                            .foregroundStyle(Color.white)
-                            .frame(width: 44, height: 44)
-                            .background(Color.black.opacity(0.55), in: Circle())
+                    // The system player brings its own close button; until it shows, this one.
+                    if session?.state != .ready {
+                        Button(action: onClose) {
+                            Image(systemName: "xmark")
+                                .font(.system(size: 17, weight: .semibold))
+                                .foregroundStyle(Color.white)
+                                .frame(width: 44, height: 44)
+                                .background(Color.black.opacity(0.55), in: Circle())
+                        }
+                        .accessibilityLabel(Text("Close"))
+                        .padding(Space.s4)
                     }
-                    .accessibilityLabel(Text("Close"))
-                    .padding(Space.s4)
                 }
                 .persistentSystemOverlays(.hidden)
             #endif
@@ -153,7 +157,9 @@
     }
 
     /// The system player for a playback session, with the app's own subtitle layer on top
-    /// and menus for the audio track and the subtitles.
+    /// and a menu for the subtitles. The audio tracks of a file played directly are in the
+    /// system's own menu; a stream with one track gets a menu of its own for the others.
+    /// On iPhone and iPad the player is presented full screen, as the system expects.
     struct StreamPlayerController: UIViewControllerRepresentable {
         let url: URL
         let title: String
@@ -163,25 +169,33 @@
         let allowsAirPlay: Bool
         let position: SubtitlePosition
         let profileID: String?
+        let onClose: () -> Void
+
+        #if os(iOS)
+            typealias Host = PlayerPresenter
+        #else
+            typealias Host = AVPlayerViewController
+        #endif
 
         func makeCoordinator() -> Coordinator {
             Coordinator(session: session, title: title, position: position, profileID: profileID)
         }
 
-        func makeUIViewController(context: Context) -> AVPlayerViewController {
+        func makeUIViewController(context: Context) -> Host {
             let coordinator = context.coordinator
-            let player = AVPlayer(playerItem: Self.item(url: url, title: title))
+            let item = Self.item(url: url, title: title)
+            let player = AVPlayer(playerItem: item)
             // Through the loopback proxy the stream only exists on this device.
             player.allowsExternalPlayback = allowsAirPlay
             // Subtitles are drawn by the app's own layer (at the profile's position), and the
-            // audio track is the one the session chose, so the player must not pick a track
-            // of the stream by itself as well.
+            // audio track is the profile's language, so the player must not pick a track of
+            // the stream by itself as well.
             player.appliesMediaSelectionCriteriaAutomatically = false
             let controller = AVPlayerViewController()
             controller.player = player
-            #if os(iOS)
-                controller.allowsPictureInPicturePlayback = true
-            #endif
+            coordinator.onClose = onClose
+            coordinator.opens(controller)
+            coordinator.prepareAudio(for: item)
             let layer = UIHostingController(rootView: SubtitleLayer(state: coordinator.subtitles))
             layer.view.backgroundColor = .clear
             layer.view.isUserInteractionEnabled = false
@@ -191,7 +205,6 @@
                 overlay.addSubview(layer.view)
             }
             coordinator.layer = layer
-            coordinator.controller = controller
             coordinator.tracks = tracks
             coordinator.select(session.playback?.subtitles.first { $0.forced })
             #if os(iOS)
@@ -203,10 +216,14 @@
                 player.seek(to: CMTime(seconds: startAt, preferredTimescale: 600))
             }
             player.play()
-            return controller
+            #if os(iOS)
+                return PlayerPresenter(player: controller, coordinator: coordinator)
+            #else
+                return controller
+            #endif
         }
 
-        func updateUIViewController(_ controller: AVPlayerViewController, context: Context) {
+        func updateUIViewController(_ host: Host, context: Context) {
             context.coordinator.subtitles.position = position
             if context.coordinator.tracks != tracks {
                 context.coordinator.tracks = tracks
@@ -214,8 +231,8 @@
             }
         }
 
-        static func dismantleUIViewController(_ controller: AVPlayerViewController, coordinator: Coordinator) {
-            coordinator.finish()
+        static func dismantleUIViewController(_ host: Host, coordinator: Coordinator) {
+            coordinator.screenGone()
         }
 
         /// A player item for a session's URL, with the title for the system's controls and
@@ -233,13 +250,12 @@
         }
 
         @MainActor
-        final class Coordinator: NSObject {
+        final class Coordinator: SystemPlayerCoordinator {
             let subtitles: SubtitleLayerState
             let session: StreamSession
             let title: String
             let profileID: String?
             var layer: UIHostingController<SubtitleLayer>?
-            weak var controller: AVPlayerViewController?
             var tracks: PlaybackTracks?
             private weak var player: AVPlayer?
             private var observer: Any?
@@ -248,7 +264,6 @@
             private var selected: Int?
             private var changingAudio = true
             private var noticeTask: Task<Void, Never>?
-            private var finished = false
             #if os(iOS)
                 private var subtitleButton: UIButton?
                 private var audioButton: UIButton?
@@ -309,8 +324,7 @@
                 }
             }
 
-            func finish() {
-                finished = true
+            override func endPlayback() {
                 noticeTask?.cancel()
                 let seconds = player?.currentTime().seconds
                 if let observer { player?.removeTimeObserver(observer) }
@@ -321,6 +335,23 @@
             }
 
             // MARK: Audio track and burned-in subtitles
+
+            override var preferredAudioLanguage: String? { AudioPreferences().language(profileID: profileID) }
+
+            /// A track chosen in the system menu is where later films start too.
+            override func audioOptionChosen(_ tag: String?) {
+                guard let language = tracks?.audioLanguage(matching: tag) ?? PlaybackTracks.serverLanguage(tag) else { return }
+                AudioPreferences().setLanguage(language, profileID: profileID)
+            }
+
+            override func nativeAudioChanged() { rebuildMenus() }
+
+            /// The system menu offers the file's tracks itself; a stream with one track
+            /// (remuxed, transcoded or with a burned-in subtitle) needs the app's own menu.
+            private var needsOwnAudioMenu: Bool {
+                guard let tracks, tracks.canChooseAudio, let native = nativeAudioOptions else { return false }
+                return native < 2
+            }
 
             func chooseAudio(_ index: Int) {
                 guard index != playingAudio else { return }
@@ -351,8 +382,14 @@
 
             private func subtitleChoices(_ index: Int?) -> PlaybackChoices {
                 var choices = session.choices
-                // Keep the track that plays now.
-                if choices.audioStreamIndex == nil, let playing = session.playback?.decision?.audio?.streamIndex {
+                // Keep the track that plays now: the one chosen in the system menu, else the
+                // session's.
+                if (nativeAudioOptions ?? 0) > 1, let tag = nativeAudioTag,
+                   let track = tracks?.audio.first(where: { PlaybackTracks.sameLanguage($0.language, tag) })
+                {
+                    choices.audioStreamIndex = track.index
+                    choices.audioLanguages = []
+                } else if choices.audioStreamIndex == nil, let playing = session.playback?.decision?.audio?.streamIndex {
                     choices.audioStreamIndex = playing
                     choices.audioLanguages = []
                 }
@@ -374,7 +411,9 @@
                     if changed, let url = session.playerURL {
                         let wasPlaying = player.rate != 0
                         let position = player.currentTime().seconds
-                        player.replaceCurrentItem(with: StreamPlayerController.item(url: url, title: title))
+                        let item = StreamPlayerController.item(url: url, title: title)
+                        player.replaceCurrentItem(with: item)
+                        self.prepareAudio(for: item)
                         if position.isFinite, position > 0 {
                             player.seek(to: CMTime(seconds: position, preferredTimescale: 600)) { _ in }
                         }
@@ -441,7 +480,7 @@
             }
 
             private func audioActions() -> [UIAction] {
-                guard let tracks, tracks.canChooseAudio else { return [] }
+                guard let tracks, needsOwnAudioMenu else { return [] }
                 let playing = playingAudio
                 return tracks.audio.map { track in
                     UIAction(title: audioLabel(track), state: track.index == playing ? .on : .off) { [weak self] _ in
@@ -493,8 +532,8 @@
             }
 
             #if os(iOS)
-                /// The iOS player has no place for custom menus, so audio and subtitles get
-                /// buttons of their own in the top corner, beside the player's controls.
+                /// The iOS player has no place for custom menus, so the app's subtitles (and
+                /// the audio of a one-track stream) get buttons in the top corner.
                 func addButtons(to controller: AVPlayerViewController) {
                     guard let overlay = controller.view else { return }
                     let audio = Self.menuButton(systemImage: "speaker.wave.2", label: String(localized: "Audio"))

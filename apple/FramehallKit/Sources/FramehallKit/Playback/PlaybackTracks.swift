@@ -79,6 +79,38 @@ public struct PlaybackTracks: Sendable, Equatable {
         audio.first { $0.index == index }?.language.flatMap { $0.isEmpty || $0 == "und" ? nil : $0 }
     }
 
+    /// The file's language for an audio option of the system player (`de`, `de-DE`, `deu`):
+    /// what the profile's choice is remembered by.
+    public func audioLanguage(matching tag: String?) -> String? {
+        guard let wanted = Self.alpha2(tag) else { return nil }
+        return audio.first { Self.alpha2($0.language) == wanted }?.language
+    }
+
+    /// Whether two language codes name the same language, whatever form each one uses:
+    /// ISO 639-1 (`de`), ISO 639-2 (`deu`, `ger`) or a BCP 47 tag (`de-DE`).
+    public static func sameLanguage(_ one: String?, _ other: String?) -> Bool {
+        guard let one = alpha2(one), let other = alpha2(other) else { return false }
+        return one == other
+    }
+
+    /// The ISO 639-2/T code the server compares (`deu`) for any form of a language code.
+    public static func serverLanguage(_ tag: String?) -> String? {
+        guard let base = base(tag) else { return nil }
+        return Locale.LanguageCode(base).identifier(.alpha3) ?? base
+    }
+
+    static func alpha2(_ tag: String?) -> String? {
+        guard let base = base(tag) else { return nil }
+        return Locale.LanguageCode(base).identifier(.alpha2) ?? base
+    }
+
+    private static func base(_ tag: String?) -> String? {
+        guard let tag else { return nil }
+        let base = tag.split(whereSeparator: { $0 == "-" || $0 == "_" }).first.map { $0.lowercased() } ?? ""
+        guard !base.isEmpty, base != "und", base != "zxx", base != "mul" else { return nil }
+        return base
+    }
+
     private static func key(_ track: MediaVersion.Audio) -> String {
         "\(track.language ?? "")|\(track.channels ?? 0)"
     }
