@@ -10,12 +10,14 @@ When fewer than three titles match, the search suggests others:
 - with ``suggest=true`` and lookups on, the query is looked up at the first
   metadata provider (:class:`TitleLookups`: only the query text is sent, at
   most 20 lookups per account and 30 per server a minute, 2 s, cached for a
-  day) and library titles like the one found are scored by
+  day per account) and library titles like the one found are scored by
   :func:`framehall.metadata.similar.suggest`;
 - otherwise titles that are spelled alike ("did you mean").
 
 The query text is never logged or stored (Security MS-2): the cache key is a
-hash, and log lines carry no query.
+hash, and log lines carry no query. Each account has its own cache (SE-1): a
+cached answer comes back faster than a lookup, which would otherwise tell
+an account what others on the server searched for.
 """
 
 from __future__ import annotations
@@ -231,9 +233,10 @@ class TitleLookups:
     def enabled(self) -> bool:
         return self.settings.search_lookups and bool(self.settings.active_metadata_providers)
 
-    def _cache_key(self, query: str) -> str:
+    def _cache_key(self, query: str, account: uuid.UUID) -> str:
         settings = self.settings
         parts = [
+            str(account),
             ",".join(settings.active_metadata_providers),
             settings.metadata_language,
             settings.metadata_country,
@@ -286,7 +289,7 @@ class TitleLookups:
         self.last_cached = False
         if not self.enabled or len("".join(query.split())) < MIN_QUERY_LENGTH:
             return None
-        key = self._cache_key(query)
+        key = self._cache_key(query, account)
         hit, cached = await self._cached(key)
         if hit:
             self.last_cached = True

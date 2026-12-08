@@ -48,8 +48,11 @@ URL_LOGGERS = ("httpx", "httpcore")
 # The segment after the session id in a stream path, and any stream token.
 _STREAM_PATH = re.compile(r"(/stream/[^/\s?#\"']+/)[^/\s?#\"']+")
 _STREAM_TOKEN = re.compile(r"fhp_[A-Za-z0-9_-]+")
-# The search text of /search and /items (and any other ``q`` parameter).
-_SEARCH_QUERY = re.compile(r"([?&]q=)[^&\s\"'#]*")
+# The search text of /search and /items (and any other ``q`` parameter), also
+# when a client percent-encodes the name (``%71``; ``%51`` is ``Q``), which the
+# server decodes (Security SE-2).
+_SEARCH_QUERY = re.compile(r"([?&](?:q|%71|%51)=)[^&\s\"'#]*")
+_SEARCH_NAMES = ("q=", "%71=", "%51=")
 _MASK = "***"
 
 
@@ -91,7 +94,7 @@ def redact_sensitive(_: WrappedLogger, __: str, event_dict: EventDict) -> EventD
 def redact_stream_tokens(text: str) -> str:
     """``text`` with the token segment of stream paths, any ``fhp_`` token and the
     value of every ``q`` query parameter masked."""
-    if "q=" in text:
+    if any(name in text for name in _SEARCH_NAMES):
         text = _SEARCH_QUERY.sub(r"\g<1>" + _MASK, text)
     if "/stream/" not in text and "fhp_" not in text:
         return text
