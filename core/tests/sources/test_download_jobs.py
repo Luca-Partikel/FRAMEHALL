@@ -297,6 +297,31 @@ async def test_an_import_needs_only_the_downloaders_grants(
     assert library.scan_state == ScanState.QUEUED
 
 
+async def test_a_staging_folder_swapped_during_the_attempt_fails_closed(
+    env: DownloadEnv, film: bytes, tmp_path: Path
+) -> None:
+    """DJ-7: the owner of the root renames the staging folder and puts a link in
+    its place while the download runs. Nothing reaches the library."""
+    await env.add_library(env.import_root)
+    row = await _create(env, destination=env.import_root)
+    elsewhere = tmp_path / "elsewhere"
+    (elsewhere / str(row.id)).mkdir(parents=True, mode=0o700)
+    staging = env.import_root / STAGING_FOLDER
+    serve = media_file(film)
+
+    def swap_then_serve(request: httpx.Request) -> httpx.Response:
+        if request.method == "HEAD" and not staging.is_symlink():
+            staging.rename(env.import_root / "moved")
+            staging.symlink_to(elsewhere, target_is_directory=True)
+        return serve(request)
+
+    env.server.route("videos.example.com", "/films/real.mp4", swap_then_serve)
+    done = await _attempt(env, row)
+    assert done.state == DownloadState.FAILED
+    assert (done.failure_code, done.failure_reason) == ("invalid_destination", "unsafe_path")
+    assert sorted(path.name for path in env.import_root.iterdir()) == [STAGING_FOLDER, "moved"]
+
+
 async def test_a_job_whose_attempt_was_paused_does_nothing(env: DownloadEnv) -> None:
     row = await _create(env)
     async with env.sessions() as db:

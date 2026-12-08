@@ -27,6 +27,7 @@ DOWNLOAD_ID = str(uuid.UUID("01938a6e-0000-7000-8000-000000000001"))
 def root(tmp_path: Path) -> Path:
     path = tmp_path / "Downloads"
     path.mkdir()
+    path.chmod(stat.S_IRWXU | stat.S_IRGRP | stat.S_IXGRP)  # as the installer creates it
     return path
 
 
@@ -267,3 +268,16 @@ def test_a_root_that_is_not_the_recorded_folder_is_not_touched(root: Path) -> No
         remove_work_directory(root, DOWNLOAD_ID, other)
     assert finished.exists()
     assert place(root, DOWNLOAD_ID, finished, stem, ".mp4", recorded) == PurePosixPath("Film.mp4")
+
+
+def test_a_root_others_may_write_to_needs_the_sticky_bit(root: Path) -> None:
+    """DJ-7: whoever can rename entries in the root could swap the staging folder."""
+    owner_only = stat.S_IRWXU | stat.S_IRGRP | stat.S_IXGRP
+    root.chmod(owner_only | stat.S_IWGRP)
+    with pytest.raises(DestinationError, match="writable_by_others"):
+        work_directory(root, DOWNLOAD_ID)
+    assert list(root.iterdir()) == []
+    root.chmod(owner_only | stat.S_IWGRP | stat.S_ISVTX)
+    assert work_directory(root, DOWNLOAD_ID).is_dir()
+    root.chmod(owner_only)
+    assert work_directory(root, DOWNLOAD_ID).is_dir()
