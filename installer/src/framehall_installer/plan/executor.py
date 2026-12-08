@@ -52,6 +52,7 @@ from framehall_installer.plan.project import (
     Change,
     check_bundle,
     compose_directory,
+    search_lookups_note,
     write_project,
 )
 from framehall_installer.plan.ready import NotReadyError, ReadyTarget, check_ready, ready_target
@@ -391,6 +392,15 @@ class DeployRunner:
                 "themoviedb.org); shows get them from TVmaze without one. To add a key "
                 "later: sudo framehall-installer tmdb-key --yes"
             )
+        try:
+            env = Path(compose_directory(plan.settings.data_root), ".env").read_text(
+                encoding="utf-8"
+            )
+        except OSError:
+            env = plan.env_file
+        search = search_lookups_note(env, plan.settings.data_root)
+        if search is not None:
+            notes.append(search)
         return Outcome(
             access_urls=plan.access_urls,
             certificate_path=plan.certificate_path,

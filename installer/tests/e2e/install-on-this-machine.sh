@@ -116,6 +116,10 @@ docker inspect framehall-metadata-1 --format '{{range .Config.Env}}{{println .}}
 [ "$(stat -c '%u %a %s' "$data_root/config/secrets/tmdb_api_key")" = "10001 400 0" ] ||
     fail "config/secrets/tmdb_api_key is not an empty file of uid 10001 with mode 0400"
 grep -qF 'tmdb-key --yes' "$work/install.out" || fail "the summary does not say how to add a TMDB key"
+grep -qF "set FRAMEHALL_SEARCH_LOOKUPS=false in $data_root/config/compose/.env" "$work/install.out" ||
+    fail "the summary does not say how to keep searches on this server"
+[ "$(docker exec framehall-core-1 printenv FRAMEHALL_SEARCH_LOOKUPS)" = true ] ||
+    fail "Core does not have search lookups on by default"
 echo "metadata worker running with de-DE and DE, empty TMDB key file"
 # The downloader's only way out is the egress gateway, on the default subnet.
 [ "$(docker inspect framehall-gateway-1 --format '{{.State.Health.Status}}')" = healthy ] ||

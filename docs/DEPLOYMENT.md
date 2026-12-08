@@ -464,13 +464,25 @@ matched. Settings in `.env`:
 | `FRAMEHALL_METADATA_PROVIDERS` | `tmdb,tvmaze` | Providers asked, in order; empty turns matching off |
 | `FRAMEHALL_METADATA_LANGUAGE` | `en` | Language of titles and overviews: `de` or `de-DE` |
 | `FRAMEHALL_METADATA_COUNTRY` | `US` | Country whose age ratings apply: `DE` gives FSK ratings |
+| `FRAMEHALL_SEARCH_LOOKUPS` | `true` | Search suggestions may look typed words up at the providers; `false` keeps searches on this server |
+
+Search: words typed into a search with suggestions may be looked up at TMDB
+and TVmaze. To keep searches on this server, set
+`FRAMEHALL_SEARCH_LOOKUPS=false` in `config/compose/.env` and run
+`docker compose up -d` there. The installer says so at the end of an
+installation and an update while the lookups and the providers are on.
 
 The installer writes language and country from the locale it runs in
 (`LC_ALL`, `LC_MESSAGES`, then `LANG`, for example `de_DE.UTF-8` gives `de-DE`
 and `DE`), or from `--metadata-language` and `--metadata-country` with
-`--yes`. Core and every worker get the same values. An update keeps `.env`:
-an installation from before these settings uses English and US ratings until
-the two lines are added there.
+`--yes`. Core and every worker get the same values.
+
+The installer writes `.env` from its settings at every installation, repair
+and update. Lines that set a variable it does not manage, such as
+`FRAMEHALL_SEARCH_LOOKUPS`, `FRAMEHALL_METADATA_PROVIDERS` or a memory limit,
+are the administrator's own: they stay, below the comment "Kept from the
+previous .env". A variable it manages, such as `FRAMEHALL_IMAGE` or a
+subnet, comes from its settings; change those with the installer.
 
 The installer asks for the key, or takes it with `--tmdb-key-file`. To add or
 change it later, run `sudo framehall-installer tmdb-key --yes`: it asks for

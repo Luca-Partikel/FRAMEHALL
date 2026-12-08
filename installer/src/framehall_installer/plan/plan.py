@@ -66,6 +66,34 @@ def transcoder_memory_limit(report: SystemReport | None) -> str | None:
     return f"{limit}m"
 
 
+# Every variable that env_values can write. The installer rewrites them from
+# its settings; any other line of an installation's .env is the
+# administrator's own and stays (plan/project.py).
+MANAGED_ENV_VARIABLES = frozenset(
+    {
+        "COMPOSE_FILE",
+        "FRAMEHALL_DATA_ROOT",
+        "FRAMEHALL_IMAGE",
+        "FRAMEHALL_SERVER_NAME",
+        "FRAMEHALL_METADATA_LANGUAGE",
+        "FRAMEHALL_METADATA_COUNTRY",
+        "FRAMEHALL_FRONTEND_SUBNET",
+        "FRAMEHALL_GATEWAY_SUBNET",
+        "FRAMEHALL_MEDIA_ROOT",
+        "FRAMEHALL_SITE_ADDRESS",
+        "FRAMEHALL_TLS_ISSUER",
+        "FRAMEHALL_TLS_DEFAULT_NAME",
+        "FRAMEHALL_HTTP_PORT",
+        "FRAMEHALL_HTTPS_PORT",
+        "FRAMEHALL_CORE_BIND",
+        "FRAMEHALL_CORE_PORT",
+        "FRAMEHALL_TRUSTED_PROXIES",
+        "FRAMEHALL_COOKIE_SECURE",
+        "FRAMEHALL_TRANSCODER_MEMORY_LIMIT",
+    }
+)
+
+
 def env_values(
     settings: InstallSettings, report: SystemReport | None = None
 ) -> list[tuple[str, str]]:

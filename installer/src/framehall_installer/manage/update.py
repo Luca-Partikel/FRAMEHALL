@@ -34,7 +34,12 @@ from framehall_installer.manage.operation import Operation, OperationError, Task
 from framehall_installer.manage.restore import FilesRestore, restore_database, stop_stack
 from framehall_installer.plan.executor import compose_argv
 from framehall_installer.plan.plan import Plan, StepKind
-from framehall_installer.plan.project import check_bundle, project_content
+from framehall_installer.plan.project import (
+    check_bundle,
+    env_content,
+    project_content,
+    search_lookups_note,
+)
 
 WORK_PREFIX = ".update-"
 
@@ -153,9 +158,19 @@ def update_operation(installation: Installation, plan: Plan) -> Operation:
             Task(title="Start the new version (migrates the database)", action=start),
             Task(title="Check that FRAMEHALL is ready", action=ready),
         ),
-        success=f"FRAMEHALL is updated to {plan.settings.core_image} and ready.",
+        success=" ".join(
+            (
+                f"FRAMEHALL is updated to {plan.settings.core_image} and ready.",
+                *_search_note(plan),
+            )
+        ),
         recover=recover,
     )
+
+
+def _search_note(plan: Plan) -> tuple[str, ...]:
+    note = search_lookups_note(env_content(plan), plan.settings.data_root)
+    return () if note is None else (note,)
 
 
 def roll_back(installation: Installation, backup: str, stamp: str, log: Log) -> None:

@@ -22,6 +22,7 @@ from framehall_installer.plan.docker_install import KEYRING_PATH, SOURCES_PATH, 
 from framehall_installer.plan.executor import DeployRunner, OwnershipCheck
 from framehall_installer.plan.ownership import OwnershipProblem
 from framehall_installer.plan.plan import CA_ROOT_CERTIFICATE, StepKind, build_plan
+from framehall_installer.plan.project import KEPT_ENV_HEADER
 from framehall_installer.plan.ready import NotReadyError, ReadyTarget
 from framehall_installer.plan.runner import EventKind, RunEvent
 from framehall_installer.plan.settings import (
@@ -279,6 +280,33 @@ def test_the_outcome_says_how_to_add_a_tmdb_key_when_there_is_none(
     notes = [note for note in outcome.notes if "TMDB key" in note]
     assert bool(notes) is noted
     assert all(KEY not in note for note in outcome.notes)
+
+
+@pytest.mark.parametrize(
+    ("own_lines", "noted"),
+    [("", True), ("FRAMEHALL_SEARCH_LOOKUPS=false\n", False)],
+)
+def test_the_outcome_says_what_search_may_send_and_keeps_own_env_lines(
+    tmp_path: Path, own_lines: str, noted: bool
+) -> None:
+    # A resumed or repeated run finds the .env of the first: the installer
+    # rewrites its own variables and keeps the administrator's.
+    setup = make_setup(tmp_path)
+    env = setup.data_root / "config/compose/.env"
+    env.parent.mkdir(parents=True, exist_ok=True)
+    env.write_text(f"FRAMEHALL_IMAGE='framehall-core:old'\n{own_lines}")
+    setup.run()
+    written = env.read_text()
+    assert "FRAMEHALL_IMAGE='framehall-core:local'" in written
+    assert "framehall-core:old" not in written
+    if own_lines:
+        assert written.endswith(f"{KEPT_ENV_HEADER}\n{own_lines}")
+    outcome = setup.events[-1].outcome
+    assert outcome is not None
+    notes = [note for note in outcome.notes if note.startswith("Search: ")]
+    assert bool(notes) is noted
+    if noted:
+        assert f"{setup.data_root}/config/compose/.env" in notes[0]
 
 
 def test_a_tmdb_key_from_the_plan_is_stored_but_never_logged(tmp_path: Path) -> None:
