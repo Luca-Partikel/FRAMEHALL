@@ -66,6 +66,23 @@ RUN groupadd --system --gid 10001 framehall \
         --home-dir /nonexistent --shell /usr/sbin/nologin framehall \
     && install -d -o framehall -g framehall -m 0750 /srv/framehall
 
+# Media tools: the Media Engine runs ffprobe and ffmpeg from PATH. Debian's
+# FFmpeg (7.1 in trixie) brings x264, x265, libvpx, SVT-AV1, Opus, LAME, zimg
+# (tone mapping) and libass (subtitle burn-in); DejaVu is the font libass
+# finds through fontconfig. The font cache is built here, because the
+# container user cannot write one at run time (read-only root filesystem, no
+# home directory). Package versions follow the base image's Debian release
+# and its security updates at build time, so they are not pinned one by one.
+# deploy/tests/media-tools-check.sh checks all of this in the built image.
+# hadolint ignore=DL3008
+RUN apt-get update \
+    && apt-get install --yes --no-install-recommends \
+        ffmpeg \
+        fontconfig \
+        fonts-dejavu-core \
+    && fc-cache --force --system-only \
+    && rm -rf /var/lib/apt/lists/*
+
 COPY --from=build /opt/framehall/venv /opt/framehall/venv
 
 # Health check without extra packages (no curl in the slim base). Proxies from

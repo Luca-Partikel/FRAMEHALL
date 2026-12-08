@@ -7,7 +7,10 @@
 #   - the container health check reports healthy,
 #   - GET /health/ready returns 200 with every check "ok",
 #   - GET /health/live and GET /api/v1/system/info answer,
-#   - Core runs as uid 10001 with a read-only root filesystem.
+#   - Core runs as uid 10001 with a read-only root filesystem,
+#   - the media tools work as the container user with a read-only root
+#     filesystem (deploy/tests/media-tools-check.sh: FFmpeg and FFprobe,
+#     encoders, tone mapping, subtitle burn-in with a font, HLS).
 #
 # Usage: deploy/tests/core-image-smoke.sh
 # Needs: docker with the compose plugin, curl, python3. Leaves nothing
@@ -60,6 +63,12 @@ trap 'exit 130' INT TERM
 compose config --quiet
 
 log "image: $FRAMEHALL_IMAGE ($(docker image inspect --format '{{.Size}}' "$FRAMEHALL_IMAGE") bytes)"
+
+log "checking the media tools as the container user (no network, read-only root)"
+docker run --rm --network none --read-only --tmpfs /tmp \
+    --user 10001:10001 --cap-drop ALL --security-opt no-new-privileges:true \
+    --volume "$repo/deploy/tests/media-tools-check.sh:/opt/checks/media-tools-check.sh:ro" \
+    --entrypoint sh "$FRAMEHALL_IMAGE" /opt/checks/media-tools-check.sh
 
 log "starting PostgreSQL and Valkey"
 compose up --detach --wait --wait-timeout 120 postgres valkey
