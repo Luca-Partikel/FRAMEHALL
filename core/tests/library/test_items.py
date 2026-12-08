@@ -12,7 +12,7 @@ import pytest
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from framehall.users.models import UserRole
-from tests.accounts import UserFactory, bearer, fetch_value, login
+from tests.accounts import UserFactory, bearer, execute, fetch_value, login
 from tests.library.catalogue import Catalogue, build
 
 
@@ -232,6 +232,12 @@ async def test_editing_metadata(
     db_engine: AsyncEngine,
 ) -> None:
     path = f"/api/v1/items/{catalogue.ids['dark']}"
+    # Episode 1x2's own .nfo rates it 18 (Security LIB-2).
+    await execute(
+        db_engine,
+        "UPDATE media_items SET own_age_rating = 18, age_rating = 18 WHERE id = :id",
+        id=catalogue.ids["e12"],
+    )
     response = await client.patch(
         path,
         json={"title": "Dark (Netflix)", "age_rating": 16, "genres": ["Drama", "Drama"]},
@@ -243,13 +249,23 @@ async def test_editing_metadata(
     assert show["sort_title"] == "dark (netflix)"
     assert show["metadata_state"] == "manual"
     assert show["genres"] == ["Drama"]
-    # The show's rating reaches its seasons and episodes.
+    # The show's rating reaches its seasons and episodes, except an episode
+    # whose own rating is higher.
     ratings = await fetch_value(
         db_engine,
-        "SELECT array_agg(DISTINCT age_rating) FROM media_items WHERE show_id = :id",
+        "SELECT array_agg(DISTINCT age_rating) FROM media_items WHERE show_id = :id AND id <> :own",
         id=catalogue.ids["dark"],
+        own=catalogue.ids["e12"],
     )
     assert ratings == [16]
+    own = "SELECT age_rating FROM media_items WHERE id = :id"
+    assert await fetch_value(db_engine, own, id=catalogue.ids["e12"]) == 18
+    response = await client.patch(path, json={"age_rating": None}, headers=admin)
+    assert response.status_code == 200, response.text
+    assert await fetch_value(db_engine, own, id=catalogue.ids["e11"]) is None
+    assert await fetch_value(db_engine, own, id=catalogue.ids["e12"]) == 18
+    response = await client.patch(path, json={"age_rating": 16}, headers=admin)
+    assert response.status_code == 200, response.text
     response = await client.patch(
         f"/api/v1/items/{catalogue.ids['e11']}", json={"age_rating": 0}, headers=admin
     )
@@ -268,7 +284,7 @@ async def test_editing_metadata(
         await fetch_value(
             db_engine, "SELECT count(*) FROM audit_events WHERE action = 'item.updated'"
         )
-        == 1
+        == 3
     )
 
 
