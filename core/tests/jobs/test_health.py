@@ -5,13 +5,21 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import tempfile
 import time
 from pathlib import Path
 
 import pytest
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from framehall.jobs.health import Health, check_health, default_max_age, write_health
+from framehall.config import Settings
+from framehall.jobs.health import (
+    Health,
+    check_health,
+    default_max_age,
+    health_file_path,
+    write_health,
+)
 from framehall.jobs.types import JobTypeRegistry
 from framehall.jobs.worker import Worker
 from tests.jobs.conftest import fast_config, running
@@ -117,3 +125,24 @@ async def test_cli_check_reads_only_the_file(tmp_path: Path) -> None:
     assert "has not reported" in stale.stderr
     refused = await asyncio.to_thread(_cli, ["worker", "--check", "--max-age", "0"], env)
     assert refused.returncode == 2
+
+
+def test_settings_load_without_a_temporary_directory(monkeypatch: pytest.MonkeyPatch) -> None:
+    # `framehall migrate` runs in a read-only container without a /tmp: only
+    # the worker and its check look for the temporary directory.
+    def no_temporary_directory() -> str:
+        raise FileNotFoundError("no usable temporary directory")
+
+    monkeypatch.setattr(tempfile, "gettempdir", no_temporary_directory)
+    monkeypatch.setenv("FRAMEHALL_DATABASE_URL", DB_URL)
+    monkeypatch.delenv("FRAMEHALL_WORKER_HEALTH_FILE", raising=False)
+    assert Settings().worker_health_file is None
+
+
+def test_the_health_file_is_in_the_temporary_directory_unless_configured(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
+    assert health_file_path(None) == tmp_path / "framehall-worker.health"
+    configured = tmp_path / "elsewhere.health"
+    assert health_file_path(configured) == configured
