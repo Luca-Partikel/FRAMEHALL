@@ -56,6 +56,7 @@ BACKEND_PREFIXES = (
     "/api/v1/libraries",
     "/api/v1/items",
     "/api/v1/home",
+    "/api/v1/playback",
 )
 
 # Endpoints that take no access token by design.
@@ -89,6 +90,8 @@ SIGNED_IN_NO_CONTENT = (401, 204, 204, 204, 204)
 CONTENT = (401, 409, 200, 200, 200)
 # Watch progress belongs to a profile; the callers here have not selected one.
 PROGRESS = (401, 409, 409, 409, 409)
+# Another account's playback session (here: no playback session at all).
+SIGNED_IN_NOT_FOUND = (401, 404, 404, 404, 404)
 # Everyone but CHILD accounts manages their own profiles.
 PROFILE_MANAGERS = (401, 403, 200, 200, 200)
 PROFILE_MANAGERS_NO_CONTENT = (401, 403, 204, 204, 204)
@@ -164,6 +167,14 @@ MATRIX = (
     Case("PUT", "/api/v1/items/{item_id}/progress", PROGRESS, body={"position_seconds": 5}),
     Case("DELETE", "/api/v1/items/{item_id}/progress", PROGRESS),
     Case("POST", "/api/v1/items/{item_id}/watched", PROGRESS),
+    Case("POST", "/api/v1/playback/sessions", PROGRESS, body={"item_id": "{item_id}"}),
+    Case(
+        "POST",
+        "/api/v1/playback/sessions/{session_id}/progress",
+        (401, 409, 404, 404, 404),  # CHILD accounts need a profile first
+        body={"position_seconds": 1, "state": "playing"},
+    ),
+    Case("DELETE", "/api/v1/playback/sessions/{session_id}", SIGNED_IN_NOT_FOUND),
     Case("GET", "/api/v1/home", CONTENT),
 )
 
@@ -300,6 +311,8 @@ async def test_authorisation_matrix(
     body = case.body
     if body is not None and "roots" in body:
         body = {**body, "roots": [root.format(media=media_dir) for root in body["roots"]]}
+    if body is not None and body.get("item_id") == "{item_id}":
+        body = {**body, "item_id": str(item)}
     response = await client.request(case.method, path, json=body, headers=headers)
 
     expected = case.expected[ROLES.index(role)]

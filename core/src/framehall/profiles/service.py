@@ -49,6 +49,7 @@ from framehall.auth.service import RequestOrigin, require_recent_password
 from framehall.db.ids import uuid7
 from framehall.events import Audience, Event, publish_after_commit
 from framehall.events.types import PROFILE_SELECTED
+from framehall.playback.ending import end_for_profile, end_for_profile_switch
 from framehall.profiles.hooks import announce_profile_change
 from framehall.profiles.models import CHILD_DEFAULT_MAX_AGE_RATING, Profile
 from framehall.profiles.pins import hash_pin, verify_pin
@@ -289,10 +290,17 @@ async def update_profile(
         for name, value in (("is_child", is_child), ("max_age_rating", max_age_rating))
         if value != getattr(profile, name)
     }
+    tightened = (is_child and not profile.is_child) or (
+        max_age_rating is not None
+        and (profile.max_age_rating is None or max_age_rating < profile.max_age_rating)
+    )
     for name, value in renamed.items():
         setattr(profile, name, value)
     profile.is_child = bool(is_child)
     profile.max_age_rating = max_age_rating
+    if tightened:
+        # What is playing may be beyond the new limit (ST-5).
+        await end_for_profile(db, profile.id)
     await _flush_named(db)
     if renamed:
         _audit(db, "profile.updated", principal, profile, origin, {"changed": sorted(renamed)})
@@ -319,6 +327,7 @@ async def delete_profile(
         db, "profile.deleted", principal, profile, origin, {"display_name": profile.display_name}
     )
     announce_profile_change(db, owner.id, profile.id, "deleted")
+    await end_for_profile(db, profile.id)
     await db.delete(profile)  # sessions using it lose their active profile (SET NULL)
     await db.commit()
 
@@ -371,6 +380,9 @@ async def select_profile(
         raise ProfileNotAllowedError
     if profile.pin_hash is not None and principal.session.profile_id != profile.id:
         await _check_pin(db, limiter, principal, profile, pin, pepper, origin)
+    if principal.session.profile_id != profile.id:
+        # A child profile must not keep a stream opened under another profile (ST-5).
+        await end_for_profile_switch(db, principal.session.id, profile.id)
     principal.session.profile_id = profile.id
     publish_after_commit(
         db,

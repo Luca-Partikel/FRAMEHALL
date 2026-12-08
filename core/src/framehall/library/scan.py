@@ -48,6 +48,7 @@ from framehall.events.bus import Audience, Event, publish_after_commit
 from framehall.events.types import ITEMS_CHANGED
 from framehall.jobs.types import JobContext, JobError
 from framehall.library.jobs import SCAN, ScanPayload, ScanResult
+from framehall.library.keyframes import schedule_keyframes
 from framehall.library.models import (
     MAX_PATH_LENGTH,
     TITLE_MAX_LENGTH,
@@ -758,6 +759,8 @@ async def _store_file(
         ):
             item.duration_seconds = analysis.duration_seconds
     await db.flush()
+    if not isinstance(analysis, str) and upserter.library.kind != LibraryKind.MUSIC:
+        await schedule_keyframes(db, version)
     if not added:
         upserter.changes.updated.add(item.id)
     return added

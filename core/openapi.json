@@ -3686,6 +3686,270 @@
           }
         ]
       }
+    },
+    "/api/v1/playback/sessions": {
+      "post": {
+        "tags": [
+          "playback"
+        ],
+        "summary": "Start playing an item",
+        "description": "Chooses the version and mode (Direct Play, remux, direct stream or transcode) for the player's capabilities and returns the media URL. The URL carries a stream token in its path: never put it into the page URL, history or storage, and never show it. `409 profile_required` without an active profile; `422 playback_not_possible` with `reasons` when nothing works; `429 playback_session_limit` beyond 5 sessions per account; `503 transcode_capacity` or `503 playback_preparing` with `Retry-After`.",
+        "operationId": "start_playback_session",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PlaybackSessionCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlaybackSessionOut"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/problem+json": {},
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/problem+json": {},
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/problem+json": {},
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Unprocessable Content",
+            "content": {
+              "application/problem+json": {},
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too Many Requests",
+            "content": {
+              "application/problem+json": {},
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable",
+            "content": {
+              "application/problem+json": {},
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/playback/sessions/{session_id}/progress": {
+      "post": {
+        "tags": [
+          "playback"
+        ],
+        "summary": "Report the position",
+        "description": "Every 10 seconds while playing: keeps the session alive and saves the watch progress. `410 playback_session_ended` with `reason` once it ended.",
+        "operationId": "report_playback_progress",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "session_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Session Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PlaybackProgress"
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {},
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {},
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {},
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "410": {
+            "content": {
+              "application/problem+json": {},
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Gone"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {},
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unprocessable Content"
+          }
+        }
+      }
+    },
+    "/api/v1/playback/sessions/{session_id}": {
+      "delete": {
+        "tags": [
+          "playback"
+        ],
+        "summary": "Stop playing",
+        "description": "Ends a playback session of the account, from any of its devices; its conversion stops. Stopping an ended session succeeds.",
+        "operationId": "stop_playback_session",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "session_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Session Id"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {},
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {},
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -3737,6 +4001,42 @@
         },
         "type": "object",
         "title": "ArtworkOut"
+      },
+      "AudioCodecSupport": {
+        "properties": {
+          "codec": {
+            "type": "string",
+            "maxLength": 32,
+            "minLength": 1,
+            "title": "Codec"
+          },
+          "max_channels": {
+            "type": "integer",
+            "maximum": 32.0,
+            "minimum": 1.0,
+            "title": "Max Channels",
+            "default": 2
+          },
+          "max_sample_rate": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "exclusiveMinimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Sample Rate"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "codec"
+        ],
+        "title": "AudioCodecSupport",
+        "description": "One audio codec the client decodes, with its limits."
       },
       "AudioOut": {
         "properties": {
@@ -3797,6 +4097,62 @@
         ],
         "title": "AudioOut"
       },
+      "AudioPlan": {
+        "properties": {
+          "stream_index": {
+            "type": "integer",
+            "title": "Stream Index"
+          },
+          "action": {
+            "$ref": "#/components/schemas/StreamAction"
+          },
+          "codec": {
+            "type": "string",
+            "title": "Codec"
+          },
+          "channels": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Channels"
+          },
+          "sample_rate": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sample Rate"
+          },
+          "bitrate": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Bitrate"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "stream_index",
+          "action",
+          "codec"
+        ],
+        "title": "AudioPlan"
+      },
       "CheckResult": {
         "properties": {
           "status": {
@@ -3825,6 +4181,86 @@
         ],
         "title": "CheckResult"
       },
+      "ClientCapabilities": {
+        "properties": {
+          "containers": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Containers",
+            "description": "Containers played directly from a file (mp4, m4v, mov, webm, matroska, ...)"
+          },
+          "video_codecs": {
+            "items": {
+              "$ref": "#/components/schemas/VideoCodecSupport"
+            },
+            "type": "array",
+            "title": "Video Codecs",
+            "default": []
+          },
+          "audio_codecs": {
+            "items": {
+              "$ref": "#/components/schemas/AudioCodecSupport"
+            },
+            "type": "array",
+            "title": "Audio Codecs",
+            "default": []
+          },
+          "subtitle_formats": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Subtitle Formats",
+            "description": "Separate subtitle files the client renders (webvtt, ass)",
+            "default": [
+              "webvtt"
+            ]
+          },
+          "embedded_subtitle_codecs": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Embedded Subtitle Codecs",
+            "description": "Subtitle codecs rendered from inside a directly played file",
+            "default": []
+          },
+          "hls": {
+            "type": "boolean",
+            "title": "Hls",
+            "description": "Plays HLS with fMP4 segments",
+            "default": true
+          },
+          "audio_track_selection": {
+            "type": "boolean",
+            "title": "Audio Track Selection",
+            "description": "Can switch between audio tracks inside one file",
+            "default": false
+          },
+          "max_bitrate": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "exclusiveMinimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Bitrate",
+            "description": "Bits per second"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "containers"
+        ],
+        "title": "ClientCapabilities",
+        "description": "Playback abilities a client declares for itself."
+      },
       "ClientPlatform": {
         "type": "string",
         "enum": [
@@ -3836,6 +4272,14 @@
         ],
         "title": "ClientPlatform",
         "description": "The kind of client a session belongs to."
+      },
+      "Delivery": {
+        "type": "string",
+        "enum": [
+          "file",
+          "hls"
+        ],
+        "title": "Delivery"
       },
       "EventTicket": {
         "properties": {
@@ -3945,6 +4389,28 @@
         ],
         "title": "FolderPageOut"
       },
+      "FrameRate": {
+        "properties": {
+          "numerator": {
+            "type": "integer",
+            "exclusiveMinimum": 0.0,
+            "title": "Numerator"
+          },
+          "denominator": {
+            "type": "integer",
+            "exclusiveMinimum": 0.0,
+            "title": "Denominator"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "numerator",
+          "denominator"
+        ],
+        "title": "FrameRate",
+        "description": "Exact frame rate as a fraction, for example 24000/1001."
+      },
       "HTTPValidationError": {
         "properties": {
           "detail": {
@@ -3957,6 +4423,18 @@
         },
         "type": "object",
         "title": "HTTPValidationError"
+      },
+      "HdrFormat": {
+        "type": "string",
+        "enum": [
+          "sdr",
+          "hdr10",
+          "hdr10_plus",
+          "hlg",
+          "dolby_vision"
+        ],
+        "title": "HdrFormat",
+        "description": "Dynamic range of a video stream.\n\n``DOLBY_VISION`` wins over the base layer's signalling; the base layer's\nformat is then available as :attr:`DolbyVision.compatible_format`.\n``HDR10_PLUS`` is reported when HDR10+ dynamic metadata was found in the\nfirst frame."
       },
       "HomeOut": {
         "properties": {
@@ -5020,6 +5498,342 @@
         ],
         "title": "PinBody"
       },
+      "PlaybackDecision": {
+        "properties": {
+          "mode": {
+            "$ref": "#/components/schemas/PlaybackMode"
+          },
+          "delivery": {
+            "$ref": "#/components/schemas/Delivery"
+          },
+          "container": {
+            "type": "string",
+            "title": "Container",
+            "description": "Original container for files, fmp4 for HLS segments"
+          },
+          "video": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/VideoPlan"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "audio": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AudioPlan"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "subtitle": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SubtitlePlan"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "estimated_bitrate": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Estimated Bitrate"
+          },
+          "reasons": {
+            "items": {
+              "$ref": "#/components/schemas/Reason"
+            },
+            "type": "array",
+            "title": "Reasons",
+            "default": []
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "mode",
+          "delivery",
+          "container"
+        ],
+        "title": "PlaybackDecision"
+      },
+      "PlaybackMode": {
+        "type": "string",
+        "enum": [
+          "direct_play",
+          "remux",
+          "direct_stream",
+          "transcode"
+        ],
+        "title": "PlaybackMode"
+      },
+      "PlaybackProgress": {
+        "properties": {
+          "position_seconds": {
+            "type": "number",
+            "maximum": 1000000.0,
+            "minimum": 0.0,
+            "title": "Position Seconds"
+          },
+          "state": {
+            "$ref": "#/components/schemas/PlayerState"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "position_seconds",
+          "state"
+        ],
+        "title": "PlaybackProgress"
+      },
+      "PlaybackRequest": {
+        "properties": {
+          "audio_stream_index": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Audio Stream Index"
+          },
+          "subtitle_stream_index": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Subtitle Stream Index"
+          },
+          "audio_languages": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Audio Languages",
+            "description": "Preferred audio languages, best first (ISO 639 codes)",
+            "default": []
+          },
+          "max_bitrate": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "exclusiveMinimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Bitrate",
+            "description": "Quality limit in bits/s"
+          },
+          "max_height": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "exclusiveMinimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Height",
+            "description": "Quality limit, e.g. 720"
+          },
+          "allow_direct_play": {
+            "type": "boolean",
+            "title": "Allow Direct Play",
+            "default": true
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "PlaybackRequest",
+        "description": "The user's choices for one playback."
+      },
+      "PlaybackSessionCreate": {
+        "properties": {
+          "item_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Item Id"
+          },
+          "version_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Version Id",
+            "description": "A version of the item; without one the server picks the version that plays with the least work (Direct Play first), then the largest."
+          },
+          "start_seconds": {
+            "type": "number",
+            "maximum": 1000000.0,
+            "minimum": 0.0,
+            "title": "Start Seconds",
+            "default": 0.0
+          },
+          "capabilities": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ClientCapabilities"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "What the player can play; without it a conservative baseline."
+          },
+          "request": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PlaybackRequest"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Audio and subtitle choice, quality limits."
+          },
+          "replaces": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Replaces",
+            "description": "A playback session of this account to end first, for example when the audio track changes; it ends as `replaced`."
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "item_id"
+        ],
+        "title": "PlaybackSessionCreate"
+      },
+      "PlaybackSessionOut": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "item_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Item Id"
+          },
+          "version_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Version Id"
+          },
+          "mode": {
+            "$ref": "#/components/schemas/PlaybackMode"
+          },
+          "delivery": {
+            "$ref": "#/components/schemas/Delivery"
+          },
+          "url": {
+            "type": "string",
+            "title": "Url",
+            "description": "Media URL with the stream token in its path. Never put it into the page URL, history or storage, and never show it."
+          },
+          "subtitles": {
+            "items": {
+              "$ref": "#/components/schemas/framehall__playback__schemas__SubtitleOut"
+            },
+            "type": "array",
+            "title": "Subtitles"
+          },
+          "duration_seconds": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Duration Seconds"
+          },
+          "start_seconds": {
+            "type": "number",
+            "title": "Start Seconds"
+          },
+          "reasons": {
+            "items": {
+              "$ref": "#/components/schemas/Reason"
+            },
+            "type": "array",
+            "title": "Reasons"
+          },
+          "decision": {
+            "$ref": "#/components/schemas/PlaybackDecision"
+          },
+          "expires_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Expires At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "item_id",
+          "version_id",
+          "mode",
+          "delivery",
+          "url",
+          "subtitles",
+          "duration_seconds",
+          "start_seconds",
+          "reasons",
+          "decision",
+          "expires_at"
+        ],
+        "title": "PlaybackSessionOut"
+      },
+      "PlayerState": {
+        "type": "string",
+        "enum": [
+          "playing",
+          "paused",
+          "buffering"
+        ],
+        "title": "PlayerState"
+      },
       "ProblemDetails": {
         "properties": {
           "type": {
@@ -5076,13 +5890,15 @@
             "title": "Errors"
           }
         },
+        "additionalProperties": true,
         "type": "object",
         "required": [
           "title",
           "status",
           "code"
         ],
-        "title": "ProblemDetails"
+        "title": "ProblemDetails",
+        "description": "RFC 9457 problem details; ``AppError.extensions`` add members (e.g. ``reasons``)."
       },
       "ProfileCreate": {
         "properties": {
@@ -5376,6 +6192,67 @@
           "checks"
         ],
         "title": "ReadyResponse"
+      },
+      "Reason": {
+        "properties": {
+          "code": {
+            "$ref": "#/components/schemas/ReasonCode"
+          },
+          "stream_index": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stream Index"
+          },
+          "message": {
+            "type": "string",
+            "title": "Message"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "code",
+          "message"
+        ],
+        "title": "Reason"
+      },
+      "ReasonCode": {
+        "type": "string",
+        "enum": [
+          "direct_play_disabled",
+          "container_unsupported",
+          "video_codec_unsupported",
+          "video_profile_unsupported",
+          "video_level_unsupported",
+          "video_resolution_unsupported",
+          "video_bit_depth_unsupported",
+          "video_frame_rate_unsupported",
+          "video_dynamic_range_unsupported",
+          "video_interlaced_unsupported",
+          "video_codec_tag_unsupported",
+          "video_not_streamable",
+          "audio_codec_unsupported",
+          "audio_channels_unsupported",
+          "audio_sample_rate_unsupported",
+          "audio_not_streamable",
+          "audio_track_selection",
+          "subtitle_burn_in_required",
+          "bitrate_limit",
+          "resolution_limit",
+          "not_playable",
+          "hls_unsupported",
+          "transcoding_disabled",
+          "no_video_encoder",
+          "no_audio_encoder"
+        ],
+        "title": "ReasonCode",
+        "description": "Why a cheaper playback mode was not possible."
       },
       "ReauthenticateRequest": {
         "properties": {
@@ -5703,76 +6580,46 @@
         ],
         "title": "SetupStatus"
       },
-      "SubtitleOut": {
+      "StreamAction": {
+        "type": "string",
+        "enum": [
+          "copy",
+          "transcode"
+        ],
+        "title": "StreamAction"
+      },
+      "SubtitleDelivery": {
+        "type": "string",
+        "enum": [
+          "embedded",
+          "external",
+          "burn_in"
+        ],
+        "title": "SubtitleDelivery"
+      },
+      "SubtitlePlan": {
         "properties": {
-          "index": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Index",
-            "description": "Stream index in the file; null for a sidecar file."
+          "stream_index": {
+            "type": "integer",
+            "title": "Stream Index"
           },
-          "codec": {
+          "delivery": {
+            "$ref": "#/components/schemas/SubtitleDelivery"
+          },
+          "format": {
             "type": "string",
-            "title": "Codec"
-          },
-          "language": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Language"
-          },
-          "title": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Title"
-          },
-          "forced": {
-            "type": "boolean",
-            "title": "Forced"
-          },
-          "hearing_impaired": {
-            "type": "boolean",
-            "title": "Hearing Impaired"
-          },
-          "text": {
-            "type": "boolean",
-            "title": "Text",
-            "description": "Text subtitles become WebVTT; picture subtitles are burned in."
-          },
-          "external": {
-            "type": "boolean",
-            "title": "External"
+            "title": "Format",
+            "description": "Codec inside the file, or the format of the separate file"
           }
         },
+        "additionalProperties": false,
         "type": "object",
         "required": [
-          "index",
-          "codec",
-          "language",
-          "title",
-          "forced",
-          "hearing_impaired",
-          "text",
-          "external"
+          "stream_index",
+          "delivery",
+          "format"
         ],
-        "title": "SubtitleOut"
+        "title": "SubtitlePlan"
       },
       "SystemInfo": {
         "properties": {
@@ -6200,7 +7047,7 @@
           },
           "subtitles": {
             "items": {
-              "$ref": "#/components/schemas/SubtitleOut"
+              "$ref": "#/components/schemas/framehall__library__item_schemas__SubtitleOut"
             },
             "type": "array",
             "title": "Subtitles"
@@ -6250,6 +7097,125 @@
           "path"
         ],
         "title": "VersionOut"
+      },
+      "VideoCodecSupport": {
+        "properties": {
+          "codec": {
+            "type": "string",
+            "maxLength": 32,
+            "minLength": 1,
+            "title": "Codec"
+          },
+          "profiles": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Profiles",
+            "description": "Accepted profiles (FFmpeg names, e.g. High, Main 10)"
+          },
+          "max_level": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "exclusiveMinimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Level"
+          },
+          "max_width": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "exclusiveMinimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Width"
+          },
+          "max_height": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "exclusiveMinimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Height"
+          },
+          "max_bit_depth": {
+            "type": "integer",
+            "maximum": 16.0,
+            "minimum": 8.0,
+            "title": "Max Bit Depth",
+            "default": 8
+          },
+          "max_frame_rate": {
+            "anyOf": [
+              {
+                "type": "number",
+                "exclusiveMinimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Frame Rate"
+          },
+          "dynamic_ranges": {
+            "items": {
+              "$ref": "#/components/schemas/HdrFormat"
+            },
+            "type": "array",
+            "title": "Dynamic Ranges",
+            "description": "Formats shown natively, without tone mapping",
+            "default": [
+              "sdr"
+            ]
+          },
+          "interlaced": {
+            "type": "boolean",
+            "title": "Interlaced",
+            "description": "Interlaced video is displayed correctly",
+            "default": true
+          },
+          "codec_tags": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Codec Tags",
+            "description": "Accepted ISO BMFF sample entries, e.g. hvc1 (not hev1)"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "codec"
+        ],
+        "title": "VideoCodecSupport",
+        "description": "One video codec the client decodes, with its limits.\n\n``None`` means \"no limit\". ``max_level`` uses FFmpeg's numbering:\nH.264 level 4.1 is 41, HEVC level 5.1 is 153 (level times 30)."
       },
       "VideoOut": {
         "properties": {
@@ -6316,6 +7282,234 @@
           "bit_depth"
         ],
         "title": "VideoOut"
+      },
+      "VideoPlan": {
+        "properties": {
+          "stream_index": {
+            "type": "integer",
+            "title": "Stream Index"
+          },
+          "action": {
+            "$ref": "#/components/schemas/StreamAction"
+          },
+          "codec": {
+            "type": "string",
+            "title": "Codec"
+          },
+          "codec_tag": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Codec Tag"
+          },
+          "width": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Width"
+          },
+          "height": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Height"
+          },
+          "bitrate": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Bitrate"
+          },
+          "frame_rate": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FrameRate"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "bit_depth": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Bit Depth"
+          },
+          "dynamic_range": {
+            "$ref": "#/components/schemas/HdrFormat",
+            "description": "What the client will display"
+          },
+          "tone_map": {
+            "type": "boolean",
+            "title": "Tone Map",
+            "default": false
+          },
+          "deinterlace": {
+            "type": "boolean",
+            "title": "Deinterlace",
+            "default": false
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "stream_index",
+          "action",
+          "codec",
+          "dynamic_range"
+        ],
+        "title": "VideoPlan"
+      },
+      "framehall__library__item_schemas__SubtitleOut": {
+        "properties": {
+          "index": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Index",
+            "description": "Stream index in the file; null for a sidecar file."
+          },
+          "codec": {
+            "type": "string",
+            "title": "Codec"
+          },
+          "language": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Language"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          },
+          "forced": {
+            "type": "boolean",
+            "title": "Forced"
+          },
+          "hearing_impaired": {
+            "type": "boolean",
+            "title": "Hearing Impaired"
+          },
+          "text": {
+            "type": "boolean",
+            "title": "Text",
+            "description": "Text subtitles become WebVTT; picture subtitles are burned in."
+          },
+          "external": {
+            "type": "boolean",
+            "title": "External"
+          }
+        },
+        "type": "object",
+        "required": [
+          "index",
+          "codec",
+          "language",
+          "title",
+          "forced",
+          "hearing_impaired",
+          "text",
+          "external"
+        ],
+        "title": "SubtitleOut"
+      },
+      "framehall__playback__schemas__SubtitleOut": {
+        "properties": {
+          "index": {
+            "type": "integer",
+            "title": "Index",
+            "description": "Stream index in the file"
+          },
+          "language": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Language"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "forced": {
+            "type": "boolean",
+            "title": "Forced"
+          },
+          "format": {
+            "type": "string",
+            "title": "Format",
+            "description": "`webvtt`"
+          },
+          "url": {
+            "type": "string",
+            "title": "Url"
+          }
+        },
+        "type": "object",
+        "required": [
+          "index",
+          "language",
+          "name",
+          "forced",
+          "format",
+          "url"
+        ],
+        "title": "SubtitleOut"
       }
     },
     "securitySchemes": {

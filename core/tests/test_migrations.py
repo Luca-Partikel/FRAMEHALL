@@ -35,6 +35,8 @@ EXPECTED_TABLES = {
     "media_items",
     "media_versions",
     "watch_progress",
+    "media_version_keyframes",
+    "playback_sessions",
 }
 
 
