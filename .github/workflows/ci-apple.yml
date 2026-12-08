@@ -1,0 +1,53 @@
+name: Apple
+
+# FramehallKit (API client, sign-in, server trust, design tokens) is plain Swift and is
+# tested on Linux here. The SwiftUI apps need macOS and Xcode; they are built and
+# UI-tested on the owner's Mac until a macOS runner with the required Xcode is set up
+# (apple/README.md, "Continuous integration").
+
+on:
+  pull_request:
+    paths:
+      - "apple/**"
+      - "core/openapi.json"
+      - "studio/src/design-system/tokens.css"
+      - ".github/workflows/ci-apple.yml"
+  push:
+    branches: ["**"]
+    paths:
+      - "apple/**"
+      - "core/openapi.json"
+      - "studio/src/design-system/tokens.css"
+      - ".github/workflows/ci-apple.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: apple-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  kit:
+    name: FramehallKit tests (Linux)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    container:
+      image: swift:6.3-noble@sha256:e8632d8862bd2a9d81c71a1a64f573debfafd2648054ff2c5eceb42a938ab10e
+    defaults:
+      run:
+        working-directory: apple/FramehallKit
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Build
+        run: swift build --build-tests
+
+      # Includes the contract tests against core/openapi.json and the check that the
+      # Swift design tokens match Studio's tokens.css.
+      - name: Test
+        run: swift test
