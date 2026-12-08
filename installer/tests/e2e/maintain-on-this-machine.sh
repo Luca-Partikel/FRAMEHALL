@@ -2,7 +2,8 @@
 # End-to-end test of the maintenance commands on a DISPOSABLE machine (WP-I7).
 #
 # It installs FRAMEHALL for real, as root, then:
-#   1. backup, a change, restore: the change is gone, earlier data is back
+#   1. backup, a change, restore: the change is gone, earlier data is back;
+#      a copy holding a file of another user is refused
 #   2. update to another image: backup first, new version recorded
 #   3. update to an image that does not start: rolls back by itself
 #   4. rollback by hand to the version before the first update
@@ -82,6 +83,20 @@ grep -q '^The backup is restored and FRAMEHALL is ready\.$' "$work/restore.out" 
 [ "$(sql 'SELECT x FROM e2e_kept')" = 7 ] || fail "data from before the backup is missing"
 [ ! -e "$data_root/metadata/e2e-added.txt" ] || fail "metadata from after the backup is still there"
 [ -n "$(backup_named before-restore)" ] || fail "no safety backup"
+check_ready "$https" --cacert "$ca"
+# A copy with a file of another user is refused before anything stops.
+transfer=$data_root/e2e-transfer
+cp -r "$manual" "$transfer"
+chown 65534:65534 "$transfer/config.tar"
+if maintain restore "$transfer" --yes >"$work/restore-foreign.out" 2>&1; then
+    fail "a backup holding a file of another user was restored"
+fi
+grep -qF "config.tar belongs to user 65534, not root" "$work/restore-foreign.out" ||
+    fail "the file of another user was not named"
+grep -qF "sudo cp -r $transfer $data_root/backups/" "$work/restore-foreign.out" ||
+    fail "no hint to copy the backup"
+grep -qF "Nothing was changed." "$work/restore-foreign.out" || fail "the refusal changed something"
+rm -rf "$transfer"
 check_ready "$https" --cacert "$ca"
 
 log "2. update to another image"
@@ -163,6 +178,15 @@ for secret in "$(cat "$secrets/postgres_password")" \
     [ -n "$secret" ] || fail "a secret is empty"
     if grep -qF "$secret" "$work/report.txt"; then fail "the report holds a password"; fi
 done
+token_file=$data_root/config/core/setup-token
+if [ -f "$token_file" ]; then
+    token=$(cat "$token_file")
+    [ -n "$token" ] || fail "$token_file is empty"
+    if grep -qF "$token" "$work/report.txt"; then fail "the report holds the setup token"; fi
+    echo "the report holds no password and not the setup token"
+else
+    echo "the report holds no password (no setup token: Core has no first-run setup yet)"
+fi
 
 log "6. uninstall keeping the data, install again on it"
 maintain uninstall --yes | tee "$work/uninstall.out"

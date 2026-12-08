@@ -211,8 +211,11 @@ database, so a backup that would leave less than 2 GiB free is refused
 before it starts. Old backups are not deleted automatically: remove the
 ones you no longer need by hand.
 
-`restore` checks every checksum and that only root can change the backup,
-then makes a safety backup (`--no-safety-backup` skips it), stops
+`restore` first checks the backup: only root can change it or any
+directory above it, every file in it is a regular file of root's that group
+and others cannot write, and every checksum matches. It keeps the checked
+files open and reads only from them, so replacing a file afterwards changes
+nothing. Then it makes a safety backup (`--no-safety-backup` skips it), stops
 FRAMEHALL, swaps `config/` and `metadata/` for the backup's (the current
 Compose project stays), replaces the database in one transaction and starts
 FRAMEHALL again. If any step fails, the previous directories and the safety
@@ -221,8 +224,14 @@ from the backup, so devices that trusted it keep working.
 
 To move FRAMEHALL to a new machine, or back after `uninstall --remove-data`:
 install with the same data directory (`--reuse-data` when a `backups/`
-directory is already there), copy the backup directory into
-`<data>/backups/` (owned by root, mode 700) and `restore` it.
+directory is already there), copy the backup directory as root into
+`<data>/backups/` (`sudo cp -r BACKUP /srv/framehall/backups/`; the copy
+belongs to root) and `restore` it. A backup in a place where another user
+could have changed it, such as a transfer directory, a USB drive or a
+network share, is refused. Restore it only if you trust its content, and
+only from such a copy: changing the owner with `chown` is not enough,
+because a program of the previous owner that still holds a file open can
+keep writing to it.
 
 ### Updates and rollback
 
@@ -262,8 +271,10 @@ directory stays, and installing again with `install --yes --reuse-data`
 continues with it. `uninstall --remove-data` first makes a
 `before-uninstall` backup (`--no-backup` skips it), then deletes `config/`,
 `database/`, `metadata/`, `cache/`, `transcode/` and `logs/`. It keeps
-`media/`, `downloads/`, `backups/` and a media directory elsewhere. Docker
-stays installed.
+`media/`, `downloads/`, `backups/` and a media directory elsewhere, also
+when the data directory is reached through a link. The installer refuses a
+media directory inside one of the deleted directories. Docker stays
+installed.
 
 ### Testing the installer
 

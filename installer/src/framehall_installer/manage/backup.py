@@ -17,13 +17,20 @@ and renamed once complete, so every listed backup is whole; a failed one
 leaves nothing behind. The backups directory is on the data root's disk,
 which PostgreSQL also uses, so a backup that would leave less than
 ``RESERVE_BYTES`` free is refused before it starts. Archives hold only
-directories and regular files; extracting one checks every entry and never
-follows a link, so a damaged or crafted archive cannot write outside its
-destination.
+directories and regular files, none writable by group or others;
+extracting one checks every entry and never follows a link, so a damaged or
+crafted archive cannot write outside its destination.
+
+A restore reads a backup through :func:`open_backup`: every file is opened
+once without following links, must be root's and not writable by group or
+others, and is checked against the manifest on that descriptor. Unpacking
+and ``pg_restore`` read the same descriptors, so nobody can change a file
+between the check and its use.
 """
 
 from __future__ import annotations
 
+import errno
 import hashlib
 import json
 import os
@@ -34,7 +41,8 @@ import tarfile
 from collections.abc import Callable
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
-from typing import Any
+from types import TracebackType
+from typing import Any, BinaryIO, Self
 
 from framehall_installer import __version__
 from framehall_installer.plan.commands import Commands
@@ -54,6 +62,9 @@ BACKUP_FILES = (DATABASE_DUMP, CONFIG_ARCHIVE, METADATA_ARCHIVE)
 # Owners in the data root (deploy/scripts/init-data-root.sh): root, PostgreSQL
 # and Valkey, Core, Caddy. A restored entry must have one of them.
 KNOWN_OWNERS = frozenset({0, 999, 10001, 10002})
+# The permission bits an archive may hold: never group or other write, never
+# set-id or sticky.
+ARCHIVE_MODE_BITS = 0o755
 # Owner (uid, gid) and mode of each archived directory, as init-data-root.sh
 # creates it: used when the directory is missing at backup time.
 DIRECTORY_OWNERS = {"config": (0, 0, 0o755), "metadata": (10001, 10001, 0o750)}
@@ -69,6 +80,10 @@ Log = Callable[[str], None]
 
 class BackupError(Exception):
     """A backup cannot be made, read or restored; the message says why."""
+
+
+class BackupOwnerError(BackupError):
+    """A file of a backup is not root's alone: another user could change it."""
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -200,10 +215,14 @@ def size_text(size: int) -> str:
 
 
 def sha256_file(path: str) -> str:
-    digest = hashlib.sha256()
     with open(path, "rb") as handle:
-        while chunk := handle.read(CHUNK):
-            digest.update(chunk)
+        return _sha256(handle)
+
+
+def _sha256(handle: BinaryIO) -> str:
+    digest = hashlib.sha256()
+    while chunk := handle.read(CHUNK):
+        digest.update(chunk)
     return digest.hexdigest()
 
 
@@ -309,10 +328,11 @@ def archive_directory(
 ) -> int:
     """Write ``source`` to a new tar file as ``arc_root/...``; returns the entry count.
 
-    Owners (numeric), modes and times are kept. Links, sockets and devices
-    are left out and named in the log: a restore creates only directories
-    and regular files. ``missing``: owner, group and mode of an empty
-    directory to record when ``source`` does not exist.
+    Owners (numeric), modes and times are kept, without group and other
+    write and without set-id and sticky bits (ARCHIVE_MODE_BITS). Links,
+    sockets and devices are left out and named in the log: a restore creates
+    only directories and regular files. ``missing``: owner, group and mode
+    of an empty directory to record when ``source`` does not exist.
     """
     descriptor = os.open(tar_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
     count = 0
@@ -324,14 +344,15 @@ def archive_directory(
             # A missing directory is an empty one (metadata/ before first use).
             info = tarfile.TarInfo(arc_root)
             info.type = tarfile.DIRTYPE
-            info.uid, info.gid, info.mode = missing
+            info.uid, info.gid, mode = missing
+            info.mode = mode & ARCHIVE_MODE_BITS
             tar.addfile(info)
             return 1
         for directory, subdirectories, files in os.walk(source, followlinks=False):
             subdirectories.sort()
             relative = os.path.relpath(directory, source)
             base = arc_root if relative == "." else posixpath.join(arc_root, relative)
-            tar.add(directory, arcname=base, recursive=False)
+            _add_directory(tar, directory, base)
             count += 1
             for name in sorted(files) + [d for d in subdirectories if _is_link(directory, d)]:
                 path = os.path.join(directory, name)
@@ -349,6 +370,16 @@ def _is_link(directory: str, name: str) -> bool:
     return os.path.islink(os.path.join(directory, name))
 
 
+def _add_directory(tar: tarfile.TarFile, path: str, arcname: str) -> None:
+    status = os.stat(path)  # source itself may be a link to the directory
+    info = tarfile.TarInfo(arcname)
+    info.type = tarfile.DIRTYPE
+    info.mode = stat.S_IMODE(status.st_mode) & ARCHIVE_MODE_BITS
+    info.uid, info.gid = status.st_uid, status.st_gid
+    info.mtime = int(status.st_mtime)
+    tar.addfile(info)
+
+
 def _add_file(tar: tarfile.TarFile, path: str, arcname: str) -> bool:
     """Add a regular file (a hard link too, as a file of its own); False otherwise."""
     try:
@@ -362,7 +393,7 @@ def _add_file(tar: tarfile.TarFile, path: str, arcname: str) -> bool:
         info = tar.tarinfo(arcname)
         info.type = tarfile.REGTYPE
         info.size = status.st_size
-        info.mode = stat.S_IMODE(status.st_mode)
+        info.mode = stat.S_IMODE(status.st_mode) & ARCHIVE_MODE_BITS
         info.uid, info.gid = status.st_uid, status.st_gid
         info.mtime = int(status.st_mtime)
         tar.addfile(info, handle)
@@ -381,57 +412,72 @@ def _member_path(member: tarfile.TarInfo, arc_root: str) -> str:
     return normalized
 
 
-def extract_archive(tar_path: str, destination: str, arc_root: str) -> int:
+def extract_archive(archive: str | BinaryIO, destination: str, arc_root: str) -> int:
     """Create ``destination/arc_root`` from an archive made by :func:`archive_directory`.
 
-    ``destination`` must exist and be writable by root only; ``arc_root``
-    must not exist in it. Only directories and regular files are created,
-    each with its owner (one of KNOWN_OWNERS) and permission bits; set-id
-    and sticky bits are dropped. Returns the entry count.
+    ``archive``: its path, or a file open for reading (read from its
+    current position). ``destination`` must exist and be writable by root
+    only; ``arc_root`` must not exist in it. Only directories and plain
+    regular files (not sparse) are created, each with its owner (one of
+    KNOWN_OWNERS) and permission bits; an entry with bits outside
+    ARCHIVE_MODE_BITS is refused. Returns the entry count.
     """
+    label = archive if isinstance(archive, str) else f"the archive of {arc_root}/"
     target_root = os.path.join(destination, arc_root)
     if os.path.lexists(target_root):
         raise BackupError(f"{target_root} exists")
     directories: list[tuple[str, tarfile.TarInfo]] = []
     count = 0
-    with tarfile.open(tar_path, mode="r:") as tar:
+    by_path, by_file = (archive, None) if isinstance(archive, str) else (None, archive)
+    with tarfile.open(by_path, mode="r:", fileobj=by_file) as tar:
         for member in tar:
             relative = _member_path(member, arc_root)
-            if member.uid not in KNOWN_OWNERS or member.gid not in KNOWN_OWNERS:
-                raise BackupError(f"archive entry {member.name!r} has owner {member.uid}")
+            _check_member(member)
             path = os.path.join(destination, relative)
             parent = os.path.dirname(path)
             if relative != arc_root and not os.path.isdir(parent):
                 raise BackupError(f"archive entry {member.name!r} comes before its directory")
-            mode = member.mode & 0o777
-            if member.isdir():
+            if member.type == tarfile.DIRTYPE:
                 os.mkdir(path, 0o700)
                 directories.append((path, member))
-            elif member.isreg():
-                source = tar.extractfile(member)
-                if source is None:  # pragma: no cover - regular members have data
-                    raise BackupError(f"archive entry {member.name!r} has no data")
-                flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW
-                descriptor = os.open(path, flags, 0o600)
-                with os.fdopen(descriptor, "wb") as handle:
-                    while chunk := source.read(CHUNK):
-                        handle.write(chunk)
-                    os.fchown(handle.fileno(), member.uid, member.gid)
-                    os.fchmod(handle.fileno(), mode)
-                os.utime(path, (member.mtime, member.mtime), follow_symlinks=False)
             else:
-                raise BackupError(
-                    f"archive entry {member.name!r} is not a directory or regular file"
-                )
+                _extract_file(tar, member, path)
             count += 1
     if not directories:
-        raise BackupError(f"{tar_path} holds no {arc_root}/ directory")
+        raise BackupError(f"{label} holds no {arc_root}/ directory")
     # Owners and modes of directories last, deepest first, once their content exists.
     for path, member in reversed(directories):
         os.chown(path, member.uid, member.gid, follow_symlinks=False)
-        os.chmod(path, member.mode & 0o777)
+        os.chmod(path, member.mode)
         os.utime(path, (member.mtime, member.mtime))
     return count
+
+
+def _check_member(member: tarfile.TarInfo) -> None:
+    plain_file = member.type in (tarfile.REGTYPE, tarfile.AREGTYPE) and not member.issparse()
+    if member.type != tarfile.DIRTYPE and not plain_file:
+        raise BackupError(f"archive entry {member.name!r} is not a directory or plain regular file")
+    if member.uid not in KNOWN_OWNERS or member.gid not in KNOWN_OWNERS:
+        raise BackupError(f"archive entry {member.name!r} has owner {member.uid}")
+    if member.mode & ~ARCHIVE_MODE_BITS:
+        raise BackupError(
+            f"archive entry {member.name!r} has mode {member.mode:o}: writable by group or "
+            "others, or set-id (this installer never archives such modes)"
+        )
+
+
+def _extract_file(tar: tarfile.TarFile, member: tarfile.TarInfo, path: str) -> None:
+    source = tar.extractfile(member)
+    if source is None:  # pragma: no cover - regular members have data
+        raise BackupError(f"archive entry {member.name!r} has no data")
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW
+    descriptor = os.open(path, flags, 0o600)
+    with os.fdopen(descriptor, "wb") as handle:
+        while chunk := source.read(CHUNK):
+            handle.write(chunk)
+        os.fchown(handle.fileno(), member.uid, member.gid)
+        os.fchmod(handle.fileno(), member.mode)
+    os.utime(path, (member.mtime, member.mtime), follow_symlinks=False)
 
 
 # --- making, checking and listing backups -------------------------------------------------
@@ -571,22 +617,122 @@ def read_manifest(path: str) -> Manifest:
     return manifest_from_json(data.decode("utf-8", "replace"))
 
 
+@dataclass(slots=True, kw_only=True)
+class OpenBackup:
+    """A checked backup: its manifest and one open file per entry of BACKUP_FILES.
+
+    Every file was opened once without following links and checked on that
+    descriptor: a regular file, root's, not writable by group or others,
+    size and SHA-256 as in the manifest. A restore reads only these files,
+    so replacing or renaming one afterwards changes nothing.
+    """
+
+    path: str
+    manifest: Manifest
+    files: dict[str, BinaryIO]
+
+    def file(self, name: str) -> BinaryIO:
+        """The open file ``name``, at its start."""
+        handle = self.files[name]
+        handle.seek(0)
+        return handle
+
+    def close(self) -> None:
+        for handle in self.files.values():
+            handle.close()
+
+    def __enter__(self) -> Self:
+        return self
+
+    def __exit__(
+        self,
+        kind: type[BaseException] | None,
+        error: BaseException | None,
+        traceback: TracebackType | None,
+    ) -> None:
+        self.close()
+
+
+def _owner_name(uid: int) -> str:
+    return "root" if uid == 0 else f"user {uid}"
+
+
+def _status_problem(status: os.stat_result, *, directory: bool = False) -> str | None:
+    """Why a backup's directory or file is not root's alone, or None."""
+    if directory and not stat.S_ISDIR(status.st_mode):
+        return "is not a directory"
+    if not directory and not stat.S_ISREG(status.st_mode):
+        return "is not a regular file"
+    owner = os.geteuid()  # root: the installer runs as root
+    if status.st_uid != owner:
+        return f"belongs to {_owner_name(status.st_uid)}, not {_owner_name(owner)}"
+    if status.st_mode & 0o022:
+        return "can be changed by its group or other users"
+    return None
+
+
+def _open_checked(directory: int, path: str, name: str) -> BinaryIO:
+    """``name`` in the open ``directory`` (``path``), opened without following links."""
+    file = os.path.join(path, name)
+    try:
+        # O_NONBLOCK: a FIFO must not block the open; fstat refuses it below.
+        descriptor = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=directory)
+    except OSError as exc:
+        if exc.errno == errno.ELOOP:
+            raise BackupOwnerError(f"{file} is a symbolic link") from exc
+        raise BackupError(f"{file}: {exc.strerror or exc}") from exc
+    # Unbuffered: a command given the file as standard input reads its
+    # descriptor from the position set here (OpenBackup.file seeks to 0).
+    handle = os.fdopen(descriptor, "rb", buffering=0)
+    try:
+        problem = _status_problem(os.fstat(descriptor))
+        if problem is not None:
+            raise BackupOwnerError(f"{file} {problem}")
+        os.set_blocking(descriptor, True)
+    except BaseException:
+        handle.close()
+        raise
+    return handle
+
+
+def open_backup(path: str) -> OpenBackup:
+    """Open and check a backup (see :class:`OpenBackup`); the caller closes it."""
+    try:
+        directory = os.open(path, os.O_RDONLY | os.O_DIRECTORY)
+    except OSError as exc:
+        raise BackupError(f"{path}: {exc.strerror or exc}") from exc
+    files: dict[str, BinaryIO] = {}
+    try:
+        problem = _status_problem(os.fstat(directory), directory=True)
+        if problem is not None:
+            raise BackupOwnerError(f"{path} {problem}")
+        with _open_checked(directory, path, MANIFEST) as handle:
+            data = handle.read(MAX_MANIFEST_BYTES + 1)
+        if len(data) > MAX_MANIFEST_BYTES:
+            raise BackupError(f"{os.path.join(path, MANIFEST)} is too large")
+        manifest = manifest_from_json(data.decode("utf-8", "replace"))
+        for entry in manifest.files:
+            files[entry.name] = handle = _open_checked(directory, path, entry.name)
+            file = os.path.join(path, entry.name)
+            size = os.fstat(handle.fileno()).st_size
+            if size != entry.size:
+                raise BackupError(f"{file} has {size} bytes, the manifest {entry.size}")
+            if _sha256(handle) != entry.sha256:
+                raise BackupError(f"{file} does not match its checksum: the backup is damaged")
+            handle.seek(0)
+    except BaseException:
+        for handle in files.values():
+            handle.close()
+        raise
+    finally:
+        os.close(directory)
+    return OpenBackup(path=path, manifest=manifest, files=files)
+
+
 def verify_backup(path: str) -> Manifest:
-    """The manifest, after checking every file's size and SHA-256."""
-    manifest = read_manifest(path)
-    for entry in manifest.files:
-        file = os.path.join(path, entry.name)
-        try:
-            status = os.lstat(file)
-        except OSError as exc:
-            raise BackupError(f"{file}: {exc.strerror or exc}") from exc
-        if not stat.S_ISREG(status.st_mode):
-            raise BackupError(f"{file} is not a regular file")
-        if status.st_size != entry.size:
-            raise BackupError(f"{file} has {status.st_size} bytes, the manifest {entry.size}")
-        if sha256_file(file) != entry.sha256:
-            raise BackupError(f"{file} does not match its checksum: the backup is damaged")
-    return manifest
+    """The manifest, after the checks of :func:`open_backup`."""
+    with open_backup(path) as opened:
+        return opened.manifest
 
 
 def list_backups(data_root: str) -> list[BackupEntry]:

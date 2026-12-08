@@ -5,7 +5,7 @@ from __future__ import annotations
 import os
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
-from pathlib import Path
+from typing import BinaryIO
 
 from framehall_installer.plan.commands import CommandFailedError, OnLine
 
@@ -20,7 +20,7 @@ class FakeCommands:
     missing_images: set[str] = field(default_factory=set)
     # argv prefix -> bytes that to_file writes (default b"data")
     files: dict[tuple[str, ...], bytes] = field(default_factory=dict)
-    # (argv, what run() read from stdin_path), in order
+    # (argv, what run() read from stdin), in order
     stdin: list[tuple[tuple[str, ...], bytes]] = field(default_factory=list)
 
     def _check(self, argv: Sequence[str]) -> None:
@@ -36,11 +36,11 @@ class FakeCommands:
         cwd: str | None = None,
         env: Mapping[str, str] | None = None,
         timeout: float = 600.0,
-        stdin_path: str | None = None,
+        stdin: BinaryIO | None = None,
     ) -> None:
         self.calls.append((tuple(argv), cwd, dict(env or {})))
-        if stdin_path is not None:
-            self.stdin.append((tuple(argv), Path(stdin_path).read_bytes()))
+        if stdin is not None:
+            self.stdin.append((tuple(argv), stdin.read()))
         on_line(f"ran {argv[0]}")
         self._check(argv)
 

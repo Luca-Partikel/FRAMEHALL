@@ -9,6 +9,7 @@ data directory as ``ownership`` (plan/ownership.py).
 
 from __future__ import annotations
 
+import os
 import posixpath
 import re
 from collections.abc import Callable
@@ -16,6 +17,7 @@ from dataclasses import dataclass
 from enum import StrEnum
 
 from framehall_installer.detect.docker import DockerState
+from framehall_installer.detect.installation import MANAGED_DIRECTORIES
 from framehall_installer.detect.osinfo import SupportLevel
 from framehall_installer.detect.report import SystemReport
 from framehall_installer.detect.storage import PathSpace
@@ -387,6 +389,8 @@ def _check_media(settings: InstallSettings, measure: Measure) -> list[Finding]:
     if settings.media_root is None:
         return found
     problem = _check_path("media directory", settings.media_root)
+    if problem is None:
+        problem = _check_media_place(settings.media_root, settings.data_root)
     if problem is not None:
         return [problem]
     media_space = measure(settings.media_root)
@@ -412,6 +416,26 @@ def _check_media(settings: InstallSettings, measure: Measure) -> list[Finding]:
             )
         )
     return found
+
+
+def _check_media_place(media_root: str, data_root: str) -> Finding | None:
+    """Refuse a media directory inside a directory FRAMEHALL fills and may delete."""
+    for media, root in (
+        (posixpath.normpath(media_root), posixpath.normpath(data_root)),
+        (os.path.realpath(media_root), os.path.realpath(data_root)),
+    ):
+        for name in MANAGED_DIRECTORIES:
+            managed = posixpath.join(root, name)
+            if media == managed or media.startswith(f"{managed}/"):
+                return Finding(
+                    severity=Severity.ERROR,
+                    topic=Topic.STORAGE,
+                    message=f"The media directory {media_root} is inside {managed}, which "
+                    "FRAMEHALL manages (uninstall --remove-data deletes it).",
+                    hint=f"Use {posixpath.join(posixpath.normpath(data_root), 'media')} or a "
+                    "directory outside the data directory.",
+                )
+    return None
 
 
 def _valid_address(text: str) -> bool:

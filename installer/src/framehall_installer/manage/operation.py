@@ -37,6 +37,8 @@ class Operation:
     success: str
     # After a failed task: undo what can be undone; returns what it did.
     recover: Callable[[Log], str] | None = None
+    # Last, however the operation ended: release what the tasks hold open.
+    cleanup: Callable[[], None] | None = None
 
 
 def run_operation(
@@ -55,6 +57,8 @@ def run_operation(
     try:
         return _run(operation, logging_emit(emit, log_file, operation=operation.name), should_abort)
     finally:
+        if operation.cleanup is not None:
+            operation.cleanup()
         if log_file is not None:
             log_file.close()
 

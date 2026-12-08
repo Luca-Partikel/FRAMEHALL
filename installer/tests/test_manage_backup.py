@@ -15,10 +15,12 @@ import pytest
 from framehall_installer.manage import backup
 from framehall_installer.manage.backup import (
     BACKUP_FILES,
+    CONFIG_ARCHIVE,
     DATABASE_DUMP,
     MANIFEST,
     RESERVE_BYTES,
     BackupError,
+    BackupOwnerError,
     archive_directory,
     check_space,
     create_backup,
@@ -26,6 +28,7 @@ from framehall_installer.manage.backup import (
     list_backups,
     manifest_from_json,
     manifest_to_json,
+    open_backup,
     read_manifest,
     size_text,
     verify_backup,
@@ -132,8 +135,8 @@ def test_an_archive_brings_back_files_modes_and_times(tmp_path: Path) -> None:
     (source / "a" / "b").mkdir(parents=True)
     (source / "a" / "b" / "deep.txt").write_text("deep")
     (source / "top.bin").write_bytes(b"\x00\x01")
-    os.chmod(source / "top.bin", 0o640)
-    os.chmod(source / "a", 0o750)  # noqa: S103 - a mode to carry through the archive
+    (source / "top.bin").chmod(0o640)
+    (source / "a").chmod(0o750)
     os.utime(source / "top.bin", (1_700_000_000, 1_700_000_000))
     lines, log = _logged()
     archive = tmp_path / "metadata.tar"
@@ -149,6 +152,25 @@ def test_an_archive_brings_back_files_modes_and_times(tmp_path: Path) -> None:
     assert stat.S_IMODE((restored / "a").stat().st_mode) == 0o750
     assert int((restored / "top.bin").stat().st_mtime) == 1_700_000_000
     assert lines == []
+
+
+def test_an_archive_never_holds_group_or_other_write_or_set_id_bits(tmp_path: Path) -> None:
+    source = tmp_path / "config"
+    (source / "shared").mkdir(parents=True)
+    (source / "shared" / "open.txt").write_text("open")
+    (source / "shared" / "open.txt").chmod(0o666)
+    (source / "shared").chmod(0o2777)
+    _, log = _logged()
+    archive = tmp_path / "config.tar"
+    archive_directory(str(archive), str(source), "config", log)
+    with tarfile.open(archive) as tar:
+        modes = {member.name: member.mode for member in tar}
+    assert modes == {"config": 0o755, "config/shared": 0o755, "config/shared/open.txt": 0o644}
+    destination = tmp_path / "out"
+    destination.mkdir()
+    extract_archive(str(archive), str(destination), "config")
+    assert stat.S_IMODE((destination / "config/shared").stat().st_mode) == 0o755
+    assert stat.S_IMODE((destination / "config/shared/open.txt").stat().st_mode) == 0o644
 
 
 def test_links_and_special_files_stay_out_and_hard_links_become_files(tmp_path: Path) -> None:
@@ -248,12 +270,26 @@ def test_links_devices_and_unknown_owners_are_refused(tmp_path: Path) -> None:
     hard.linkname = "config/x"
     device = tarfile.TarInfo("config/dev")
     device.type = tarfile.CHRTYPE
-    for index, member in enumerate((link, hard, device)):
+    contiguous = tarfile.TarInfo("config/contiguous")
+    contiguous.type = tarfile.CONTTYPE
+    gnu_sparse = tarfile.TarInfo("config/gnu-sparse")
+    gnu_sparse.type = tarfile.GNUTYPE_SPARSE
+    for index, member in enumerate((link, hard, device, contiguous, gnu_sparse)):
         destination = tmp_path / f"out{index}"
         destination.mkdir()
         archive = _crafted(destination, _dir("config"), (member, None))
-        with pytest.raises(BackupError, match="not a directory or regular file"):
+        with pytest.raises(BackupError, match="not a directory or plain regular file"):
             extract_archive(archive, str(destination), "config")
+    # A PAX sparse member is a regular file whose data expands on extraction.
+    pax_sparse, data = _file("config/pax-sparse")
+    pax_sparse.pax_headers = {"GNU.sparse.map": "0,1", "GNU.sparse.size": str(512 * 1024**2)}
+    destination = tmp_path / "pax"
+    destination.mkdir()
+    with pytest.raises(BackupError, match="not a directory or plain regular file"):
+        extract_archive(
+            _crafted(destination, _dir("config"), (pax_sparse, data)), str(destination), "config"
+        )
+    assert not (destination / "config/pax-sparse").exists()
     stranger, data = _file("config/x")
     stranger.uid = 4242
     destination = tmp_path / "stranger"
@@ -264,12 +300,20 @@ def test_links_devices_and_unknown_owners_are_refused(tmp_path: Path) -> None:
         )
 
 
-def test_set_id_bits_are_dropped(tmp_path: Path) -> None:
-    archive = _crafted(tmp_path, _dir("config"), _file("config/tool", b"#!", 0o6755))
+@pytest.mark.parametrize(
+    ("directory_mode", "file_mode"),
+    [(0o755, 0o6755), (0o755, 0o666), (0o755, 0o664), (0o777, 0o644), (0o1755, 0o644)],
+)
+def test_modes_this_installer_never_archives_are_refused(
+    tmp_path: Path, directory_mode: int, file_mode: int
+) -> None:
+    directory, _ = _dir("config")
+    directory.mode = directory_mode
+    archive = _crafted(tmp_path, (directory, None), _file("config/tool", b"#!", file_mode))
     destination = tmp_path / "out"
     destination.mkdir()
-    extract_archive(archive, str(destination), "config")
-    assert stat.S_IMODE((destination / "config" / "tool").stat().st_mode) == 0o755
+    with pytest.raises(BackupError, match="writable by group or others, or set-id"):
+        extract_archive(archive, str(destination), "config")
 
 
 def test_extracting_needs_a_fresh_target_and_ordered_entries(tmp_path: Path) -> None:
@@ -383,11 +427,77 @@ def test_verify_finds_damage(tmp_path: Path) -> None:
         verify_backup(path)
     dump.unlink()
     dump.symlink_to("/etc/passwd")
-    with pytest.raises(BackupError, match="not a regular file"):
+    with pytest.raises(BackupOwnerError, match="is a symbolic link"):
         verify_backup(path)
     dump.unlink()
     with pytest.raises(BackupError, match=r"database\.dump"):
         verify_backup(path)
+
+
+# --- opening a backup for a restore -----------------------------------------------------
+
+
+def test_an_open_backup_keeps_the_files_it_checked(tmp_path: Path) -> None:
+    commands = make_commands(files={("docker", "compose"): b"checked dump"})
+    path, manifest = _make(tmp_path, commands=commands)
+    with open_backup(path) as opened:
+        assert opened.manifest == manifest
+        # Someone replaces the files after the check: the open files stay.
+        for name in (DATABASE_DUMP, CONFIG_ARCHIVE):
+            Path(path, name).unlink()
+            Path(path, name).write_bytes(b"swapped")
+        assert opened.file(DATABASE_DUMP).read() == b"checked dump"
+        assert opened.file(DATABASE_DUMP).read() == b"checked dump"  # from the start again
+        destination = tmp_path / "out"
+        destination.mkdir()
+        extract_archive(opened.file(CONFIG_ARCHIVE), str(destination), "config")
+        assert (destination / "config/secrets/postgres_password").read_text() == "secret-1\n"
+    assert all(handle.closed for handle in opened.files.values())
+
+
+@pytest.mark.parametrize("name", [MANIFEST, *BACKUP_FILES])
+@pytest.mark.parametrize("mode", [0o666, 0o620, 0o602])
+def test_a_backup_file_others_can_change_is_refused(tmp_path: Path, name: str, mode: int) -> None:
+    path, _ = _make(tmp_path)
+    Path(path, name).chmod(mode)
+    with pytest.raises(BackupOwnerError, match=f"{name} can be changed by its group or other"):
+        open_backup(path)
+
+
+@pytest.mark.parametrize("name", [MANIFEST, CONFIG_ARCHIVE])
+def test_a_linked_backup_file_is_refused_even_when_it_points_at_good_data(
+    tmp_path: Path, name: str
+) -> None:
+    path, _ = _make(tmp_path)
+    real = tmp_path / "real"
+    Path(path, name).rename(real)
+    Path(path, name).symlink_to(real)
+    with pytest.raises(BackupOwnerError, match=f"{name} is a symbolic link"):
+        open_backup(path)
+
+
+def test_a_backup_directory_others_can_change_is_refused(tmp_path: Path) -> None:
+    path, _ = _make(tmp_path)
+    Path(path).chmod(0o777)
+    with pytest.raises(BackupOwnerError, match="can be changed by its group or other"):
+        open_backup(path)
+
+
+def test_a_fifo_in_place_of_a_backup_file_is_refused_without_waiting(tmp_path: Path) -> None:
+    path, _ = _make(tmp_path)
+    Path(path, DATABASE_DUMP).unlink()
+    os.mkfifo(Path(path, DATABASE_DUMP), 0o600)
+    with pytest.raises(BackupOwnerError, match="is not a regular file"):
+        open_backup(path)
+
+
+@pytest.mark.skipif(os.geteuid() != 0, reason="giving a file to another user needs root")
+@pytest.mark.parametrize("name", [MANIFEST, *BACKUP_FILES])
+def test_a_backup_file_of_another_user_is_refused(tmp_path: Path, name: str) -> None:
+    path, _ = _make(tmp_path)
+    os.chown(Path(path, name), 1500, 1500)
+    with pytest.raises(BackupOwnerError, match=f"{name} belongs to user 1500, not root"):
+        open_backup(path)
 
 
 def test_the_manifest_is_never_read_through_a_link_or_whole_when_huge(tmp_path: Path) -> None:

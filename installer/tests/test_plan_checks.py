@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import replace
+from pathlib import Path
 
 import pytest
 
@@ -217,6 +218,40 @@ def test_media_directory_must_exist(report: SystemReport) -> None:
     assert _messages(tuple(findings), Severity.ERROR) == [
         "The media directory /mnt/nas/media does not exist."
     ]
+
+
+@pytest.mark.parametrize(
+    "media", ["/srv/framehall/cache", "/srv/framehall/metadata/library", "/srv/framehall/logs/"]
+)
+def test_media_inside_a_directory_framehall_manages_is_refused(
+    report: SystemReport, media: str
+) -> None:
+    findings = _storage(_settings(media_root=media), report)
+    errors = [f for f in findings if f.severity is Severity.ERROR]
+    assert len(errors) == 1
+    assert "which FRAMEHALL manages (uninstall --remove-data deletes it)" in errors[0].message
+    assert errors[0].hint is not None
+    assert "/srv/framehall/media" in errors[0].hint
+
+
+@pytest.mark.parametrize("media", ["/srv/framehall/media", "/srv/framehall/downloads/x", "/mnt/a"])
+def test_media_in_its_own_place_is_fine(report: SystemReport, media: str) -> None:
+    findings = _storage(_settings(media_root=media), report)
+    assert _messages(tuple(findings), Severity.ERROR) == []
+
+
+def test_media_reached_through_a_link_into_a_managed_directory_is_refused(
+    report: SystemReport, tmp_path: Path
+) -> None:
+    root = tmp_path / "framehall"
+    (root / "transcode" / "films").mkdir(parents=True)
+    (tmp_path / "films").symlink_to(root / "transcode" / "films")
+    settings = _settings(data_root=str(root), media_root=str(tmp_path / "films"))
+    findings = check_settings(settings, report, lambda path: _space(path))
+    assert any(
+        f.severity is Severity.ERROR and "transcode, which FRAMEHALL manages" in f.message
+        for f in findings
+    )
 
 
 def test_read_only_media_is_fine_but_noted(report: SystemReport) -> None:

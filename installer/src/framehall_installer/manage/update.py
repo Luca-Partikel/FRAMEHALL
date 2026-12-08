@@ -28,7 +28,7 @@ import os
 import shutil
 from dataclasses import dataclass
 
-from framehall_installer.manage.backup import DATABASE_DUMP, create_backup
+from framehall_installer.manage.backup import create_backup, open_backup
 from framehall_installer.manage.installation import Installation, Log
 from framehall_installer.manage.operation import Operation, OperationError, Task
 from framehall_installer.manage.restore import FilesRestore, restore_database, stop_stack
@@ -165,15 +165,13 @@ def roll_back(installation: Installation, backup: str, stamp: str, log: Log) -> 
     stop_stack(commands, installation.compose_dir, log)
     files = FilesRestore(
         root=installation.data_root,
-        backup=backup,
         work=os.path.join(installation.data_root, f".rollback-{stamp}"),
         aside=f"failed-update-{stamp}",
         keep_project=False,
     )
-    files.run(log)
-    restore_database(
-        commands, installation.compose_dir, os.path.join(backup, DATABASE_DUMP), files.work, log
-    )
+    with open_backup(backup) as opened:
+        files.run(opened, log)
+        restore_database(commands, installation.compose_dir, opened, files.work, log)
     installation.step(StepKind.START, log)
     installation.step(StepKind.CHECK_READY, log)
     files.discard(log)
