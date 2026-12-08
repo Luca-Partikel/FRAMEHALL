@@ -9,13 +9,13 @@ BACKLOG, PLANNED, IN_PROGRESS, IN_REVIEW, TESTING, BLOCKED, DONE.
 | Workstream | Branch prefix | State | Current focus |
 | --- | --- | --- | --- |
 | CTO / foundation | `foundation/` | DONE | Foundation merged; CTO reviews and integrates workstream bundles |
-| Backend | `backend/` | PLANNED | WP-B1 database foundation |
-| Media Engine | `media/` | PLANNED | WP-M1 test media, WP-M2 analysis |
-| Source Manager | `sources/` | PLANNED | WP-S1 provider research, WP-S2 provider interface |
-| Frontend | `studio/` | PLANNED | WP-F1 scaffold, WP-F2 design system |
-| Installer/DevOps | `devops/` | PLANNED | WP-I1 distribution decision, WP-I2 image, WP-I4 detection library |
-| Security | `security/` | PLANNED | WP-SEC1 threat model, WP-SEC2 security CI |
-| QA | `qa/` | PLANNED | WP-Q1 test strategy |
+| Backend | `backend/` | IN_PROGRESS | WP-B1 database foundation merged; WP-B2 authentication |
+| Media Engine | `media/` | IN_PROGRESS | WP-M1 test media, WP-M2 analysis |
+| Source Manager | `sources/` | IN_PROGRESS | WP-S1 research and WP-S2 provider interface merged (Security review of WP-S2 open); WP-S4 direct URL and local directory providers |
+| Frontend | `studio/` | IN_PROGRESS | WP-F1 scaffold, WP-F2 design system |
+| Installer/DevOps | `devops/` | IN_PROGRESS | WP-I1 distribution decision, WP-I2 image, WP-I4 detection library |
+| Security | `security/` | IN_PROGRESS | WP-SEC1 threat model, WP-SEC2 security CI |
+| QA | `qa/` | IN_PROGRESS | WP-Q1 test strategy merged; WP-Q2 end-to-end harness groundwork merged (partially implemented) |
 | Apple | `apple/` | BACKLOG | Starts on the owner's Mac once Phase 1 endpoints exist |
 
 ## 2. Rules for every workstream
@@ -44,6 +44,8 @@ BACKLOG, PLANNED, IN_PROGRESS, IN_REVIEW, TESTING, BLOCKED, DONE.
      lock and run `uv lock` again.
    - `core/src/framehall/api/router.py`: add one `include_router` line for
      your module's router; nothing else.
+   - `core/src/framehall/db/registry.py`: add one line to `MODEL_MODULES` for
+     each module that defines database models; nothing else.
    - Alembic: exactly one head. Before merging, rebase and point your
      migration's `down_revision` to the current head; the test suite fails on
      multiple heads.
