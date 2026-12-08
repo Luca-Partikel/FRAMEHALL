@@ -250,7 +250,12 @@ attempt, and in the tick.
    user. Before every attempt everything in it must be a regular file,
    owned by that user, with a single link; anything else (a planted link, a
    file of someone else) fails the attempt with `invalid_destination` /
-   `unsafe_path`, and nothing is resumed through it (DJ-1).
+   `unsafe_path`, and nothing is resumed through it (DJ-1). The attempt
+   keeps the work directory open until the file is placed and gives the
+   provider `/proc/<pid>/fd/<n>` instead of its path (DJ-7c): that path
+   names the opened folder itself, for the worker and for programs it
+   starts (FFmpeg), so whoever renames or replaces the root or a folder
+   above it while the download runs cannot redirect the provider's writes.
 4. A finished file left by an earlier attempt (a worker that stopped
    between downloading and placing) is used as it is. Otherwise the free
    space is checked (section 5, IR-7) and the provider's `fetch` runs in the
@@ -415,12 +420,16 @@ release enables download jobs:
   internal network and sets `FRAMEHALL_SOURCES_EGRESS_GATEWAY`.
 - **DJ-7**: destination roots that others may write to, or that belong to
   another user, are refused (section 10, DJ-7b); the installer creates them
-  `0750` and owned by the downloader's user.
+  `0750` and owned by the downloader's user. Writes go through the open
+  work directory (section 9, DJ-7c), and placing checks that the root still
+  leads to that same folder (`unsafe_path`, or `import_root_changed` for an
+  import root).
 
 Known limits (review notes DJ-8, DJ-9): on filesystems without hard links
 the placement falls back to a rename, and a file created at the target name
-between the check and the rename would be replaced; the finished file is
-found, probed and measured by path inside the work directory.
+between the check and the rename would be replaced; FFprobe reads the
+finished file by its real path (the media engine resolves paths before it
+probes), and the placed file's size is read by path.
 
 Not done yet:
 

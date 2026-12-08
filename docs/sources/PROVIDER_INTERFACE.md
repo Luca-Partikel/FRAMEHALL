@@ -58,7 +58,10 @@ the item id (for direct URLs the URL), the rights basis the administrator
 recorded and provider options (MediathekView: `quality`). `directory` is the
 download's own work directory: the provider keeps partial files there with
 a `.part` suffix (or in a folder of its own), gives the finished file its
-name only when it is complete, and returns it. It checks the download
+name only when it is complete, and returns it. In download jobs `directory`
+is `/proc/<pid>/fd/<n>` of the work directory the attempt holds open
+(DJ-7c): providers use it as given and never resolve it, because the
+resolved path could lead somewhere else by the time they write. It checks the download
 permission again and stops any thread or process it started when the
 attempt is cancelled. The download manager probes the file, chooses its
 extension and places it ([DOWNLOADS.md](DOWNLOADS.md) section 9).

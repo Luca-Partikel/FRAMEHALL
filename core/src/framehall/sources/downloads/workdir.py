@@ -21,6 +21,11 @@ by name. So:
 - Before an attempt resumes, every file in the work directory must be a
   regular file of ours with one link (``check_work_directory``); a hard link
   to someone else's file would otherwise be appended to and published.
+- An attempt holds its work directory open (``hold_work_directory``) and
+  gives the provider ``/proc/<pid>/fd/<n>`` instead of the folder's path
+  (DJ-7c): that path names the opened folder itself, so renaming or
+  replacing the root or a folder above it while a download runs cannot
+  redirect what the provider, or a program it starts as this user, writes.
 - The finished file is checked the same way from an open descriptor, made
   mode 0640 and hard-linked into place, never replacing a file.
 - When a check fails, nothing is deleted.
@@ -181,6 +186,34 @@ def work_directory(root: Path, download_id: str, identity: RootIdentity | None =
         return root / STAGING_FOLDER / download_id
 
 
+@contextmanager
+def hold_work_directory(
+    root: Path, download_id: str, identity: RootIdentity | None = None
+) -> Iterator[Path]:
+    """Create (or reuse) a download's work directory and keep it open (DJ-7c).
+
+    Checks its contents as :func:`check_work_directory` does, then yields
+    ``/proc/<pid>/fd/<n>`` of the open folder, valid until the block ends.
+    Without such paths (no ``/proc``) it fails closed with
+    ``descriptor_paths_unavailable``.
+    """
+    with _open_work(root, download_id, create=True, identity=identity) as (_, _, work_fd):
+        _check_tree(work_fd, 0)
+        held = os.dup(work_fd)
+    try:
+        path = Path(f"/proc/{os.getpid()}/fd/{held}")
+        opened = os.fstat(held)
+        try:
+            named = os.stat(path)
+        except OSError:
+            raise DestinationError("descriptor_paths_unavailable") from None
+        if (named.st_dev, named.st_ino) != (opened.st_dev, opened.st_ino):
+            raise DestinationError("descriptor_paths_unavailable")
+        yield path
+    finally:
+        os.close(held)
+
+
 def _check_own_file(info: os.stat_result) -> None:
     if not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid() or info.st_nlink != 1:
         raise _unsafe()
@@ -267,8 +300,10 @@ def place(
 ) -> PurePosixPath:
     """Link the finished ``source`` to ``<root>/<target_stem><extension>``.
 
-    ``source`` must be directly in the download's work directory, and
-    ``extension`` comes from probing the file, not from the provider (IR-5).
+    ``source`` must be directly in the download's work directory (by path or
+    through :func:`hold_work_directory`; the folder opened from ``root`` must
+    be the same one), and ``extension`` comes from probing the file, not from
+    the provider (IR-5).
     Creates the template's folders one at a time without following links
     (S5-1). An existing file is never replaced: the name gets `` (2)``,
     `` (3)`` and so on (DJ-2). Returns the path relative to the root.
@@ -276,10 +311,15 @@ def place(
     parts = _check_stem(target_stem)
     if extension and (not extension.startswith(".") or not extension[1:].isalnum()):
         raise _unsafe()
-    if source.parent != root / STAGING_FOLDER / download_id:
-        raise _unsafe()
     work = _open_work(root, download_id, create=False, identity=identity)
     with ExitStack() as stack, work as (root_fd, _, work_fd):
+        try:
+            folder = os.stat(source.parent)
+        except OSError:
+            raise _unsafe() from None
+        opened_work = os.fstat(work_fd)
+        if (folder.st_dev, folder.st_ino) != (opened_work.st_dev, opened_work.st_ino):
+            raise _unsafe()  # the root or a folder above it was replaced meanwhile
         file_fd = os.open(source.name, _FILE_FLAGS, dir_fd=work_fd)
         stack.callback(os.close, file_fd)
         opened = os.fstat(file_fd)

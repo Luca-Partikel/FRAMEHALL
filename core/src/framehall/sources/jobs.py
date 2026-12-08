@@ -11,8 +11,10 @@ One attempt (``run_attempt``):
    import root, and for an import still the root of its library and the
    folder Core sees there (IR-10: every descriptor of the root is compared
    with the device and inode Core recorded).
-3. Create or reuse the work directory (``workdir``). A finished file left
-   by an earlier attempt is used as it is; otherwise check the free space
+3. Create or reuse the work directory (``workdir``) and hold it open until
+   step 4 is done: the provider gets ``/proc/<pid>/fd/<n>`` of it (DJ-7c).
+   A finished file left by an earlier attempt is used as it is; otherwise
+   check the free space
    and let the provider fetch the item, with progress written at most every
    two seconds and the attempt guard (time limit, minimum rate; S5-3)
    checked in the progress callback.
@@ -32,6 +34,7 @@ from __future__ import annotations
 import asyncio
 import threading
 import uuid
+from contextlib import ExitStack
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path, PurePosixPath
@@ -69,11 +72,10 @@ from framehall.sources.downloads.service import (
 from framehall.sources.downloads.storage import check_space, read_storage
 from framehall.sources.downloads.workdir import (
     RootIdentity,
-    check_work_directory,
     finished_file,
+    hold_work_directory,
     place,
     remove_work_directory,
-    work_directory,
 )
 from framehall.sources.errors import DestinationError, DownloadAbortedError
 from framehall.sources.provider import DownloadRequest
@@ -266,17 +268,13 @@ async def _fetch(
     context: JobContext,
     attempt: _Attempt,
     registry: ProviderRegistry,
-    settings: Settings,
     config: SourcesSettings,
-) -> _Fetched:
-    """Run the provider in the work directory; return the finished file."""
-    identity = await _check_destination(context, attempt, settings, config)
-    workdir = await asyncio.to_thread(work_directory, attempt.root, str(attempt.id), identity)
-    # Everything an earlier attempt left must still be ours (DJ-1).
-    await asyncio.to_thread(check_work_directory, attempt.root, str(attempt.id), identity)
+    workdir: Path,
+) -> Path:
+    """Run the provider in the held work directory; return the finished file."""
     finished = await asyncio.to_thread(finished_file, workdir)
     if finished is not None:
-        return _Fetched(finished, identity)  # an earlier attempt did not place it
+        return finished  # an earlier attempt did not place it
     if not await asyncio.to_thread(_space_left, attempt, config, attempt.bytes_done):
         raise _AttemptFailedError(INSUFFICIENT_SPACE)
     provider = registry.get(attempt.provider_id)
@@ -306,7 +304,7 @@ async def _fetch(
     finished = await asyncio.to_thread(finished_file, workdir)
     if finished is None or finished != outcome.path:
         raise DestinationError("unsafe_path")
-    return _Fetched(finished, identity)
+    return finished
 
 
 async def _record_failure(
@@ -434,17 +432,24 @@ async def run_attempt(
     attempt = await _claim(context, download_id)
     if attempt is None:
         return
-    try:
-        fetched = await _fetch(context, attempt, registry, settings, config)
-    except asyncio.CancelledError:
-        raise
-    except _AttemptFailedError as error:
-        await _record_failure(context, attempt, error.failure, config)
-        return
-    except Exception as error:  # every other failure is recorded on the download
-        await _record_failure(context, attempt, classify(error), config)
-        return
-    await _record_success(context, attempt, fetched, config)
+    # The work directory stays open until the file is placed (DJ-7c).
+    with ExitStack() as held:
+        try:
+            identity = await _check_destination(context, attempt, settings, config)
+            workdir = await asyncio.to_thread(
+                held.enter_context,
+                hold_work_directory(attempt.root, str(attempt.id), identity),
+            )
+            finished = await _fetch(context, attempt, registry, config, workdir)
+        except asyncio.CancelledError:
+            raise
+        except _AttemptFailedError as error:
+            await _record_failure(context, attempt, error.failure, config)
+            return
+        except Exception as error:  # every other failure is recorded on the download
+            await _record_failure(context, attempt, classify(error), config)
+            return
+        await _record_success(context, attempt, _Fetched(finished, identity), config)
 
 
 @DOWNLOAD.handler

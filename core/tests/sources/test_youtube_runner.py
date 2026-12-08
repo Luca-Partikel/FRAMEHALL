@@ -11,10 +11,12 @@ from __future__ import annotations
 import asyncio
 import copy
 import ipaddress
+import os
 import re
 import shutil
 import subprocess
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Iterator
+from contextlib import contextmanager
 from dataclasses import replace
 from pathlib import Path
 from typing import Any, ClassVar
@@ -407,6 +409,62 @@ async def test_separate_video_and_audio_are_merged_in_the_staging_directory(
     assert path.suffix in {".mkv", ".mp4"}
     assert all_names(library) == {path.name}
     assert set(net.calls) == {("93.184.215.15", 80)}
+
+
+@contextmanager
+def held_and_moved(folder: Path, elsewhere: Path) -> Iterator[Path]:
+    """``/proc/<pid>/fd/<n>`` of ``folder``, which is then moved away and
+    replaced by a link to ``elsewhere`` (DJ-7c: the download manager hands
+    providers such a path of the work directory it holds open)."""
+    fd = os.open(folder, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        folder.rename(folder.with_name("moved"))
+        folder.symlink_to(elsewhere, target_is_directory=True)
+        yield Path(f"/proc/{os.getpid()}/fd/{fd}")
+    finally:
+        os.close(fd)
+
+
+async def test_downloads_stay_in_a_held_folder_that_was_moved(
+    ytdlp_resolver: FakeResolver, internet: Internet, tmp_path: Path
+) -> None:
+    work, elsewhere = tmp_path / "work", tmp_path / "elsewhere"
+    work.mkdir()
+    elsewhere.mkdir()
+    with held_and_moved(work, elsewhere) as directory:
+        path = await download(ytdlp_resolver, internet, directory)
+        assert path == directory / "Fixture 100% [abcdefghijk].mp4"
+    assert (tmp_path / "moved" / path.name).read_bytes() == MEDIA
+    assert all_names(tmp_path / "moved") == {path.name}
+    assert list(elsewhere.iterdir()) == []
+
+
+@pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="needs FFmpeg")
+async def test_ffmpeg_merges_inside_a_held_folder_that_was_moved(
+    ytdlp_resolver: FakeResolver, tmp_path: Path
+) -> None:
+    """FFmpeg, a child process, reaches the folder through its parent's descriptor."""
+    files = await asyncio.to_thread(make_split_media, tmp_path / "media")
+    net = Internet()
+    await net.serve("93.184.215.15", 80, http_files(files))
+    work, elsewhere = tmp_path / "work", tmp_path / "elsewhere"
+    work.mkdir()
+    elsewhere.mkdir()
+    try:
+        with held_and_moved(work, elsewhere) as directory:
+            path = await download(
+                ytdlp_resolver,
+                net,
+                directory,
+                url="http://formats.example.com/split",
+                format_spec="video+audio",
+                runner_settings=replace(settings(), ffmpeg=Path(str(shutil.which("ffmpeg")))),
+            )
+    finally:
+        await net.close()
+    assert all_names(tmp_path / "moved") == {path.name}
+    assert path.suffix in {".mkv", ".mp4"}
+    assert list(elsewhere.iterdir()) == []
 
 
 @pytest.mark.parametrize("protocol", ["rtmp", "m3u8", "rtmp_ffmpeg"])

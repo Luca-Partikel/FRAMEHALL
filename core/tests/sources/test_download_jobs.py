@@ -322,6 +322,41 @@ async def test_a_staging_folder_swapped_during_the_attempt_fails_closed(
     assert sorted(path.name for path in env.import_root.iterdir()) == [STAGING_FOLDER, "moved"]
 
 
+@pytest.mark.parametrize(
+    ("imported", "reason"), [(True, "import_root_changed"), (False, "unsafe_path")]
+)
+async def test_a_root_replaced_during_the_attempt_cannot_redirect_writes(
+    env: DownloadEnv, film: bytes, tmp_path: Path, imported: bool, reason: str
+) -> None:
+    """DJ-7c: someone who may rename the root (its parent folder is theirs)
+    swaps it for a folder whose staging folder is a link while the download
+    runs. The provider writes through the work directory the attempt holds
+    open, so nothing lands elsewhere, and placing fails closed."""
+    root = env.import_root if imported else env.downloads
+    if imported:
+        await env.add_library(env.import_root)
+    row = await _create(env, destination=env.import_root if imported else None)
+    elsewhere = tmp_path / "elsewhere"
+    (elsewhere / str(row.id)).mkdir(parents=True, mode=0o700)
+    moved = root.with_name("moved")
+    serve = media_file(film)
+
+    def replace_root_then_serve(request: httpx.Request) -> httpx.Response:
+        if request.method == "HEAD" and not moved.exists():
+            root.rename(moved)
+            root.mkdir()
+            (root / STAGING_FOLDER).symlink_to(elsewhere, target_is_directory=True)
+        return serve(request)
+
+    env.server.route("videos.example.com", "/films/real.mp4", replace_root_then_serve)
+    done = await _attempt(env, row)
+    assert done.state == DownloadState.FAILED
+    assert (done.failure_code, done.failure_reason) == ("invalid_destination", reason)
+    assert os.listdir(elsewhere / str(row.id)) == []
+    assert (_workdir(moved, row) / "real.mp4").read_bytes() == film
+    assert os.listdir(root) == [STAGING_FOLDER]
+
+
 async def test_a_job_whose_attempt_was_paused_does_nothing(env: DownloadEnv) -> None:
     row = await _create(env)
     async with env.sessions() as db:
