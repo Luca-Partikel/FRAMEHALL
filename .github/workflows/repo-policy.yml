@@ -1,0 +1,102 @@
+name: Repository policy
+
+# Enforces docs/development/CLEAN_DEVELOPMENT_POLICY.md on every pull request
+# and every push: commit messages and identities, the pull request
+# title and body, and the content of every changed file.
+
+on:
+  pull_request:
+    types: [opened, edited, reopened, synchronize, ready_for_review]
+  push:
+    branches: ["**"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: repo-policy-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  policy:
+    name: Attribution and secrets
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Test the policy tooling
+        run: python3 -m unittest discover -s tools/tests -v
+
+      - name: Determine the commit range
+        id: range
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+          PUSH_BEFORE: ${{ github.event.before }}
+        run: |
+          if [ "$EVENT_NAME" = "pull_request" ]; then
+            base="$PR_BASE"
+            head="$PR_HEAD"
+          else
+            base="$PUSH_BEFORE"
+            head="$GITHUB_SHA"
+          fi
+          if [ -z "$base" ] || ! git cat-file -e "${base}^{commit}" 2>/dev/null; then
+            # First push or unknown base: check the whole history.
+            range="$head"
+            base=$(git hash-object -t tree /dev/null)
+          else
+            range="${base}..${head}"
+          fi
+          {
+            echo "base=$base"
+            echo "head=$head"
+            echo "range=$range"
+          } >> "$GITHUB_OUTPUT"
+          echo "Checking range: $range"
+
+      - name: Check commit messages and identities
+        env:
+          RANGE: ${{ steps.range.outputs.range }}
+        run: python3 tools/attribution_check.py commits "$RANGE"
+
+      - name: Check changed files
+        env:
+          BASE: ${{ steps.range.outputs.base }}
+          HEAD: ${{ steps.range.outputs.head }}
+        run: |
+          git diff --name-only -z --diff-filter=ACMR "$BASE" "$HEAD" > "$RUNNER_TEMP/changed"
+          tr '\0' '\n' < "$RUNNER_TEMP/changed"
+          python3 tools/attribution_check.py files --stdin -z < "$RUNNER_TEMP/changed"
+          xargs -0 -r python3 tools/secret_check.py files < "$RUNNER_TEMP/changed"
+          if tr '\0' '\n' < "$RUNNER_TEMP/changed" | grep -qx '.attribution-allowlist'; then
+            echo "::warning file=.attribution-allowlist::The attribution allowlist changed; review every added path."
+          fi
+
+  pr-text:
+    # Separate job so that text added to the pull request page (which is not
+    # part of git history) is reported independently of commits and files.
+    name: Pull request text
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Check pull request title and body
+        env:
+          PR_TITLE: ${{ github.event.pull_request.title }}
+          PR_BODY: ${{ github.event.pull_request.body }}
+        run: |
+          printf '%s\n\n%s\n' "$PR_TITLE" "$PR_BODY" \
+            | python3 tools/attribution_check.py text --label "pull request title/body"
