@@ -193,7 +193,7 @@ async def test_a_profile_gets_changes_and_loses_its_picture(
     first = await _stored(db_engine, profile_id)
     assert first is not None
     path = artwork_path(settings, first, "avatars")
-    assert path.parent.parent == settings.data_dir / "metadata" / "avatars"
+    assert path.parent.parent == settings.data_dir / "profiles" / "avatars"
     assert path.stat().st_mode & 0o777 == 0o600
 
     served = await client.get(f"{url}?v=1", headers=headers)
@@ -265,7 +265,7 @@ async def test_uploads_are_checked_before_anything_is_stored(
     )
     assert response.status_code == 413
     assert await _stored(db_engine, profile_id) is None
-    store = settings.data_dir / "metadata" / "avatars"
+    store = settings.data_dir / "profiles" / "avatars"
     assert not store.exists() or not any(store.rglob("*.jpg"))
 
 

@@ -34,7 +34,7 @@ JPEG_QUALITY: Final = 85
 # Behind transparent pixels: the app background (design tokens, bg-base).
 BACKGROUND: Final = (14, 12, 20)
 _DECODERS: Final = ("JPEG", "PNG", "WEBP")
-# Stored under <data>/metadata/avatars/ (framehall.library.artwork).
+# Stored under <data>/profiles/avatars/ (framehall.library.artwork).
 AVATARS: Final[StoreFolder] = "avatars"
 AVATAR_UPLOADS_PER_ACCOUNT: Final = Limit("avatar-account", attempts=30, window_seconds=60 * 60)
 CONCURRENT_DECODES: Final = 2

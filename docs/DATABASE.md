@@ -154,7 +154,7 @@ under a transaction-level advisory lock (WP-B3).
 | `language` | varchar(35), null | BCP 47 tag such as `de` or `en-US` |
 | `pin_hash` | text, null | Argon2id hash of HMAC-SHA256(pepper, PIN); `NULL` means no PIN. The pepper is the file `pin-pepper` in the configuration directory, not in the database (PIN-2) |
 | `pin_locked_at` | timestamptz, null | Set after 10 wrong PINs within 24 hours; cleared when the account password is entered or a new PIN is set (RL-4) |
-| `avatar_file` | varchar(64), null | The profile picture in `<data>/metadata/avatars/<first two characters>/`: a random hex name with `.jpg` (`ck_profiles_avatar_file_format`), unique |
+| `avatar_file` | varchar(64), null | The profile picture in `<data>/profiles/avatars/<first two characters>/`: a random hex name with `.jpg` (`ck_profiles_avatar_file_format`), unique |
 | `avatar_version` | integer | Default 0; raised with every new or removed picture, part of its URL (`?v=`) |
 | `created_at`, `updated_at` | timestamptz | |
 

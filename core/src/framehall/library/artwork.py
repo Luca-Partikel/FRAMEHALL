@@ -27,9 +27,11 @@ from framehall.metadata import ImageKind
 log = structlog.get_logger(__name__)
 
 EXTENSIONS: Final = {"image/jpeg": "jpg", "image/png": "png", "image/webp": "webp"}
-# Folders of the store under <data>/metadata: item images and photos of people
-# (metadata job, scans), profile pictures (Core, framehall.profiles.avatars).
+# Folders of the store: item images and photos of people (metadata job, scans)
+# under <data>/metadata, profile pictures (Core, framehall.profiles.avatars) under
+# <data>/profiles, which only Core mounts (Security AV-3).
 type StoreFolder = Literal["artwork", "avatars"]
+_ROOTS: Final[dict[StoreFolder, str]] = {"artwork": "metadata", "avatars": "profiles"}
 _FILE_NAME: Final = re.compile(ARTWORK_FILE_PATTERN)
 # TMDB serves every image size from the same path; "original" can be 4K.
 _TMDB_ORIGINAL: Final = "https://image.tmdb.org/t/p/original/"
@@ -44,7 +46,7 @@ _TMDB_SIZED: Final = re.compile(r"^https://image\.tmdb\.org/t/p/w[0-9]{2,4}/")
 
 
 def artwork_dir(settings: Settings, folder: StoreFolder = "artwork") -> Path:
-    return settings.data_dir / "metadata" / folder
+    return settings.data_dir / _ROOTS[folder] / folder
 
 
 def artwork_path(settings: Settings, file_name: str, folder: StoreFolder = "artwork") -> Path:
@@ -68,9 +70,10 @@ def open_artwork(
     with one name there (blocking)."""
     path = artwork_path(settings, file_name, folder)
     try:
-        # <data>/metadata is a mount point; below it, nothing may be a link.
+        # <data>/metadata and <data>/profiles are mount points; below them,
+        # nothing may be a link.
         directory = os.open(
-            settings.data_dir / "metadata", os.O_RDONLY | os.O_CLOEXEC | os.O_DIRECTORY
+            settings.data_dir / _ROOTS[folder], os.O_RDONLY | os.O_CLOEXEC | os.O_DIRECTORY
         )
     except OSError:
         return None

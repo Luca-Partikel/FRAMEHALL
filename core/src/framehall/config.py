@@ -52,6 +52,7 @@ DATA_FOLDERS = (
     "sources",
     "transcode",
     "metadata",
+    "profiles",
     "cache",
     "backups",
     "logs",
