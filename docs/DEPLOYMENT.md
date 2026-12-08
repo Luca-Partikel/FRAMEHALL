@@ -250,6 +250,8 @@ with these owners:
 
 The Compose project lives in `config/compose/`, outside everything Core can
 write, so a compromised Core cannot change its own deployment.
+`FRAMEHALL_MEDIA_ROOT` in `.env` moves the media library elsewhere, for
+example to a mounted NAS share; Core only reads it.
 
 | Secret file | Read by | Content |
 | --- | --- | --- |

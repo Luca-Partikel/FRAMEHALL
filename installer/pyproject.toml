@@ -7,8 +7,11 @@ readme = "README.md"
 requires-python = ">=3.11"
 license = "AGPL-3.0-or-later"
 authors = [{ name = "FRAMEHALL contributors" }]
-# The detection library uses the standard library only.
-dependencies = []
+# Pure Python only, so one zipapp serves amd64 and arm64 (ADR-0011).
+# Detection and planning use the standard library; Textual is the TUI.
+dependencies = [
+    "textual>=8.2.8,<9",
+]
 
 [project.urls]
 Homepage = "https://framehall.de"

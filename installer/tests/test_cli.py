@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from typing import ClassVar
 
 import pytest
 
@@ -44,3 +45,46 @@ def test_detect_errors(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> No
     assert main(["detect", "--port", "70000", "--replay", str(SYSTEMS[0])]) == 2
     with pytest.raises(SystemExit):
         main(["detect", "--record", "a", "--replay", "b"])
+
+
+class _FakeApp:
+    """Stands in for the Textual app: records how the CLI built it."""
+
+    created: ClassVar[list[_FakeApp]] = []
+
+    def __init__(self, **kwargs: object) -> None:
+        self.kwargs = kwargs
+        self.return_code = 0
+        _FakeApp.created.append(self)
+
+    def run(self) -> None:
+        return None
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [
+        ["install", "--replay", "{path}"],
+        ["--replay", "{path}"],
+    ],
+)
+def test_install_starts_the_interactive_installer(
+    monkeypatch: pytest.MonkeyPatch, argv: list[str]
+) -> None:
+    import framehall_installer.tui.app as tui_app
+
+    monkeypatch.setattr(tui_app, "InstallerApp", _FakeApp)
+    _FakeApp.created.clear()
+    path = next(p for p in SYSTEMS if p.name == "debian-12-docker.json")
+    assert main([arg.format(path=path) for arg in argv] + ["--image", "example/core:1"]) == 0
+    (app,) = _FakeApp.created
+    assert app.kwargs["core_image"] == "example/core:1"
+    runner = app.kwargs["runner"]
+    assert getattr(runner, "preview", False) is True
+
+
+def test_install_with_a_missing_recording(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert main(["install", "--replay", str(tmp_path / "missing.json")]) == 1
+    assert "cannot read recording" in capsys.readouterr().err

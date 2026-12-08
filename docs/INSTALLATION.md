@@ -1,10 +1,12 @@
 # Installing FRAMEHALL
 
 > **Status: no installer yet.** FRAMEHALL has not been released and cannot be
-> installed for regular use. The installer is planned (Phase 6, WP-I1 to WP-I7
-> in [TASKS.md](TASKS.md)); its read-only system check exists (see
-> [Checking a system](#checking-a-system)). Developers can run the current Core
-> skeleton from source; see [DEPLOYMENT.md](DEPLOYMENT.md#current-developer-setup).
+> installed for regular use. The installer is in development (Phase 6, WP-I1
+> to WP-I7 in [TASKS.md](TASKS.md)): its read-only system check and an
+> interactive preview that shows the complete installation plan exist (see
+> [Checking a system](#checking-a-system) and
+> [Previewing the installation](#previewing-the-installation)). The production
+> stack can be set up by hand ([DEPLOYMENT.md](DEPLOYMENT.md#manual-setup)).
 
 ## Checking a system
 
@@ -26,8 +28,36 @@ traces of an existing installation. Details:
 
 Supported systems: Debian 12 and 13 on amd64 or arm64. Ubuntu LTS 22.04 or
 newer and other Debian derivatives are best effort (expected to work, not
-tested). Docker Engine 26.1 and Compose 2.26 are the provisional minimum
-versions.
+tested). Provisional minimums until measurements on real systems exist:
+Docker Engine 26.1 and Compose 2.26, 1 GiB of memory (2 GiB recommended), and
+5 GiB free for the data directory without media (20 GiB recommended).
+
+## Previewing the installation
+
+The interactive installer (WP-I5) runs the same checks, asks for the
+settings and shows every step it would take. This version changes nothing:
+its last step is a preview that logs what each step would do. The executor
+follows with WP-I6.
+
+```sh
+cd FRAMEHALL/installer
+uv sync
+sudo .venv/bin/framehall-installer
+```
+
+- **Install FRAMEHALL** uses the recommended settings: data in
+  `/srv/framehall`, HTTPS through FRAMEHALL's Caddy with its own certificate
+  authority, the host name and every LAN address of the server
+  ([ADR-0015](adr/0015-https-by-default.md)).
+- **Custom installation** adds a storage step (data directory, separate
+  media directory such as a NAS share) and a network step (public
+  certificate for a domain, ports, or the direct port mode behind your own
+  reverse proxy or with plain HTTP as an explicit opt-in).
+- **Check this system** only shows what the installer found.
+
+The review lists every finding: errors (with the fix) block the
+installation, warnings need attention. `F1` opens help for the current
+screen, `Escape` goes back and `Ctrl+Q` quits.
 
 ## Planned installer
 

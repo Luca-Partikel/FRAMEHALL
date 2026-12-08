@@ -1,0 +1,34 @@
+ ⭘                        FRAMEHALL Installer — Preview: changes nothing
+
+  Storage
+
+  Data directory
+  /etc/framehall
+  Free space for /etc/framehall: unknown
+
+  Media directory (optional, an existing directory)
+  /etc/framehall/media
+
+
+  Findings
+  ✗ The data directory /etc/framehall is a system directory.
+    Use a directory of its own, such as /srv/framehall.
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+                                                                ▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔  ▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
+                                                                      Back            Continue
+                                                                ▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁  ▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁
+ esc Back  ^q Quit  f1 Help

@@ -1,0 +1,34 @@
+ ⭘                        FRAMEHALL Installer — Preview: changes nothing
+
+  Preview of the installation
+
+  ✓ 1. Prepare /srv/framehall
+  ✓ 2. Write the Compose project to /srv/framehall/config/compose
+  ✓ 3. Download the container images
+  ✓ 4. Start FRAMEHALL
+  ✓ 5. Check that FRAMEHALL is ready
+
+  ╭──────────────────────────────────────────────────────────────────────────────────────────────╮
+  │2                                                                                             │
+  │    would: Images are pinned by digest in compose.yaml                                        │
+  │==> 4. Start FRAMEHALL                                                                        │
+  │    would: docker compose up --detach --wait in config/compose                                │
+  │    would: The database migrations run before Core starts                                     │
+  │==> 5. Check that FRAMEHALL is ready                                                        ▇▇│
+  │    would: GET https://1d007dee16b5/health/ready                                              │
+  │Preview complete: 5 steps. Nothing was changed.                                               │
+  ╰──────────────────────────────────────────────────────────────────────────────────────────────╯
+
+  ╭──────────────────────────────────────────────────────────────────────────────────────────────╮
+  │ Preview complete: 5 steps. Nothing was changed.                                              │
+  │ After a real installation FRAMEHALL is reachable at:                                         │
+  │   https://1d007dee16b5/                                                                      │
+  │   https://172.17.0.2/                                                                        │
+  │ Trust this root certificate on each device:                                                  │
+  │ /srv/framehall/config/caddy/data/caddy/pki/authorities/local/root.crt                        │
+  ╰──────────────────────────────────────────────────────────────────────────────────────────────╯
+
+                                                                ▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔  ▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
+                                                                     Abort             Close
+                                                                ▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁  ▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁
+ esc Abort  ^q Quit  f1 Help

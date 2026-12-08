@@ -1,0 +1,34 @@
+ ⭘                        FRAMEHALL Installer — Preview: changes nothing
+
+  System check
+
+  ╭──────────────────────────────────────────────────────────────────────────────────────────────╮
+  │ System:      Debian GNU/Linux 12 (bookworm)                                                  │
+  │              kernel 6.18.44-fc-v1362, architecture amd64                                     │
+  │ Support:     supported (Debian 12 is supported)                                              │
+  │ Container:   running inside docker                                                           │
+  │ CPU:         Intel(R) Xeon(R) Processor @ 2.10GHz (4 cores, 4 threads)                       │
+  │ Memory:      15.7 GiB (15.0 GiB available)                                                   │
+  │ Free space:  56.0 GiB for /srv/framehall (measured at /srv)                                  │
+  │ Network:     172.17.0.2                                                                      │
+  │ Docker:      Engine 29.9.3, Compose 5.8.1 (plugin), state running                            │
+  │ GPU:         none; candidates: none                                                          │
+  ╰──────────────────────────────────────────────────────────────────────────────────────────────╯
+
+  Findings
+  ! The installer runs inside a container (docker).
+    Install FRAMEHALL on the host or in a virtual machine.
+
+
+
+
+
+
+
+
+
+
+                                                                ▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔  ▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
+                                                                      Back            Continue
+                                                                ▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁  ▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁
+ esc Back  ^q Quit  f1 Help

@@ -1,6 +1,8 @@
-"""Command line interface: ``framehall-installer detect``.
+"""Command line interface.
 
-The interactive installer (WP-I5) builds on the same detection library.
+``framehall-installer`` (or ``framehall-installer install``) starts the
+interactive installer; ``framehall-installer detect`` prints the system
+report. Both only read the system in this version.
 """
 
 from __future__ import annotations
@@ -23,6 +25,8 @@ from framehall_installer.detect import (
 from framehall_installer.detect.host import Host, RecordingFormatError
 from framehall_installer.detect.installation import DEFAULT_DATA_ROOT
 from framehall_installer.detect.ports import DEFAULT_PORTS
+from framehall_installer.detect.storage import space_for_path
+from framehall_installer.plan.settings import DEVELOPMENT_CORE_IMAGE
 
 RECORDING_NOTICE = (
     "The recording contains the host name, network addresses, disk models and "
@@ -33,7 +37,23 @@ RECORDING_NOTICE = (
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="framehall-installer", description="FRAMEHALL Installer")
     parser.add_argument("--version", action="version", version=f"framehall-installer {__version__}")
-    sub = parser.add_subparsers(dest="command", required=True)
+    sub = parser.add_subparsers(dest="command")
+
+    install = sub.add_parser(
+        "install",
+        help="start the interactive installer (default; this version only previews the plan)",
+    )
+    install.add_argument(
+        "--replay",
+        type=Path,
+        metavar="FILE",
+        help="use a recording from 'detect --record' instead of this system",
+    )
+    install.add_argument(
+        "--image",
+        default=DEVELOPMENT_CORE_IMAGE,
+        help=f"FRAMEHALL Core image to install (default: {DEVELOPMENT_CORE_IMAGE})",
+    )
 
     detect = sub.add_parser(
         "detect", help="inspect this system (read-only) and print what the installer would use"
@@ -65,15 +85,56 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def _load_replay(path: Path) -> ReplayHost | None:
+    try:
+        return ReplayHost.load(path)
+    except (OSError, json.JSONDecodeError, RecordingFormatError) as exc:
+        print(f"cannot read recording {path}: {exc}", file=sys.stderr)
+        return None
+
+
+def _install(args: argparse.Namespace) -> int:
+    host: Host
+    if args.replay is not None:
+        replay = _load_replay(args.replay)
+        if replay is None:
+            return 1
+        host = replay
+    else:
+        host = LocalHost()
+    print("Checking this system (read-only) ...", file=sys.stderr)
+    report = collect_system_report(host)
+
+    # Textual loads only for the interactive installer.
+    try:
+        from framehall_installer.tui.app import InstallerApp
+    except ImportError as exc:
+        print(
+            f"the interactive installer needs Textual ({exc}); use the release file "
+            "framehall-installer-<version>.pyz, which contains it",
+            file=sys.stderr,
+        )
+        return 1
+    from framehall_installer.plan.runner import PreviewRunner
+
+    app = InstallerApp(
+        report=report,
+        measure=lambda path: space_for_path(host, path, report.mounts),
+        runner=PreviewRunner(step_delay=0.4),
+        core_image=args.image,
+    )
+    app.run()
+    return app.return_code or 0
+
+
 def _detect(args: argparse.Namespace) -> int:
     host: Host
     recorder: RecordingHost | None = None
     if args.replay is not None:
-        try:
-            host = ReplayHost.load(args.replay)
-        except (OSError, json.JSONDecodeError, RecordingFormatError) as exc:
-            print(f"cannot read recording {args.replay}: {exc}", file=sys.stderr)
+        replay = _load_replay(args.replay)
+        if replay is None:
             return 1
+        host = replay
     elif args.record is not None:
         host = recorder = RecordingHost(LocalHost())
     else:
@@ -101,7 +162,15 @@ def _detect(args: argparse.Namespace) -> int:
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    args = build_parser().parse_args(argv)
+    parser = build_parser()
+    arguments = list(sys.argv[1:] if argv is None else argv)
+    if not arguments or (
+        arguments[0].startswith("-") and arguments[0] not in ("-h", "--help", "--version")
+    ):
+        arguments.insert(0, "install")
+    args = parser.parse_args(arguments)
     if args.command == "detect":
         return _detect(args)
+    if args.command == "install":
+        return _install(args)
     return 2

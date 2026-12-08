@@ -1,0 +1,34 @@
+ ⭘                        FRAMEHALL Installer — Preview: changes nothing
+
+  Review the plan
+
+  ╭────────────────────────────────────────────────────────────────────────────────────────────╮
+  │ Installation     standard                                                                  │
+  │ Data directory   /srv/framehall                                                            │
+  │ Media directory  /srv/framehall/media                                                      │
+  │ Access           HTTPS on port 443, HTTP 80 redirects                                      │
+  │ Addresses        1834ad7c0b67, 172.17.0.2                                                  │
+  │ Certificates     FRAMEHALL's own certificate authority                                     │
+  │ Core image       framehall-core:local                                                      │
+  ╰────────────────────────────────────────────────────────────────────────────────────────────╯
+
+  Findings
+  ✗ The installer is not running as root.
+    Start it with sudo; it needs root to create directories and run Docker.
+  ! Best-effort support only: Ubuntu 24.04 LTS works but is not tested.
+    Debian 12 and 13 are the tested systems.
+  ! The installer runs inside a container (docker).
+    Install FRAMEHALL on the host or in a virtual machine.
+  i Docker is not installed.
+    The installer adds Docker Engine and the Compose plugin from Docker's APT repository.
+  i Certificates come from FRAMEHALL's own certificate authority.
+    Each device trusts its root certificate once; the installer shows where to find it.
+
+  Steps
+  1. Install Docker Engine and the Compose plugin
+     - Add Docker's APT repository for noble with its signing key
+
+                                                                ▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔  ▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
+                                                                      Back          Run preview
+                                                                ▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁  ▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁
+ esc Back  ^q Quit  f1 Help
