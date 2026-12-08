@@ -43,7 +43,7 @@ from framehall.media.commands import (
     hls_segment_name,
     output_directory,
     run_ffmpeg,
-    video_stream_hash,
+    stream_hash,
 )
 from framehall.media.decision import (
     AudioPlan,
@@ -316,8 +316,8 @@ __all__ = [
     "run_tool",
     "segment_pieces",
     "stream_ffmpeg",
+    "stream_hash",
     "stream_headers",
     "subtitle_playlist",
     "tool_version",
-    "video_stream_hash",
 ]

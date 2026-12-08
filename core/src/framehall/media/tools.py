@@ -191,6 +191,7 @@ async def run_tool(
     max_stdout_bytes: int = DEFAULT_MAX_STDOUT_BYTES,
     max_stderr_bytes: int = DEFAULT_MAX_STDERR_BYTES,
     env: Mapping[str, str] | None = None,
+    pass_fds: Sequence[int] = (),
 ) -> ToolResult:
     """Run ``argv`` without a shell and return its exit status and output.
 
@@ -199,7 +200,8 @@ async def run_tool(
     ``time_limit`` seconds and :class:`MediaToolOutputError` when stdout grows
     beyond ``max_stdout_bytes``. A non-zero exit status is returned, not
     raised: callers decide what it means. ``env`` adds variables to the
-    inherited environment.
+    inherited environment; the tool inherits the descriptors ``pass_fds``
+    under the same numbers, and no others.
     """
     if not argv:
         msg = "empty command"
@@ -217,6 +219,7 @@ async def run_tool(
             stderr=asyncio.subprocess.PIPE,
             start_new_session=True,
             env={**os.environ, **(env or {}), "AV_LOG_FORCE_NOCOLOR": "1"},
+            pass_fds=tuple(pass_fds),
         )
     except (FileNotFoundError, PermissionError, NotADirectoryError) as exc:
         msg = f"media tool cannot be started: {argv[0]}"
