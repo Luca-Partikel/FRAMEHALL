@@ -72,7 +72,15 @@ def create_user(db_engine: AsyncEngine) -> UserFactory:
             if disabled:
                 user.disabled_at = datetime.now(UTC)
             session.add(user)
-            session.add(Profile(user_id=user.id, display_name=username.title()))
+            child = role == UserRole.CHILD  # CHILD accounts have only child profiles
+            session.add(
+                Profile(
+                    user_id=user.id,
+                    display_name=username.title(),
+                    is_child=child,
+                    max_age_rating=0 if child else None,
+                )
+            )
             await session.commit()
             await session.refresh(user)
             return user

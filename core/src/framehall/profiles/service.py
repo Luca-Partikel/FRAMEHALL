@@ -1,0 +1,403 @@
+"""Profiles: management, PINs and selection (WP-B4, AUTH_REQUIREMENTS AZ-4, PIN, RL-4).
+
+Who may do what:
+
+- Every signed-in account lists its own profiles and selects one of them.
+  CHILD accounts select only child profiles. A profile with a PIN needs it,
+  unless it is already the active profile.
+- Accounts with ``profiles.manage`` (USER, ADMIN, SUPERADMIN) create, rename
+  and delete their own profiles and set their PINs; PIN changes need a
+  recent password entry.
+- Restrictions (``is_child``, ``max_age_rating``) and the profiles of other
+  accounts need ``profiles.restrict`` (ADMIN, SUPERADMIN), and for other
+  accounts a role that may manage the owner.
+- Nothing is managed from a session whose active profile is a child
+  profile: a child at a shared account can only switch profiles (checked
+  by the permission dependencies and again here).
+
+A profile of another account is reported as not found to callers without
+``profiles.restrict``, so profile ids cannot be probed.
+"""
+
+from __future__ import annotations
+
+import uuid
+from datetime import UTC, datetime
+from typing import Any
+
+import structlog
+from sqlalchemy import func, select
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from framehall.api.errors import AppError
+from framehall.auth.dependencies import Principal
+from framehall.auth.permissions import (
+    Permission,
+    PermissionDeniedError,
+    can_manage,
+    ensure_no_child_profile,
+    has_permission,
+)
+from framehall.auth.rate_limit import (
+    PIN_FAILURES_PER_PROFILE,
+    PIN_FAILURES_PER_SESSION,
+    RateLimitedError,
+    RateLimiter,
+)
+from framehall.auth.service import RequestOrigin, require_recent_password
+from framehall.db.ids import uuid7
+from framehall.profiles.models import CHILD_DEFAULT_MAX_AGE_RATING, Profile
+from framehall.profiles.pins import hash_pin, verify_pin
+from framehall.server.audit import record_audit_event
+from framehall.users.models import User, UserRole
+
+log = structlog.get_logger(__name__)
+
+MAX_PROFILES_PER_ACCOUNT = 20
+RESTRICTION_FIELDS = ("is_child", "max_age_rating")
+
+
+class ProfileNotFoundError(AppError):
+    def __init__(self) -> None:
+        super().__init__(404, "profile_not_found", "No such profile.")
+
+
+class OwnerNotFoundError(AppError):
+    def __init__(self) -> None:
+        super().__init__(404, "user_not_found", "No such account.")
+
+
+class CannotManageOwnerError(AppError):
+    def __init__(self) -> None:
+        super().__init__(403, "cannot_manage_user", "Your role cannot change this account.")
+
+
+class ProfileNotAllowedError(AppError):
+    def __init__(self) -> None:
+        super().__init__(403, "profile_not_allowed", "Child accounts select only child profiles.")
+
+
+class PinRequiredError(AppError):
+    def __init__(self) -> None:
+        super().__init__(403, "pin_required", "This profile needs its PIN.")
+
+
+class InvalidPinError(AppError):
+    def __init__(self) -> None:
+        super().__init__(403, "invalid_pin", "The PIN is not correct.")
+
+
+class ProfileLockedError(AppError):
+    def __init__(self) -> None:
+        super().__init__(
+            423,
+            "profile_locked",
+            "Too many wrong PINs. Enter the account password to unlock this profile.",
+        )
+
+
+class ProfileNameTakenError(AppError):
+    def __init__(self) -> None:
+        super().__init__(
+            409, "profile_name_taken", "This account already has a profile by that name."
+        )
+
+
+class TooManyProfilesError(AppError):
+    def __init__(self) -> None:
+        super().__init__(
+            409, "too_many_profiles", f"An account has at most {MAX_PROFILES_PER_ACCOUNT} profiles."
+        )
+
+
+class LastProfileError(AppError):
+    def __init__(self) -> None:
+        super().__init__(409, "last_profile", "An account keeps at least one profile.")
+
+
+class InvalidRestrictionError(AppError):
+    def __init__(self, detail: str) -> None:
+        super().__init__(422, "invalid_restriction", detail)
+
+
+def _now() -> datetime:
+    return datetime.now(UTC)
+
+
+def _audit(
+    db: AsyncSession,
+    action: str,
+    actor: Principal | None,
+    profile: Profile,
+    origin: RequestOrigin | None,
+    details: dict[str, Any] | None = None,
+) -> None:
+    record_audit_event(
+        db,
+        action,
+        actor_user_id=actor.user_id if actor else profile.user_id,
+        target_type="profile",
+        target_id=profile.id,
+        ip_address=origin.ip_address if origin else None,
+        request_id=origin.request_id if origin else None,
+        details={"user_id": str(profile.user_id), **(details or {})},
+    )
+
+
+async def list_profiles(db: AsyncSession, user_id: uuid.UUID) -> list[Profile]:
+    statement = select(Profile).where(Profile.user_id == user_id).order_by(Profile.id)
+    return list(await db.scalars(statement))
+
+
+async def _owner(db: AsyncSession, user_id: uuid.UUID, *, for_update: bool = False) -> User:
+    owner = await db.get(User, user_id, with_for_update=for_update or None)
+    if owner is None:
+        raise OwnerNotFoundError
+    return owner
+
+
+async def check_access(
+    db: AsyncSession, principal: Principal, owner: User, *, restrict: bool = False
+) -> None:
+    """Raise unless ``principal`` may manage the profiles of ``owner``."""
+    if principal.user_id != owner.id:
+        if not has_permission(principal.role, Permission.PROFILES_RESTRICT):
+            raise ProfileNotFoundError
+        if not can_manage(principal.role, owner.role):
+            raise CannotManageOwnerError
+    elif restrict and not has_permission(principal.role, Permission.PROFILES_RESTRICT):
+        raise PermissionDeniedError
+    await ensure_no_child_profile(db, principal)
+
+
+async def readable_owner(db: AsyncSession, principal: Principal, user_id: uuid.UUID) -> User:
+    """The account whose profiles an administrator lists (own, or one it may manage)."""
+    owner = await _owner(db, user_id)
+    if principal.user_id != owner.id and not can_manage(principal.role, owner.role):
+        raise CannotManageOwnerError
+    return owner
+
+
+async def _profile(
+    db: AsyncSession, principal: Principal, profile_id: uuid.UUID, *, for_update: bool = False
+) -> Profile:
+    profile = await db.get(
+        Profile, profile_id, with_for_update=for_update or None, populate_existing=for_update
+    )
+    if profile is None:
+        raise ProfileNotFoundError
+    if profile.user_id != principal.user_id and not has_permission(
+        principal.role, Permission.PROFILES_RESTRICT
+    ):
+        raise ProfileNotFoundError
+    return profile
+
+
+def _check_restriction(owner: User, is_child: bool, max_age_rating: int | None) -> None:
+    if owner.role == UserRole.CHILD and not is_child:
+        msg = "Profiles of CHILD accounts are child profiles."
+        raise InvalidRestrictionError(msg)
+    if is_child and max_age_rating is None:
+        msg = "A child profile needs a max_age_rating."
+        raise InvalidRestrictionError(msg)
+
+
+async def _flush_named(db: AsyncSession) -> None:
+    try:
+        await db.flush()
+    except IntegrityError as exc:
+        await db.rollback()
+        if "uq_profiles_user_id_display_name" in str(exc.orig):
+            raise ProfileNameTakenError from exc
+        raise
+
+
+async def create_profile(
+    db: AsyncSession,
+    principal: Principal,
+    owner_id: uuid.UUID,
+    *,
+    display_name: str,
+    language: str | None,
+    is_child: bool | None,
+    max_age_rating: int | None,
+    origin: RequestOrigin,
+) -> Profile:
+    owner = await _owner(db, owner_id, for_update=True)  # serialises the profile count
+    restricted = is_child is not None or max_age_rating is not None
+    await check_access(db, principal, owner, restrict=restricted)
+    if owner.role == UserRole.CHILD:
+        is_child = True
+        if max_age_rating is None:
+            max_age_rating = CHILD_DEFAULT_MAX_AGE_RATING
+    _check_restriction(owner, bool(is_child), max_age_rating)
+    count = await db.scalar(
+        select(func.count()).select_from(Profile).where(Profile.user_id == owner.id)
+    )
+    if (count or 0) >= MAX_PROFILES_PER_ACCOUNT:
+        raise TooManyProfilesError
+    profile = Profile(
+        id=uuid7(),
+        user_id=owner.id,
+        display_name=display_name,
+        language=language,
+        is_child=bool(is_child),
+        max_age_rating=max_age_rating,
+    )
+    db.add(profile)
+    await _flush_named(db)
+    _audit(
+        db,
+        "profile.created",
+        principal,
+        profile,
+        origin,
+        {"is_child": profile.is_child, "max_age_rating": profile.max_age_rating},
+    )
+    await db.commit()
+    return profile
+
+
+async def update_profile(
+    db: AsyncSession,
+    principal: Principal,
+    profile_id: uuid.UUID,
+    *,
+    changes: dict[str, Any],
+    origin: RequestOrigin,
+) -> Profile:
+    profile = await _profile(db, principal, profile_id, for_update=True)
+    owner = await _owner(db, profile.user_id)
+    restricted = any(name in changes for name in RESTRICTION_FIELDS)
+    await check_access(db, principal, owner, restrict=restricted)
+    is_child = changes.get("is_child", profile.is_child)
+    max_age_rating = changes.get("max_age_rating", profile.max_age_rating)
+    _check_restriction(owner, bool(is_child), max_age_rating)
+
+    renamed = {
+        name: changes[name]
+        for name in ("display_name", "language")
+        if name in changes and changes[name] != getattr(profile, name)
+    }
+    restriction = {
+        name: {"from": getattr(profile, name), "to": value}
+        for name, value in (("is_child", is_child), ("max_age_rating", max_age_rating))
+        if value != getattr(profile, name)
+    }
+    for name, value in renamed.items():
+        setattr(profile, name, value)
+    profile.is_child = bool(is_child)
+    profile.max_age_rating = max_age_rating
+    await _flush_named(db)
+    if renamed:
+        _audit(db, "profile.updated", principal, profile, origin, {"changed": sorted(renamed)})
+    if restriction:
+        _audit(db, "profile.restrictions.changed", principal, profile, origin, restriction)
+    await db.commit()
+    return profile
+
+
+async def delete_profile(
+    db: AsyncSession, principal: Principal, profile_id: uuid.UUID, *, origin: RequestOrigin
+) -> None:
+    profile = await _profile(db, principal, profile_id)
+    owner = await _owner(db, profile.user_id, for_update=True)
+    await check_access(db, principal, owner)
+    count = await db.scalar(
+        select(func.count()).select_from(Profile).where(Profile.user_id == owner.id)
+    )
+    if (count or 0) <= 1:
+        raise LastProfileError
+    _audit(
+        db, "profile.deleted", principal, profile, origin, {"display_name": profile.display_name}
+    )
+    await db.delete(profile)  # sessions using it lose their active profile (SET NULL)
+    await db.commit()
+
+
+async def set_pin(
+    db: AsyncSession,
+    principal: Principal,
+    profile_id: uuid.UUID,
+    *,
+    pin: str | None,
+    pepper: bytes,
+    origin: RequestOrigin,
+) -> None:
+    """Set (or with ``pin=None`` remove) the PIN of a profile; needs a recent password."""
+    profile = await _profile(db, principal, profile_id)
+    await check_access(db, principal, await _owner(db, profile.user_id))
+    require_recent_password(principal.session)
+    pin_hash = None
+    if pin is not None:
+        await db.commit()  # no pooled connection is held while Argon2 runs
+        pin_hash = await hash_pin(pepper, pin)
+    profile = await _profile(db, principal, profile_id, for_update=True)
+    profile.pin_hash = pin_hash
+    profile.pin_locked_at = None
+    _audit(db, "profile.pin.set" if pin else "profile.pin.removed", principal, profile, origin)
+    await db.commit()
+
+
+async def select_profile(
+    db: AsyncSession,
+    limiter: RateLimiter,
+    principal: Principal,
+    profile_id: uuid.UUID,
+    *,
+    pin: str | None,
+    pepper: bytes,
+    origin: RequestOrigin,
+) -> Profile:
+    """Make a profile of the caller's account the active profile of this session."""
+    profile = await db.get(Profile, profile_id)
+    if profile is None or profile.user_id != principal.user_id:
+        raise ProfileNotFoundError
+    if principal.role == UserRole.CHILD and not profile.is_child:
+        raise ProfileNotAllowedError
+    if profile.pin_hash is not None and principal.session.profile_id != profile.id:
+        await _check_pin(db, limiter, principal, profile, pin, pepper, origin)
+    principal.session.profile_id = profile.id
+    await db.commit()
+    return profile
+
+
+async def _check_pin(
+    db: AsyncSession,
+    limiter: RateLimiter,
+    principal: Principal,
+    profile: Profile,
+    pin: str | None,
+    pepper: bytes,
+    origin: RequestOrigin,
+) -> None:
+    if profile.pin_locked_at is not None:
+        raise ProfileLockedError
+    session_subject = f"{principal.session.id}:{profile.id}"
+    await limiter.check(PIN_FAILURES_PER_SESSION, session_subject)
+    if pin is None:
+        raise PinRequiredError
+    stored = profile.pin_hash or ""
+    await db.commit()  # no pooled connection is held while Argon2 runs
+    if await verify_pin(pepper, stored, pin):
+        await limiter.reset(PIN_FAILURES_PER_SESSION, session_subject)
+        return
+    in_session = await limiter.hit(PIN_FAILURES_PER_SESSION, session_subject)
+    try:
+        in_day = await limiter.hit(PIN_FAILURES_PER_PROFILE, str(profile.id))
+    except RateLimitedError:
+        in_day = PIN_FAILURES_PER_PROFILE.attempts  # concurrent attempts went past the limit
+    if in_session == PIN_FAILURES_PER_SESSION.attempts:
+        log.warning("profile_pin_locked", profile_id=str(profile.id), scope="session")
+        _audit(db, "profile.pin.locked", principal, profile, origin, {"scope": "session"})
+    if in_day >= PIN_FAILURES_PER_PROFILE.attempts:
+        locked = await db.get(Profile, profile.id, with_for_update=True, populate_existing=True)
+        if locked is not None and locked.pin_locked_at is None:
+            locked.pin_locked_at = _now()
+            log.warning("profile_pin_locked", profile_id=str(profile.id), scope="account_password")
+            _audit(
+                db, "profile.pin.locked", principal, locked, origin, {"scope": "account_password"}
+            )
+    await db.commit()
+    raise InvalidPinError

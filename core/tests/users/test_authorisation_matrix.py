@@ -19,6 +19,7 @@ from typing import Any
 import httpx
 import pytest
 from fastapi import FastAPI
+from sqlalchemy.ext.asyncio import AsyncEngine
 
 from framehall.auth.passwords import hash_secret
 from framehall.auth.permissions import (
@@ -27,6 +28,9 @@ from framehall.auth.permissions import (
     can_manage,
     has_permission,
 )
+from framehall.db.ids import uuid7
+from framehall.db.session import create_sessionmaker
+from framehall.profiles.models import Profile
 from framehall.users.models import User, UserRole
 from tests.accounts import PASSWORD, UserFactory, bearer, login
 
@@ -71,15 +75,19 @@ class Case:
 
 
 ADMINS_ONLY_READ = (401, 403, 403, 200, 200)
+ADMINS_ONLY_CREATE = (401, 403, 403, 201, 201)
 SIGNED_IN = (401, 200, 200, 200, 200)
 SIGNED_IN_NO_CONTENT = (401, 204, 204, 204, 204)
+# Everyone but CHILD accounts manages their own profiles.
+PROFILE_MANAGERS = (401, 403, 200, 200, 200)
+PROFILE_MANAGERS_NO_CONTENT = (401, 403, 204, 204, 204)
 
 MATRIX = (
     Case("GET", "/api/v1/users", ADMINS_ONLY_READ),
     Case(
         "POST",
         "/api/v1/users",
-        (401, 403, 403, 201, 201),
+        ADMINS_ONLY_CREATE,
         body={"username": "newcomer", "password": PASSWORD},
     ),
     Case("GET", "/api/v1/users/{user_id}", ADMINS_ONLY_READ),
@@ -103,6 +111,26 @@ MATRIX = (
         SIGNED_IN_NO_CONTENT,
         body={"current_password": PASSWORD, "new_password": NEW_PASSWORD},
     ),
+    # {profile_id} is the caller's own second profile ("Extra").
+    Case("GET", "/api/v1/profiles", SIGNED_IN),
+    Case("POST", "/api/v1/profiles", (401, 403, 201, 201, 201), body={"display_name": "Guest"}),
+    Case("PATCH", "/api/v1/profiles/{profile_id}", PROFILE_MANAGERS, body={"language": "de"}),
+    Case("DELETE", "/api/v1/profiles/{profile_id}", PROFILE_MANAGERS_NO_CONTENT),
+    Case(
+        "PUT",
+        "/api/v1/profiles/{profile_id}/pin",
+        PROFILE_MANAGERS_NO_CONTENT,
+        body={"pin": "2468"},
+    ),
+    Case("DELETE", "/api/v1/profiles/{profile_id}/pin", PROFILE_MANAGERS_NO_CONTENT),
+    Case("POST", "/api/v1/profiles/{profile_id}/select", SIGNED_IN, body={}),
+    Case("GET", "/api/v1/users/{user_id}/profiles", ADMINS_ONLY_READ),
+    Case(
+        "POST",
+        "/api/v1/users/{user_id}/profiles",
+        ADMINS_ONLY_CREATE,
+        body={"display_name": "Tom junior", "is_child": True, "max_age_rating": 12},
+    ),
 )
 
 CALLERS = {
@@ -120,6 +148,21 @@ def _password_hash() -> str:
 
 async def _make(create_user: UserFactory, username: str, role: UserRole) -> User:
     return await create_user(username, role=role, password_hash=_password_hash())
+
+
+async def _extra_profile(db_engine: AsyncEngine, user: User) -> uuid.UUID:
+    child = user.role == UserRole.CHILD
+    async with create_sessionmaker(db_engine)() as db:
+        profile = Profile(
+            id=uuid7(),
+            user_id=user.id,
+            display_name="Extra",
+            is_child=child,
+            max_age_rating=0 if child else None,
+        )
+        db.add(profile)
+        await db.commit()
+        return profile.id
 
 
 def _operations(app: FastAPI) -> set[tuple[str, str]]:
@@ -144,10 +187,16 @@ def test_every_backend_endpoint_is_covered(app: FastAPI) -> None:
 @pytest.mark.parametrize("role", ROLES)
 @pytest.mark.parametrize("case", MATRIX, ids=lambda case: case.id)
 async def test_authorisation_matrix(
-    client: httpx.AsyncClient, create_user: UserFactory, case: Case, role: str
+    client: httpx.AsyncClient,
+    create_user: UserFactory,
+    db_engine: AsyncEngine,
+    case: Case,
+    role: str,
 ) -> None:
-    for username, user_role in CALLERS.values():
-        await _make(create_user, username, user_role)
+    extra_profiles: dict[str, uuid.UUID] = {}
+    for caller, (username, user_role) in CALLERS.items():
+        account = await _make(create_user, username, user_role)
+        extra_profiles[caller] = await _extra_profile(db_engine, account)
     target = await _make(create_user, "tom", UserRole.USER)
     target_session = (await login(client, "tom"))["session"]["id"]
 
@@ -162,7 +211,8 @@ async def test_authorisation_matrix(
 
     # {session_id}: the caller's own second session under /auth, the target's otherwise.
     session_id = own_session_id if case.path.startswith("/api/v1/auth") else target_session
-    path = case.path.format(user_id=target.id, session_id=session_id)
+    profile_id = extra_profiles.get(role, uuid.uuid4())
+    path = case.path.format(user_id=target.id, session_id=session_id, profile_id=profile_id)
     response = await client.request(case.method, path, json=case.body, headers=headers)
 
     expected = case.expected[ROLES.index(role)]
@@ -207,9 +257,11 @@ def test_role_permissions() -> None:
         Permission.USERS_READ,
         Permission.USERS_MANAGE,
         Permission.SESSIONS_MANAGE,
+        Permission.PROFILES_MANAGE,
+        Permission.PROFILES_RESTRICT,
     }
-    for role in (UserRole.USER, UserRole.CHILD):
-        assert not any(has_permission(role, permission) for permission in Permission)
+    assert ROLE_PERMISSIONS[UserRole.USER] == {Permission.PROFILES_MANAGE}
+    assert not any(has_permission(UserRole.CHILD, permission) for permission in Permission)
 
 
 @pytest.mark.parametrize(

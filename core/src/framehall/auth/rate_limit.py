@@ -55,6 +55,11 @@ SETUP_PER_CLIENT = Limit("setup-client", attempts=10, window_seconds=15 * 60)
 # Wrong passwords entered inside a session (password change and
 # re-authentication): a stolen session must not become a password oracle.
 PASSWORD_CONFIRM_FAILURES = Limit("password-confirm", attempts=5, window_seconds=15 * 60)
+# Profile PINs (AUTH_REQUIREMENTS RL-4): 5 wrong PINs lock the profile in that
+# session for 15 minutes; 10 within 24 hours lock it until the account
+# password is entered again (``profiles.pin_locked_at``).
+PIN_FAILURES_PER_SESSION = Limit("pin-session", attempts=5, window_seconds=15 * 60)
+PIN_FAILURES_PER_PROFILE = Limit("pin-profile", attempts=10, window_seconds=24 * 60 * 60)
 
 
 class RateLimiterUnavailableError(AppError):
@@ -88,8 +93,8 @@ class RateLimiter:
         self._redis = redis
         self._hit = redis.register_script(_HIT_SCRIPT)
 
-    async def hit(self, limit: Limit, subject: str) -> None:
-        """Count an attempt; raise ``RateLimitedError`` once the limit is exceeded."""
+    async def hit(self, limit: Limit, subject: str) -> int:
+        """Count an attempt and return the count; raise ``RateLimitedError`` beyond the limit."""
         try:
             count, ttl = await self._hit(keys=[_key(limit, subject)], args=[limit.window_seconds])
         except RedisError as exc:
@@ -98,6 +103,7 @@ class RateLimiter:
         if int(count) > limit.attempts:
             log.warning("rate_limited", limit=limit.name)
             raise RateLimitedError(int(ttl))
+        return int(count)
 
     async def check(self, limit: Limit, subject: str) -> None:
         """Raise ``RateLimitedError`` if the limit is already used up, without counting."""
