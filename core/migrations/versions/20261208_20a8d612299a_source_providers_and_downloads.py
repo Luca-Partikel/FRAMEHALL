@@ -1,10 +1,12 @@
 """Source Manager: provider settings and downloads (WP-S5 job integration).
 
-Creates ``source_providers`` (the provider registry's state) and
+Creates ``source_providers`` (the provider registry's state),
 ``source_downloads`` (downloads and their states; one ``sources.download``
-job runs one attempt). Enumerations are text columns with check
-constraints (docs/DATABASE.md). The downgrade drops both tables and with
-them the download history; files already downloaded stay where they are.
+job runs one attempt) and ``source_import_roots`` (the folder Core sees at
+each import root, security note IR-10). Enumerations are text columns with
+check constraints (docs/DATABASE.md). The downgrade drops the tables and
+with them the download history; files already downloaded stay where they
+are.
 
 Revision ID: 20a8d612299a
 Revises: b19017ef7648
@@ -219,9 +221,30 @@ def upgrade() -> None:
         unique=True,
         postgresql_where=sa.text("state IN ('queued', 'running', 'paused', 'retry_scheduled')"),
     )
+    op.create_table(
+        "source_import_roots",
+        sa.Column("path", sa.Text(), nullable=False),
+        sa.Column("device", sa.Numeric(precision=20, scale=0), nullable=False),
+        sa.Column("inode", sa.Numeric(precision=20, scale=0), nullable=False),
+        sa.Column(
+            "recorded_at",
+            sa.DateTime(timezone=True),
+            server_default=sa.text("now()"),
+            nullable=False,
+        ),
+        sa.CheckConstraint(
+            "left(path, 1) = '/' AND char_length(path) <= 4096",
+            name=op.f("ck_source_import_roots_path_absolute"),
+        ),
+        sa.CheckConstraint(
+            "device >= 0 AND inode >= 0", name=op.f("ck_source_import_roots_identity")
+        ),
+        sa.PrimaryKeyConstraint("path", name=op.f("pk_source_import_roots")),
+    )
 
 
 def downgrade() -> None:
+    op.drop_table("source_import_roots")
     op.drop_index(
         "uq_source_downloads_active_target",
         table_name="source_downloads",

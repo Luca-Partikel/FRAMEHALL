@@ -8,7 +8,9 @@ One attempt (``run_attempt``):
 
 1. Lock the row; go on only if it is ``running`` with this job's id.
 2. Check the destination again: still the downloads folder or a configured
-   import root, and for an import still inside a library.
+   import root, and for an import still the root of its library and the
+   folder Core sees there (IR-10: every descriptor of the root is compared
+   with the device and inode Core recorded).
 3. Create or reuse the work directory (``workdir``). A finished file left
    by an earlier attempt is used as it is; otherwise check the free space
    and let the provider fetch the item, with progress written at most every
@@ -60,11 +62,13 @@ from framehall.sources.downloads.service import (
     check_import_root,
     configured_roots,
     dispatch,
+    import_root_identity,
     request_scan,
     to_download,
 )
 from framehall.sources.downloads.storage import check_space, read_storage
 from framehall.sources.downloads.workdir import (
+    RootIdentity,
     check_work_directory,
     finished_file,
     place,
@@ -195,21 +199,29 @@ async def _claim(context: JobContext, download_id: uuid.UUID) -> _Attempt | None
         )
 
 
+@dataclass(frozen=True, slots=True)
+class _Fetched:
+    path: Path
+    identity: RootIdentity | None
+
+
 async def _check_destination(
     context: JobContext, attempt: _Attempt, settings: Settings, config: SourcesSettings
-) -> None:
+) -> RootIdentity | None:
     """The destination is still allowed: the downloads folder, or a configured
-    import root that passes the IR-1 checks for the same library."""
+    import root that passes the IR-1 checks for the same library. Returns
+    the identity Core recorded for an import root (IR-10)."""
     roots = configured_roots(settings, config)
     if attempt.root not in roots:
         raise DestinationError("not_configured")
     if attempt.library_id is None:
         if attempt.root != roots[0]:
             raise DestinationError("no_library")
-        return
+        return None
     async with context.sessions() as db:
         if await check_import_root(db, settings, config, attempt.root) != attempt.library_id:
             raise DestinationError("no_library")
+        return await import_root_identity(db, attempt.root)
 
 
 def _space_left(attempt: _Attempt, config: SourcesSettings, bytes_done: int) -> bool:
@@ -255,15 +267,15 @@ async def _fetch(
     registry: ProviderRegistry,
     settings: Settings,
     config: SourcesSettings,
-) -> Path:
+) -> _Fetched:
     """Run the provider in the work directory; return the finished file."""
-    await _check_destination(context, attempt, settings, config)
-    workdir = await asyncio.to_thread(work_directory, attempt.root, str(attempt.id))
+    identity = await _check_destination(context, attempt, settings, config)
+    workdir = await asyncio.to_thread(work_directory, attempt.root, str(attempt.id), identity)
     # Everything an earlier attempt left must still be ours (DJ-1).
-    await asyncio.to_thread(check_work_directory, attempt.root, str(attempt.id))
+    await asyncio.to_thread(check_work_directory, attempt.root, str(attempt.id), identity)
     finished = await asyncio.to_thread(finished_file, workdir)
     if finished is not None:
-        return finished  # an earlier attempt finished it but did not place it
+        return _Fetched(finished, identity)  # an earlier attempt did not place it
     if not await asyncio.to_thread(_space_left, attempt, config, attempt.bytes_done):
         raise _AttemptFailedError(INSUFFICIENT_SPACE)
     provider = registry.get(attempt.provider_id)
@@ -293,7 +305,7 @@ async def _fetch(
     finished = await asyncio.to_thread(finished_file, workdir)
     if finished is None or finished != outcome.path:
         raise DestinationError("unsafe_path")
-    return finished
+    return _Fetched(finished, identity)
 
 
 async def _record_failure(
@@ -356,8 +368,9 @@ async def probe_extension(finished: Path) -> str:
 
 
 async def _record_success(
-    context: JobContext, attempt: _Attempt, finished: Path, config: SourcesSettings
+    context: JobContext, attempt: _Attempt, fetched: _Fetched, config: SourcesSettings
 ) -> None:
+    finished, identity = fetched.path, fetched.identity
     try:
         extension = await probe_extension(finished)
     except _AttemptFailedError as error:
@@ -369,7 +382,7 @@ async def _record_success(
             return  # paused or cancelled meanwhile: the file stays in the work directory
         try:
             relative = await asyncio.to_thread(
-                place, attempt.root, str(attempt.id), finished, attempt.stem, extension
+                place, attempt.root, str(attempt.id), finished, attempt.stem, extension, identity
             )
         except (DestinationError, OSError) as error:
             failure = classify(error)
@@ -399,7 +412,7 @@ async def _record_success(
         imported=attempt.library_id is not None,
     )
     try:
-        await asyncio.to_thread(remove_work_directory, attempt.root, str(attempt.id))
+        await asyncio.to_thread(remove_work_directory, attempt.root, str(attempt.id), identity)
     except (DestinationError, OSError) as error:
         log.warning(
             "source_download_cleanup_failed",
@@ -421,7 +434,7 @@ async def run_attempt(
     if attempt is None:
         return
     try:
-        finished = await _fetch(context, attempt, registry, settings, config)
+        fetched = await _fetch(context, attempt, registry, settings, config)
     except asyncio.CancelledError:
         raise
     except _AttemptFailedError as error:
@@ -430,7 +443,7 @@ async def run_attempt(
     except Exception as error:  # every other failure is recorded on the download
         await _record_failure(context, attempt, classify(error), config)
         return
-    await _record_success(context, attempt, finished, config)
+    await _record_success(context, attempt, fetched, config)
 
 
 @DOWNLOAD.handler
@@ -464,10 +477,18 @@ async def clean_up(
             if job is not None and not job.state.is_final:
                 raise JobError("The download's attempt is still stopping.", code="attempt_running")
         root = Path(row.destination_root)
-    if root not in configured_roots(settings, config):
-        log.warning("source_download_cleanup_skipped", download_id=str(download_id))
-        return
-    await asyncio.to_thread(remove_work_directory, root, str(download_id))
+        roots = configured_roots(settings, config)
+        identity = None
+        if root not in roots:
+            log.warning("source_download_cleanup_skipped", download_id=str(download_id))
+            return
+        if root != roots[0]:  # an import root (IR-10)
+            try:
+                identity = await import_root_identity(db, root)
+            except DestinationError:
+                log.warning("source_download_cleanup_skipped", download_id=str(download_id))
+                return
+    await asyncio.to_thread(remove_work_directory, root, str(download_id), identity)
 
 
 @CLEANUP.handler

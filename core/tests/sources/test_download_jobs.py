@@ -30,7 +30,7 @@ from framehall.sources.downloads.workdir import STAGING_FOLDER
 from framehall.sources.jobs import clean_up, run_attempt
 from framehall.sources.provider import DownloadRequest
 from framehall.sources.settings import get_sources_settings
-from framehall.sources.tables import SourceDownload
+from framehall.sources.tables import SourceDownload, SourceImportRoot
 from framehall.sources.transfer import DownloadOutcome, ProgressCallback
 from tests.conftest import SettingsFactory
 from tests.fixtures.media import CATALOG, MediaFixtureCache
@@ -234,6 +234,30 @@ async def test_a_provider_disabled_after_the_request_stops_the_download(
     assert done.state == DownloadState.FAILED
     assert (done.failure_code, done.failure_retryable) == ("provider_disabled", False)
     assert not (env.downloads / "real.mp4").exists()
+
+
+@pytest.mark.parametrize("change", ["other_folder", "no_record"])
+async def test_an_import_root_that_is_not_what_core_sees_is_not_written(
+    env: DownloadEnv, change: str
+) -> None:
+    """IR-10: the downloader's import root must be the folder Core recorded."""
+    await env.add_library(env.import_root)
+    row = await _create(env, destination=env.import_root)
+    async with env.sessions() as db:
+        if change == "other_folder":
+            await db.execute(update(SourceImportRoot).values(inode=SourceImportRoot.inode + 1))
+        else:
+            await db.execute(delete(SourceImportRoot))
+        await db.commit()
+    done = await _attempt(env, row)
+    assert done.state == DownloadState.FAILED
+    assert (done.failure_code, done.failure_reason) == (
+        "invalid_destination",
+        "import_root_changed",
+    )
+    assert not done.failure_retryable
+    assert list(env.import_root.iterdir()) == []
+    assert not [request for request in env.server.seen if request.method == "GET"]
 
 
 async def test_a_job_whose_attempt_was_paused_does_nothing(env: DownloadEnv) -> None:
