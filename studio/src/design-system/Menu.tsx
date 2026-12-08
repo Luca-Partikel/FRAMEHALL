@@ -1,10 +1,14 @@
+import { Check } from "lucide-react";
 import { type ReactNode } from "react";
 import {
+  Header,
   Menu as AriaMenu,
   MenuItem as AriaMenuItem,
+  MenuSection as AriaMenuSection,
   Popover,
   Separator,
   type MenuItemProps as AriaMenuItemProps,
+  type MenuSectionProps as AriaMenuSectionProps,
   type MenuProps as AriaMenuProps,
   type PopoverProps,
 } from "react-aria-components";
@@ -58,9 +62,38 @@ export function MenuItem({ icon, tone = "default", children, ...props }: MenuIte
         tone === "danger" ? "text-danger" : "text-fg",
       )}
     >
-      {icon}
-      <span className="min-w-0 flex-1 truncate">{children}</span>
+      {({ isSelected, selectionMode }) => (
+        <>
+          {icon}
+          <span className="min-w-0 flex-1 truncate">{children}</span>
+          {selectionMode !== "none" && (
+            <Check aria-hidden="true" className={cx("text-accent", !isSelected && "invisible")} />
+          )}
+        </>
+      )}
     </AriaMenuItem>
+  );
+}
+
+export interface MenuSectionProps<T> extends Omit<
+  AriaMenuSectionProps<T>,
+  "className" | "children"
+> {
+  /** Shown above the section's items, in sentence case. */
+  title: string;
+  children: ReactNode;
+}
+
+/**
+ * A group of menu items under a title. With `selectionMode`, its items are settings that turn
+ * on and off, each with a check mark when on.
+ */
+export function MenuSection<T extends object>({ title, children, ...props }: MenuSectionProps<T>) {
+  return (
+    <AriaMenuSection {...props} className="flex flex-col">
+      <Header className="px-3 pt-1.5 pb-1 text-caption font-medium text-fg-subtle">{title}</Header>
+      {children}
+    </AriaMenuSection>
   );
 }
 

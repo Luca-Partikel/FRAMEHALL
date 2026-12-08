@@ -42,6 +42,12 @@ export const test = base.extend<{ coreOptions: FakeCoreOptions; core: FakeCore }
   coreOptions: [{}, { option: true }],
   core: [
     async ({ page, coreOptions }, use) => {
+      // The intro and start sound are on for real users; e2e/intro.spec.ts turns them on.
+      await page.addInitScript(() => {
+        for (const key of ["framehall.start-intro", "framehall.start-sound"]) {
+          if (window.localStorage.getItem(key) === null) window.localStorage.setItem(key, "off");
+        }
+      });
       const core = new FakeCore(coreOptions);
       await serveFakeCore(page, core);
       await use(core);

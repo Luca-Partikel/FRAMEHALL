@@ -145,6 +145,7 @@
   --animate-toast-in: fh-toast-in var(--duration-slow) var(--ease-enter);
   --animate-shimmer: fh-shimmer 1.6s linear infinite;
   --animate-spin: fh-spin 0.9s linear infinite;
+  --animate-intro-mark: fh-fade-in 900ms var(--ease-enter) 3.25s both;
 
   /* Artwork aspect ratios */
   --aspect-poster: 2 / 3;
@@ -183,6 +184,7 @@
   --z-shell: 30;
   --z-overlay: 40;
   --z-toast: 50;
+  --z-intro: 60;
 
   /* Scrims: the only gradients in the interface, for text on artwork */
   --scrim-bottom: linear-gradient(
@@ -196,6 +198,12 @@
     rgb(11 11 13 / 0.92) 0%,
     rgb(11 11 13 / 0.55) 45%,
     rgb(11 11 13 / 0) 80%
+  );
+  --scrim-top: linear-gradient(
+    to bottom,
+    rgb(11 11 13 / 0.85) 0,
+    rgb(11 11 13 / 0.6) 3.5rem,
+    rgb(11 11 13 / 0) 8rem
   );
 }
 

@@ -259,6 +259,7 @@ states, so components unmount only after their exit animation.
 | `--animate-toast-in` | `fh-toast-in var(--duration-slow) var(--ease-enter)` | Toast entering |
 | `--animate-shimmer` | `fh-shimmer 1.6s linear infinite` | Skeleton shimmer (only without reduced motion) |
 | `--animate-spin` | `fh-spin 0.9s linear infinite` | Spinner (only without reduced motion) |
+| `--animate-intro-mark` | `fh-fade-in 900ms var(--ease-enter) 3.25s both` | Wordmark appearing with the whispered name in the intro (only without reduced motion) |
 
 ### 2.5 Artwork, layout and layering
 
@@ -305,6 +306,7 @@ states, so components unmount only after their exit animation.
 | `--z-shell` | `30` | Sidebar, rail, top bar |
 | `--z-overlay` | `40` | Dialogs and sheets |
 | `--z-toast` | `50` | Toasts, skip link |
+| `--z-intro` | `60` | The intro after sign-in, above everything |
 
 #### Scrims
 
@@ -312,6 +314,7 @@ states, so components unmount only after their exit animation.
 | --- | --- | --- |
 | `--scrim-bottom` | `linear-gradient( to top, rgb(11 11 13 / 0.94) 0%, rgb(11 11 13 / 0.6) 38%, rgb(11 11 13 / 0) 72% )` | Text over the lower part of artwork |
 | `--scrim-start` | `linear-gradient( to right, rgb(11 11 13 / 0.92) 0%, rgb(11 11 13 / 0.55) 45%, rgb(11 11 13 / 0) 80% )` | Text over the start side of hero artwork |
+| `--scrim-top` | `linear-gradient( to bottom, rgb(11 11 13 / 0.85) 0, rgb(11 11 13 / 0.6) 3.5rem, rgb(11 11 13 / 0) 8rem )` | The page header over the hall backdrop |
 
 ## 3. Components
 
@@ -449,3 +452,21 @@ failure.
 | Filler copy ("Welcome to your dashboard", "Build faster. Ship smarter.", "Coming soon") | Specific words: what this server is, what works, what does not exist yet |
 | Stat banners and hero metrics with nothing behind them | Numbers only where they come from live data |
 | Every button primary | One primary action per view |
+
+## 9. Brand imagery, intro and start sound
+
+The brand files live in `studio/src/assets/brand/` (imported, so Vite fingerprints
+them) and the icons in `studio/public/`. They are the only photography in the
+interface outside of media artwork.
+
+| Element | Where | Rules |
+| --- | --- | --- |
+| The hall (`hall-*.avif`, `.webp`; 960, 1600 and 2560 px wide) | Behind setup, sign-in and the password change (`AuthLayout` width `form`), never behind the app shell or the profile choice | From 64rem: fills the page, content on the dark left side with `--scrim-start`. Below: a band at the top that fades into the canvas. `--scrim-top` keeps the header readable. Decorative (`alt=""`) |
+| The intro (`intro-landscape-1280x720`, `intro-portrait-720x1280`; WebM VP9 and MP4 H.264, 3.9 s, no audio) | Once after a successful sign-in or first-run setup, above everything (`--z-intro`) | Starts muted with the video, holds the last frame for 1.4 s, then fades out. "Skip intro" (focused) and Escape end it at once. The page behind is `inert`. With reduced motion: the last frame as a still image for 4.5 s, no video |
+| The wordmark in the intro | Bottom left, `Wordmark size="lg"` | Fades in from 3.25 s to 4.15 s of the video (`--animate-intro-mark`), with the whispered name |
+| The start sound (`jingle.mp3`, 7.5 s) | With the intro, or alone when the intro is off | Played through Web Audio, unlocked in the sign-in or setup submit (browsers need a user gesture). Starts with the video; skipping fades it out over 0.25 s; otherwise it plays on as Studio appears |
+
+Both the intro and the start sound are on by default and can be turned off in
+the account menu ("After sign-in on this device"). The choice is stored in this
+browser (`localStorage`), not in the account. Tests turn both off unless they
+cover them.

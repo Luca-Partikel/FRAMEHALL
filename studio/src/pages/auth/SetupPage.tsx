@@ -6,6 +6,7 @@ import { fieldErrors, useSetup, useSetupStatus } from "../../api/auth";
 import { ApiProblem, describeError } from "../../api/problem";
 import { StartupScreen } from "../../app/StartupScreen";
 import { usePageTitle } from "../../app/use-page-title";
+import { playStart, prepareStart } from "../../brand/start";
 import { Button } from "../../design-system/Button";
 import { PasswordField } from "../../design-system/PasswordField";
 import { ErrorState } from "../../design-system/StatePanel";
@@ -68,10 +69,12 @@ export function SetupPage() {
   const createAccount = (event: SyntheticEvent<HTMLFormElement>) => {
     event.preventDefault();
     setServerErrors({});
+    prepareStart();
     setup.mutate(
       { setupToken: token, username: username.trim(), password, displayName },
       {
         onSuccess: () => {
+          playStart();
           void navigate("/", { replace: true });
         },
         onError: (error) => {

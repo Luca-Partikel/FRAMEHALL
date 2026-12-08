@@ -6,10 +6,12 @@ import { expect } from "vitest";
  *
  * jsdom cannot compute colours or layout, so `color-contrast` is checked elsewhere: by the
  * token contrast tests and by the Playwright accessibility checks in a real browser.
- * `region` is off because components are rendered outside a page with landmarks.
+ * `region` is off because components are rendered outside a page with landmarks. Media is not
+ * preloaded: jsdom never loads it, and axe would wait 10 seconds for it.
  */
 export async function expectNoAxeViolations(container: Element): Promise<void> {
   const results = await axe.run(container, {
+    preload: false,
     rules: {
       "color-contrast": { enabled: false },
       region: { enabled: false },

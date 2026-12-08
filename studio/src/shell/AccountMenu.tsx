@@ -1,12 +1,13 @@
-import { ChevronsUpDown, LogOut, UsersRound } from "lucide-react";
+import { ChevronsUpDown, Clapperboard, LogOut, UsersRound, Volume2 } from "lucide-react";
 import { Button as AriaButton } from "react-aria-components";
 import { useLocation, useNavigate } from "react-router";
 
 import { useMe, useProfiles, useSignOut } from "../api/auth";
 import { withNext } from "../app/next-path";
+import { setStartPreference, useStartPreference } from "../brand/preferences";
 import { Avatar } from "../design-system/Avatar";
 import { cx } from "../design-system/cx";
-import { Menu, MenuItem, MenuSeparator, MenuTrigger } from "../design-system/Menu";
+import { Menu, MenuItem, MenuSection, MenuSeparator, MenuTrigger } from "../design-system/Menu";
 
 const roleLabels = {
   superadmin: "Owner",
@@ -21,13 +22,18 @@ export interface AccountMenuProps {
   placement?: "top start" | "bottom end" | "right bottom";
 }
 
-/** The active profile and account, with switching profiles and signing out. */
+/**
+ * The active profile and account, with switching profiles, what plays after sign-in on this
+ * device, and signing out.
+ */
 export function AccountMenu({ variant = "full", placement = "top start" }: AccountMenuProps) {
   const navigate = useNavigate();
   const location = useLocation();
   const me = useMe();
   const profiles = useProfiles();
   const signOut = useSignOut();
+  const introOn = useStartPreference("intro");
+  const soundOn = useStartPreference("sound");
 
   const user = me.data?.user;
   if (!user) return null;
@@ -73,6 +79,24 @@ export function AccountMenu({ variant = "full", placement = "top start" }: Accou
         <MenuItem id="switch" icon={<UsersRound aria-hidden="true" />}>
           Switch profile
         </MenuItem>
+        <MenuSeparator />
+        <MenuSection
+          title="After sign-in on this device"
+          selectionMode="multiple"
+          selectedKeys={[...(introOn ? ["intro"] : []), ...(soundOn ? ["sound"] : [])]}
+          onSelectionChange={(keys) => {
+            const on = (key: string) => keys === "all" || keys.has(key);
+            setStartPreference("intro", on("intro"));
+            setStartPreference("sound", on("sound"));
+          }}
+        >
+          <MenuItem id="intro" icon={<Clapperboard aria-hidden="true" />}>
+            Play the intro
+          </MenuItem>
+          <MenuItem id="sound" icon={<Volume2 aria-hidden="true" />}>
+            Play the start sound
+          </MenuItem>
+        </MenuSection>
         <MenuSeparator />
         <MenuItem id="sign-out" tone="danger" icon={<LogOut aria-hidden="true" />}>
           Sign out

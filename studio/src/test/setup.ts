@@ -5,8 +5,9 @@ import { cleanup } from "@testing-library/react";
 import { afterEach, beforeEach, vi } from "vitest";
 
 import type * as QueryClientModule from "../api/query-client";
+import { endIntro } from "../brand/start";
 import { clearCookies, installFakeCore } from "./core-mock";
-import { installMatchMedia, setViewport } from "./media";
+import { installMatchMedia, setReducedMotion, setViewport } from "./media";
 
 installMatchMedia();
 // jsdom has no layout; scroll restoration after navigation is a no-op in tests.
@@ -26,11 +27,17 @@ vi.mock("../api/query-client", async (importOriginal) => {
 
 beforeEach(() => {
   setViewport("desktop");
+  setReducedMotion(false);
+  // The intro and start sound are on for real users; tests that cover them turn them on.
+  window.localStorage.clear();
+  window.localStorage.setItem("framehall.start-intro", "off");
+  window.localStorage.setItem("framehall.start-sound", "off");
   // No test talks to a real server: a fake Core answers, signed in with an active profile.
   installFakeCore();
 });
 
 afterEach(() => {
+  endIntro();
   cleanup();
   vi.unstubAllGlobals();
   clearCookies();
