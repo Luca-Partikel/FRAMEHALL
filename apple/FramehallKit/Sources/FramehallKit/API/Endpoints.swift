@@ -125,6 +125,11 @@ public enum API {
         return Endpoint(.get, "/api/v1/search", query: query)
     }
 
+    /// Every title of a person the profile may see, with their roles and characters.
+    public static func person(id: String) -> Endpoint<PersonPage> {
+        Endpoint(.get, "/api/v1/people/\(pathComponent(id))")
+    }
+
     public static func item(id: String) -> Endpoint<MediaItemDetail> {
         Endpoint(.get, "/api/v1/items/\(pathComponent(id))")
     }

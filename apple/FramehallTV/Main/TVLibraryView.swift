@@ -235,20 +235,32 @@ struct TVPeopleRow: View {
     }
 }
 
-/// One person's films and series on this server.
+/// One person's films and series on this server, by what they did; the full page loads
+/// from the server when the person came from search.
 struct TVPersonView: View {
     let model: AppModel
     let person: PersonMatch
+    @State private var page: PersonMatch?
     @State private var opened: MediaItem?
+
+    private var shown: PersonMatch { page ?? person }
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: Space.s10) {
-                VStack(alignment: .leading, spacing: Space.s2) {
-                    Text(person.name).textStyle(.display3).foregroundStyle(Color.fh.fg)
-                    Text(PersonText.summary(person)).textStyle(.body).foregroundStyle(Color.fh.fgMuted)
+                HStack(spacing: Space.s6) {
+                    PersonPortrait(model: model, name: shown.name, path: shown.image, size: 160)
+                    VStack(alignment: .leading, spacing: Space.s2) {
+                        Text(shown.name).textStyle(.display3).foregroundStyle(Color.fh.fg)
+                        Text(PersonText.summary(shown)).textStyle(.body).foregroundStyle(Color.fh.fgMuted)
+                    }
                 }
-                TVCoverSection(model: model, title: "On this server", items: person.items, onOpen: { opened = $0 })
+                ForEach(shown.roleSections) { section in
+                    TVCoverSection(
+                        model: model, title: PersonText.sectionTitle(section.role), items: section.items,
+                        captions: section.role == .cast ? PersonText.characters(shown, section.items) : [:],
+                        onOpen: { opened = $0 })
+                }
             }
             // Six covers a row fill the screen inside the TV's safe area, centred.
             .frame(width: TVPosterLayout.width, alignment: .leading)
@@ -258,6 +270,10 @@ struct TVPersonView: View {
         .background(Color.fh.canvas.ignoresSafeArea())
         .navigationDestination(item: $opened) { item in
             TVItemDetailView(model: model, item: item)
+        }
+        .task(id: person.id) {
+            guard person.credits == nil, let loaded = try? await model.loadPerson(person.id) else { return }
+            page = loaded
         }
     }
 }

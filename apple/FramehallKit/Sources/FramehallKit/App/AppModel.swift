@@ -93,6 +93,7 @@ public final class AppModel {
     public let environment: AppEnvironment
     /// The server has no `GET /search` yet.
     @ObservationIgnored private var searchFallsBack = false
+    @ObservationIgnored private var peopleFallBack = false
     private let transport: any HTTPTransport
     private var client: AuthenticatedClient?
 
@@ -502,10 +503,28 @@ public final class AppModel {
     /// The server has `GET /search`, so it can also suggest titles it doesn't have.
     public var searchSuggests: Bool { !searchFallsBack }
 
-    /// A credited person with their films and series on this server, found by search; nil
-    /// when the server can't search people (`searchSuggests` is then false) or doesn't
-    /// know them.
+    /// A person's page: every film and series the profile may see, with their roles. nil
+    /// when the profile may see none of them, or the server has no person pages yet.
+    public func loadPerson(_ id: String) async throws(FramehallError) -> PersonMatch? {
+        guard !peopleFallBack else { return nil }
+        do throws(FramehallError) {
+            return PersonMatch(page: try await send(API.person(id: id)))
+        } catch let error where error.code == "person_not_found" {
+            return nil
+        } catch let error where error.problem?.status == 404 || error == .unexpectedStatus(404) {
+            peopleFallBack = true
+            return nil
+        }
+    }
+
+    /// A credited person with their films and series on this server: their page, or on
+    /// servers without person pages a search by name. nil when the server doesn't know them
+    /// or can't search people (`searchSuggests` is then false).
     public func person(for credit: Credit) async throws(FramehallError) -> PersonMatch? {
+        if !peopleFallBack {
+            let page = try await loadPerson(credit.id)
+            if !peopleFallBack { return page }
+        }
         let people = try await search(credit.name).people
         return people.first { $0.id == credit.id }
             ?? people.first { $0.name.compare(credit.name, options: [.caseInsensitive, .diacriticInsensitive]) == .orderedSame }
