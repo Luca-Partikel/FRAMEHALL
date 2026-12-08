@@ -2,7 +2,7 @@
 
 - Work package: WP-SEC1 (input for B2, B3, B4 and B6; verified in SEC3)
 - Owner: Security workstream; implementation by Backend
-- Version: 1, 2026-12-08
+- Version: 2, 2026-12-08 (PIN-1: exactly 4 digits, owner decision; PIN-4 added)
 - Builds on: [ADR-0006](../adr/0006-authentication-and-sessions.md) and
   [ADR-0007](../adr/0007-api-conventions.md); risks in
   [THREAT_MODEL.md](THREAT_MODEL.md) §5.2–§5.4
@@ -103,9 +103,10 @@ Nothing in this document is implemented yet.
 
 | Id | Requirement |
 | --- | --- |
-| PIN-1 | PINs are 4 to 8 digits. A PIN selects a profile inside an authenticated session; it is not an authentication factor for the account. |
+| PIN-1 | **(amends ADR-0006)** PINs are exactly 4 digits (owner decision, 2026-12-08). Clients may submit on the fourth digit; the server checks the format and RL-4 applies to every attempt. A PIN selects a profile inside an authenticated session; it is not an authentication factor for the account. With 10,000 values, RL-4's limit of 10 failures before the account password is needed keeps a blind guess at 0.1 % per lockout. |
 | PIN-2 | PINs are stored as Argon2id over HMAC-SHA256(pepper, PIN). The pepper is a server secret in the configuration directory (mode 0600), not in the database, so a database dump or backup alone does not allow trivial offline guessing of the small PIN space. |
 | PIN-3 | Attempt limits: RL-4. |
+| PIN-4 | Recommended: refuse the PINs guessed first, one digit repeated (`0000`, `1111`, ...) and straight runs (`0123` to `6789`, `9876` to `3210`), with a plain message. |
 
 ## 9. Audit events (V16)
 
