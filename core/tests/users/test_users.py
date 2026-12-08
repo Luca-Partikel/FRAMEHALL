@@ -70,7 +70,10 @@ async def test_admin_creates_a_user_with_a_first_profile(
     assert body["role"] == "user"
     assert body["disabled"] is False
     assert body["last_login_at"] is None
-    assert "password" not in str(body)
+    # The administrator chose the password: the owner must replace it.
+    assert body["password_change_required"] is True
+    assert PASSWORD not in str(body)
+    assert "password_hash" not in body
     profile = await fetch_value(
         db_engine,
         "SELECT p.display_name FROM profiles p JOIN users u ON u.id = p.user_id "

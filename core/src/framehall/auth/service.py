@@ -26,11 +26,17 @@ from framehall.auth.models import (
     RotatedRefreshToken,
     SessionRevocationReason,
 )
-from framehall.auth.passwords import check_password_policy, hash_password, verify_password
+from framehall.auth.passwords import (
+    WeakPasswordError,
+    check_password_policy,
+    hash_password,
+    same_password,
+    verify_password,
+)
 from framehall.auth.rate_limit import (
     LOGIN_FAILURES_PER_ACCOUNT,
     LOGIN_PER_CLIENT,
-    PASSWORD_CHANGE_FAILURES,
+    PASSWORD_CONFIRM_FAILURES,
     REFRESH_PER_CLIENT,
     SETUP_PER_CLIENT,
     RateLimiter,
@@ -61,6 +67,9 @@ REFRESH_TOKEN_TTL = timedelta(days=30)
 REFRESH_REUSE_GRACE = timedelta(seconds=10)
 # last_seen_at is written at most this often per session.
 LAST_SEEN_INTERVAL = timedelta(minutes=5)
+# Sensitive operations need the password entered in the same session this
+# recently (AUTH_REQUIREMENTS SE-7).
+REAUTHENTICATION_WINDOW = timedelta(minutes=10)
 # pg_advisory_xact_lock key serialising first-run setup.
 SETUP_LOCK_KEY = 0x46484E53  # "FHNS"
 
@@ -155,6 +164,25 @@ class InvalidCurrentPasswordError(AppError):
         super().__init__(403, "invalid_current_password", "The current password is incorrect.")
 
 
+class ReauthenticationRequiredError(AppError):
+    def __init__(self) -> None:
+        super().__init__(
+            403,
+            "reauthentication_required",
+            "Confirm your password first (POST /api/v1/auth/reauthenticate), then try again.",
+        )
+
+
+class PasswordChangeRequiredError(AppError):
+    def __init__(self) -> None:
+        super().__init__(
+            403,
+            "password_change_required",
+            "Your password was set by someone else. Choose your own with "
+            "POST /api/v1/auth/password first.",
+        )
+
+
 class SessionNotFoundError(AppError):
     def __init__(self) -> None:
         super().__init__(404, "session_not_found", "No such session.")
@@ -219,22 +247,27 @@ def _now() -> datetime:
 
 
 def _new_tokens(auth_session: AuthSession, *, with_csrf: bool) -> tuple[str, str, str | None]:
-    """Generate tokens, store their hashes on ``auth_session`` and return the plain values."""
+    """Generate tokens, store their hashes on ``auth_session`` and return the plain values.
+
+    Token lifetimes end at the latest with the session (``expires_at``).
+    """
     now = _now()
     access_token = new_token(ACCESS_TOKEN_PREFIX)
     refresh_token = new_token(REFRESH_TOKEN_PREFIX)
     csrf_token = new_token(CSRF_TOKEN_PREFIX) if with_csrf else None
     auth_session.access_token_hash = hash_token(access_token)
-    auth_session.access_expires_at = now + ACCESS_TOKEN_TTL
+    auth_session.access_expires_at = min(now + ACCESS_TOKEN_TTL, auth_session.expires_at)
     auth_session.refresh_token_hash = hash_token(refresh_token)
-    auth_session.refresh_expires_at = now + REFRESH_TOKEN_TTL
+    auth_session.refresh_expires_at = min(now + REFRESH_TOKEN_TTL, auth_session.expires_at)
     auth_session.csrf_token_hash = hash_token(csrf_token) if csrf_token else None
     return access_token, refresh_token, csrf_token
 
 
 def _start_session(
-    db: AsyncSession, user: User, client: ClientInfo, *, use_cookies: bool
+    db: AsyncSession, user: User, client: ClientInfo, *, use_cookies: bool, max_age: timedelta
 ) -> IssuedTokens:
+    """A new session after the password was entered; it ends after ``max_age`` at the latest."""
+    now = _now()
     auth_session = AuthSession(
         id=uuid7(),
         user_id=user.id,
@@ -242,6 +275,8 @@ def _start_session(
         platform=client.platform,
         client_version=client.client_version,
         ip_address=client.origin.ip_address,
+        expires_at=now + max_age,
+        password_verified_at=now,
     )
     access_token, refresh_token, csrf_token = _new_tokens(auth_session, with_csrf=use_cookies)
     db.add(auth_session)
@@ -292,7 +327,13 @@ async def complete_setup(
     )
     db.add(user)
     db.add(Profile(id=uuid7(), user_id=user.id, display_name=display_name or name))
-    issued = _start_session(db, user, client, use_cookies=use_cookies)
+    issued = _start_session(
+        db,
+        user,
+        client,
+        use_cookies=use_cookies,
+        max_age=settings.session_max_age(client.platform.value),
+    )
     record_audit_event(
         db,
         "setup.completed",
@@ -320,7 +361,9 @@ async def login(
     password: str,
     client: ClientInfo,
     use_cookies: bool,
+    max_age: timedelta,
 ) -> IssuedTokens:
+    """Sign in with username and password; the session ends after ``max_age`` at the latest."""
     await limiter.hit(LOGIN_PER_CLIENT, client.origin.rate_limit_subject)
     name = normalize_username(username)
     # Failures count per account *and* client address: an attacker elsewhere
@@ -362,7 +405,7 @@ async def login(
     if verification.needs_rehash:
         user.password_hash = await hash_password(password)
     user.last_login_at = _now()
-    issued = _start_session(db, user, client, use_cookies=use_cookies)
+    issued = _start_session(db, user, client, use_cookies=use_cookies, max_age=max_age)
     record_audit_event(
         db,
         "auth.login.succeeded",
@@ -577,31 +620,77 @@ async def revoke_user_sessions(
     return len(revoked)
 
 
+async def _confirm_password(
+    db: AsyncSession, limiter: RateLimiter, user: User, password: str
+) -> None:
+    """Check the account password inside a session; 5 failures per 15 minutes."""
+    subject = str(user.id)
+    await limiter.check(PASSWORD_CONFIRM_FAILURES, subject)
+    await db.commit()  # no pooled connection is held while Argon2 runs
+    if not (await verify_password(user.password_hash, password)).valid:
+        await limiter.hit(PASSWORD_CONFIRM_FAILURES, subject)
+        raise InvalidCurrentPasswordError
+    await limiter.reset(PASSWORD_CONFIRM_FAILURES, subject)
+
+
+def require_recent_password(auth_session: AuthSession) -> None:
+    """Raise unless the password was entered in this session within the last 10 minutes."""
+    verified = auth_session.password_verified_at
+    if verified is None or _now() - verified > REAUTHENTICATION_WINDOW:
+        raise ReauthenticationRequiredError
+
+
+async def reauthenticate(
+    db: AsyncSession,
+    limiter: RateLimiter,
+    *,
+    user: User,
+    auth_session: AuthSession,
+    password: str,
+    origin: RequestOrigin,
+) -> None:
+    """Confirm the password in a running session, for sensitive operations."""
+    await _confirm_password(db, limiter, user, password)
+    auth_session.password_verified_at = _now()
+    record_audit_event(
+        db,
+        "auth.reauthenticated",
+        actor_user_id=user.id,
+        target_type="auth_session",
+        target_id=auth_session.id,
+        ip_address=origin.ip_address,
+        request_id=origin.request_id,
+    )
+    await db.commit()
+
+
 async def change_own_password(
     db: AsyncSession,
     limiter: RateLimiter,
     *,
     user: User,
-    current_session_id: uuid.UUID,
+    current_session: AuthSession,
     current_password: str,
     new_password: str,
     origin: RequestOrigin,
     server_name: str | None = None,
 ) -> None:
     """Self-service password change; every other session of the user is signed out."""
-    subject = str(user.id)
-    await limiter.check(PASSWORD_CHANGE_FAILURES, subject)
-    await db.commit()  # no pooled connection is held while Argon2 runs
-    if not (await verify_password(user.password_hash, current_password)).valid:
-        await limiter.hit(PASSWORD_CHANGE_FAILURES, subject)
-        raise InvalidCurrentPasswordError
-    await limiter.reset(PASSWORD_CHANGE_FAILURES, subject)
+    await _confirm_password(db, limiter, user, current_password)
+    if same_password(new_password, current_password):
+        msg = "The new password must differ from the current one."
+        raise WeakPasswordError(msg)
     check_password_policy(
         new_password, username=user.username, role=user.role, server_name=server_name
     )
     user.password_hash = await hash_password(new_password)
+    user.password_change_required = False
+    current_session.password_verified_at = _now()
     revoked = await revoke_user_sessions(
-        db, user.id, SessionRevocationReason.PASSWORD_CHANGED, except_session_id=current_session_id
+        db,
+        user.id,
+        SessionRevocationReason.PASSWORD_CHANGED,
+        except_session_id=current_session.id,
     )
     record_audit_event(
         db,

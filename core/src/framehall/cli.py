@@ -1,4 +1,7 @@
-"""Command line interface: ``framehall serve | migrate | check-config | setup-token``."""
+"""Command line interface.
+
+``framehall serve | migrate | check-config | setup-token | users reset-password``.
+"""
 
 from __future__ import annotations
 
@@ -74,6 +77,36 @@ def _setup_token(settings: Settings) -> int:
     return 0
 
 
+def _reset_password(settings: Settings, username: str, *, enable: bool) -> int:
+    from framehall.db.session import create_engine, create_sessionmaker
+    from framehall.users.service import UserNotFoundError, recover_account
+
+    async def reset() -> str | None:
+        engine = create_engine(settings)
+        try:
+            async with create_sessionmaker(engine)() as session:
+                try:
+                    _, temporary = await recover_account(session, username, enable=enable)
+                except UserNotFoundError:
+                    return None
+                return temporary
+        finally:
+            await engine.dispose()
+
+    configure_logging(settings)
+    temporary = asyncio.run(reset())
+    if temporary is None:
+        print(f"No account named {username!r}.", file=sys.stderr)
+        return 1
+    print(
+        "Temporary password (shown once; it must be changed at the next sign-in, "
+        "and every session of the account was signed out):",
+        file=sys.stderr,
+    )
+    print(temporary)
+    return 0
+
+
 def _check_config(settings: Settings) -> int:
     print(json.dumps(settings.redacted(), indent=2, sort_keys=True))
     return 0
@@ -94,6 +127,15 @@ def build_parser() -> argparse.ArgumentParser:
         "setup-token",
         help="issue a new first-run setup token (only while no SUPERADMIN exists)",
     )
+
+    users = sub.add_parser("users", help="account recovery on the server host")
+    users_sub = users.add_subparsers(dest="users_command", required=True)
+    reset = users_sub.add_parser(
+        "reset-password",
+        help="give an account a temporary password and sign out its sessions",
+    )
+    reset.add_argument("username", help="the account's username")
+    reset.add_argument("--enable", action="store_true", help="also enable a disabled account")
     return parser
 
 
@@ -108,4 +150,6 @@ def main(argv: Sequence[str] | None = None) -> int:
         return _migrate(settings)
     if args.command == "setup-token":
         return _setup_token(settings)
+    if args.command == "users":
+        return _reset_password(settings, args.username, enable=args.enable)
     return _check_config(settings)

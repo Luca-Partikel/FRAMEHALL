@@ -18,6 +18,7 @@ work (and memory) during a flood of logins.
 from __future__ import annotations
 
 import asyncio
+import hmac
 import os
 import unicodedata
 from collections.abc import Callable
@@ -89,6 +90,11 @@ def common_passwords() -> frozenset[str]:
 
 def _fold(value: str) -> str:
     return _normalize(value).casefold()
+
+
+def same_password(first: str, second: str) -> bool:
+    """Whether two passwords are the same after NFKC normalisation (constant time)."""
+    return hmac.compare_digest(_normalize(first).encode(), _normalize(second).encode())
 
 
 def check_password_policy(

@@ -31,7 +31,12 @@ async def test_login_issues_tokens_and_a_session(
     refresh_expires = datetime.fromisoformat(body["refresh_expires_at"])
     assert timedelta(minutes=14) < access_expires - before <= timedelta(minutes=16)
     assert timedelta(days=29) < refresh_expires - before <= timedelta(days=31)
-    assert body["user"] == {"id": str(user.id), "username": "anna", "role": "user"}
+    assert body["user"] == {
+        "id": str(user.id),
+        "username": "anna",
+        "role": "user",
+        "password_change_required": False,
+    }
     session = body["session"]
     assert session["device_name"] == "Test phone"
     assert session["platform"] == "ios"

@@ -71,6 +71,10 @@ class AuthSession(UUIDPrimaryKey, Timestamps, Base):
         CheckConstraint(
             f"octet_length(csrf_token_hash) = {TOKEN_HASH_LENGTH}", name="csrf_token_hash_length"
         ),
+        CheckConstraint(
+            "access_expires_at <= expires_at AND refresh_expires_at <= expires_at",
+            name="tokens_within_lifetime",
+        ),
     )
 
     user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey(User.id, ondelete="CASCADE"), index=True)
@@ -81,6 +85,11 @@ class AuthSession(UUIDPrimaryKey, Timestamps, Base):
     access_expires_at: Mapped[datetime]
     refresh_token_hash: Mapped[bytes] = mapped_column(LargeBinary, unique=True)
     refresh_expires_at: Mapped[datetime]
+    # Absolute end of the session, however often it is refreshed (AUTH SE-2).
+    expires_at: Mapped[datetime]
+    # When the account password was last entered in this session (sign-in,
+    # password change, re-authentication); sensitive operations need it recent.
+    password_verified_at: Mapped[datetime | None]
     # Set for sessions that use cookies (Studio): the CSRF header must match it.
     csrf_token_hash: Mapped[bytes | None] = mapped_column(LargeBinary)
     device_name: Mapped[str] = mapped_column(String(DEVICE_NAME_MAX_LENGTH))

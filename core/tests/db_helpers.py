@@ -51,6 +51,7 @@ async def make_auth_session(
         access_expires_at=now + timedelta(minutes=15),
         refresh_token_hash=token_hash(),
         refresh_expires_at=now + timedelta(days=30),
+        expires_at=now + timedelta(days=365),
         device_name="Living room TV",
         platform=ClientPlatform.TVOS,
     )

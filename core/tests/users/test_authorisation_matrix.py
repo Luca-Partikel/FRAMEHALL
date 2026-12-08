@@ -93,6 +93,12 @@ MATRIX = (
     Case("POST", "/api/v1/auth/logout", SIGNED_IN_NO_CONTENT),
     Case(
         "POST",
+        "/api/v1/auth/reauthenticate",
+        SIGNED_IN_NO_CONTENT,
+        body={"password": PASSWORD},
+    ),
+    Case(
+        "POST",
         "/api/v1/auth/password",
         SIGNED_IN_NO_CONTENT,
         body={"current_password": PASSWORD, "new_password": NEW_PASSWORD},
