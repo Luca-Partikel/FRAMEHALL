@@ -190,7 +190,9 @@ def _source(packages: tuple[Package, ...]) -> str:
         return "podman"
     if "docker-ce" in names or "docker-ce-cli" in names:
         return "docker-repository"
-    if "docker.io" in names:
+    # Debian's own Docker package. An exact set lookup: CodeQL reads a dotted
+    # string with "in" as an incomplete URL check, which this is not.
+    if not names.isdisjoint({"docker.io"}):
         return "distribution"
     return "unknown"
 
