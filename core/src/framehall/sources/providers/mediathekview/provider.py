@@ -286,6 +286,9 @@ class MediathekViewProvider(Provider):
             private_copy_eligible=is_private_copy_channel(entry.channel),
         )
 
+    def valid_external_id(self, external_id: str) -> bool:
+        return _ENTRY_ID.fullmatch(external_id) is not None
+
     async def _entry(self, external_id: str) -> FilmEntry:
         if not _ENTRY_ID.fullmatch(external_id):
             raise ItemNotFoundError

@@ -106,8 +106,9 @@ security and column grants for the downloader's role) and `36e6d6cb4379`
 (the downloader's role may queue only normal scans), `05d02150bbae`
 (profile pictures), `e6f674e4b4e9` (search: folded titles and names),
 `4c1f7e2a9b35` (WP-S9, the Source Manager's tasks), `f70518fad691`
-(the downloader's role writes only the job types of the `sources` queue)
-and `eab9acf876fe` (offline downloads). All ids are UUIDv7, all
+(the downloader's role writes only the job types of the `sources` queue),
+`eab9acf876fe` (offline downloads) and `a5622a78d6b9` (WP-S6,
+subscriptions). All ids are UUIDv7, all
 timestamps `timestamptz`.
 
 ### `server_instance`
@@ -558,6 +559,7 @@ table apart from the apps' offline downloads.
 | `failure_retryable` | boolean, null | Set together with `failure_code` |
 | `job_id` | uuid, null | The current or last attempt's job. FK `jobs`, `ON DELETE SET NULL`. Indexed |
 | `created_by_user_id` | uuid, null | FK `users`, `ON DELETE SET NULL`. Indexed |
+| `subscription_id` | uuid, null | The subscription that created it. FK `source_subscriptions`, `ON DELETE SET NULL`, checked at commit (`DEFERRABLE INITIALLY DEFERRED`: deleting a user removes their subscriptions and sets two other columns here to NULL in one statement). Indexed |
 
 Index `ix_source_downloads_state_priority` (`state`, `priority`,
 `created_at`) for the queue.
@@ -601,6 +603,59 @@ be created from.
 Indexes `ix_source_tasks_user_id_created_at` and `ix_source_tasks_created_at`
 for the limits, `ix_source_tasks_job_id` for the foreign key.
 
+### `source_subscriptions`
+
+Watched playlists, channels and saved searches (WP-S6,
+[sources/SUBSCRIPTIONS.md](sources/SUBSCRIPTIONS.md)). Written by Core only
+(the API and the `sources.subscriptions` cycle in the worker); the
+downloader's role has no grant on it (security note SUB-4).
+
+| Column | Type | Notes |
+| --- | --- | --- |
+| `id` | uuid | Primary key, UUIDv7 |
+| `provider_id` | varchar(40) | `ck_source_subscriptions_provider_id_format` |
+| `kind` | varchar(32) | `playlist`, `channel` or `search`; `url` for the first two, `search` for the last (`ck_source_subscriptions_source_given`) |
+| `name`, `title` | varchar(200), varchar(500), null | The administrator's name; the listing's own title |
+| `url` | text, null | Checked with the providers' URL rules, at most 2,048 characters |
+| `search` | jsonb, null | The saved query (`SourceSearchTerms`) |
+| `import_mode`, `since` | varchar(32), date, null | `all`, `new` (needs `since`), `future`, `selected` |
+| `item_order` | varchar(32) | `listing`, `oldest_first`, `newest_first` |
+| `interval_minutes`, `max_entries` | integer | 60 to 10,080; 1 to 5,000 |
+| `destination`, `priority`, `options`, `filename_template` | text, smallint, jsonb, text | As for a download |
+| `rights_basis`, `rights_recorded_by_user_id`, `rights_recorded_by_name`, `rights_recorded_at` | | As in `source_downloads` (SUB-2) |
+| `enabled`, `paused_reason` | boolean, varchar(64), null | `owner_lost` when the cycle paused it (SUB-1) |
+| `user_id` | uuid | The owner. FK `users`, `ON DELETE CASCADE`. Indexed |
+| `created_at`, `updated_at` | timestamptz | |
+| `checks`, `failures` | integer | Successful listings; failed checks in a row |
+| `next_check_at`, `last_checked_at`, `check_requested_at` | timestamptz | Schedule; last `POST .../check` (one every 10 minutes) |
+| `last_error` | varchar(64), null | An error code, never a message |
+| `job_id`, `job_action` | uuid, varchar(32), null | The open monitor job (`list` or `resolve`). FK `jobs`, `ON DELETE SET NULL`. Indexed |
+
+Index `ix_source_subscriptions_enabled_next_check_at` for the cycle.
+
+### `source_subscription_items`
+
+Every item a subscription's listing showed, and what became of it. Texts
+are cleaned and cut before they are stored (SUB-3). Deleted with the
+subscription.
+
+| Column | Type | Notes |
+| --- | --- | --- |
+| `id` | uuid | Primary key, UUIDv7 |
+| `subscription_id` | uuid | FK `source_subscriptions`, `ON DELETE CASCADE` |
+| `external_id`, `item_key` | text, varchar(64) | The item's id; its SHA-256 hex, unique per subscription (`uq_source_subscription_items_subscription_id_item_key`) |
+| `url`, `title`, `published_at` | text, varchar(500), timestamptz | From the listing; the link is never shown to clients |
+| `position`, `listed` | integer, boolean | Place in the latest listing that had it; whether the latest complete listing still has it |
+| `first_check` | integer | Number of the check that first listed it (mode `future`) |
+| `first_seen_at`, `last_seen_at` | timestamptz | |
+| `state`, `skip_reason`, `detail` | varchar(32), varchar(64), varchar(64) | `seen`, `wanted`, `unavailable`, `queued`, `skipped`; why |
+| `picked` | boolean, null | The administrator's pick |
+| `unavailable_since`, `retry_at` | timestamptz, null | Unavailable items are asked again for 30 days |
+| `resolve_job_id` | uuid, null | The monitor job asked for its details. FK `jobs`, `ON DELETE SET NULL` |
+| `download_id`, `queued_at` | uuid, timestamptz, null | Its download. FK `source_downloads`, `ON DELETE SET NULL` |
+
+Index `ix_source_subscription_items_subscription_id_state` for the cycle.
+
 ## Database roles
 
 Core, the worker and the transcoder connect as the database's owner. The
@@ -618,8 +673,8 @@ that can use only what those jobs need:
 | `source_downloads` | `SELECT`, `UPDATE` | Claim attempts, write progress and results; Core creates the rows |
 | `source_import_roots` | `SELECT` | Compare the mounted import root with what Core recorded (Security IR-10) |
 
-Nothing else: no accounts, sessions, profiles, audit log, catalogue or
-`source_tasks`.
+Nothing else: no accounts, sessions, profiles, audit log, catalogue,
+`source_tasks` or subscriptions.
 `CONNECT` on the database and `USAGE` on `public` are granted with the first
 table.
 
@@ -637,7 +692,7 @@ restrict:
 
 Its own jobs are `queue = 'sources'` with one of the job types declared on
 that queue (`sources.cleanup`, `sources.download`, `sources.lookup`,
-`sources.refresh`, `sources.tick`; Security PJ-1). Another queue's type on
+`sources.monitor`, `sources.refresh`, `sources.tick`; Security PJ-1). Another queue's type on
 `sources` would hold that type's idempotency key without ever running, for
 example stopping a periodic type's cycle. A new job type on `sources`
 needs a migration that adds it to the four `jobs` policies;
@@ -689,7 +744,7 @@ detail here when its migration lands.
 | Jobs | `jobs`, `job_events` (implemented) | B5 |
 | Library | `libraries`, `library_roots`, `media_items`, `media_versions`, `item_artwork`, `people`, `item_people`, `item_ratings` (implemented), `collections` | B9–B14, M6 |
 | Playback | `watch_progress`, `playback_sessions`, `media_version_keyframes`, `watchlist_entries` (implemented) | B10, M7 |
-| Sources | `source_providers`, `source_downloads`, `source_import_roots`, `source_tasks` (implemented), `sources`, `subscriptions`, `source_items`, `automation_rules` | S2–S9 |
+| Sources | `source_providers`, `source_downloads`, `source_import_roots`, `source_tasks`, `source_subscriptions`, `source_subscription_items` (implemented), `automation_rules` | S2–S9 |
 
 Content queries are filtered by the active profile's age restriction in the
 service layer, on the server: `framehall.profiles.restrictions.restriction_for()`

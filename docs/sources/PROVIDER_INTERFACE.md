@@ -47,7 +47,7 @@ Other modules import only from `framehall.sources`.
 | `list_channel` | `list_channel(url, cursor=)` → `CollectionPage` | – |
 | `list_directory` | `list_directory(location, cursor=)` → `CollectionPage` | – |
 | `search` | `search(query, cursor=)` → `SearchPage`, `get_item(external_id)` → `RemoteItem` | – |
-| `monitor` | (listings or searches with stable ids, used by monitoring jobs) | `list_playlist`, `list_channel`, `list_directory` or `search` |
+| `monitor` | (listings or searches with stable ids, used by subscriptions, [SUBSCRIPTIONS.md](SUBSCRIPTIONS.md)); syntax checks `valid_external_id(id)`, and for playlists and channels `collection_kind(url)` and `is_item_url(url, id)` | `list_playlist`, `list_channel`, `list_directory` or `search` |
 | `list_formats` | `list_formats(item)` | `resolve_item` or `search` |
 | `subtitles` | `list_subtitles(item)` | `resolve_item` or `search` |
 | `download` | `fetch(request, directory, progress=)` → `DownloadOutcome` (below) | `resolve_item`, `search` or `list_directory`, and non-empty download rules |
@@ -238,7 +238,9 @@ accepted = await registry.accept_url(raw)   # plus the DNS destination check
    capabilities, a `UrlPolicy` (host allowlist for platform providers), the
    `DownloadRules` from [PROVIDERS.md](PROVIDERS.md), `terms_url` and the
    known limitations.
-2. Implement `handles()` and one method per declared capability. Return
+2. Implement `handles()` and one method per declared capability (for
+   `monitor` also the syntax checks Core runs on monitoring results, which
+   accept nothing by default). Return
    timezone-aware times; set `drm_protected`, `availability` and the
    availability window from the provider's data; set `LicenseInfo.spdx_id`
    only for an exactly identified licence.

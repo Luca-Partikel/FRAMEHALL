@@ -42,6 +42,8 @@ EXPECTED_TABLES = {
     "source_downloads",
     "source_import_roots",
     "source_tasks",
+    "source_subscriptions",
+    "source_subscription_items",
     "item_artwork",
     "people",
     "item_people",

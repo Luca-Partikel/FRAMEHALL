@@ -451,5 +451,7 @@ Not done yet:
   downloads only to holders of the Source Manager permission and
   non-administrators only their own (DJ-4).
 - Ratings set on a download or subscription (IR-6) and subtitles written
-  by FRAMEHALL next to the media file (IR-5), with subscriptions (WP-S6).
+  by FRAMEHALL next to the media file (IR-5). Subscriptions (WP-S6,
+  [SUBSCRIPTIONS.md](SUBSCRIPTIONS.md)) create ordinary downloads, so
+  every rule of this document applies to them.
 - Removing finished downloads from the history.

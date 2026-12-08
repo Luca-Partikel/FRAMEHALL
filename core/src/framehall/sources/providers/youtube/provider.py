@@ -75,6 +75,10 @@ _MIB: Final = 1024 * 1024
 MAX_POSITION: Final = 100_000
 MAX_STEM_BYTES: Final = 200
 FETCH_STEM: Final = "download"
+_COLLECTION_KINDS: Final = {
+    LinkKind.PLAYLIST: CollectionKind.PLAYLIST,
+    LinkKind.CHANNEL: CollectionKind.CHANNEL,
+}
 """Name of the finished file in a download manager work directory."""
 EGRESS_HOSTS: Final = frozenset(
     {
@@ -186,6 +190,19 @@ class YouTubeProvider(Provider):
 
     def handles(self, url: ValidatedUrl) -> bool:
         return parse_link(url) is not None
+
+    def valid_external_id(self, external_id: str) -> bool:
+        return VIDEO_ID.fullmatch(external_id) is not None
+
+    def collection_kind(self, url: ValidatedUrl) -> CollectionKind | None:
+        link = parse_link(url)
+        if link is None:
+            return None
+        return _COLLECTION_KINDS.get(link.kind)
+
+    def is_item_url(self, url: ValidatedUrl, external_id: str) -> bool:
+        link = parse_link(url)
+        return link is not None and link.kind is LinkKind.VIDEO and link.key == external_id
 
     def _runner_settings(self) -> RunnerSettings:
         cache = None

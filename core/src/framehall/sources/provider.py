@@ -27,6 +27,7 @@ from framehall.sources.capabilities import Capability, DownloadRules, RightsBasi
 from framehall.sources.egress import Connector, GatewayAddress
 from framehall.sources.errors import CapabilityNotSupportedError, ProviderRegistrationError
 from framehall.sources.models import (
+    CollectionKind,
     CollectionPage,
     MediaFormat,
     RemoteItem,
@@ -228,6 +229,37 @@ class Provider(ABC):
         limit) keeps it open for a while (DOWNLOADS.md section 9).
         """
         raise self._unsupported(Capability.DOWNLOAD)
+
+    def valid_external_id(self, external_id: str) -> bool:
+        """Whether ``external_id`` has the form of this provider's item ids.
+
+        Syntax only, no network. Core checks every id that a monitoring
+        result names before it stores it or asks for its details
+        (subscriptions, security note SUB-3). Providers that monitor
+        override it; the default accepts nothing.
+        """
+        return False
+
+    def collection_kind(self, url: ValidatedUrl) -> CollectionKind | None:
+        """What kind of collection ``url`` points to; ``None`` for anything else.
+
+        Syntax only, no network. Core checks that a playlist subscription
+        is given a playlist and a channel subscription a channel (WP-S6).
+        Providers that list playlists or channels override it.
+        """
+        return None
+
+    def is_item_url(self, url: ValidatedUrl, external_id: str) -> bool:
+        """Whether ``url`` is the link of the item ``external_id`` itself.
+
+        Syntax only, no network. A playlist or channel listing names each
+        item with a link, which Core hands to the downloader to resolve the
+        item: Core first checks that the link points at that item and not,
+        say, at another playlist (subscriptions, security note SUB-3).
+        Providers that list playlists or channels override it; the default
+        accepts nothing.
+        """
+        return False
 
     @property
     def private_copy_confirmed(self) -> bool:

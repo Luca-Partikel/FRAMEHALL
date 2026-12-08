@@ -34,6 +34,15 @@ from framehall.sources.http import FetchError, FetchFailure
 from framehall.sources.providers import BUILTIN_PROVIDERS, MediathekViewProvider
 from framehall.sources.providers.mediathekview import Quality
 from framehall.sources.providers.mediathekview.filmlist import FilmlistError
+from framehall.sources.subscriptions.jobtypes import (
+    ListResult,
+    MonitorAction,
+    MonitorPayload,
+    ResolveFailure,
+    ResolveRequest,
+    ResolveResult,
+)
+from framehall.sources.subscriptions.model import SubscriptionKind
 from framehall.sources.tasktypes import (
     LookupPayload,
     LookupResult,
@@ -613,3 +622,74 @@ async def test_fetch_for_the_download_manager(
         await provider.fetch(
             DownloadRequest(tatort.external_id, options={"quality": "best"}), target
         )
+
+
+# Saved searches for subscriptions (WP-S6)
+
+
+def watching(action: MonitorAction, **values: object) -> MonitorPayload:
+    return MonitorPayload.model_validate(
+        {
+            "subscription_id": str(uuid.uuid4()),
+            "action": action,
+            "provider_id": "mediathekview",
+            "kind": SubscriptionKind.SEARCH,
+            "search": {"series": "Tatort"},
+            **values,
+        }
+    )
+
+
+async def test_a_saved_search_is_listed_page_by_page(
+    server: FakeServer, mv_resolver: FakeResolver, tmp_path: Path
+) -> None:
+    registry, provider = await imported(server, mv_resolver, tmp_path, page_size=1)
+    expected = [
+        *(await provider.search(SearchQuery(series="Tatort"))).items,
+        *(await provider.search(SearchQuery(series="Tatort"), cursor="1")).items,
+    ]
+    listed = await source_jobs.monitor(watching(MonitorAction.LIST), registry)
+    assert isinstance(listed, ListResult)
+    assert not listed.truncated
+    assert [(entry.external_id, entry.url, entry.title) for entry in listed.entries] == [
+        (item.external_id, item.url, item.title) for item in expected
+    ]
+    assert len(listed.entries) == 2
+    assert all(provider.valid_external_id(entry.external_id) for entry in listed.entries)
+    # What Core reads back: strict JSON.
+    assert ListResult.model_validate_json(listed.model_dump_json(), strict=True) == listed
+    capped = await source_jobs.monitor(watching(MonitorAction.LIST, max_entries=1), registry)
+    assert isinstance(capped, ListResult)
+    assert (len(capped.entries), capped.truncated) == (1, True)
+
+
+async def test_a_saved_search_resolves_its_items_by_id(
+    server: FakeServer, mv_resolver: FakeResolver, tmp_path: Path
+) -> None:
+    registry, provider = await imported(server, mv_resolver, tmp_path)
+    first = (await provider.search(SearchQuery(series="Tatort"))).items[0]
+    unknown = "0" * 32
+    resolved = await source_jobs.monitor(
+        watching(
+            MonitorAction.RESOLVE,
+            items=[
+                ResolveRequest(external_id=first.external_id),
+                ResolveRequest(external_id=unknown),
+            ],
+        ),
+        registry,
+    )
+    assert isinstance(resolved, ResolveResult)
+    assert [item.external_id for item in resolved.items] == [first.external_id]
+    assert resolved.items[0].private_copy_eligible
+    assert resolved.failures == [ResolveFailure(external_id=unknown, code="item_not_found")]
+    assert ResolveResult.model_validate_json(resolved.model_dump_json(), strict=True) == resolved
+
+
+async def test_mediathekview_ids_are_checked_by_their_form(
+    server: FakeServer, mv_resolver: FakeResolver, tmp_path: Path
+) -> None:
+    _, provider = await make(server, mv_resolver, tmp_path)
+    assert provider.valid_external_id("0123456789abcdef0123456789abcdef")
+    for external_id in ("", "0" * 31, "0" * 33, "A" * 32, "../" + "0" * 29, "0" * 31 + "\n"):
+        assert not provider.valid_external_id(external_id)

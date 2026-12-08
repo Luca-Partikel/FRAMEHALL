@@ -1140,4 +1140,4 @@ Work package ids refer to [TASKS.md](TASKS.md).
 | Server settings, audit log, diagnostics | B7 |
 | Metadata providers and matching, artwork, collections | B11–B14 |
 | Stream URLs: Direct Play files, HLS playlists, segments and subtitles | M7–M9 |
-| Subscriptions and automations (providers, lookups and downloads: [sources/API.md](sources/API.md)) | S6, S9 |
+| Automation rules (providers, lookups, downloads and subscriptions: [sources/API.md](sources/API.md)) | S7 |
