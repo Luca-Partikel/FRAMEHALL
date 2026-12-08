@@ -24,6 +24,19 @@ function coreWithKidsProfile() {
   return { core, own, kids };
 }
 
+/** Enters the setup token and creates the administrator "anna". */
+async function completeAdministratorSteps(
+  user: ReturnType<typeof userEvent.setup>,
+  core: FakeCore,
+) {
+  await user.type(await screen.findByLabelText("Setup token"), core.setupToken);
+  await user.click(screen.getByRole("button", { name: "Continue" }));
+  await user.type(await screen.findByLabelText("Username"), "anna");
+  await user.type(screen.getByLabelText("Password"), "quiet lantern harbour");
+  await user.type(screen.getByLabelText("Repeat the password"), "quiet lantern harbour");
+  await user.click(screen.getByRole("button", { name: "Create account and sign in" }));
+}
+
 describe("first-run setup", () => {
   it("sends visitors to setup while the server has no administrator", async () => {
     installFakeCore({ setupRequired: true });
@@ -70,9 +83,68 @@ describe("first-run setup", () => {
     expect(screen.getByLabelText("Username")).toHaveValue("Anna");
     await user.click(screen.getByRole("button", { name: "Create account and sign in" }));
 
-    expect(await screen.findByRole("heading", OVERVIEW)).toBeVisible();
+    // Signed in, the administrator names the server, starting from the configured name.
+    expect(
+      await screen.findByRole("heading", { level: 1, name: "Name your server." }),
+    ).toBeVisible();
     expect(core.currentUser?.username).toBe("anna");
+    expect(screen.getByText("First-run setup, step 3 of 3")).toBeVisible();
+    const name = screen.getByLabelText("Server name");
+    await waitFor(() => {
+      expect(name).toHaveValue("Living room");
+    });
+    await user.clear(name);
+    await user.type(name, "  Anna's   cinema ");
+    await user.click(screen.getByRole("button", { name: "Finish setup" }));
+
+    expect(await screen.findByRole("heading", { level: 1, name: "Anna's cinema" })).toBeVisible();
+    expect(core.settings.values.server_name).toBe("Anna's cinema");
     expect(core.activeProfile).not.toBeNull();
+  });
+
+  it("keeps the configured server name without saving it", async () => {
+    const user = userEvent.setup();
+    const core = installFakeCore({ setupRequired: true });
+    renderRoutes(routes, "/setup");
+    await completeAdministratorSteps(user, core);
+
+    const name = await screen.findByLabelText("Server name");
+    await waitFor(() => {
+      expect(name).toHaveValue("Living room");
+    });
+    await user.click(screen.getByRole("button", { name: "Finish setup" }));
+
+    expect(await screen.findByRole("heading", OVERVIEW)).toBeVisible();
+    expect(core.requests).not.toContain("PATCH /api/v1/settings");
+  });
+
+  it("finishes setup when the server name cannot be saved", async () => {
+    const user = userEvent.setup();
+    const core = installFakeCore({ setupRequired: true });
+    const { container } = renderRoutes(routes, "/setup");
+    await completeAdministratorSteps(user, core);
+
+    const name = await screen.findByLabelText("Server name");
+    await waitFor(() => {
+      expect(name).toHaveValue("Living room");
+    });
+    await expectNoAxeViolations(container);
+    await user.clear(name);
+    await user.click(screen.getByRole("button", { name: "Finish setup" }));
+    expect(name).toHaveAccessibleDescription(/Fill in this field\./);
+    expect(core.requests).not.toContain("PATCH /api/v1/settings");
+
+    await user.type(name, "Den");
+    core.state = "unreachable";
+    await user.click(screen.getByRole("button", { name: "Finish setup" }));
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("The name was not saved");
+    expect(alert).toHaveTextContent("You can also name the server later in Settings.");
+
+    core.state = "healthy";
+    await user.click(within(alert).getByRole("button", { name: "Finish without saving the name" }));
+    expect(await screen.findByRole("heading", OVERVIEW)).toBeVisible();
+    expect(core.settings.values.server_name).toBeUndefined();
   });
 
   it("sends people to sign-in when the server is already set up", async () => {

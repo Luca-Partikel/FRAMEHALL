@@ -23,7 +23,12 @@
     "notifications": "Notifications",
     "nav": {
       "overview": "Overview",
-      "designSystem": "Design system"
+      "designSystem": "Design system",
+      "settings": "Settings"
+    },
+    "navGroups": {
+      "studio": "Studio",
+      "server": "Server"
     }
   },
   "language": {
@@ -99,6 +104,11 @@
     "description": "An unexpected error occurred. Reloading usually helps; if it keeps happening, check the server logs.",
     "reload": "Reload Studio"
   },
+  "permission": {
+    "pageTitle": "Not allowed",
+    "title": "Only administrators can open this page",
+    "text": "Ask an administrator of this server if something here should change. Administrators using a child profile switch profiles first."
+  },
   "home": {
     "pageTitle": "Overview",
     "yourServer": "Your server",
@@ -110,10 +120,6 @@
       "users": {
         "title": "Users, profiles and sessions",
         "text": "Invite people, manage their profiles and PINs, and sign out devices you no longer use."
-      },
-      "settings": {
-        "title": "Server settings",
-        "text": "Name your server and choose how it is reached, once Core offers its settings."
       },
       "dashboard": {
         "title": "Server dashboard",
@@ -208,7 +214,17 @@
     "passwordHelp": "At least {{count}} characters. A few unrelated words work well. Avoid common passwords, your username and the server's name.",
     "repeatPassword": "Repeat the password",
     "submit": "Create account and sign in",
-    "submitting": "Creating the account"
+    "submitting": "Creating the account",
+    "serverNameTitle": "Name your server.",
+    "serverNameText": "Every FRAMEHALL app shows this name, so everyone knows which server they are using.",
+    "serverName": "Server name",
+    "serverNameHelp": "You can change it later in Settings.",
+    "serverNameLoadFailed": "Studio could not load the server's name",
+    "serverNameNotSaved": "The name was not saved",
+    "serverNameLater": "You can also name the server later in Settings.",
+    "finishWithoutName": "Finish without saving the name",
+    "finish": "Finish setup",
+    "finishing": "Saving the name"
   },
   "password": {
     "tooShort": "Use at least {{count}} characters.",
@@ -261,6 +277,24 @@
       "submit": "Unlock profile",
       "submitting": "Checking the password"
     }
+  },
+  "settings": {
+    "pageTitle": "Settings",
+    "title": "Settings",
+    "description": "Settings for the whole server. Changes reach every app right away.",
+    "server": "Server",
+    "loading": "Loading settings",
+    "serverName": "Server name",
+    "serverNameHelp": "Every FRAMEHALL app shows this name.",
+    "useConfiguredName": "Use the configured name: {{name}}",
+    "downloadRoles": "Who can download for offline viewing",
+    "downloadRolesHelp": "Downloads happen in the iPhone and iPad apps. Accounts without this can still stream.",
+    "save": "Save changes",
+    "saving": "Saving",
+    "saved": "Settings saved",
+    "noChanges": "No unsaved changes.",
+    "conflictTitle": "Someone else changed these settings",
+    "conflictText": "The form now shows their version. Make your change again and save it."
   },
   "intro": {
     "label": "Intro",

@@ -27,7 +27,7 @@ test.describe("on a German device", () => {
       await expect(
         page.getByRole("heading", { level: 1, name: "Richte deinen Server ein." }),
       ).toBeVisible();
-      await expect(page.getByText("Ersteinrichtung, Schritt 1 von 2")).toBeVisible();
+      await expect(page.getByText("Ersteinrichtung, Schritt 1 von 3")).toBeVisible();
       await expectGermanScreenFits(page);
 
       // An empty required field speaks Studio's language, not the browser's.
@@ -42,6 +42,20 @@ test.describe("on a German device", () => {
       await page.getByRole("button", { name: "Konto erstellen und anmelden" }).click();
       await expect(page.getByText("Nutze mindestens 15 Zeichen.")).toBeVisible();
       await expectGermanScreenFits(page);
+
+      await page.getByLabel("Benutzername").fill("anna");
+      await page.getByLabel("Passwort", { exact: true }).fill("quiet lantern harbour");
+      await page.getByLabel("Passwort wiederholen").fill("quiet lantern harbour");
+      await page.getByRole("button", { name: "Konto erstellen und anmelden" }).click();
+      await expect(
+        page.getByRole("heading", { level: 1, name: "Gib deinem Server einen Namen." }),
+      ).toBeVisible();
+      await expect(page.getByText("Ersteinrichtung, Schritt 3 von 3")).toBeVisible();
+      await expect(page.getByLabel("Servername")).toHaveValue("Living room");
+      await expectGermanScreenFits(page);
+      await page.getByLabel("Servername").fill("Wohnzimmer");
+      await page.getByRole("button", { name: "Einrichtung abschließen" }).click();
+      await expect(page.getByRole("heading", { level: 1, name: "Wohnzimmer" })).toBeVisible();
     });
   });
 
@@ -101,5 +115,18 @@ test.describe("on a German device", () => {
     await page.reload();
     await expect(page.getByRole("heading", { level: 2, name: "Health" })).toBeVisible();
     await expect(page).toHaveTitle("Overview · FRAMEHALL Studio");
+  });
+
+  test("shows the server settings in German", async ({ page }) => {
+    await page.goto("/settings");
+    await expect(page.getByRole("heading", { level: 1, name: "Einstellungen" })).toBeVisible();
+    await expect(page.getByLabel("Servername")).toHaveValue("Living room");
+    await expect(
+      page.getByRole("group", { name: "Wer Titel zum Offline-Schauen herunterladen darf" }),
+    ).toBeVisible();
+    await page.getByLabel("Servername").fill("Wohnzimmer");
+    await expectGermanScreenFits(page);
+    await page.getByRole("button", { name: "Änderungen speichern" }).click();
+    await expect(page.getByText("Einstellungen gespeichert")).toBeVisible();
   });
 });

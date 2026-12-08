@@ -334,6 +334,8 @@ axe check.
 | `SearchField` | Search input | Clear button and Escape clear the value; label may be visually hidden but is always present |
 | `Switch` | Setting that applies immediately | Keyboard (Space), selected, disabled, focus ring on the track |
 | `Checkbox` | Choice inside a form that is submitted | Selected, indeterminate, invalid, disabled |
+| `CheckboxGroup` | Any number of options under one label (who may download) | Group role named by its label, description linked; each `Checkbox` has a `value` |
+| `FormAlert`, `FormNotice` | A problem or notice above a form's fields after a submit | `FormAlert` is `role="alert"` (`danger`, or `warning` when nothing failed but something needs the user) with an optional action; `FormNotice` is a neutral `status` |
 | `Artwork` | Image frame for posters, backdrops, covers, hero backgrounds | Shimmer while loading, fade-in when loaded, titled fallback when missing or broken; images are decorative (`alt=""`) because cards name their content in text |
 | `PosterCard` | 2:3 title card that links to a title | Lifts with `shadow-artwork` on hover and focus; optional badge and watch progress (read as "62% watched") |
 | `BackdropCard` | 16:9 card for episodes, continue watching, collections | Title and metadata on a scrim, optional progress |

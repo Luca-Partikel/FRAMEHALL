@@ -7,9 +7,10 @@ import { SignInPage } from "../pages/auth/SignInPage";
 import { HomePage } from "../pages/HomePage";
 import { NotFoundPage } from "../pages/NotFoundPage";
 import { RouteErrorPage } from "../pages/RouteErrorPage";
+import { SettingsPage } from "../pages/settings/SettingsPage";
 import { AppShell } from "../shell/AppShell";
 import { RootLayout } from "./RootLayout";
-import { RequireProfile, RequireSession } from "./session-gate";
+import { RequirePermission, RequireProfile, RequireSession } from "./session-gate";
 import { StartupScreen } from "./StartupScreen";
 
 export const routes: RouteObject[] = [
@@ -41,6 +42,10 @@ export const routes: RouteObject[] = [
                         await import("../pages/design-system/DesignSystemPage");
                       return { Component: DesignSystemPage };
                     },
+                  },
+                  {
+                    element: <RequirePermission permission="settings.manage" />,
+                    children: [{ path: "settings", element: <SettingsPage /> }],
                   },
                   { path: "*", element: <NotFoundPage /> },
                 ],

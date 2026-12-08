@@ -1,6 +1,6 @@
 /**
- * A stateful stand-in for FRAMEHALL Core's public, setup, authentication and profile
- * endpoints, following docs/API.md. Unit tests install it as `fetch`; Playwright tests
+ * A stateful stand-in for FRAMEHALL Core's public, setup, authentication, profile and
+ * server settings endpoints, following docs/API.md. Unit tests install it as `fetch`; Playwright tests
  * answer intercepted requests with it. It has no test-runner dependencies.
  *
  * It models what Studio depends on (status codes, problem codes, response shapes), not
@@ -10,6 +10,8 @@
  */
 
 type Role = "superadmin" | "admin" | "user" | "child";
+
+const ROLES: readonly Role[] = ["superadmin", "admin", "user", "child"];
 
 export interface FakeUser {
   id: string;
@@ -111,6 +113,15 @@ export class FakeCore {
   sessionRevoked = false;
   /** Every request seen, as "METHOD /path". */
   readonly requests: string[] = [];
+  /** The server name from the server's configuration (`FRAMEHALL_SERVER_NAME`). */
+  configuredServerName: string = SERVER_INFO.server_name;
+  /** Server settings: only the values an administrator set are stored, as in Core. */
+  settings: {
+    version: number;
+    updatedAt: string;
+    updatedBy: string | null;
+    values: { server_name?: string; download_roles?: Role[] };
+  } = { version: 1, updatedAt: NOW, updatedBy: null, values: {} };
 
   constructor(options: FakeCoreOptions = {}) {
     this.setupRequired = options.setupRequired ?? false;
@@ -192,7 +203,7 @@ export class FakeCore {
 
     switch (key) {
       case "GET /api/v1/system/info":
-        return json(SERVER_INFO);
+        return json({ ...SERVER_INFO, server_name: this.settingsValues().server_name });
       case "GET /health/ready": {
         const ready = this.state === "healthy";
         return json(
@@ -244,6 +255,15 @@ export class FakeCore {
     }
     const select = /^POST \/api\/v1\/profiles\/([^/]+)\/select$/.exec(key);
     if (select?.[1]) return this.selectProfile(user, select[1], body);
+
+    if (key === "GET /api/v1/settings" || key === "PATCH /api/v1/settings") {
+      if (user.role !== "superadmin" && user.role !== "admin") {
+        return problem(403, "permission_denied");
+      }
+      return key === "GET /api/v1/settings"
+        ? json(this.settingsOut())
+        : this.changeSettings(user, body);
+    }
 
     return problem(404, "not_found");
   }
@@ -333,6 +353,84 @@ export class FakeCore {
     profile.wrongPins = 0;
     this.activeProfile = profile.id;
     return json(this.profileOut(user, profile));
+  }
+
+  /** The settings in effect: stored values over the defaults. */
+  settingsValues(): { server_name: string; download_roles: Role[] } {
+    return {
+      server_name: this.settings.values.server_name ?? this.configuredServerName,
+      download_roles: this.settings.values.download_roles ?? [...ROLES],
+    };
+  }
+
+  private settingsOut() {
+    return {
+      version: this.settings.version,
+      updated_at: this.settings.updatedAt,
+      updated_by: this.settings.updatedBy,
+      settings: this.settingsValues(),
+      defaults: { server_name: this.configuredServerName, download_roles: [...ROLES] },
+      customised: Object.keys(this.settings.values).sort(),
+    };
+  }
+
+  /** Someone else changes the settings (another administrator, in another tab). */
+  changeSettingsElsewhere(values: { server_name?: string; download_roles?: Role[] }) {
+    this.settings.values = { ...this.settings.values, ...values };
+    this.settings.version += 1;
+  }
+
+  private changeSettings(user: FakeUser, body: Record<string, unknown>): Response {
+    const changes = body.settings;
+    if (typeof body.version !== "number" || typeof changes !== "object" || changes === null) {
+      return problem(422, "validation_error", { errors: [] });
+    }
+    if (body.version !== this.settings.version) {
+      return problem(409, "settings_version_conflict", { version: this.settings.version });
+    }
+    const next = { ...this.settings.values };
+    for (const [name, value] of Object.entries(changes)) {
+      if (name === "server_name") {
+        if (value === null) {
+          delete next.server_name;
+          continue;
+        }
+        const collapsed = text(value).trim().replace(/\s+/g, " ");
+        if (collapsed.length < 1 || collapsed.length > 100) {
+          return problem(422, "validation_error", {
+            errors: [
+              {
+                field: "body.settings.server_name",
+                message: "Use 1 to 100 characters.",
+                type: "value_error",
+              },
+            ],
+          });
+        }
+        next.server_name = collapsed;
+      } else if (name === "download_roles") {
+        if (value === null) {
+          delete next.download_roles;
+          continue;
+        }
+        const roles = Array.isArray(value) ? value : [];
+        next.download_roles = ROLES.filter((role) => roles.includes(role));
+      } else {
+        return problem(422, "validation_error", { errors: [] });
+      }
+    }
+    const before = JSON.stringify(this.settingsValues());
+    const customisedBefore = Object.keys(this.settings.values).sort().join();
+    this.settings.values = next;
+    const changed =
+      JSON.stringify(this.settingsValues()) !== before ||
+      Object.keys(next).sort().join() !== customisedBefore;
+    if (changed) {
+      this.settings.version += 1;
+      this.settings.updatedAt = LATER;
+      this.settings.updatedBy = user.id;
+    }
+    return json(this.settingsOut());
   }
 
   private me(user: FakeUser) {

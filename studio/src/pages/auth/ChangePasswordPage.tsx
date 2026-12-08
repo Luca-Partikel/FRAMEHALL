@@ -9,7 +9,8 @@ import { safeNext } from "../../app/next-path";
 import { usePageTitle } from "../../app/use-page-title";
 import { Button } from "../../design-system/Button";
 import { PasswordField } from "../../design-system/PasswordField";
-import { AuthLayout, FormAlert } from "./AuthLayout";
+import { FormAlert } from "../../design-system/FormAlert";
+import { AuthLayout } from "./AuthLayout";
 
 const FIELD_CODES = new Set(["invalid_current_password", "weak_password"]);
 
