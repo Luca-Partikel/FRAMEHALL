@@ -125,6 +125,11 @@ def open_root(root: Path, identity: RootIdentity | None = None) -> Iterator[int]
     device and inode Core recorded for an import root (IR-10): a mounted
     folder that is not that one is refused with ``import_root_changed``
     before anything is written.
+
+    A root that others may write to is refused with ``writable_by_others``
+    unless it has the sticky bit (DJ-7): providers write into the work
+    directory by name, and whoever can rename entries in the root could swap
+    the staging folder for a link while a download runs.
     """
     if not root.is_absolute():
         raise _unsafe()
@@ -135,10 +140,11 @@ def open_root(root: Path, identity: RootIdentity | None = None) -> Iterator[int]
         raise DestinationError("unavailable") from None
     fd = _open_directory(root)
     try:
-        if identity is not None:
-            info = os.fstat(fd)
-            if (info.st_dev, info.st_ino) != identity:
-                raise DestinationError("import_root_changed")
+        info = os.fstat(fd)
+        if identity is not None and (info.st_dev, info.st_ino) != identity:
+            raise DestinationError("import_root_changed")
+        if info.st_mode & (stat.S_IWGRP | stat.S_IWOTH) and not info.st_mode & stat.S_ISVTX:
+            raise DestinationError("writable_by_others")
         yield fd
     finally:
         os.close(fd)

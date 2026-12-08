@@ -7,6 +7,7 @@ the ``FakeResolver`` of ``tests/sources/conftest.py``.
 from __future__ import annotations
 
 import ipaddress
+import stat
 import uuid
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -94,6 +95,8 @@ async def make_env(
     media.mkdir(parents=True, exist_ok=True)
     downloads = tmp_path / "data" / "downloads"
     downloads.mkdir(parents=True)
+    for folder in (media, downloads):  # as the installer creates them, whatever the umask
+        folder.chmod(stat.S_IRWXU | stat.S_IRGRP | stat.S_IXGRP)
     values: dict[str, object] = {"downloads_dir": downloads, "import_roots": [media]}
     if configure is not None:
         configure(values)
