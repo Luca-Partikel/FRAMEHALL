@@ -14,7 +14,7 @@ work packages M1–M9 in [TASKS.md](../../../../docs/TASKS.md)).
 | M4 FFmpeg command builder | IN_REVIEW | tested with software encoders (sessions and endpoints are M7–M9) |
 | M5 hardware acceleration | IN_REVIEW | tested with simulated GPUs and a fake FFmpeg; not yet run on real GPUs; settings storage and the admin API come with M6–M9 |
 | M7/M8 groundwork: segment plans, playlists, codec strings, byte ranges | IN_REVIEW | tested against FFmpeg's output; endpoints and sessions wait for the job framework and libraries (B5, B9, B10) |
-| M7 file serving | IN_REVIEW | tested (opening at use time, Direct Play responses); the stream router waits for the playback session table (B10) |
+| M7 file serving and keyframe index | IN_REVIEW | tested (opening at use time, Direct Play responses, MP4/Matroska index checked against FFprobe); the stream router waits for the playback session table (B10) |
 
 Other modules import only from `framehall.media`, never from submodules.
 
@@ -242,9 +242,8 @@ advance, exactly as FFmpeg will cut:
 - Transcodes force a keyframe on each boundary: `fixed_segment_plan(duration,
   segment_seconds)`.
 - Copied video can only be cut at the source's keyframes.
-  `read_keyframes(path, stream_index, allowed_roots=...)` lists them with
-  FFprobe. It reads the whole file (minutes for a large remux), so it belongs
-  in the analysis job and its result is stored. Then
+  `read_keyframes(path, stream_index, allowed_roots=...)` lists them (see
+  "Keyframe index" below) and the result is stored with the version. Then
   `keyframe_segment_plan(index, end=..., segment_seconds=..., with_streams=(audio,))`
   applies FFmpeg's rule. FFmpeg cuts at the first keyframe at or after the
   next multiple of the target length. It counts one multiple per segment, so
@@ -284,6 +283,23 @@ by RFC 9110:
 - It raises `RangeNotSatisfiableError` (416) for a range past the end.
 
 `if_range_matches` implements `If-Range` with strong ETag comparison.
+
+**Keyframe index** (`containers.py`). Reading every packet takes minutes for
+a large remux on a network share. `read_keyframes` first reads the
+container's own index, a few hundred kilobytes at most:
+- MP4/MOV: the sync sample table with decoding times, composition offsets and
+  the edit list, applied as FFmpeg does. Only an optional empty edit plus one
+  edit that delays (not cuts) the media is accepted; fragmented files,
+  several edits and other rates fall back.
+- Matroska/WebM: the `Cues` element (found through the SeekHead or before the
+  first cluster), with the stream index mapped to tracks that carry a codec.
+
+The index is trusted only when FFprobe finds exactly the same keyframes in
+three packet windows (the start and two indexed keyframes further in, each
+about three GOPs long, 6 to 40 seconds). A wrong track, an offset or sparse
+Cues fail that check and the full packet scan runs instead; MPEG-TS, AVI and
+other containers always use the scan. `KeyframeIndex.source` says which one
+was used. `use_index=False` forces the scan.
 
 ### Notes for M8: seeking in copied video
 
@@ -440,11 +456,19 @@ finished playlist. The segment tests compare the plans with the segments
 FFmpeg cuts (remux of the irregular-keyframe file and of HEVC, transcode),
 read FRAMEHALL's own playlist back through FFprobe, and check the codec
 strings of every encoder and of Dolby Vision outputs; for H.264 and AAC they
-equal those in FFmpeg's own master playlist. The serving tests open files through
+equal those in FFmpeg's own master playlist. The keyframe index tests compare
+the index with the full scan on every MP4, MOV and Matroska fixture, feed
+synthetic MP4 and Matroska structures (edit lists, negative composition
+offsets, Cues placement, broken sizes), and check that a sparse, shifted or
+wrong index falls back to the scan. The serving tests open files through
 links swapped in at the last moment (directory, file, FIFO) and send files
 through a real ASGI app, including a disconnect halfway.
 
 ## Limitations
+
+- The keyframe index check samples three windows. A Matroska file whose Cues
+  miss keyframes only outside those windows would pass; the playback
+  session will compare FFmpeg's real cuts with the plan (M8).
 
 - HDR10+ detection reads the first frame only; titles that start without
   dynamic metadata are reported as HDR10. Dolby Vision and HDR10+ parsing is

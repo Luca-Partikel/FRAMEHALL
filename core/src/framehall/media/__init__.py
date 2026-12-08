@@ -117,6 +117,7 @@ from framehall.media.ranges import ByteRange, if_range_matches, parse_range
 from framehall.media.segments import (
     DEFAULT_KEYFRAME_TIMEOUT,
     KeyframeIndex,
+    KeyframeSource,
     SegmentPlan,
     fixed_segment_plan,
     keyframe_segment_plan,
@@ -185,6 +186,7 @@ __all__ = [
     "HlsSubtitleRendition",
     "HlsVariant",
     "KeyframeIndex",
+    "KeyframeSource",
     "MasteringDisplay",
     "MediaAnalysis",
     "MediaCommandError",
