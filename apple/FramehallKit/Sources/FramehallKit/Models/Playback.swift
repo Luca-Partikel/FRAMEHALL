@@ -81,6 +81,35 @@ public struct PlaybackSubtitle: Codable, Sendable, Equatable, Identifiable {
     public var id: Int { index }
 }
 
+/// What the server decided for a session's audio and subtitle (`PlaybackDecision`). The
+/// apps read only which streams it chose.
+public struct PlaybackDecisionInfo: Codable, Sendable, Equatable {
+    public struct Audio: Codable, Sendable, Equatable {
+        public var streamIndex: Int
+
+        public init(streamIndex: Int) { self.streamIndex = streamIndex }
+    }
+
+    public struct Subtitle: Codable, Sendable, Equatable {
+        public var streamIndex: Int
+        /// `external` (a separate file the app draws), `embedded` or `burn_in` (in the picture).
+        public var delivery: String
+
+        public init(streamIndex: Int, delivery: String) {
+            self.streamIndex = streamIndex
+            self.delivery = delivery
+        }
+    }
+
+    public var audio: Audio?
+    public var subtitle: Subtitle?
+
+    public init(audio: Audio? = nil, subtitle: Subtitle? = nil) {
+        self.audio = audio
+        self.subtitle = subtitle
+    }
+}
+
 /// `POST /playback/sessions` answer.
 public struct PlaybackSession: Codable, Sendable, Equatable, Identifiable {
     public var id: String
@@ -94,6 +123,8 @@ public struct PlaybackSession: Codable, Sendable, Equatable, Identifiable {
     public var startSeconds: Double
     public var reasons: [PlaybackReason]
     public var expiresAt: Date?
+    /// The audio track the session plays and the subtitle in its picture, if any.
+    public var decision: PlaybackDecisionInfo? = nil
 }
 
 /// `POST /playback/sessions/{id}/progress`.
@@ -155,6 +186,8 @@ public struct ClientCapabilities: Codable, Sendable, Equatable {
     /// AVPlayer on iPhone, iPad and Apple TV. `dynamicRanges` and `av1` come from the
     /// device at run time (screen and hardware decoder). Subtitles always arrive as separate
     /// WebVTT, because the app draws them itself at the profile's position (top or bottom).
+    /// The apps change the audio track with a new session (`replaces`), so they don't claim
+    /// to switch tracks inside a file: the server then plays exactly the track chosen.
     public static func apple(
         dynamicRanges: Set<DynamicRange> = [.sdr], av1: Bool = false, maxHeight: Int = 2160, maxBitrate: Int? = nil
     ) -> ClientCapabilities {
@@ -190,7 +223,7 @@ public struct ClientCapabilities: Codable, Sendable, Equatable {
             subtitleFormats: ["webvtt"],
             embeddedSubtitleCodecs: [],
             hls: true,
-            audioTrackSelection: true,
+            audioTrackSelection: false,
             maxBitrate: maxBitrate)
     }
 }

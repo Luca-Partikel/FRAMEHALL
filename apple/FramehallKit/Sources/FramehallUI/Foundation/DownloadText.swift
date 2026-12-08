@@ -57,8 +57,16 @@
         }
 
         public static func language(_ code: String?, forced: Bool) -> String {
-            let name = code.flatMap { Locale.current.localizedString(forLanguageCode: $0) } ?? code ?? String(localized: "Unknown language")
+            let name = languageName(code) ?? code ?? String(localized: "Unknown language")
             return forced ? String(localized: "\(name) (forced)") : name
+        }
+
+        /// The language's name in the app's language. The server sends ISO 639-2 codes
+        /// ("deu", "eng"); nil for none or "und".
+        public static func languageName(_ code: String?) -> String? {
+            guard let code, !code.isEmpty, code != "und" else { return nil }
+            let short = Locale.LanguageCode(code).identifier(.alpha2) ?? code
+            return Locale.current.localizedString(forLanguageCode: short)
         }
 
         static func percent(_ fraction: Double) -> String {
