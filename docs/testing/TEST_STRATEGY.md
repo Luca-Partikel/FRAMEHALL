@@ -42,7 +42,7 @@ strategy go through a pull request that touches `docs/testing/`.
 
 | Suite | Location | Runner | Size | CI job (workflow) | Runs for |
 | --- | --- | --- | --- | --- | --- |
-| Repository policy and CI tooling | `tools/tests/` | `unittest` (standard library) | 50 tests | Attribution and secrets (`repo-policy.yml`) | every pull request and push |
+| Repository policy and CI tooling | `tools/tests/` | `unittest` (standard library) | 51 tests | Attribution and secrets (`repo-policy.yml`) | every pull request and push |
 | Core, including Media Engine, Source Manager, metadata and security tests | `core/tests/` | pytest against PostgreSQL 17, Valkey 8, FFmpeg and Landlock | 4,453 tests collected | Lint, types and tests (`ci-core.yml`) | changes in `core/`, `deploy/compose.dev.yaml` (change detection, section 7) |
 | Studio units and components | `studio/src/` | Vitest, Testing Library | 234 tests in 27 files | Types, lint, unit tests and build (`ci-studio.yml`) | changes in `studio/`, `core/openapi.json` |
 | Studio end-to-end and responsive | `studio/e2e/` | Playwright | 114 tests in 7 files (listed) | End-to-end and responsive checks (`ci-studio.yml`) | changes in `studio/`, `core/openapi.json` |
@@ -58,7 +58,7 @@ merging; these runs only confirm that the suites run outside CI too.
 
 | Command | Result |
 | --- | --- |
-| `python3 -m unittest discover -s tools/tests` | 50 tests, OK (28 at 17b2963; the change detection added 22) |
+| `python3 -m unittest discover -s tools/tests` | 51 tests, OK (28 at 17b2963; the change detection added 23) |
 | `npx vitest run` in `studio/` | 27 files, 234 passed |
 | `uv run pytest` in `installer/` | 589 passed, 1 skipped (a test that is skipped for root, which this container is) |
 | `uv run pytest` in `e2e/` | 21 passed at 17b2963; 35 with the Phase 1 flows, which are on `main` since |
@@ -264,8 +264,8 @@ job), with the same rules everywhere:
   previous tip of `main`, and a push to any other branch with the commit
   where it left `main`. A branch push and its pull request therefore see the
   same changes, and their checks agree.
-- The detection fails open: a manual or scheduled run, an unknown base
-  commit or any git error runs everything. Skipping is only ever the result
+- The detection fails open: a manual or scheduled run, a base that is not
+  a full commit id or not in the checkout, or any git error runs everything. Skipping is only ever the result
   of a clear "nothing in scope".
 - A pattern is an exact path or a directory followed by `/**`; each
   workflow's list includes the workflow file and `tools/ci_changes.py`.
