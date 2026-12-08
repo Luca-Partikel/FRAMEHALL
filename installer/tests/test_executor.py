@@ -230,9 +230,18 @@ def test_installation_runs_every_step_and_reports_the_outcome(tmp_path: Path) ->
     assert {"--detach", "--wait", "--remove-orphans"} <= set(up)
     assert run_calls[up] == compose_dir
 
-    # The project: bundle files unchanged, the .env from the settings.
+    # The project: bundle files unchanged, the .env from the settings. Only
+    # root reads the Compose files and the .env; Caddy (user 10002) reads
+    # the Caddyfile through a bind mount.
     for name in ("compose.yaml", "compose.caddy.yaml", "caddy/Caddyfile"):
         assert (Path(compose_dir) / name).read_bytes() == (DEPLOY / name).read_bytes()
+    for name, mode in (
+        ("compose.yaml", 0o600),
+        ("compose.caddy.yaml", 0o600),
+        (".env", 0o600),
+        ("caddy/Caddyfile", 0o644),
+    ):
+        assert (Path(compose_dir) / name).stat().st_mode & 0o777 == mode, name
     assert not (Path(compose_dir) / "compose.direct.yaml").exists()
     env = (Path(compose_dir) / ".env").read_text()
     assert "COMPOSE_FILE='compose.yaml:compose.caddy.yaml'" in env
@@ -447,6 +456,8 @@ def test_docker_is_installed_from_dockers_repository_when_missing(tmp_path: Path
     )
     system = tmp_path / "system"
     assert (system / KEYRING_PATH.lstrip("/")).read_bytes() == docker_key()
+    for path in (KEYRING_PATH, SOURCES_PATH):  # apt reads them as _apt
+        assert (system / path.lstrip("/")).stat().st_mode & 0o777 == 0o644
     sources = (system / SOURCES_PATH.lstrip("/")).read_text()
     assert "URIs: https://download.docker.com/linux/debian\n" in sources
     assert f"Suites: {codename}\n" in sources

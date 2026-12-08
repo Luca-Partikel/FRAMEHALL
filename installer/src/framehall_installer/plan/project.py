@@ -10,6 +10,7 @@ installed system use the same files.
 from __future__ import annotations
 
 import os
+import stat
 import tempfile
 from dataclasses import dataclass
 from enum import StrEnum
@@ -27,6 +28,15 @@ BUNDLE_FILES = (
     "scripts/init-data-root.sh",
 )
 INIT_DATA_ROOT = "scripts/init-data-root.sh"
+# File modes, built from stat's names. Only root's docker compose reads the
+# Compose files and the .env, so they are root's alone.
+PRIVATE_FILE = stat.S_IRUSR | stat.S_IWUSR
+# Public content that a user other than root must read: the Caddy container
+# (user 10002) reads the Caddyfile through a read-only bind mount, and apt
+# reads Docker's keyring and sources file as _apt. None holds a secret.
+PUBLIC_FILE = PRIVATE_FILE | stat.S_IRGRP | stat.S_IROTH
+# Project files that are public (names in the compose directory).
+PUBLIC_PROJECT_FILES = frozenset({"caddy/Caddyfile"})
 
 
 class BundleError(Exception):
@@ -73,8 +83,11 @@ class WrittenFile:
     previous: str | None = None
 
 
-def write_file(path: str, content: bytes, mode: int = 0o644) -> WrittenFile:
-    """Write ``content`` atomically. A different existing file is kept as ``<path>.previous``."""
+def write_file(path: str, content: bytes, mode: int) -> WrittenFile:
+    """Write ``content`` atomically with ``mode`` (PRIVATE_FILE or PUBLIC_FILE).
+
+    A different existing file is kept as ``<path>.previous``.
+    """
     target = Path(path)
     try:
         current: bytes | None = target.read_bytes()
@@ -108,5 +121,6 @@ def write_project(plan: Plan, bundle: Path) -> list[WrittenFile]:
     written = []
     for name, source in project_files(plan).items():
         content = plan.env_file.encode() if source is None else (bundle / source).read_bytes()
-        written.append(write_file(f"{target}/{name}", content))
+        mode = PUBLIC_FILE if name in PUBLIC_PROJECT_FILES else PRIVATE_FILE
+        written.append(write_file(f"{target}/{name}", content, mode))
     return written

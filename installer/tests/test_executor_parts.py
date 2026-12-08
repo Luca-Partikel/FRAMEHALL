@@ -23,7 +23,13 @@ from framehall_installer.plan.docker_install import (
     docker_key,
     repository_for,
 )
-from framehall_installer.plan.project import Change, check_bundle, write_file
+from framehall_installer.plan.project import (
+    PRIVATE_FILE,
+    PUBLIC_FILE,
+    Change,
+    check_bundle,
+    write_file,
+)
 from framehall_installer.plan.ready import NotReadyError, ReadyTarget, check_ready, ready_target
 from framehall_installer.plan.settings import AccessMode, InstallSettings, TlsIssuer
 from framehall_installer.plan.state import (
@@ -216,9 +222,11 @@ def test_commands_get_a_clean_environment(monkeypatch: pytest.MonkeyPatch) -> No
 
 def test_write_file_is_atomic_and_keeps_the_previous_version(tmp_path: Path) -> None:
     path = tmp_path / "dir" / "file"
-    assert write_file(str(path), b"one").change is Change.CREATED
-    assert write_file(str(path), b"one").change is Change.UNCHANGED
-    written = write_file(str(path), b"two", 0o600)
+    assert write_file(str(path), b"one", PUBLIC_FILE).change is Change.CREATED
+    assert path.stat().st_mode & 0o777 == 0o644
+    assert write_file(str(path), b"one", PRIVATE_FILE).change is Change.UNCHANGED
+    assert path.stat().st_mode & 0o777 == 0o600
+    written = write_file(str(path), b"two", PRIVATE_FILE)
     assert written.change is Change.UPDATED
     assert written.previous == f"{path}.previous"
     assert path.read_bytes() == b"two"

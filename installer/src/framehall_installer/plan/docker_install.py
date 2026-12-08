@@ -13,7 +13,7 @@ from dataclasses import dataclass
 from importlib import resources
 
 from framehall_installer.plan.commands import Commands, OnLine
-from framehall_installer.plan.project import write_file
+from framehall_installer.plan.project import PUBLIC_FILE, write_file
 
 # Docker's published fingerprint for the key that signs its APT repositories.
 DOCKER_KEY_FINGERPRINT = "9DC858229FC7DD38854AE2D88D81803C0EBFCD88"
@@ -101,7 +101,8 @@ def install_docker(
         (KEYRING_PATH, docker_key()),
         (SOURCES_PATH, repository.sources().encode()),
     ):
-        written = write_file(base + path, content, 0o644)
+        # Public: apt reads both as its _apt user.
+        written = write_file(base + path, content, PUBLIC_FILE)
         log(f"{written.change.value:<9} {path}")
     apt_get("update")
     apt_get("install", "--yes", *PACKAGES)
