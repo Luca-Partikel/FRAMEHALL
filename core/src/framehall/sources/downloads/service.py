@@ -459,6 +459,35 @@ async def list_downloads(
     return list(await db.scalars(statement))
 
 
+async def joined_partners(
+    db: AsyncSession, rows: Sequence[SourceDownload]
+) -> dict[uuid.UUID, uuid.UUID]:
+    """The language-version partner of each row, as far as Core can confirm
+    it: the downloader writes ``joined_with_id`` (PJ-1), so a partner is shown
+    only when it points back and belongs to the same user (C3), who can see
+    both downloads."""
+    wanted = {row.joined_with_id for row in rows if row.joined_with_id is not None}
+    if not wanted:
+        return {}
+    found = await db.execute(
+        select(
+            SourceDownload.id, SourceDownload.joined_with_id, SourceDownload.created_by_user_id
+        ).where(SourceDownload.id.in_(wanted))
+    )
+    partners = {row.id: (row.joined_with_id, row.created_by_user_id) for row in found}
+    confirmed: dict[uuid.UUID, uuid.UUID] = {}
+    for row in rows:
+        partner = partners.get(row.joined_with_id) if row.joined_with_id else None
+        if (
+            partner is not None
+            and row.joined_with_id is not None
+            and partner == (row.id, row.created_by_user_id)
+            and row.created_by_user_id is not None
+        ):
+            confirmed[row.id] = row.joined_with_id
+    return confirmed
+
+
 async def _stop_attempt(db: AsyncSession, row: SourceDownload) -> None:
     """Cancel the job of the running attempt; the worker stops it at its
     next heartbeat and keeps or deletes the partial files by the row's state."""

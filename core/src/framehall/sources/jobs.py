@@ -70,6 +70,7 @@ from framehall.sources.downloads.jobtypes import (
     DownloadPayload,
     TickPayload,
 )
+from framehall.sources.downloads.join import join_language_versions
 from framehall.sources.downloads.model import DownloadState
 from framehall.sources.downloads.progress import AttemptGuard
 from framehall.sources.downloads.retry import DownloadFailure, classify
@@ -439,7 +440,11 @@ async def probe_extension(finished: Path) -> str:
 
 
 async def _record_success(
-    context: JobContext, attempt: _Attempt, fetched: _Fetched, config: SourcesSettings
+    context: JobContext,
+    attempt: _Attempt,
+    fetched: _Fetched,
+    config: SourcesSettings,
+    registry: ProviderRegistry,
 ) -> None:
     finished, identity = fetched.path, fetched.identity
     try:
@@ -482,6 +487,10 @@ async def _record_success(
         size_bytes=size,
         imported=attempt.library_id is not None,
     )
+    if await join_language_versions(
+        context.sessions, registry, config, attempt.id, finished.parent, identity
+    ):
+        return  # the work directory may hold a file that is not ours to delete
     try:
         await asyncio.to_thread(remove_work_directory, attempt.root, str(attempt.id), identity)
     except (DestinationError, OSError) as error:
@@ -531,7 +540,7 @@ async def run_attempt(
             )
             await _record_failure(context, attempt, classify(error), config)
             return
-        await _record_success(context, attempt, _Fetched(finished, identity), config)
+        await _record_success(context, attempt, _Fetched(finished, identity), config, registry)
     finally:
         if interrupted:
             _close_later(held, attempt.id)

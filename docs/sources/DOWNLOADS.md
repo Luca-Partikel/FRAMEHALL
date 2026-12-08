@@ -413,6 +413,7 @@ It needs `FRAMEHALL_MEDIA_ROOTS` (paths only) and
 | `FRAMEHALL_SOURCES_ATTEMPT_TIME_LIMIT_MINUTES` | 360 | Time limit of one attempt (1 minute to 7 days) |
 | `FRAMEHALL_SOURCES_MAX_ATTEMPTS` | 5 | Failed attempts before a download fails (1 to 100) |
 | `FRAMEHALL_SOURCES_MIN_FREE_GIB`, `FRAMEHALL_SOURCES_MIN_FREE_PERCENT` | 2, 2 | Free-space reserve per destination |
+| `FRAMEHALL_SOURCES_JOIN_LANGUAGE_VERSIONS` | `false` | Join the German and the original version of a MediathekView film into one file ([LANGUAGE_VERSIONS.md](LANGUAGE_VERSIONS.md)) |
 
 Paths must be absolute and must not contain `$` or start with `~` (yt-dlp
 expands both; review note Y-1).

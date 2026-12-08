@@ -20,7 +20,7 @@ event (the downloader cannot publish, DR-5): clients poll.
 from __future__ import annotations
 
 import uuid
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 from datetime import timedelta
 from pathlib import Path
@@ -547,6 +547,15 @@ async def _visible_download(
     return row
 
 
+async def _outs(db: AsyncSession, rows: Sequence[SourceDownload]) -> list[SourceDownloadOut]:
+    partners = await service.joined_partners(db, rows)
+    return [SourceDownloadOut.of(row, joined_with_id=partners.get(row.id)) for row in rows]
+
+
+async def _out(db: AsyncSession, row: SourceDownload) -> SourceDownloadOut:
+    return (await _outs(db, [row]))[0]
+
+
 @router.get(
     "/downloads",
     summary="Downloads",
@@ -570,9 +579,7 @@ async def list_downloads(
     )
     page = rows[:limit]
     next_cursor = encode_cursor(page[-1].id) if len(rows) > limit else None
-    return Page[SourceDownloadOut](
-        items=[SourceDownloadOut.of(row) for row in page], next_cursor=next_cursor
-    )
+    return Page[SourceDownloadOut](items=await _outs(db, page), next_cursor=next_cursor)
 
 
 @router.post(
@@ -619,7 +626,7 @@ async def create_download(
         imported=row.library_id is not None,
     )
     await _commit_and_wake(db, request)
-    return SourceDownloadOut.of(row)
+    return await _out(db, row)
 
 
 @router.get(
@@ -630,7 +637,7 @@ async def create_download(
 async def get_download(
     download_id: uuid.UUID, principal: SourcesManager, db: DbSession
 ) -> SourceDownloadOut:
-    return SourceDownloadOut.of(await _visible_download(db, principal, download_id))
+    return await _out(db, await _visible_download(db, principal, download_id))
 
 
 @router.post(
@@ -650,7 +657,7 @@ async def pause_download(
     with _translated():
         row = await service.pause_download(db, config, download_id)
     await _commit_and_wake(db, request)
-    return SourceDownloadOut.of(row)
+    return await _out(db, row)
 
 
 @router.post(
@@ -669,7 +676,7 @@ async def resume_download(
     with _translated():
         row = await service.resume_download(db, config, download_id)
     await _commit_and_wake(db, request)
-    return SourceDownloadOut.of(row)
+    return await _out(db, row)
 
 
 @router.post(
@@ -689,7 +696,7 @@ async def cancel_download(
     with _translated():
         row = await service.cancel_download(db, config, download_id)
     await _commit_and_wake(db, request)
-    return SourceDownloadOut.of(row)
+    return await _out(db, row)
 
 
 @router.post(
@@ -709,7 +716,7 @@ async def retry_download(
     with _translated():
         row = await service.retry_download(db, config, download_id)
     await _commit_and_wake(db, request)
-    return SourceDownloadOut.of(row)
+    return await _out(db, row)
 
 
 # Subscriptions (WP-S6, docs/sources/SUBSCRIPTIONS.md)

@@ -234,6 +234,13 @@ class SourceDownload(UUIDPrimaryKey, Base):
         ),
         index=True,
     )
+    # The other language version this download was joined with into one file
+    # (docs/sources/LANGUAGE_VERSIONS.md). Set on both rows when the pair is
+    # claimed, before the join runs; both then share ``relative_path``. The
+    # downloader writes it, so Core shows it only as an id (PJ-1).
+    joined_with_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("source_downloads.id", ondelete="SET NULL"), index=True
+    )
 
 
 class SourceImportRoot(Base):

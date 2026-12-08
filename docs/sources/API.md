@@ -171,7 +171,10 @@ destination while one is unfinished is 409 `download_exists`.
 Downloads report progress in `bytes_done` and `bytes_total`; poll
 `GET /downloads?state=running` while any runs. A download that a
 subscription created has its `subscription_id` (until the subscription is
-removed).
+removed). Two MediathekView downloads that the downloader joined into one file
+(German and original version, [LANGUAGE_VERSIONS.md](LANGUAGE_VERSIONS.md))
+have each other's id in `joined_with_id` and the same `relative_path`;
+otherwise it is `null`.
 
 ## 5. Provider settings and the private-copy confirmation
 

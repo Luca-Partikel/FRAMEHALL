@@ -33,12 +33,14 @@ by name. So:
 
 from __future__ import annotations
 
+import ctypes
 import errno
 import os
 import shutil
 import stat
 from collections.abc import Iterator
 from contextlib import ExitStack, contextmanager
+from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import Final
 
@@ -382,3 +384,141 @@ def remove_work_directory(
     except DestinationError as error:
         if error.reason != "unavailable":
             raise
+
+
+# Joining language versions (docs/sources/LANGUAGE_VERSIONS.md)
+
+RENAME_NOREPLACE: Final = 1
+RENAME_EXCHANGE: Final = 2
+_libc = ctypes.CDLL(None, use_errno=True)
+_renameat2 = getattr(_libc, "renameat2", None)
+if _renameat2 is not None:
+    _renameat2.argtypes = (
+        ctypes.c_int,
+        ctypes.c_char_p,
+        ctypes.c_int,
+        ctypes.c_char_p,
+        ctypes.c_uint,
+    )
+    _renameat2.restype = ctypes.c_int
+
+
+def renameat2(src_dir_fd: int, src: str, dst_dir_fd: int, dst: str, flags: int) -> None:
+    """Linux ``renameat2``: with :data:`RENAME_EXCHANGE` two names swap their
+    files atomically, with :data:`RENAME_NOREPLACE` an existing target is
+    never replaced (``FileExistsError``). Raises ``OSError`` with ``ENOSYS``
+    where the C library has no such call, ``EINVAL`` where the file system
+    does not support the flag."""
+    if _renameat2 is None:
+        raise OSError(errno.ENOSYS, os.strerror(errno.ENOSYS))
+    result = _renameat2(
+        src_dir_fd, os.fsencode(_check_name(src)), dst_dir_fd, os.fsencode(_check_name(dst)), flags
+    )
+    if result != 0:
+        code = ctypes.get_errno()
+        if code == errno.EEXIST:
+            raise FileExistsError(code, os.strerror(code), dst)
+        raise OSError(code, os.strerror(code))
+
+
+@dataclass(frozen=True, slots=True)
+class FileIdentity:
+    """What a placed file was when it was checked: compared again before it
+    is moved or removed (security conditions C1 and C2)."""
+
+    device: int
+    inode: int
+    size: int
+    owner: int
+
+    @classmethod
+    def of(cls, info: os.stat_result) -> FileIdentity:
+        return cls(info.st_dev, info.st_ino, info.st_size, info.st_uid)
+
+    def matches(self, info: os.stat_result) -> bool:
+        return (
+            stat.S_ISREG(info.st_mode)
+            and info.st_nlink == 1
+            and FileIdentity.of(info) == self
+            and info.st_uid == os.geteuid()
+        )
+
+
+@dataclass(frozen=True, slots=True)
+class PlacedFile:
+    """A file the downloader placed, opened without following links."""
+
+    folder_fd: int
+    name: str
+    file_fd: int
+    identity: FileIdentity
+
+
+@contextmanager
+def open_placed(root_fd: int, relative: PurePosixPath, size: int) -> Iterator[PlacedFile]:
+    """The file at ``relative`` below the root, if it is still the one the
+    downloader placed: a regular file of this user with one link and the
+    recorded ``size``, reached without following links. Else ``unsafe_path``
+    (a file that was moved, replaced, linked or changed is never touched)."""
+    parts = relative.parts
+    if not parts or relative.is_absolute():
+        raise _unsafe()
+    with ExitStack() as stack:
+        folder_fd = os.dup(root_fd)
+        stack.callback(os.close, folder_fd)
+        for part in parts[:-1]:
+            folder_fd = _open_child(folder_fd, part, create=False, private=False)
+            stack.callback(os.close, folder_fd)
+        name = _check_name(parts[-1])
+        try:
+            file_fd = os.open(name, _FILE_FLAGS, dir_fd=folder_fd)
+        except FileNotFoundError:
+            raise DestinationError("unavailable") from None
+        except OSError as error:
+            if error.errno == errno.ELOOP:
+                raise _unsafe() from None
+            raise
+        stack.callback(os.close, file_fd)
+        info = os.fstat(file_fd)
+        identity = FileIdentity.of(info)
+        if not identity.matches(info) or info.st_size != size:
+            raise _unsafe()
+        yield PlacedFile(folder_fd, name, file_fd, identity)
+
+
+def open_held_work(held: Path) -> int:
+    """A descriptor of a held work directory (``/proc/<pid>/fd/<n>``, see
+    :func:`hold_work_directory`), checked to be private to this user."""
+    fd = os.open(held, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
+    try:
+        _check_private(fd)
+    except BaseException:
+        os.close(fd)
+        raise
+    return fd
+
+
+def identity_in(folder_fd: int, name: str) -> os.stat_result:
+    """``fstat`` of ``name`` in ``folder_fd``, opened without following links."""
+    fd = os.open(_check_name(name), _FILE_FLAGS, dir_fd=folder_fd)
+    try:
+        return os.fstat(fd)
+    finally:
+        os.close(fd)
+
+
+def put_back(work_fd: int, name: str, folder_fd: int, original: str) -> str:
+    """Move a file that turned out not to be ours back into its folder,
+    never replacing anything: under its name, or ``<stem> (2)…`` if that was
+    taken meanwhile. Returns the name it got."""
+    stem, dot, extension = original.rpartition(".")
+    if not dot:
+        stem, extension = original, ""
+    suffix = f".{extension}" if extension else ""
+    for candidate in _candidates(stem, suffix):
+        try:
+            renameat2(work_fd, name, folder_fd, candidate, RENAME_NOREPLACE)
+        except FileExistsError:
+            continue
+        return candidate
+    raise DestinationError("name_clash")

@@ -378,12 +378,18 @@ class SourceDownloadOut(BaseModel):
     subscription_id: uuid.UUID | None = Field(
         description="The subscription that created the download, while it exists."
     )
+    joined_with_id: uuid.UUID | None = Field(
+        default=None,
+        description="The other language version of the same broadcast, joined with this "
+        "download into one file (both then have the same `relative_path`).",
+    )
     started_at: datetime | None
     next_attempt_at: datetime | None
     finished_at: datetime | None
 
     @classmethod
-    def of(cls, row: SourceDownload) -> Self:
+    def of(cls, row: SourceDownload, *, joined_with_id: uuid.UUID | None = None) -> Self:
+        """``joined_with_id`` only as :func:`joined_partners` confirms it (PJ-1)."""
         failure = None
         if row.failure_code is not None:
             failure = SourceFailureOut(
@@ -414,6 +420,7 @@ class SourceDownloadOut(BaseModel):
             created_at=row.created_at,
             created_by=row.created_by_user_id,
             subscription_id=row.subscription_id,
+            joined_with_id=joined_with_id,
             started_at=row.started_at,
             next_attempt_at=row.next_attempt_at,
             finished_at=row.finished_at,

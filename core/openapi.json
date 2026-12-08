@@ -14872,6 +14872,19 @@
             "title": "Subscription Id",
             "description": "The subscription that created the download, while it exists."
           },
+          "joined_with_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Joined With Id",
+            "description": "The other language version of the same broadcast, joined with this download into one file (both then have the same `relative_path`)."
+          },
           "started_at": {
             "anyOf": [
               {
