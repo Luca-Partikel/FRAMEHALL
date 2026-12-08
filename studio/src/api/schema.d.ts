@@ -630,12 +630,56 @@ export interface paths {
     };
     /**
      * Home rows of the active profile
-     * @description Continue watching and next up need an active profile (empty without one).
+     * @description Continue watching and next up need an active profile (empty without one); `featured` then comes from new items and picks only.
      */
     get: operations["get_home"];
     put?: never;
     post?: never;
     delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/watchlist": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * The active profile's watchlist
+     * @description Newest first; only what the profile may see. Empty without an active profile.
+     */
+    get: operations["list_watchlist"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/watchlist/{item_id}": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    /**
+     * Put an item on the watchlist
+     * @description Movies, shows and videos. Adding it again keeps its place.
+     */
+    put: operations["put_watchlist_item"];
+    post?: never;
+    /**
+     * Take an item off the watchlist
+     * @description Also `204` when it was not on it.
+     */
+    delete: operations["delete_watchlist_item"];
     options?: never;
     head?: never;
     patch?: never;
@@ -843,6 +887,89 @@ export interface components {
       /** Expires In */
       expires_in: number;
     };
+    /** FeaturedItem */
+    FeaturedItem: {
+      /**
+       * Id
+       * Format: uuid
+       */
+      id: string;
+      /**
+       * Library Id
+       * Format: uuid
+       */
+      library_id: string;
+      kind: components["schemas"]["ItemKind"];
+      /** Title */
+      title: string;
+      /** Sort Title */
+      sort_title: string;
+      /** Year */
+      year: number | null;
+      /** Parent Id */
+      parent_id: string | null;
+      /** Show Id */
+      show_id: string | null;
+      /** Season Number */
+      season_number: number | null;
+      /** Episode Number */
+      episode_number: number | null;
+      /**
+       * Episode Number End
+       * @description Last episode of a multi-episode file.
+       */
+      episode_number_end: number | null;
+      /** Disc Number */
+      disc_number: number | null;
+      /** Track Number */
+      track_number: number | null;
+      /** Age Rating */
+      age_rating: number | null;
+      /** Duration Seconds */
+      duration_seconds: number | null;
+      /** @description Image URLs; null until artwork is available (metadata providers, B12). */
+      artwork: components["schemas"]["ArtworkOut"];
+      /** @description The active profile's progress. */
+      progress: components["schemas"]["ProgressOut"] | null;
+      /**
+       * On Watchlist
+       * @description On the active profile's watchlist (false without one).
+       * @default false
+       */
+      on_watchlist: boolean;
+      /**
+       * Child Count
+       * @description Seasons of a show, episodes of a season, albums of an artist, tracks of an album, as the active profile may see them; null for playable items.
+       */
+      child_count: number | null;
+      /**
+       * Unwatched Count
+       * @description Episodes of a show or season, tracks of an album, not completed by the active profile; null otherwise.
+       */
+      unwatched_count: number | null;
+      /**
+       * Added At
+       * Format: date-time
+       */
+      added_at: string;
+      /**
+       * Overview
+       * @description Plain text.
+       */
+      overview: string | null;
+      /**
+       * Genres
+       * @description At most three.
+       */
+      genres: string[];
+      /** @description Why it was picked: added recently, on the watchlist, being watched (resume), the show's next episode is waiting (next_up), or a pick from the catalogue. */
+      reason: components["schemas"]["FeaturedReason"];
+    };
+    /**
+     * FeaturedReason
+     * @enum {string}
+     */
+    FeaturedReason: "new" | "watchlist" | "resume" | "next_up" | "pick";
     /** FieldError */
     FieldError: {
       /** Field */
@@ -902,6 +1029,11 @@ export interface components {
     HdrFormat: "sdr" | "hdr10" | "hdr10_plus" | "hlg" | "dolby_vision";
     /** HomeOut */
     HomeOut: {
+      /**
+       * Featured
+       * @description Up to six movies and shows for the top of Home, stable for a profile for a UTC day.
+       */
+      featured: components["schemas"]["FeaturedItem"][];
       /** Continue Watching */
       continue_watching: components["schemas"]["ItemSummary"][];
       /** Next Up */
@@ -958,6 +1090,12 @@ export interface components {
       artwork: components["schemas"]["ArtworkOut"];
       /** @description The active profile's progress. */
       progress: components["schemas"]["ProgressOut"] | null;
+      /**
+       * On Watchlist
+       * @description On the active profile's watchlist (false without one).
+       * @default false
+       */
+      on_watchlist: boolean;
       /**
        * Child Count
        * @description Seasons of a show, episodes of a season, albums of an artist, tracks of an album, as the active profile may see them; null for playable items.
@@ -1047,6 +1185,12 @@ export interface components {
       artwork: components["schemas"]["ArtworkOut"];
       /** @description The active profile's progress. */
       progress: components["schemas"]["ProgressOut"] | null;
+      /**
+       * On Watchlist
+       * @description On the active profile's watchlist (false without one).
+       * @default false
+       */
+      on_watchlist: boolean;
       /**
        * Child Count
        * @description Seasons of a show, episodes of a season, albums of an artist, tracks of an album, as the active profile may see them; null for playable items.
@@ -1228,7 +1372,7 @@ export interface components {
     PinBody: {
       /**
        * Pin
-       * @description 4 to 8 digits.
+       * @description 4 digits; not one digit repeated or a straight run such as 1234 (`422 weak_pin`).
        */
       pin: string;
     };
@@ -1601,7 +1745,7 @@ export interface components {
     SelectBody: {
       /**
        * Pin
-       * @description Needed when the profile has a PIN and is not already active.
+       * @description Needed when the profile has a PIN and is not already active. 4 digits (PINs set before PINs became exactly 4 digits may have up to 8).
        */
       pin?: string | null;
     };
@@ -4719,6 +4863,188 @@ export interface operations {
       };
       /** @description Conflict */
       409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": unknown;
+          "application/json": components["schemas"]["ProblemDetails"];
+        };
+      };
+    };
+  };
+  list_watchlist: {
+    parameters: {
+      query?: {
+        limit?: number;
+        cursor?: string | null;
+      };
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ItemPage"];
+        };
+      };
+      /** @description Bad Request */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": unknown;
+          "application/json": components["schemas"]["ProblemDetails"];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": unknown;
+          "application/json": components["schemas"]["ProblemDetails"];
+        };
+      };
+      /** @description Conflict */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": unknown;
+          "application/json": components["schemas"]["ProblemDetails"];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  put_watchlist_item: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        item_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      204: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description Unauthorized */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": unknown;
+          "application/json": components["schemas"]["ProblemDetails"];
+        };
+      };
+      /** @description Not Found */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": unknown;
+          "application/json": components["schemas"]["ProblemDetails"];
+        };
+      };
+      /** @description Conflict */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": unknown;
+          "application/json": components["schemas"]["ProblemDetails"];
+        };
+      };
+      /** @description Unprocessable Content */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": unknown;
+          "application/json": components["schemas"]["ProblemDetails"];
+        };
+      };
+    };
+  };
+  delete_watchlist_item: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        item_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      204: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description Unauthorized */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": unknown;
+          "application/json": components["schemas"]["ProblemDetails"];
+        };
+      };
+      /** @description Not Found */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": unknown;
+          "application/json": components["schemas"]["ProblemDetails"];
+        };
+      };
+      /** @description Conflict */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": unknown;
+          "application/json": components["schemas"]["ProblemDetails"];
+        };
+      };
+      /** @description Unprocessable Content */
+      422: {
         headers: {
           [name: string]: unknown;
         };
