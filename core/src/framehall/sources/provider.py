@@ -220,6 +220,12 @@ class Provider(ABC):
         complete, so the download manager can tell the two apart and resume.
         The provider checks the download permission itself as well. On
         cancellation it stops any thread or process it started.
+
+        ``fetch`` may raise, other than by being cancelled, only after every
+        thread and child process it started has stopped: the download
+        manager closes the work directory as soon as ``fetch`` returns or
+        raises, and only a cancelled attempt (or one stopped at its time
+        limit) keeps it open for a while (DOWNLOADS.md section 9).
         """
         raise self._unsupported(Capability.DOWNLOAD)
 

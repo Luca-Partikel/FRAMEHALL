@@ -63,7 +63,10 @@ is `/proc/<pid>/fd/<n>` of the work directory the attempt holds open
 (DJ-7c): providers use it as given and never resolve it, because the
 resolved path could lead somewhere else by the time they write. It checks the download
 permission again and stops any thread or process it started when the
-attempt is cancelled. The download manager probes the file, chooses its
+attempt is cancelled. It may raise, other than by being cancelled, only
+after every thread and child process it started has stopped: the work
+directory is closed as soon as `fetch` returns or raises (LW-1). The
+download manager probes the file, chooses its
 extension and places it ([DOWNLOADS.md](DOWNLOADS.md) section 9).
 
 `SearchQuery` holds a text (at most 200 characters), optional exact channel
