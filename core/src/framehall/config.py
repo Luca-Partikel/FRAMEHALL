@@ -32,6 +32,19 @@ _FILE_BACKED = ("database_url", "redis_url")
 _QUEUE_NAME = re.compile(r"^[a-z][a-z0-9_]{0,31}$")
 MAX_QUEUE_CONCURRENCY = 64
 DEFAULT_WORKER_QUEUES = {"default": 2, "media": 1, "transcode": 1, "sources": 2}
+# Folders of the data directory that hold FRAMEHALL's own state (docs/ARCHITECTURE.md
+# storage layout). Libraries never use them, nor anything above or below them.
+DATA_FOLDERS = (
+    "config",
+    "database",
+    "downloads",
+    "transcode",
+    "metadata",
+    "cache",
+    "backups",
+    "logs",
+)
+MAX_MEDIA_ROOTS = 64
 
 
 def parse_worker_queues(spec: str, defaults: Mapping[str, int] | None = None) -> dict[str, int]:
@@ -102,6 +115,12 @@ class Settings(BaseSettings):
     worker_shutdown_grace_seconds: int = Field(default=30, ge=0, le=3600)
     # How often an open event socket re-reads its session, role and profile.
     events_revalidate_seconds: float = Field(default=60.0, gt=0, le=3600)
+    # Directories that libraries may use, comma-separated. Server configuration
+    # only: the API cannot change them, so an administrator account alone
+    # cannot point a library at system files. Mount them read-only.
+    media_roots: Annotated[list[Path], NoDecode] = Field(
+        default_factory=lambda: [Path("/srv/framehall/media")]
+    )
 
     @model_validator(mode="before")
     @classmethod
@@ -157,6 +176,28 @@ class Settings(BaseSettings):
             raise ValueError(msg)
         return self
 
+    @field_validator("media_roots", mode="before")
+    @classmethod
+    def _split_media_roots(cls, value: Any) -> Any:
+        if isinstance(value, str):
+            return [item.strip() for item in value.split(",") if item.strip()]
+        return value
+
+    @field_validator("media_roots")
+    @classmethod
+    def _check_media_roots(cls, value: list[Path]) -> list[Path]:
+        if len(value) > MAX_MEDIA_ROOTS:
+            msg = f"media_roots: at most {MAX_MEDIA_ROOTS} directories"
+            raise ValueError(msg)
+        roots: list[Path] = []
+        for item in value:
+            if not item.is_absolute() or "\x00" in str(item):
+                msg = f"media_roots: {str(item)!r} is not an absolute path"
+                raise ValueError(msg)
+            if item not in roots:
+                roots.append(item)
+        return roots
+
     @field_validator("worker_queues", mode="before")
     @classmethod
     def _parse_worker_queues(cls, value: Any) -> Any:
@@ -185,6 +226,11 @@ class Settings(BaseSettings):
         if cookies or platform == "web":
             return timedelta(days=self.session_max_age_web_days)
         return timedelta(days=self.session_max_age_app_days)
+
+    @property
+    def protected_dirs(self) -> list[Path]:
+        """FRAMEHALL's own directories, which no library may contain or lie in."""
+        return [self.config_dir, *(self.data_dir / name for name in DATA_FOLDERS)]
 
     @property
     def effective_cookie_secure(self) -> CookieSecure:

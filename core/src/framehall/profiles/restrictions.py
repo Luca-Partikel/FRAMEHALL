@@ -29,6 +29,7 @@ from typing import Any
 
 from sqlalchemy import ColumnElement, and_, exists, select, true
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import QueryableAttribute
 
 from framehall.api.errors import AppError
 from framehall.auth.dependencies import Principal
@@ -51,7 +52,9 @@ class ContentRestriction:
             return not self.hide_unrated
         return self.max_age_rating is None or age_rating <= self.max_age_rating
 
-    def where(self, age_rating: ColumnElement[Any]) -> ColumnElement[bool]:
+    def where(
+        self, age_rating: ColumnElement[Any] | QueryableAttribute[Any]
+    ) -> ColumnElement[bool]:
         """SQL condition on an age rating column, for ``select(...).where(...)``."""
         conditions: list[ColumnElement[bool]] = []
         if self.max_age_rating is not None:

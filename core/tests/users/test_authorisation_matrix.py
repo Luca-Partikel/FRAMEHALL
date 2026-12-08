@@ -14,6 +14,7 @@ from __future__ import annotations
 import uuid
 from dataclasses import dataclass, field
 from functools import cache
+from pathlib import Path
 from typing import Any
 
 import httpx
@@ -28,11 +29,14 @@ from framehall.auth.permissions import (
     can_manage,
     has_permission,
 )
+from framehall.config import Settings
 from framehall.db.ids import uuid7
 from framehall.db.session import create_sessionmaker
+from framehall.library.models import Library, LibraryKind, LibraryRoot
 from framehall.profiles.models import Profile
 from framehall.users.models import User, UserRole
 from tests.accounts import PASSWORD, UserFactory, bearer, login
+from tests.conftest import SettingsFactory
 
 ROLES = ("anonymous", "child", "user", "admin", "superadmin")
 NEW_PASSWORD = "a brand new passphrase 42"
@@ -49,6 +53,7 @@ BACKEND_PREFIXES = (
     "/api/v1/events",
     "/api/v1/settings",
     "/api/v1/audit",
+    "/api/v1/libraries",
 )
 
 # Endpoints that take no access token by design.
@@ -78,6 +83,8 @@ ADMINS_ONLY_READ = (401, 403, 403, 200, 200)
 ADMINS_ONLY_CREATE = (401, 403, 403, 201, 201)
 SIGNED_IN = (401, 200, 200, 200, 200)
 SIGNED_IN_NO_CONTENT = (401, 204, 204, 204, 204)
+# Content lists need a profile on CHILD accounts (409 profile_required until one is selected).
+CONTENT = (401, 409, 200, 200, 200)
 # Everyone but CHILD accounts manages their own profiles.
 PROFILE_MANAGERS = (401, 403, 200, 200, 200)
 PROFILE_MANAGERS_NO_CONTENT = (401, 403, 204, 204, 204)
@@ -132,6 +139,19 @@ MATRIX = (
         ADMINS_ONLY_CREATE,
         body={"display_name": "Tom junior", "is_child": True, "max_age_rating": 12},
     ),
+    # {library_id} is a library with one root; {media} is the server's media folder.
+    Case("GET", "/api/v1/libraries", CONTENT),
+    Case(
+        "POST",
+        "/api/v1/libraries",
+        ADMINS_ONLY_CREATE,
+        body={"name": "Filme", "kind": "movies", "roots": ["{media}/Filme"]},
+    ),
+    Case("GET", "/api/v1/libraries/folders", ADMINS_ONLY_READ),
+    Case("GET", "/api/v1/libraries/{library_id}", CONTENT),
+    Case("PATCH", "/api/v1/libraries/{library_id}", ADMINS_ONLY_READ, body={"language": "de"}),
+    Case("DELETE", "/api/v1/libraries/{library_id}", (401, 403, 403, 204, 204)),
+    Case("POST", "/api/v1/libraries/{library_id}/scan", (401, 403, 403, 202, 202)),
 )
 
 CALLERS = {
@@ -140,6 +160,30 @@ CALLERS = {
     "admin": ("adam", UserRole.ADMIN),
     "superadmin": ("root", UserRole.SUPERADMIN),
 }
+
+
+@pytest.fixture
+def media_dir(tmp_path: Path) -> Path:
+    media = tmp_path / "media"
+    for name in ("Filme", "Serien"):
+        (media / name).mkdir(parents=True)
+    return media
+
+
+@pytest.fixture
+def settings(make_settings: SettingsFactory, media_dir: Path) -> Settings:
+    return make_settings(media_roots=[media_dir])
+
+
+@pytest.fixture
+async def library(db_engine: AsyncEngine, media_dir: Path) -> uuid.UUID:
+    async with create_sessionmaker(db_engine)() as db:
+        library = Library(id=uuid7(), name="Serien", kind=LibraryKind.SHOWS)
+        db.add(library)
+        await db.flush()
+        db.add(LibraryRoot(library_id=library.id, path=str((media_dir / "Serien").resolve())))
+        await db.commit()
+        return library.id
 
 
 @cache
@@ -191,6 +235,8 @@ async def test_authorisation_matrix(
     client: httpx.AsyncClient,
     create_user: UserFactory,
     db_engine: AsyncEngine,
+    library: uuid.UUID,
+    media_dir: Path,
     case: Case,
     role: str,
 ) -> None:
@@ -213,8 +259,13 @@ async def test_authorisation_matrix(
     # {session_id}: the caller's own second session under /auth, the target's otherwise.
     session_id = own_session_id if case.path.startswith("/api/v1/auth") else target_session
     profile_id = extra_profiles.get(role, uuid.uuid4())
-    path = case.path.format(user_id=target.id, session_id=session_id, profile_id=profile_id)
-    response = await client.request(case.method, path, json=case.body, headers=headers)
+    path = case.path.format(
+        user_id=target.id, session_id=session_id, profile_id=profile_id, library_id=library
+    )
+    body = case.body
+    if body is not None and "roots" in body:
+        body = {**body, "roots": [root.format(media=media_dir) for root in body["roots"]]}
+    response = await client.request(case.method, path, json=body, headers=headers)
 
     expected = case.expected[ROLES.index(role)]
     assert response.status_code == expected, response.text
@@ -260,6 +311,7 @@ def test_role_permissions() -> None:
         Permission.SESSIONS_MANAGE,
         Permission.PROFILES_MANAGE,
         Permission.PROFILES_RESTRICT,
+        Permission.LIBRARIES_MANAGE,
     }
     assert ROLE_PERMISSIONS[UserRole.USER] == {Permission.PROFILES_MANAGE}
     assert not any(has_permission(UserRole.CHILD, permission) for permission in Permission)

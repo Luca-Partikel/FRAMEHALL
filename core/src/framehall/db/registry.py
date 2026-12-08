@@ -22,6 +22,7 @@ MODEL_MODULES: tuple[str, ...] = (
     "framehall.profiles.models",
     "framehall.auth.models",
     "framehall.jobs.models",
+    "framehall.library.models",
 )
 
 

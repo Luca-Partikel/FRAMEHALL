@@ -35,6 +35,8 @@ class Permission(enum.StrEnum):
     # Set content restrictions (``is_child``, ``max_age_rating``) and manage the
     # profiles of other accounts (AUTH_REQUIREMENTS AZ-4).
     PROFILES_RESTRICT = "profiles.restrict"
+    # Create, change, scan and delete libraries; edit item metadata.
+    LIBRARIES_MANAGE = "libraries.manage"
 
 
 ROLE_PERMISSIONS: dict[UserRole, frozenset[Permission]] = {
@@ -46,6 +48,7 @@ ROLE_PERMISSIONS: dict[UserRole, frozenset[Permission]] = {
             Permission.SESSIONS_MANAGE,
             Permission.PROFILES_MANAGE,
             Permission.PROFILES_RESTRICT,
+            Permission.LIBRARIES_MANAGE,
         }
     ),
     UserRole.USER: frozenset({Permission.PROFILES_MANAGE}),
@@ -111,3 +114,4 @@ UsersManager = Annotated[Principal, Depends(require(Permission.USERS_MANAGE))]
 SessionsManager = Annotated[Principal, Depends(require(Permission.SESSIONS_MANAGE))]
 ProfilesManager = Annotated[Principal, Depends(require(Permission.PROFILES_MANAGE))]
 ProfilesRestrictor = Annotated[Principal, Depends(require(Permission.PROFILES_RESTRICT))]
+LibrariesManager = Annotated[Principal, Depends(require(Permission.LIBRARIES_MANAGE))]
