@@ -5,19 +5,23 @@ Python server and worker of FRAMEHALL (package `framehall`). Architecture:
 
 ## Status
 
-This is the **foundation skeleton**. It contains:
+Foundation skeleton plus the database foundation (WP-B1). It contains:
 
 - settings from `FRAMEHALL_*` environment variables (with `*_FILE` variants for secrets)
 - structured JSON logging with redaction of sensitive fields
 - the FastAPI application factory with request ids and RFC 9457 problem-details errors
 - `GET /health/live`, `GET /health/ready` (PostgreSQL, Redis, schema version)
 - `GET /api/v1/system/info` and the OpenAPI document at `/api/v1/openapi.json`
-- the async database layer, UUIDv7 ids and Alembic with an empty migration history
+- the async database layer, UUIDv7 ids, naming conventions and the first Alembic
+  migration: `server_instance`, `users`, `profiles`, `auth_sessions`,
+  `audit_events` (schema in [`docs/DATABASE.md`](../docs/DATABASE.md)), plus
+  `record_audit_event()` for writing audit records
 - the CLI: `framehall serve | migrate | check-config`
 - a test suite that runs against real PostgreSQL and Redis
 
-It does **not** yet contain authentication, users, profiles, jobs, events or
-any media functionality. Those are the Backend, Media Engine and Source
+It does **not** yet contain authentication, user or profile endpoints, jobs,
+events or any media functionality: the tables exist, the API using them does
+not. Those are the Backend, Media Engine and Source
 Manager work packages in [`docs/TASKS.md`](../docs/TASKS.md).
 
 ## Development setup
@@ -44,8 +48,10 @@ uv run mypy
 uv run pytest
 ```
 
-The tests create a throwaway database per test session (the role in
-`FRAMEHALL_TEST_DATABASE_URL` needs `CREATEDB`) and use Redis database 15.
+The tests create throwaway databases (the role in
+`FRAMEHALL_TEST_DATABASE_URL` needs `CREATEDB`): one migrated database per test
+session, rolled back after each test that uses `db_session`, and an empty one
+for each migration test. They use Redis database 15.
 
 | Variable | Default |
 | --- | --- |
@@ -59,6 +65,11 @@ uv run alembic revision --autogenerate -m "describe the change"
 uv run alembic upgrade head
 uv run alembic downgrade -1
 ```
+
+Review every generated revision by hand (server defaults, check constraints,
+downgrade). Write enumerations as `sa.String` plus a named check constraint.
+New model modules are listed in `src/framehall/db/registry.py`.
+`tests/test_migrations.py` fails when the models and the migrations disagree.
 
 Keep exactly one head: before merging, rebase on `main` and point the new
 revision's `down_revision` at the current head. `tests/test_migrations.py`
