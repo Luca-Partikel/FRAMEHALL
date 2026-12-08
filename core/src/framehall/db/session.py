@@ -15,6 +15,8 @@ def create_engine(settings: Settings) -> AsyncEngine:
     return _create_async_engine(
         settings.database_url.get_secret_value(),
         pool_pre_ping=True,
+        # Bound values (token hashes, user names) stay out of exception messages and logs.
+        hide_parameters=True,
         pool_size=10,
         max_overflow=10,
     )

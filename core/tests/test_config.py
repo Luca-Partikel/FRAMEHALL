@@ -20,6 +20,8 @@ def _clean_env(monkeypatch: pytest.MonkeyPatch) -> None:
         "FRAMEHALL_REDIS_URL_FILE",
         "FRAMEHALL_SERVER_NAME",
         "FRAMEHALL_TRUSTED_PROXIES",
+        "FRAMEHALL_ENVIRONMENT",
+        "FRAMEHALL_COOKIE_SECURE",
     ):
         monkeypatch.delenv(name, raising=False)
 
@@ -79,3 +81,33 @@ def test_secrets_are_not_in_repr_or_redacted_output() -> None:
     assert "r3dis-pw" not in dumped
     assert "db.internal" in dumped  # host stays visible for diagnostics
     assert settings.redacted()["redis_url"] == "redis://user:***@cache:6379/0"
+
+
+@pytest.mark.parametrize(
+    ("environment", "configured", "effective", "plain_http_opt_in"),
+    [
+        ("production", None, "always", False),
+        ("production", "always", "always", False),
+        ("production", "auto", "auto", True),
+        ("production", "never", "never", True),
+        ("development", None, "auto", False),
+        ("test", None, "auto", False),
+        ("development", "never", "never", False),
+    ],
+)
+def test_cookie_secure_defaults_to_https_in_production(
+    environment: str, configured: str | None, effective: str, plain_http_opt_in: bool
+) -> None:
+    settings = Settings.model_validate(
+        {"database_url": DB_URL, "environment": environment, "cookie_secure": configured}
+    )
+    assert settings.effective_cookie_secure == effective
+    assert settings.allows_plain_http_cookies is plain_http_opt_in
+    assert settings.redacted()["cookie_secure"] == effective
+
+
+def test_cookie_secure_is_read_from_the_environment(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("FRAMEHALL_DATABASE_URL", DB_URL)
+    monkeypatch.setenv("FRAMEHALL_ENVIRONMENT", "production")
+    monkeypatch.setenv("FRAMEHALL_COOKIE_SECURE", "auto")
+    assert Settings().allows_plain_http_cookies is True

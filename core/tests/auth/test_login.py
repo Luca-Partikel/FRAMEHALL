@@ -6,6 +6,7 @@ from datetime import UTC, datetime, timedelta
 
 import httpx
 from argon2 import PasswordHasher
+from fastapi import FastAPI
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from framehall.app import create_app
@@ -108,6 +109,22 @@ async def test_brute_force_on_an_account_is_limited(
     assert response.status_code == 429
     assert response.json()["code"] == "rate_limited"
     assert 0 < int(response.headers["Retry-After"]) <= 15 * 60
+
+
+async def test_failures_elsewhere_do_not_lock_the_owner_out(
+    app: FastAPI, client: httpx.AsyncClient, create_user: UserFactory
+) -> None:
+    await create_user()
+    for _ in range(10):
+        response = await client.post("/api/v1/auth/login", json=login_body(password="guess"))
+        assert response.status_code == 401
+    assert (await client.post("/api/v1/auth/login", json=login_body())).status_code == 429
+
+    # The owner on another address still gets in.
+    transport = httpx.ASGITransport(app=app, client=("192.0.2.44", 50000))
+    async with httpx.AsyncClient(transport=transport, base_url="http://framehall.test") as other:
+        response = await other.post("/api/v1/auth/login", json=login_body())
+    assert response.status_code == 200
 
 
 async def test_successful_login_resets_the_failure_count(

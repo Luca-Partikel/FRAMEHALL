@@ -11,17 +11,20 @@ import ipaddress
 import uuid
 from dataclasses import dataclass
 from typing import Annotated
+from urllib.parse import urlsplit
 
 from fastapi import Depends, Request, Response
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from framehall.api.errors import AppError
 from framehall.api.middleware import request_id_from_scope
 from framehall.auth.models import AuthSession
 from framehall.auth.rate_limit import RateLimiter
 from framehall.auth.service import (
     ACCESS_TOKEN_TTL,
     REFRESH_TOKEN_TTL,
+    CsrfError,
     IssuedTokens,
     NotAuthenticatedError,
     authenticate,
@@ -99,6 +102,7 @@ async def get_principal(
         token, via_cookie = cookie, True
     auth_session, user = await authenticate(db, token, client_ip(request))
     if via_cookie and request.method not in SAFE_METHODS:
+        check_same_origin(request)
         check_csrf(auth_session, request.headers.get(CSRF_HEADER))
     return Principal(user=user, session=auth_session, via_cookie=via_cookie)
 
@@ -106,10 +110,72 @@ async def get_principal(
 CurrentPrincipal = Annotated[Principal, Depends(get_principal)]
 
 
+class HttpsRequiredError(AppError):
+    def __init__(self) -> None:
+        super().__init__(
+            400,
+            "https_required",
+            "Browser sign-in needs HTTPS on this server. Open it with https:// "
+            "or ask the administrator.",
+        )
+
+
+def _is_loopback(request: Request) -> bool:
+    address = client_ip(request)
+    return address is not None and address.is_loopback
+
+
+def ensure_cookie_transport(request: Request, settings: Settings) -> None:
+    """Refuse cookie sessions over plain HTTP unless the administrator opted in.
+
+    With ``Secure`` cookies a browser silently drops them on ``http://``; a
+    clear error is better. Loopback clients are exempt: browsers accept
+    ``Secure`` cookies from ``http://localhost``.
+    """
+    if (
+        settings.effective_cookie_secure == "always"
+        and request.url.scheme != "https"
+        and not _is_loopback(request)
+    ):
+        raise HttpsRequiredError
+
+
+_DEFAULT_PORTS = {"http": 80, "https": 443}
+
+
+def _origin_tuple(scheme: str, netloc: str) -> tuple[str, str, int | None] | None:
+    try:
+        parts = urlsplit(f"{scheme}://{netloc}")
+        port = parts.port or _DEFAULT_PORTS.get(scheme)
+    except ValueError:
+        return None
+    if not parts.hostname:
+        return None
+    return scheme, parts.hostname.lower(), port
+
+
+_CROSS_SITE = "The request came from another site."
+
+
+def check_same_origin(request: Request) -> None:
+    """Reject cross-site browser requests (defence in depth next to SameSite and CSRF)."""
+    if request.headers.get("sec-fetch-site") == "cross-site":
+        raise CsrfError(_CROSS_SITE)
+    origin = request.headers.get("origin")
+    if origin is None:
+        return
+    parsed = urlsplit(origin)
+    own = _origin_tuple(request.url.scheme, request.headers.get("host", ""))
+    theirs = _origin_tuple(parsed.scheme, parsed.netloc) if parsed.scheme else None
+    if own is None or theirs is None or own != theirs:
+        raise CsrfError(_CROSS_SITE)
+
+
 def _secure(request: Request, settings: Settings) -> bool:
-    if settings.cookie_secure == "always":
+    mode = settings.effective_cookie_secure
+    if mode == "always":
         return True
-    if settings.cookie_secure == "never":
+    if mode == "never":
         return False
     return request.url.scheme == "https"
 

@@ -52,18 +52,17 @@ async def test_fresh_server_requires_setup_and_issues_a_private_token(
     assert len(token) > 40
 
 
-async def test_setup_token_is_logged_once(
+async def test_setup_token_is_never_logged(
     make_settings: SettingsFactory, capsys: pytest.CaptureFixture[str]
 ) -> None:
     settings = make_settings()
     async for _ in open_client(create_app(settings)):
         pass
     token = _token(settings)
-    async for _ in open_client(create_app(settings)):  # restart: the token is not logged again
-        pass
     output = capsys.readouterr().err
-    assert output.count(token) == 1
     assert "setup_required" in output
+    assert str(setup_token_path(settings)) in output
+    assert token not in output
 
 
 async def test_no_default_credentials(client: httpx.AsyncClient, db_engine: AsyncEngine) -> None:
@@ -137,6 +136,21 @@ async def test_concurrent_setup_creates_one_superadmin(
     )
     assert sorted(response.status_code for response in responses) == [201, 409]
     assert await fetch_value(db_engine, "SELECT count(*) FROM users") == 1
+
+
+@pytest.mark.parametrize(
+    "password",
+    ["fourteen chars", "my luca password is long", "framehall rocks forever"],
+)
+async def test_superadmin_password_policy(
+    client: httpx.AsyncClient, settings: Settings, password: str
+) -> None:
+    """At least 15 characters, without the username or the product name."""
+    response = await client.post(
+        "/api/v1/setup", json=_setup_body(_token(settings), password=password)
+    )
+    assert response.status_code == 422
+    assert response.json()["code"] == "weak_password"
 
 
 @pytest.mark.parametrize(

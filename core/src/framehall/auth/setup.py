@@ -6,8 +6,9 @@ with the first administrator's credentials; creating that account consumes
 the token. There are no default credentials.
 
 The token is created when the API starts and setup is still required, and on
-demand with ``framehall setup-token`` (installer, recovery). It is logged once
-when created, as ADR-0006 specifies, so ``docker compose logs`` shows it.
+demand with ``framehall setup-token`` (installer, recovery). The log names the
+file and the command, never the token itself: logs are often collected and
+kept elsewhere (THREAT_MODEL AUTH-03).
 """
 
 from __future__ import annotations
@@ -85,9 +86,11 @@ async def ensure_setup_token(
     if not required:
         remove_setup_token(settings)
         return
-    if read_setup_token(settings) is not None:
-        log.warning("setup_required", path=str(path), hint="use the setup token in this file")
-        return
-    code = write_setup_token(settings)
-    # Logged once, on purpose (ADR-0006): the operator needs it to open the wizard.
-    log.warning("setup_required", path=str(path), setup_code=code)
+    if read_setup_token(settings) is None:
+        write_setup_token(settings)
+    log.warning(
+        "setup_required",
+        path=str(path),
+        hint="open the setup wizard with the setup token from this file, "
+        "or print a new one with `framehall setup-token`",
+    )

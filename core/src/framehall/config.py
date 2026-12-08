@@ -43,10 +43,11 @@ class Settings(BaseSettings):
     log_level: LogLevel = "INFO"
     log_format: LogFormat = "json"
     trusted_proxies: Annotated[list[str], NoDecode] = Field(default_factory=list)
-    # "auto": mark session cookies Secure when the request arrived over HTTPS
-    # (directly or through a trusted proxy). Browsers drop Secure cookies on
-    # plain HTTP, which home networks without TLS still use.
-    cookie_secure: CookieSecure = "auto"
+    # Secure flag of session cookies. Unset: "always" in production (HTTPS by
+    # default), "auto" otherwise. "auto" marks cookies Secure when the request
+    # arrived over HTTPS (directly or through a trusted proxy); setting "auto"
+    # or "never" in production is the explicit opt-in to plain HTTP.
+    cookie_secure: CookieSecure | None = None
 
     @model_validator(mode="before")
     @classmethod
@@ -80,6 +81,17 @@ class Settings(BaseSettings):
             raise ValueError(msg)
         return value
 
+    @property
+    def effective_cookie_secure(self) -> CookieSecure:
+        if self.cookie_secure is not None:
+            return self.cookie_secure
+        return "always" if self.environment == "production" else "auto"
+
+    @property
+    def allows_plain_http_cookies(self) -> bool:
+        """True when production was explicitly opted in to cookies over plain HTTP."""
+        return self.environment == "production" and self.effective_cookie_secure != "always"
+
     def database_url_redacted(self) -> str:
         return make_url(self.database_url.get_secret_value()).render_as_string(hide_password=True)
 
@@ -98,6 +110,7 @@ class Settings(BaseSettings):
         data = self.model_dump(mode="json", exclude={"database_url_file", "redis_url_file"})
         data["database_url"] = self.database_url_redacted()
         data["redis_url"] = self.redis_url_redacted()
+        data["cookie_secure"] = self.effective_cookie_secure
         return data
 
 
