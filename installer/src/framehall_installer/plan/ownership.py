@@ -205,6 +205,18 @@ def invoking_ids(environ: Mapping[str, str]) -> tuple[int | None, int | None]:
     return number("SUDO_UID"), number("SUDO_GID")
 
 
+def bundle_hint(bundle: str) -> str:
+    """What to do about a bundle someone else could change: use a copy of your own.
+
+    Not chown or chmod: they keep the files, and a write handle another user
+    opened while they were writable keeps working.
+    """
+    return (
+        f"Copy it to a directory of your own (cp -r {bundle} ~/framehall-deploy) and pass "
+        "--deploy-dir with the copy; changing its owner or mode is not enough."
+    )
+
+
 def bundle_problems(
     bundle: str,
     *,

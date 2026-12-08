@@ -34,7 +34,7 @@ from framehall_installer.detect.ports import DEFAULT_PORTS
 from framehall_installer.detect.storage import PathSpace, space_for_path
 from framehall_installer.manage import cli as manage_cli
 from framehall_installer.plan.executor import DeployRunner
-from framehall_installer.plan.ownership import bundle_problems, data_root_problems
+from framehall_installer.plan.ownership import bundle_hint, bundle_problems, data_root_problems
 from framehall_installer.plan.project import BundleError, check_bundle
 from framehall_installer.plan.runner import PreviewRunner, Runner
 from framehall_installer.plan.settings import (
@@ -252,9 +252,7 @@ def _install(args: argparse.Namespace) -> int:
             details = " ".join(problem.message for problem in unsafe)
             return _fail(
                 f"the deployment bundle {bundle} could be changed by another user, and the "
-                f"installer runs its files as root: {details} It must belong to root or to "
-                "you (sudo) and must not be writable by others: chmod -R go-w on it, or use "
-                "a copy of your own."
+                f"installer runs its files as root: {details} {bundle_hint(bundle)}"
             )
 
     host: Host
