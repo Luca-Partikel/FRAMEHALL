@@ -75,7 +75,9 @@ Implementation notes:
   idempotency key `periodic`, due `every` after the previous job ended
   (succeeded, failed or cancelled; at once if none did). The cycle so goes
   on after failures and outages without a scheduler process; a paused job
-  pauses it. Their succeeded jobs are purged after a day (or two cycles).
+  pauses it. Only jobs on the type's own queue count, and an end in the
+  future is ignored. Their succeeded jobs are purged after a day (or two
+  cycles).
 - Progress is stored on the job (at most one write per second); publishing
   `job.progress` events is WP-B6.
 

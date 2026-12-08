@@ -8,6 +8,7 @@ from datetime import timedelta
 import pytest
 from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+from structlog.testing import capture_logs
 
 from framehall.jobs import JobContext, JobState, JobType, pause_job, resume_job
 from framehall.jobs.models import ACTIVE_STATES, Job
@@ -206,3 +207,53 @@ async def test_old_successes_of_periodic_types_are_purged(
         (job.state.value, job.finished_at is not None) for job in await _jobs(sessionmaker)
     )
     assert left == [("failed", True), ("succeeded", True)]
+
+
+async def test_jobs_elsewhere_or_ending_in_the_future_do_not_move_the_cycle(
+    registry: JobTypeRegistry, sessionmaker: async_sessionmaker[AsyncSession]
+) -> None:
+    """Security PJ-1: rows of the type on another queue (which the downloader's
+    role could write on ``sources``) and ends in the future are ignored."""
+    tick = _tick(registry)
+    for ago, queue in ((timedelta(days=-3650), "default"), (timedelta(seconds=10), "sources")):
+        await _schedule(sessionmaker, [tick])
+        job = (await _jobs(sessionmaker))[-1]
+        await _end(sessionmaker, job, JobState.SUCCEEDED, ago)
+        async with sessionmaker() as db:
+            await db.execute(update(Job).where(Job.id == job.id).values(queue=queue))
+            await db.commit()
+    assert await _schedule(sessionmaker, [tick]) == 1
+    newest = (await _jobs(sessionmaker))[-1]
+    async with sessionmaker() as db:
+        assert newest.run_after <= await database_now(db)
+
+    # Retention leaves the other queue's rows to their own owners.
+    await _end(sessionmaker, newest, JobState.SUCCEEDED, timedelta(days=2))
+    async with sessionmaker() as db:
+        await db.execute(
+            update(Job)
+            .where(Job.queue == "sources")
+            .values(finished_at=func.clock_timestamp() - timedelta(days=2))
+        )
+        assert await purge_periodic_jobs(db, [tick]) == 1
+        await db.commit()
+    assert [job.queue for job in await _jobs(sessionmaker)] == ["default", "sources"]
+
+
+async def test_an_unfinished_job_on_another_queue_is_reported(
+    registry: JobTypeRegistry, sessionmaker: async_sessionmaker[AsyncSession]
+) -> None:
+    """Its idempotency key blocks the next job, so the stall is logged."""
+    tick = _tick(registry)
+    await _schedule(sessionmaker, [tick])
+    async with sessionmaker() as db:
+        await db.execute(update(Job).values(queue="sources"))
+        await db.commit()
+    with capture_logs() as logs:
+        assert await _schedule(sessionmaker, [tick]) == 0
+    assert {
+        "event": "periodic_job_on_another_queue",
+        "job_type": "test.tick",
+        "queue": "sources",
+        "log_level": "error",
+    } in logs

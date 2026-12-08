@@ -23,6 +23,7 @@ from framehall.config import Settings
 from framehall.db.roles import DOWNLOADER_ROLE
 from framehall.db.session import create_sessionmaker
 from framehall.jobs.models import Job, JobEvent, JobState
+from framehall.jobs.registry import load_job_types
 from framehall.jobs.service import enqueue, purge_finished_jobs
 from framehall.jobs.types import JobContext, JobType, JobTypeRegistry
 from framehall.jobs.worker import Worker, WorkerConfig
@@ -183,6 +184,10 @@ async def test_the_role_sees_and_changes_only_its_own_jobs(
         ("transcode", "media.stream"),
         ("transcode", "library.scan"),
         ("default", "sources.download"),
+        # Security PJ-1: another queue's type on sources would hold its key.
+        ("sources", "library.keyframes"),
+        ("sources", "library.metadata"),
+        ("sources", "media.stream.sweep"),
     ):
         async with downloader.connect() as connection:
             with pytest.raises(ProgrammingError, match="row-level security"):
@@ -218,10 +223,38 @@ async def test_the_role_sees_and_changes_only_its_own_jobs(
                     {"id": uuid.uuid4(), "payload": payload},
                 )
 
+    # Nor may it turn a job of its own into another type.
+    async with downloader.connect() as connection:
+        with pytest.raises(ProgrammingError, match="row-level security"):
+            await connection.execute(
+                text("UPDATE jobs SET type = 'media.stream.sweep' WHERE id = :id"), {"id": own}
+            )
+
     async with create_sessionmaker(db_engine)() as db:
         rows = await db.execute(text("SELECT id, priority FROM jobs"))
         states = {job_id: priority for job_id, priority in rows}
     assert states == {own: 9, scan: 0, media: 0, transcode: 0}
+
+
+async def test_the_role_writes_exactly_the_job_types_of_its_queue(
+    downloader: AsyncEngine,
+) -> None:
+    """Every registered type on ``sources`` is allowed and no other: a new
+    type on that queue needs a migration that adds it to the policies."""
+    for job_type in load_job_types():
+        async with downloader.connect() as connection:
+            insert = connection.execute(
+                text(
+                    "INSERT INTO jobs (id, type, queue, state, priority, payload, "
+                    "max_attempts) VALUES (:id, :type, 'sources', 'queued', 0, '{}', 1)"
+                ),
+                {"id": uuid.uuid4(), "type": job_type.name},
+            )
+            if job_type.queue == "sources":
+                await insert
+            else:
+                with pytest.raises(ProgrammingError, match="row-level security"):
+                    await insert
 
 
 @pytest.mark.parametrize(
@@ -274,7 +307,8 @@ async def test_a_worker_on_the_role_imports_and_asks_for_a_scan(
         library_id = library.id
 
     registry = JobTypeRegistry()
-    imports = JobType("test.import", Imported, queue="sources", registry=registry)
+    # The role writes only the job types of the sources queue (Security PJ-1).
+    imports = JobType("sources.download", Imported, queue="sources", registry=registry)
 
     @imports.handler
     async def handle(payload: Imported, context: JobContext) -> None:

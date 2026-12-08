@@ -104,8 +104,9 @@ providers, downloads and import roots), `138ee0200c0d` (WP-B11:
 metadata, artwork, people and ratings), `3b7e41a3071a` (row-level
 security and column grants for the downloader's role) and `36e6d6cb4379`
 (the downloader's role may queue only normal scans), `05d02150bbae`
-(profile pictures), `e6f674e4b4e9` (search: folded titles and names) and
-`4c1f7e2a9b35` (WP-S9, the Source Manager's tasks).
+(profile pictures), `e6f674e4b4e9` (search: folded titles and names),
+`4c1f7e2a9b35` (WP-S9, the Source Manager's tasks) and `f70518fad691`
+(the downloader's role writes only the job types of the `sources` queue).
 All ids are UUIDv7, all
 timestamps `timestamptz`.
 
@@ -610,10 +611,18 @@ restrict:
 
 | Table | Command | Rows |
 | --- | --- | --- |
-| `jobs` | `SELECT` | `queue = 'sources'`, or scans (`type = 'library.scan' AND queue = 'media'`): queueing a scan returns it and finds a waiting one |
+| `jobs` | `SELECT` | Its own jobs, or scans (`type = 'library.scan' AND queue = 'media'`): queueing a scan returns it and finds a waiting one |
 | `jobs` | `INSERT` | Its own jobs, and a normal scan after an import (`payload->>'full'` missing or false; a full scan analyses every file again) |
-| `jobs` | `UPDATE`, `DELETE` | `queue = 'sources'` only, before and after the change |
+| `jobs` | `UPDATE`, `DELETE` | Its own jobs only, before and after the change |
 | `job_events` | `SELECT`, `INSERT` | Events of a job it may see |
+
+Its own jobs are `queue = 'sources'` with one of the job types declared on
+that queue (`sources.cleanup`, `sources.download`, `sources.lookup`,
+`sources.refresh`, `sources.tick`; Security PJ-1). Another queue's type on
+`sources` would hold that type's idempotency key without ever running, for
+example stopping a periodic type's cycle. A new job type on `sources`
+needs a migration that adds it to the four `jobs` policies;
+`tests/library/test_downloader_role.py` fails until it has one.
 
 So it cannot read other queues' payloads, cancel or change their runs, or
 hand the workers that run as the owner (worker, transcoder) any job but a
