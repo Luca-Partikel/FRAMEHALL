@@ -61,6 +61,7 @@ BACKEND_PREFIXES = (
     "/api/v1/people",
     "/api/v1/about",
     "/api/v1/search",
+    "/api/v1/downloads",
 )
 
 # Endpoints that take no access token by design.
@@ -194,6 +195,12 @@ MATRIX = (
     Case("GET", "/api/v1/people/{person_id}/image", (401, 409, 404, 404, 404)),
     Case("GET", "/api/v1/people/{person_id}", (401, 409, 404, 404, 404)),
     Case("GET", "/api/v1/search", CONTENT, params={"q": "matrix"}),
+    # Downloads belong to a profile; {download_id} names none.
+    Case("POST", "/api/v1/downloads", PROGRESS, body={"item_id": "{item_id}"}),
+    Case("GET", "/api/v1/downloads", PROGRESS),
+    Case("GET", "/api/v1/downloads/{download_id}", PROGRESS),
+    Case("DELETE", "/api/v1/downloads/{download_id}", PROGRESS),
+    Case("GET", "/api/v1/downloads/{download_id}/file", PROGRESS),
     Case("GET", "/api/v1/about/attributions", SIGNED_IN),
     Case("GET", "/api/v1/items/{item_id}/match-candidates", ADMINS_ONLY_READ),
     Case(
@@ -338,6 +345,7 @@ async def test_authorisation_matrix(
         item_id=item,
         kind="poster",
         person_id=uuid.uuid4(),
+        download_id=uuid.uuid4(),
     )
     body = case.body
     if body is not None and "roots" in body:

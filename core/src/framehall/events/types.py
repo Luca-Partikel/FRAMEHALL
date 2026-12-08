@@ -40,3 +40,7 @@ WATCHLIST_UPDATED = "watchlist.updated"
 # A playback session ended other than by its own player's stop (to the
 # sign-in session that started it); ``data``: ``session_id``, ``reason``.
 PLAYBACK_SESSION_ENDED = "playback.session.ended"
+# An offline download of a profile was created or changed state (to the
+# account's sockets where that profile is active); ``data``: ``download_id``,
+# ``state``, ``progress``.
+DOWNLOAD_UPDATED = "download.updated"
