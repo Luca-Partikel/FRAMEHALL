@@ -35,6 +35,8 @@ from framehall.sources.errors import (
     UrlRejectedError,
     UrlRejection,
 )
+from framehall.sources.http import FetchError, FetchFailure, SafeHttpClient, SafeResponse
+from framehall.sources.jsonlimits import MAX_NESTING, nesting_exceeds
 from framehall.sources.models import (
     Availability,
     CollectionKind,
@@ -50,6 +52,7 @@ from framehall.sources.models import (
     SubtitleTrack,
     Thumbnail,
 )
+from framehall.sources.netinfo import detect_network_rules
 from framehall.sources.provider import (
     Provider,
     ProviderConfig,
@@ -70,15 +73,18 @@ from framehall.sources.registry import (
 from framehall.sources.urls import (
     NetworkRules,
     NetworkScope,
+    Resolver,
     UrlPolicy,
     ValidatedUrl,
     check_destination,
     is_address_allowed,
+    system_resolver,
     validate_redirect,
     validate_url,
 )
 
 __all__ = [
+    "MAX_NESTING",
     "AcceptedUrl",
     "Availability",
     "Capability",
@@ -93,6 +99,8 @@ __all__ = [
     "DownloadRules",
     "DownloadStateError",
     "EgressProxy",
+    "FetchError",
+    "FetchFailure",
     "FilenameTemplateError",
     "InMemoryProviderStateStore",
     "InvalidCursorError",
@@ -119,7 +127,10 @@ __all__ = [
     "ProviderStatus",
     "ProviderTestResult",
     "RemoteItem",
+    "Resolver",
     "RightsBasis",
+    "SafeHttpClient",
+    "SafeResponse",
     "SearchOrder",
     "SearchPage",
     "SearchQuery",
@@ -135,7 +146,10 @@ __all__ = [
     "ValidatedUrl",
     "check_destination",
     "decide_download",
+    "detect_network_rules",
     "is_address_allowed",
+    "nesting_exceeds",
+    "system_resolver",
     "validate_redirect",
     "validate_url",
 ]

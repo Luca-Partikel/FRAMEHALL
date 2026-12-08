@@ -243,6 +243,15 @@ accepted = await registry.accept_url(raw)   # plus the DNS destination check
   whose certificate was checked for one name could otherwise serve another.
 - `GET` and `HEAD` only; 30 s timeout (10 s to connect); a fixed
   `User-Agent`. `iter_bytes(max_bytes=)` stops a body at a size limit.
+- Other modules that call remote services (metadata matching, artwork)
+  use it too, from `framehall.sources`: `SafeHttpClient`, `SafeResponse`,
+  `FetchError`, `FetchFailure`, with their own `UrlPolicy` (host
+  allowlist, HTTPS on 443, scope `PUBLIC`) whose `network` is the server's
+  `NetworkRules` (`detect_network_rules()` once at startup, the same rules
+  the provider registry gets). `system_resolver` is the production
+  resolver; tests pass a fake one. Decoded JSON from remote servers is
+  checked with `nesting_exceeds` (Python's decoder has no nesting limit of
+  its own on every version).
   Failures are `FetchError` with a code (`connection_failed`, `timeout`,
   `http_status`, `too_large`, `not_media`, `protocol_error`) and no URL.
 
