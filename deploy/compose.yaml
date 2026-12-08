@@ -72,6 +72,9 @@ x-core-environment: &core-environment
   FRAMEHALL_METADATA_PROVIDERS: ${FRAMEHALL_METADATA_PROVIDERS-tmdb,tvmaze}
   FRAMEHALL_METADATA_LANGUAGE: ${FRAMEHALL_METADATA_LANGUAGE:-en}
   FRAMEHALL_METADATA_COUNTRY: ${FRAMEHALL_METADATA_COUNTRY:-US}
+  # Search suggestions may look typed words up at the metadata providers;
+  # "false" keeps searches on this server.
+  FRAMEHALL_SEARCH_LOOKUPS: ${FRAMEHALL_SEARCH_LOOKUPS:-true}
 
 x-worker-healthcheck: &worker-healthcheck
   # Workers serve no HTTP, so the image's check (GET /health/ready) does not

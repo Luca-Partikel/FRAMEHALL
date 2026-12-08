@@ -308,7 +308,8 @@ If the new version does not become ready, the update rolls back by itself:
 `config/`, `metadata/` and the database come back from the backup and the
 previous version starts again. Without `--image` the image stays and only
 the Compose files of the bundle change; if nothing would change, `update`
-says so and stops.
+says so and stops. The new `.env` keeps every line that sets a variable the
+installer does not manage, such as `FRAMEHALL_SEARCH_LOOKUPS=false`.
 
 `rollback` goes back later by hand, to the version and data of a
 `before-update` backup (the latest unless one is named). Changes made since

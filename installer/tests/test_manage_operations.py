@@ -435,6 +435,22 @@ def test_an_update_prepares_backs_up_switches_and_records_the_version(tmp_path: 
     assert state.settings.core_image == "framehall-core:new"
 
 
+@pytest.mark.parametrize(
+    ("own_lines", "noted"),
+    [("", True), ("FRAMEHALL_SEARCH_LOOKUPS=false\n", False)],
+)
+def test_an_update_says_what_search_may_send(tmp_path: Path, own_lines: str, noted: bool) -> None:
+    installation = make_installation(tmp_path)
+    env = root_of(installation) / "config/compose/.env"
+    env.write_text(env.read_text() + own_lines)
+    ok, events = run(updated(installation), tmp_path)
+    assert ok, events
+    finished = events[-1]
+    assert finished.kind is EventKind.FINISHED
+    assert finished.message.startswith("FRAMEHALL is updated to framehall-core:new and ready.")
+    assert ("FRAMEHALL_SEARCH_LOOKUPS=false" in finished.message) is noted
+
+
 def test_an_update_that_fails_to_prepare_changes_nothing(tmp_path: Path) -> None:
     steps = FakeSteps(fail={StepKind.PULL_IMAGES: CommandFailedError(["docker"], "no network")})
     installation = make_installation(tmp_path, steps=steps)

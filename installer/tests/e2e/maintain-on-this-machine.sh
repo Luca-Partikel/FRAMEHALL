@@ -4,7 +4,8 @@
 # It installs FRAMEHALL for real, as root, then:
 #   1. backup, a change, restore: the change is gone, earlier data is back;
 #      a copy holding a file of another user is refused
-#   2. update to another image: backup first, new version recorded
+#   2. update to another image: backup first, new version recorded, the
+#      administrator's own .env line kept
 #   3. update to an image that does not start: rolls back by itself
 #   4. rollback by hand to the version before the first update
 #   5. diagnose finds a broken installation, repair fixes it
@@ -101,10 +102,18 @@ check_ready "$https" --cacert "$ca"
 
 log "2. update to another image"
 docker tag "$image" "$next"
+# The administrator's own setting stays; with search lookups off, the
+# summary has no search note.
+printf 'FRAMEHALL_SEARCH_LOOKUPS=false\n' >>"$data_root/config/compose/.env"
 maintain update --image "$next" --yes | tee "$work/update.out"
 grep -q "^FRAMEHALL is updated to $next and ready\.$" "$work/update.out" || fail "update failed"
 check_state complete "$next"
 grep -qxF "FRAMEHALL_IMAGE='$next'" "$data_root/config/compose/.env" || fail ".env not updated"
+grep -qxF "FRAMEHALL_SEARCH_LOOKUPS=false" "$data_root/config/compose/.env" ||
+    fail "the update dropped the administrator's FRAMEHALL_SEARCH_LOOKUPS line"
+[ "$(docker exec framehall-core-1 printenv FRAMEHALL_SEARCH_LOOKUPS)" = false ] ||
+    fail "Core does not get FRAMEHALL_SEARCH_LOOKUPS=false from .env"
+echo "the update kept FRAMEHALL_SEARCH_LOOKUPS=false from .env, and Core has it"
 first_update=$(backup_named before-update)
 [ -n "$first_update" ] || fail "no before-update backup"
 check_ready "$https" --cacert "$ca"

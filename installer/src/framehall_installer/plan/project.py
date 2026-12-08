@@ -10,13 +10,14 @@ installed system use the same files.
 from __future__ import annotations
 
 import os
+import re
 import stat
 import tempfile
 from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import Path
 
-from framehall_installer.plan.plan import Plan, access_file
+from framehall_installer.plan.plan import MANAGED_ENV_VARIABLES, Plan, access_file
 from framehall_installer.plan.settings import AccessMode
 
 # Files every bundle must have, relative to the bundle directory.
@@ -55,6 +56,69 @@ def check_bundle(directory: str) -> Path:
 
 def compose_directory(data_root: str) -> str:
     return f"{data_root.rstrip('/')}/config/compose"
+
+
+_ENV_ASSIGNMENT = re.compile(r"^([A-Za-z_][A-Za-z0-9_]*)=(.*)$")
+KEPT_ENV_HEADER = "# Kept from the previous .env: settings the installer does not manage."
+SEARCH_LOOKUPS_NOTE = (
+    "Search: words typed into a search with suggestions may be looked up at TMDB and "
+    "TVmaze. To keep searches on this server, set FRAMEHALL_SEARCH_LOOKUPS=false in "
+    "{env} and run 'docker compose up -d' in that directory."
+)
+_OFF = frozenset({"false", "0", "no", "off"})
+
+
+def kept_env_lines(current: str) -> list[str]:
+    """The lines of an existing .env that set a variable the installer does not write.
+
+    They are the administrator's own settings, such as
+    ``FRAMEHALL_SEARCH_LOOKUPS=false``, and stay unchanged when the installer
+    writes the .env again (update, repair, resume).
+    """
+    kept = []
+    for line in current.splitlines():
+        match = _ENV_ASSIGNMENT.match(line)
+        if match is not None and match.group(1) not in MANAGED_ENV_VARIABLES:
+            kept.append(line)
+    return kept
+
+
+def env_content(plan: Plan) -> str:
+    """The .env for ``plan``: the settings, then the installation's own lines."""
+    path = Path(compose_directory(plan.settings.data_root), ".env")
+    try:
+        current = path.read_text(encoding="utf-8")
+    except (FileNotFoundError, NotADirectoryError):
+        current = ""
+    kept = kept_env_lines(current)
+    if not kept:
+        return plan.env_file
+    lines = (plan.env_file.rstrip("\n"), "", KEPT_ENV_HEADER, *kept)
+    return "\n".join(lines) + "\n"
+
+
+def env_variables(text: str) -> dict[str, str]:
+    """Variables of a .env as Compose reads them (the last assignment counts)."""
+    variables = {}
+    for line in text.splitlines():
+        match = _ENV_ASSIGNMENT.match(line)
+        if match is None:
+            continue
+        value = match.group(2).strip()
+        if len(value) >= 2 and value[0] == value[-1] and value[0] in "'\"":
+            value = value[1:-1]
+        variables[match.group(1)] = value
+    return variables
+
+
+def search_lookups_note(env: str, data_root: str) -> str | None:
+    """What a search may send to the providers, unless the .env turns it off."""
+    variables = env_variables(env)
+    if variables.get("FRAMEHALL_SEARCH_LOOKUPS", "").strip().lower() in _OFF:
+        return None
+    if variables.get("FRAMEHALL_METADATA_PROVIDERS") == "":
+        return None
+    return SEARCH_LOOKUPS_NOTE.format(env=f"{compose_directory(data_root)}/.env")
 
 
 def project_files(plan: Plan) -> dict[str, str | None]:
@@ -118,7 +182,7 @@ def write_file(path: str, content: bytes, mode: int) -> WrittenFile:
 def project_content(plan: Plan, bundle: Path) -> dict[str, bytes]:
     """The files of the Compose project for ``plan``, by name."""
     return {
-        name: plan.env_file.encode() if source is None else (bundle / source).read_bytes()
+        name: env_content(plan).encode() if source is None else (bundle / source).read_bytes()
         for name, source in project_files(plan).items()
     }
 
