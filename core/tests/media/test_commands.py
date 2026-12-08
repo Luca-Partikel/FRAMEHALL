@@ -10,6 +10,7 @@ from typing import Any
 import pytest
 
 from framehall.media import (
+    HLS_TIMELINE_OFFSET,
     AudioPlan,
     AudioStream,
     ContentLightLevel,
@@ -20,6 +21,7 @@ from framehall.media import (
     EncodingOptions,
     FfmpegCommand,
     FrameRate,
+    GopStart,
     HardwareAccel,
     HdrFormat,
     HlsOptions,
@@ -42,6 +44,7 @@ from framehall.media import (
     VideoStream,
     build_hls_command,
     build_subtitle_command,
+    hls_gop_name,
     hls_segment_name,
     output_directory,
     run_ffmpeg,
@@ -241,6 +244,9 @@ def test_remux_copies_both_streams(source: Path, library: Path, output: Path) ->
     assert value_after(argv, "-hls_fmp4_init_filename") == "init.mp4"
     assert value_after(argv, "-hls_segment_filename") == f"{output}/segment_%05d.m4s"
     assert value_after(argv, "-start_number") == "0"
+    assert value_after(argv, "-output_ts_offset") == str(HLS_TIMELINE_OFFSET)
+    assert value_after(argv, "-hls_segment_options") == "movflags=+frag_discont"
+    assert "-copyts" not in argv
     assert value_after(argv, "-map_metadata") == "-1"
     assert argv[-1] == str(output / "index.m3u8")
     assert command.output == output / "index.m3u8"
@@ -279,9 +285,79 @@ def test_seeking_offsets_input_and_output(source: Path, library: Path, output: P
     assert value_after(argv, "-ss") == "12"
     assert argv.index("-ss") < argv.index("-i")
     assert value_after(argv, "-start_number") == "3"
-    assert value_after(argv, "-output_ts_offset") == "12"
+    assert value_after(argv, "-output_ts_offset") == str(12 + HLS_TIMELINE_OFFSET)
     assert value_after(argv, "-hls_time") == "4"
     assert hls_segment_name(3) == "segment_00003.m4s"
+
+
+def test_keyframe_fragments_keep_source_timestamps(
+    source: Path, library: Path, output: Path
+) -> None:
+    analysis = media(videos=(video(),), audios=(audio(),))
+    command = build(
+        source,
+        library,
+        output,
+        analysis,
+        decision(copy_video(), copy_audio(), mode=PlaybackMode.REMUX),
+        hls=HlsOptions(segment_seconds=4, gop_start=GopStart(ordinal=7, seconds=12.512)),
+    )
+    argv = command.argv
+    before_input = argv[: argv.index("-i")]
+    assert "-copyts" in before_input
+    assert "-start_at_zero" in before_input
+    assert value_after(argv, "-seek_timestamp") == "1"
+    # Just before the keyframe: a seek point after it would drop it.
+    assert value_after(argv, "-ss") == "12.511500"
+    assert argv.index("-ss") < argv.index("-i")
+    assert value_after(argv, "-copypriorss") == "0"
+    assert value_after(argv, "-hls_time") == "0.001"
+    assert value_after(argv, "-hls_segment_filename") == f"{output}/gop_%06d.m4s"
+    assert value_after(argv, "-start_number") == "7"
+    assert value_after(argv, "-output_ts_offset") == str(HLS_TIMELINE_OFFSET)
+    assert value_after(argv, "-hls_segment_options") == "movflags=+frag_discont"
+    assert hls_gop_name(7) == "gop_000007.m4s"
+
+
+def test_keyframe_fragments_from_the_start_do_not_seek(
+    source: Path, library: Path, output: Path
+) -> None:
+    analysis = media(videos=(video(),), audios=(audio(),))
+    command = build(
+        source,
+        library,
+        output,
+        analysis,
+        decision(copy_video(), encode_audio(), mode=PlaybackMode.DIRECT_STREAM),
+        hls=HlsOptions(gop_start=GopStart(ordinal=0, seconds=0.0)),
+    )
+    assert "-ss" not in command.argv
+    assert "-copyts" in command.argv
+    assert value_after(command.argv, "-start_number") == "0"
+
+
+def test_keyframe_fragments_need_copied_video(source: Path, library: Path, output: Path) -> None:
+    analysis = media(videos=(video(),), audios=(audio(),), duration=60.0)
+    with pytest.raises(MediaCommandError, match="copied video"):
+        build(
+            source,
+            library,
+            output,
+            analysis,
+            decision(encode_video(), copy_audio()),
+            hls=HlsOptions(gop_start=GopStart(ordinal=1, seconds=2.0)),
+        )
+    with pytest.raises(MediaCommandError, match="after the end"):
+        build(
+            source,
+            library,
+            output,
+            analysis,
+            decision(copy_video(), copy_audio(), mode=PlaybackMode.REMUX),
+            hls=HlsOptions(gop_start=GopStart(ordinal=30, seconds=60.0)),
+        )
+    with pytest.raises(ValueError, match="exclude each other"):
+        HlsOptions(start_segment=2, gop_start=GopStart(ordinal=1, seconds=2.0))
 
 
 def test_seeking_past_the_end_is_refused(source: Path, library: Path, output: Path) -> None:

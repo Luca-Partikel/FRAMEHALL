@@ -22,7 +22,7 @@ from dataclasses import dataclass, field
 from enum import StrEnum
 from pathlib import Path
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from framehall.media.decision import (
     AudioPlan,
@@ -61,6 +61,19 @@ from framehall.media.tools import (
 HLS_PLAYLIST = "index.m3u8"
 HLS_INIT_SEGMENT = "init.mp4"
 HLS_SEGMENT_PATTERN = "segment_%05d.m4s"
+HLS_GOP_PATTERN = "gop_%06d.m4s"
+"""Fragments of copied video, one per keyframe, numbered by keyframe (see :class:`GopStart`)."""
+HLS_TIMELINE_OFFSET = 1
+"""Seconds added to every output timestamp.
+
+Fragments carry absolute decoding times (``frag_discont``), so segments from
+a run restarted after a seek fit the init segment and the segments of the
+first run. Without the offset, B-frames give the first run negative decoding
+times, which FFmpeg shifts away in that run only.
+"""
+# Seek this far before a keyframe: FFprobe rounds times to microseconds, and a
+# seek point after the keyframe would drop it.
+_GOP_SEEK_MARGIN = 0.0005
 
 AUDIO_ENCODERS = {
     "aac": "aac",
@@ -149,6 +162,22 @@ class _Model(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
 
+class GopStart(_Model):
+    """Where a run that cuts copied video at every keyframe starts.
+
+    Copied video can only be cut at keyframes, and a run restarted after a
+    seek must cut exactly where the first run cut. Such runs write one
+    fragment per keyframe (``gop_NNNNNN.m4s``, numbered by keyframe) and keep
+    the source timestamps, so fragments of different runs are
+    interchangeable; a planned segment is served as its fragments joined.
+    """
+
+    ordinal: int = Field(ge=0, description="Number of the first keyframe (0 = first of the file)")
+    seconds: float = Field(
+        description="Presentation time of that keyframe on the file's timeline (as FFprobe reports)"
+    )
+
+
 class HlsOptions(_Model):
     """Segmenting of one HLS output."""
 
@@ -156,9 +185,20 @@ class HlsOptions(_Model):
     start_segment: int = Field(
         default=0, ge=0, description="First segment to write; playback starts at its start time"
     )
+    gop_start: GopStart | None = Field(
+        default=None,
+        description="Copied video only: cut at every keyframe, starting at this one",
+    )
     progress: bool = Field(
         default=False, description="Write FFmpeg progress blocks (key=value lines) to stdout"
     )
+
+    @model_validator(mode="after")
+    def _one_start(self) -> HlsOptions:
+        if self.gop_start is not None and self.start_segment:
+            msg = "start_segment and gop_start exclude each other"
+            raise ValueError(msg)
+        return self
 
     @property
     def start_seconds(self) -> int:
@@ -258,12 +298,24 @@ def build_hls_command(
         msg = "the decision selects no stream"
         raise MediaCommandError(msg)
 
+    gop = hls.gop_start
+    if gop is not None and (
+        decision.video is None or decision.video.action is StreamAction.TRANSCODE
+    ):
+        msg = "keyframe fragments are for copied video; transcodes force their own keyframes"
+        raise MediaCommandError(msg)
+
     path = resolve_media_file(source, allowed_roots)
     directory = output_directory(output_dir, allowed_roots)
     start = hls.start_seconds
     if start and analysis.duration_seconds is not None and start >= analysis.duration_seconds:
         msg = f"segment {hls.start_segment} starts after the end of the file"
         raise MediaCommandError(msg)
+    if gop is not None and analysis.duration_seconds is not None:
+        end = (analysis.start_time_seconds or 0.0) + analysis.duration_seconds
+        if gop.seconds >= end:
+            msg = f"keyframe {gop.ordinal} lies after the end of the file"
+            raise MediaCommandError(msg)
 
     video = _video_stream(analysis, decision.video) if decision.video else None
     subtitle_plan = decision.subtitle
@@ -281,7 +333,14 @@ def build_hls_command(
     if encoder is not None:
         argv += hardware_device_args(encoder)
     argv += input_options()
-    if start:
+    if gop is not None:
+        # Keep the source timestamps (made to start at 0), seek to the
+        # keyframe by its own timestamp and drop what lies before it.
+        argv += ["-copyts", "-start_at_zero"]
+        if gop.ordinal > 0:
+            seek = max(gop.seconds - _GOP_SEEK_MARGIN, 0.0)
+            argv += ["-seek_timestamp", "1", "-ss", f"{seek:.6f}"]
+    elif start:
         argv += ["-ss", str(start)]
     argv += ["-i", file_url(path)]
 
@@ -296,6 +355,8 @@ def build_hls_command(
         argv += _audio_args(analysis, decision.audio)
     if encoding.threads:
         argv += ["-threads", str(encoding.threads)]
+    if gop is not None:
+        argv += ["-copypriorss", "0"]
 
     playlist = directory / HLS_PLAYLIST
     argv += [
@@ -305,8 +366,9 @@ def build_hls_command(
         "-1",
         "-f",
         "hls",
+        # One fragment per keyframe for copied video (see GopStart).
         "-hls_time",
-        str(hls.segment_seconds),
+        "0.001" if gop is not None else str(hls.segment_seconds),
         "-hls_list_size",
         "0",
         "-hls_playlist_type",
@@ -316,14 +378,17 @@ def build_hls_command(
         "-hls_fmp4_init_filename",
         HLS_INIT_SEGMENT,
         "-hls_segment_filename",
-        str(directory / HLS_SEGMENT_PATTERN),
+        str(directory / (HLS_GOP_PATTERN if gop is not None else HLS_SEGMENT_PATTERN)),
+        # Absolute decoding times in every fragment, not times since the run began.
+        "-hls_segment_options",
+        "movflags=+frag_discont",
         "-hls_flags",
         "independent_segments+temp_file",
         "-start_number",
-        str(hls.start_segment),
+        str(gop.ordinal if gop is not None else hls.start_segment),
+        "-output_ts_offset",
+        str(HLS_TIMELINE_OFFSET + (0 if gop is not None else start)),
     ]
-    if start:
-        argv += ["-output_ts_offset", str(start)]
     argv.append(str(playlist))
     return FfmpegCommand(
         argv=tuple(argv), source=path, output=playlist, env=env, video_size=video_size
@@ -333,6 +398,11 @@ def build_hls_command(
 def hls_segment_name(number: int) -> str:
     """File name of segment ``number`` as FFmpeg writes it."""
     return HLS_SEGMENT_PATTERN % number
+
+
+def hls_gop_name(ordinal: int) -> str:
+    """File name of the fragment that starts at keyframe ``ordinal`` (see :class:`GopStart`)."""
+    return HLS_GOP_PATTERN % ordinal
 
 
 def output_directory(path: str | Path, library_roots: Sequence[Path]) -> Path:

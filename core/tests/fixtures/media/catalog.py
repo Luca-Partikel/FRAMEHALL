@@ -356,6 +356,29 @@ CATALOG: tuple[MediaFixture, ...] = (
         ),
     ),
     MediaFixture(
+        name="h264_bframes_gop_mp4",
+        filename="h264_bframes_irregular_gop.mp4",
+        description=(
+            "H.264 with B-frames at 50 fps and AAC in MP4, 32 seconds, with the keyframes"
+            " of h264_irregular_gop_mkv; sample-exact timestamps (not milliseconds) for"
+            " checking that restarted HLS runs write identical fragments"
+        ),
+        tags=frozenset({"video", "keyframes"}),
+        commands=(
+            (
+                "-f", "lavfi", "-i", "testsrc2=size=160x90:rate=50:duration=32",
+                "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=32",
+                "-c:v", "libx264", "-preset", "veryfast", "-pix_fmt", "yuv420p",
+                "-threads", "1", "-crf", "45", "-bf", "3",
+                "-x264-params", "keyint=1000:min-keyint=1000:scenecut=0",
+                "-force_key_frames", ",".join(str(time) for time in IRREGULAR_KEYFRAMES),
+                "-c:a", "aac", "-b:a", "64k",
+                "-movflags", "+faststart",
+                *BITEXACT, "{out}",
+            ),
+        ),
+    ),
+    MediaFixture(
         name="h264_irregular_gop_mkv",
         filename="h264_irregular_gop.mkv",
         description=(

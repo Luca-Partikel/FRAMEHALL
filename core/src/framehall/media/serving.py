@@ -19,7 +19,7 @@ mount whose server is gone) then blocks other playback, never the API.
 from __future__ import annotations
 
 import os
-from collections.abc import AsyncGenerator, Mapping
+from collections.abc import AsyncGenerator, Mapping, Sequence
 from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import PurePath
@@ -37,6 +37,7 @@ __all__ = [
     "MEDIA_READ_THREADS",
     "CacheMode",
     "FileReply",
+    "JoinedFilesResponse",
     "MediaFileResponse",
     "media_content_type",
     "media_read_limiter",
@@ -246,6 +247,69 @@ class MediaFileResponse(StreamingResponse):
         """Close the file without sending (idempotent)."""
         await self._chunks.aclose()
         self._file.close()
+
+
+class JoinedFilesResponse(StreamingResponse):
+    """Sends complete files one after another as one body, then closes them.
+
+    For a segment of copied video, which is served as its keyframe pieces
+    joined (see :mod:`framehall.media.layout`). The pieces never change once
+    written, so ``Range`` is not offered (a ``200`` with the whole segment is
+    always a valid answer). ``HEAD`` sends the headers only. Owns ``files``
+    like :class:`MediaFileResponse`.
+    """
+
+    def __init__(
+        self,
+        files: Sequence[OpenMediaFile],
+        *,
+        method: str,
+        content_type: str,
+        chunk_size: int = CHUNK_SIZE,
+        limiter: anyio.CapacityLimiter | None = None,
+    ) -> None:
+        if method not in {"GET", "HEAD"}:
+            msg = f"method {method} is not served"
+            raise ValueError(msg)
+        if chunk_size <= 0:
+            msg = "chunk_size must be positive"
+            raise ValueError(msg)
+        self._files = tuple(files)
+        headers = stream_headers(content_type)
+        headers["content-length"] = str(sum(file.size for file in self._files))
+        self._chunks = _read_files(
+            self._files if method == "GET" else (), chunk_size, limiter or media_read_limiter()
+        )
+        super().__init__(self._chunks, status_code=200, headers=headers)
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        try:
+            await super().__call__(scope, receive, send)
+        finally:
+            await self.discard()
+
+    async def discard(self) -> None:
+        """Close the files without sending (idempotent)."""
+        await self._chunks.aclose()
+        for file in self._files:
+            file.close()
+
+
+async def _read_files(
+    files: Sequence[OpenMediaFile], chunk_size: int, limiter: anyio.CapacityLimiter
+) -> AsyncGenerator[bytes]:
+    for file in files:
+        if file.size == 0:
+            continue
+        whole = ByteRange(start=0, end=file.size - 1, size=file.size)
+        sent = 0
+        async for chunk in _read_range(file, whole, chunk_size, limiter):
+            sent += len(chunk)
+            yield chunk
+        if sent < file.size:
+            # A piece shorter than when it was opened: stop, so the client
+            # sees a body shorter than Content-Length instead of wrong bytes.
+            return
 
 
 async def _read_range(

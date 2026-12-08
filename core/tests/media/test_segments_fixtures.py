@@ -16,6 +16,7 @@ import pytest
 from framehall.media import (
     HLS_INIT_SEGMENT,
     HLS_PLAYLIST,
+    HLS_TIMELINE_OFFSET,
     AudioCodecSupport,
     ClientCapabilities,
     HdrFormat,
@@ -24,10 +25,13 @@ from framehall.media import (
     KeyframeSource,
     MediaAnalysis,
     MediaTools,
+    PieceKind,
     PlaybackDecision,
     PlaybackMode,
     PlaybackRequest,
+    RunStart,
     SegmentPlan,
+    StreamLayout,
     TranscodeSettings,
     VideoCodecSupport,
     analyze_file,
@@ -35,6 +39,8 @@ from framehall.media import (
     codec_strings,
     decide_playback,
     fixed_segment_plan,
+    hls_gop_name,
+    hls_segment_name,
     keyframe_segment_plan,
     media_playlist,
     read_keyframes,
@@ -223,37 +229,166 @@ async def test_index_that_disagrees_with_the_packets_is_not_used(
     assert index.times == pytest.approx(IRREGULAR_KEYFRAMES, abs=0.001)
 
 
-async def test_keyframe_plan_matches_ffmpeg_remux(
+async def _copy_run(
+    source: Path,
+    library: Path,
+    layout: StreamLayout,
+    run: RunStart,
+    tools: MediaTools,
+    keyframes: tuple[float, ...],
+) -> None:
+    """Run the copy command of ``run`` into its directory (made by ``create_run``)."""
+    analysis = await analyze_file(source, allowed_roots=[library], tools=tools)
+    decision = decide_playback(analysis, H264_CLIENT, PlaybackRequest(allow_direct_play=False))
+    assert decision.mode is PlaybackMode.REMUX
+    directory = layout.run_directory(run)
+    command = build_hls_command(
+        source,
+        analysis,
+        decision,
+        directory,
+        allowed_roots=[library],
+        tools=tools,
+        hls=run.hls_options(PieceKind.GOP, segment_seconds=6, keyframes=keyframes),
+    )
+    await run_ffmpeg(command, time_limit=TIME_LIMIT)
+
+
+async def _packets(tools: MediaTools, init: Path, *pieces: Path) -> list[list[str]]:
+    """Packets of ``init`` joined with ``pieces``.
+
+    Fields: stream, pts, pts_time, dts, duration, size, flags.
+    """
+    joined = pieces[0].with_name(f"joined-{pieces[0].name}.mp4")
+    joined.write_bytes(b"".join(path.read_bytes() for path in (init, *pieces)))
+    entries = "packet=stream_index,pts,pts_time,dts,duration,size,flags"
+    argv = [tools.ffprobe, "-v", "error", "-show_entries", entries, "-of", "csv=p=0", str(joined)]
+    result = await run_tool(argv, time_limit=TIME_LIMIT)
+    assert result.returncode == 0, result.stderr_text()
+    joined.unlink()
+    return [line.split(",") for line in result.stdout.decode().splitlines()]
+
+
+async def test_copy_run_writes_one_piece_per_keyframe(
     test_media: dict[str, Path], media_root: Path, media_tools: MediaTools, tmp_path: Path
 ) -> None:
     source = test_media["h264_irregular_gop_mkv"]
-    output = tmp_path / "hls"
-    analysis, decision = await _run(source, media_root, output, media_tools, H264_CLIENT, seconds=6)
-    assert decision.mode is PlaybackMode.REMUX
-    assert decision.audio is not None
-    end = _end(analysis)
-    assert end == pytest.approx(32.0)
-
+    analysis = await analyze_file(source, allowed_roots=[media_root], tools=media_tools)
     index = await read_keyframes(source, 0, allowed_roots=[media_root], tools=media_tools)
-    plan = keyframe_segment_plan(
-        index, end=end, segment_seconds=6, with_streams=(decision.audio.stream_index,)
-    )
-    # Cut just before 6 s (thanks to the earlier audio), after a 12 s GOP at
-    # once again, and never at 27 or 29 s.
-    assert plan.starts == pytest.approx((0.0, 5.98, 13.0, 25.0, 25.5), abs=0.001)
-    _assert_plan_matches(plan, output, tolerance=0.002)
+    layout = StreamLayout(tmp_path / "stream", PieceKind.GOP)
+    layout.directory.mkdir()
+    run = layout.create_run(0)
+    await _copy_run(source, media_root, layout, run, media_tools, index.times)
 
-    # Without the audio's start the first boundary would be wrong.
-    video_only = keyframe_segment_plan(index, end=end, segment_seconds=6)
-    assert video_only.starts[1] == pytest.approx(7.0)
+    names = sorted(path.name for path in layout.run_directory(run).glob("*.m4s"))
+    assert names == [hls_gop_name(n) for n in range(len(IRREGULAR_KEYFRAMES))]
+    assert layout.publish_init(run)
+    # Every piece holds exactly one keyframe, first, at its time in the file
+    # moved to the output timeline (-copyts -start_at_zero, plus the offset).
+    shift = HLS_TIMELINE_OFFSET - (analysis.start_time_seconds or 0.0)
+    for ordinal, time in enumerate(index.times):
+        packets = await _packets(media_tools, layout.init_path, layout.piece_path(run, ordinal))
+        video = [packet for packet in packets if packet[0] == "0"]
+        assert [packet[6].startswith("K") for packet in video] == [True] + [False] * (
+            len(video) - 1
+        )
+        assert float(video[0][2]) == pytest.approx(time + shift, abs=0.001)
 
-    # FFmpeg reads FRAMEHALL's full-length playlist with the segments FFmpeg wrote.
-    vod = output / "vod.m3u8"
-    vod.write_text(media_playlist(plan), encoding="utf-8")
-    ours = await _read_through(media_tools, vod)
-    theirs = await _read_through(media_tools, output / HLS_PLAYLIST)
+    # A planned segment is its pieces joined; FFmpeg reads FRAMEHALL's
+    # full-length playlist of joined segments as it reads its own playlist
+    # of pieces: same packets, same duration.
+    plan = keyframe_segment_plan(index, end=_end(analysis), segment_seconds=6)
+    assert plan.starts == pytest.approx((0.0, 7.0, 13.0, 25.0, 25.5), abs=0.001)
+    served = tmp_path / "served"
+    served.mkdir()
+    (served / HLS_INIT_SEGMENT).write_bytes(layout.init_path.read_bytes())
+    for segment in range(plan.count):
+        pieces = layout.segment_pieces(plan, segment, index.times)
+        paths = [layout.find_piece([run], piece) for piece in pieces]
+        assert all(path is not None for path in paths)
+        (served / hls_segment_name(segment)).write_bytes(
+            b"".join(path.read_bytes() for path in paths if path is not None)
+        )
+    (served / "vod.m3u8").write_text(media_playlist(plan), encoding="utf-8")
+    ours = await _read_through(media_tools, served / "vod.m3u8")
+    theirs = await _read_through(media_tools, layout.run_directory(run) / HLS_PLAYLIST)
     assert ours == theirs
-    assert ours["duration"] == pytest.approx(32.0, abs=0.05)
+    assert ours["duration"] == pytest.approx(32.0, abs=0.05)  # the playlists' durations
+
+
+def _assert_same_packets(first: list[list[str]], second: list[list[str]], tolerance: float) -> None:
+    """Same packets; with a tolerance, timestamps may differ by that many seconds."""
+    if tolerance == 0:
+        assert first == second
+        return
+    assert [(p[0], p[5], p[6]) for p in first] == [(p[0], p[5], p[6]) for p in second]
+    offsets = [abs(float(a[2]) - float(b[2])) for a, b in zip(first, second, strict=True)]
+    assert max(offsets) <= tolerance
+
+
+@pytest.mark.parametrize(
+    ("fixture", "tolerance"),
+    [
+        # MP4 timestamps count samples: restarted runs write the same packets.
+        pytest.param("h264_bframes_gop_mp4", 0.0, id="mp4"),
+        # Matroska timestamps are whole milliseconds; each run rebuilds the
+        # times from the frame durations, starting from its first packet.
+        pytest.param("h264_irregular_gop_mkv", 0.0011, id="matroska"),
+    ],
+)
+async def test_restarted_copy_run_matches_the_first_run(
+    fixture: str,
+    tolerance: float,
+    test_media: dict[str, Path],
+    media_root: Path,
+    media_tools: MediaTools,
+    tmp_path: Path,
+) -> None:
+    source = test_media[fixture]
+    index = await read_keyframes(source, 0, allowed_roots=[media_root], tools=media_tools)
+    count = len(index.times)
+    assert count == len(IRREGULAR_KEYFRAMES)
+    layout = StreamLayout(tmp_path / "stream", PieceKind.GOP)
+    layout.directory.mkdir()
+    first = layout.create_run(0)
+    # A seek to the segment of keyframe 4 (13 s) starts a run at keyframe 3.
+    restart = layout.create_run(4)
+    assert restart == RunStart(number=1, first=3, valid_from=4)
+    await _copy_run(source, media_root, layout, first, media_tools, index.times)
+    await _copy_run(source, media_root, layout, restart, media_tools, index.times)
+    assert layout.publish_init(restart)
+    if tolerance == 0:
+        init = layout.run_directory(first) / HLS_INIT_SEGMENT
+        assert layout.init_path.read_bytes() == init.read_bytes()
+
+    for piece in range(restart.valid_from, count):
+        _assert_same_packets(
+            await _packets(media_tools, layout.init_path, layout.piece_path(first, piece)),
+            await _packets(media_tools, layout.init_path, layout.piece_path(restart, piece)),
+            tolerance,
+        )
+
+    # The first run was stopped after keyframe 3 for the seek: the stream is
+    # served from both runs and plays like the first run alone.
+    complete = [layout.piece_path(first, piece) for piece in range(count)]
+    alone = await _packets(media_tools, layout.init_path, *complete)
+    for path in complete[restart.valid_from :]:
+        path.unlink()
+    served = [layout.find_piece(layout.runs(), piece) for piece in range(count)]
+    assert served[: restart.valid_from] == complete[: restart.valid_from]
+    assert served[restart.valid_from :] == [
+        layout.piece_path(restart, piece) for piece in range(restart.valid_from, count)
+    ]
+    paths = [path for path in served if path is not None]
+    _assert_same_packets(alone, await _packets(media_tools, layout.init_path, *paths), tolerance)
+    joined = tmp_path / "served.mp4"
+    joined.write_bytes(b"".join(path.read_bytes() for path in (layout.init_path, *paths)))
+    decoded = await run_tool(
+        [media_tools.ffmpeg, "-v", "error", "-i", str(joined), "-f", "null", "-"],
+        time_limit=TIME_LIMIT,
+    )
+    assert decoded.returncode == 0
+    assert decoded.stderr_text() == ""
 
 
 async def test_keyframe_plan_matches_ffmpeg_remux_of_hevc(

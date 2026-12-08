@@ -79,6 +79,13 @@ EXPECTED: dict[str, Expected] = {
         video=(Video("h264", 320, 180, "25/1", 8),),
         subtitles=(Subtitle("hdmv_pgs_subtitle", "eng", text_based=False),),
     ),
+    "h264_bframes_gop_mp4": Expected(
+        kind=MediaKind.VIDEO,
+        container="mp4",
+        video=(Video("h264", 160, 90, "50/1", 8, codec_tag="avc1"),),
+        audio=(Audio("aac", 1, default=True),),
+        duration=32.0,
+    ),
     "h264_irregular_gop_mkv": Expected(
         kind=MediaKind.VIDEO,
         container="matroska",
