@@ -11,9 +11,10 @@ import asyncio
 import os
 from pathlib import Path
 
-from sqlalchemy import delete
+from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from framehall.jobs.models import Job, JobState
 from framehall.jobs.service import enqueue
 from framehall.jobs.types import JobContext, JobError
 from framehall.library.jobs import (
@@ -59,6 +60,33 @@ async def schedule_keyframes(db: AsyncSession, version: MediaVersion) -> None:
         KEYFRAMES,
         KeyframesPayload(version_id=version.id, file_fingerprint=version.fingerprint),
         idempotency_key=keyframes_idempotency_key(version.id, version.fingerprint),
+    )
+
+
+async def keyframes_failed(db: AsyncSession, version: MediaVersion) -> bool:
+    """Whether the last read of the keyframes of the version's current file failed.
+
+    Until the file changes or a scan queues a new read, playback answers that
+    instead of queuing another full read of the file (Security PB-3). Failed
+    jobs are deleted after their retention time, which then allows one more
+    attempt.
+    """
+    last = await db.scalar(
+        select(Job)
+        .where(
+            Job.type == KEYFRAMES.name,
+            Job.idempotency_key == keyframes_idempotency_key(version.id, version.fingerprint),
+        )
+        .order_by(Job.created_at.desc(), Job.id.desc())
+        .limit(1)
+    )
+    if last is None:
+        return False
+    if last.state == JobState.FAILED:
+        return True
+    # The root lies outside the media folders: another read finds the same.
+    return last.state == JobState.SUCCEEDED and (last.result or {}).get("skipped") == (
+        "root_unavailable"
     )
 
 

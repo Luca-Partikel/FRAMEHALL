@@ -790,7 +790,9 @@ itself is served by the Media Engine under `/api/v1/stream/`.
 - Copied video (remux, direct stream) is cut at the file's keyframes. Until
   they are read (job `library.keyframes`, queued after every analysis; the
   container index takes seconds), starting answers `503 playback_preparing`
-  with `Retry-After: 5`.
+  with `Retry-After: 5`. When the read failed, starting answers
+  `422 keyframes_unavailable` and queues nothing, until the file changes or
+  a full scan of the library reads it again.
 - Limits: `429 playback_session_limit` beyond 5 sessions per account;
   `503 transcode_capacity` with `Retry-After: 30` beyond 2 transcodes or 10
   copied streams on the server (Direct Play counts only for the account).
