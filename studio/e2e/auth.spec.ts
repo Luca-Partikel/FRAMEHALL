@@ -3,7 +3,7 @@ import { type Page, type TestInfo } from "@playwright/test";
 import { expectNoAxeViolations, expectNoHorizontalOverflow } from "./checks";
 import { expect, test } from "./fixtures";
 
-const OVERVIEW = { level: 1, name: "Your Personal Cinema." } as const;
+const OVERVIEW = { level: 1, name: "Living room" } as const;
 
 /** Opens the account menu wherever the layout puts it. */
 async function openAccountMenu(page: Page, testInfo: TestInfo, profile = "Anna") {
@@ -67,9 +67,7 @@ test.describe("sign-in", () => {
     await expect(page.getByLabel("Password", { exact: true })).toHaveAttribute("type", "text");
     await page.getByLabel("Password", { exact: true }).press("Enter");
 
-    await expect(
-      page.getByRole("heading", { level: 1, name: "The FRAMEHALL design language" }),
-    ).toBeVisible();
+    await expect(page.getByRole("heading", { level: 1, name: "Design system" })).toBeVisible();
 
     const menu = await openAccountMenu(page, testInfo);
     await menu.getByRole("menuitem", { name: "Sign out" }).click();

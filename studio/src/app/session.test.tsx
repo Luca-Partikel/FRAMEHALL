@@ -7,7 +7,7 @@ import { FakeCore, installFakeCore } from "../test/core-mock";
 import { renderRoutes } from "../test/render";
 import { routes } from "./routes";
 
-const OVERVIEW = { level: 1, name: "Your Personal Cinema." } as const;
+const OVERVIEW = { level: 1, name: "Living room" } as const;
 
 /** A signed-in session without an active profile, with a second, PIN-protected profile. */
 function coreWithKidsProfile() {
@@ -105,11 +105,7 @@ describe("sign-in", () => {
     await user.click(screen.getByRole("button", { name: "Sign in" }));
 
     expect(
-      await screen.findByRole(
-        "heading",
-        { level: 1, name: "The FRAMEHALL design language" },
-        { timeout: 5000 },
-      ),
+      await screen.findByRole("heading", { level: 1, name: "Design system" }, { timeout: 5000 }),
     ).toBeVisible();
     expect(core.requests).toContain("POST /api/v1/auth/login");
   });

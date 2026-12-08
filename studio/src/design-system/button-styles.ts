@@ -4,19 +4,18 @@ export type ButtonVariant = "primary" | "secondary" | "ghost" | "danger";
 export type ButtonSize = "sm" | "md" | "lg";
 
 const base =
-  "focus-ring relative inline-flex shrink-0 cursor-default items-center justify-center gap-2 font-medium whitespace-nowrap select-none " +
+  "focus-ring relative inline-flex shrink-0 cursor-default items-center justify-center gap-2 font-semibold whitespace-nowrap select-none " +
   "transition-[background-color,color,box-shadow,scale] duration-(--duration-fast) ease-standard " +
   "data-disabled:cursor-not-allowed data-disabled:opacity-40 data-pressed:scale-98 " +
   "[&_svg]:size-[1.15em] [&_svg]:shrink-0";
 
 const variants: Record<ButtonVariant, string> = {
   primary:
-    "bg-accent text-accent-fg shadow-1 inset-shadow-highlight hover:bg-accent-hover data-pressed:bg-accent-pressed",
+    "bg-accent-solid text-accent-fg hover:bg-accent-solid-hover data-pressed:bg-accent-solid-pressed",
   secondary:
     "bg-fill text-fg ring-1 ring-line ring-inset hover:bg-fill-hover data-pressed:bg-fill-pressed",
   ghost: "text-fg-muted hover:bg-fill hover:text-fg data-pressed:bg-fill-pressed",
-  danger:
-    "bg-danger-solid text-fg shadow-1 hover:bg-danger-solid-hover data-pressed:bg-danger-solid",
+  danger: "bg-danger-solid text-fg hover:bg-danger-solid-hover data-pressed:bg-danger-solid",
 };
 
 const sizes: Record<ButtonSize, string> = {

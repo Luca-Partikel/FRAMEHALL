@@ -9,10 +9,11 @@ test.describe("server status", () => {
     page,
   }, testInfo) => {
     await page.goto("/");
-    const overview = page.getByRole("region", { name: "Your server" });
-    await expect(overview.getByRole("heading", { level: 3, name: "Living room" })).toBeVisible();
-    await expect(overview.getByText("FRAMEHALL Core 0.1.0 · API v1")).toBeVisible();
+    await expect(page.getByRole("heading", { level: 1, name: "Living room" })).toBeVisible();
+    await expect(page.getByText("FRAMEHALL Core 0.1.0, API v1")).toBeVisible();
+    const overview = page.getByRole("region", { name: "Health" });
     await expect(overview.getByText("Ready", { exact: true })).toBeVisible();
+    await expect(overview.getByText("All 3 checks pass.")).toBeVisible();
     await expect(
       overview.getByRole("list", { name: "Readiness checks" }).getByRole("listitem"),
     ).toHaveText(["DatabaseWorking", "Cache and eventsWorking", "Database schemaWorking"]);
@@ -43,8 +44,9 @@ test.describe("server status", () => {
     core.failingChecks = { redis: { status: "error", detail: "Connection refused" } };
     await page.goto("/");
 
-    const overview = page.getByRole("region", { name: "Your server" });
+    const overview = page.getByRole("region", { name: "Health" });
     await expect(overview.getByText("Needs attention")).toBeVisible();
+    await expect(overview.getByText("One check fails.")).toBeVisible();
     await expect(overview.getByText("Not working (Connection refused)")).toBeVisible();
     await expectNoAxeViolations(page);
   });
@@ -72,10 +74,9 @@ test.describe("server status", () => {
 
     core.state = "healthy";
     await retry.click();
+    await expect(page.getByRole("heading", { level: 1, name: "Living room" })).toBeVisible();
     await expect(
-      page
-        .getByRole("region", { name: "Your server" })
-        .getByRole("heading", { level: 3, name: "Living room" }),
+      page.getByRole("region", { name: "Health" }).getByText("Ready", { exact: true }),
     ).toBeVisible();
   });
 });

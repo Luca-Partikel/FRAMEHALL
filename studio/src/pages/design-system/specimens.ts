@@ -34,7 +34,7 @@ export const specimenBackdrops = [
 
 export const specimenHero = {
   title: "Meridian",
-  eyebrow: "Featured",
+  context: "Featured",
   meta: "2024 · 2 h 08 min · Drama",
   description:
     "A lighthouse keeper records the last summer before the coast is automated. Specimen text for the gallery.",

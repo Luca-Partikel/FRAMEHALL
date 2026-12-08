@@ -9,13 +9,12 @@ import { renderWithApi } from "../test/render";
 import { ServerOverview } from "./ServerOverview";
 
 describe("ServerOverview", () => {
-  it("shows the server, its version and every readiness check", async () => {
+  it("shows the readiness and every check", async () => {
     mockCore(healthyCore);
     const { container } = renderWithApi(<ServerOverview />);
 
-    expect(await screen.findByRole("heading", { level: 3, name: "Living room" })).toBeVisible();
-    expect(screen.getByText("FRAMEHALL Core 0.1.0 · API v1")).toBeVisible();
-    expect(screen.getByText("Ready")).toBeVisible();
+    expect(await screen.findByText("Ready")).toBeVisible();
+    expect(screen.getByText("All 3 checks pass.")).toBeVisible();
 
     const checks = within(screen.getByRole("list", { name: "Readiness checks" }));
     const items = checks.getAllByRole("listitem");
@@ -62,7 +61,7 @@ describe("ServerOverview", () => {
 
     mockCore(healthyCore);
     await user.click(screen.getByRole("button", { name: "Try again" }));
-    expect(await screen.findByRole("heading", { level: 3, name: "Living room" })).toBeVisible();
+    expect(await screen.findByText("All 3 checks pass.")).toBeVisible();
   });
 
   it("keeps the explanation on screen while it checks again", async () => {
@@ -107,7 +106,7 @@ describe("ServerOverview", () => {
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     mockCore(healthyCore);
     renderWithApi(<ServerOverview />, { queryClient });
-    expect(await screen.findByRole("heading", { level: 3, name: "Living room" })).toBeVisible();
+    expect(await screen.findByText("All 3 checks pass.")).toBeVisible();
 
     mockCore({});
     await act(() => queryClient.refetchQueries());
@@ -116,6 +115,7 @@ describe("ServerOverview", () => {
       "Studio cannot reach the server. The details below are from the last successful check.",
     );
     expect(screen.getByText("Unreachable")).toBeVisible();
-    expect(screen.getByRole("heading", { level: 3, name: "Living room" })).toBeVisible();
+    expect(screen.getByText("Last known state.")).toBeVisible();
+    expect(screen.getByRole("list", { name: "Readiness checks" })).toBeVisible();
   });
 });

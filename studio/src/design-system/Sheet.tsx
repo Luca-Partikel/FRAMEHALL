@@ -22,14 +22,14 @@ export function Sheet({ title, children, ...overlayProps }: SheetProps) {
     <ModalOverlay
       {...overlayProps}
       isDismissable
-      className="fixed inset-0 z-(--z-overlay) bg-scrim backdrop-blur-sm data-entering:animate-fade-in data-exiting:animate-fade-out"
+      className="fixed inset-0 z-(--z-overlay) bg-scrim data-entering:animate-fade-in data-exiting:animate-fade-out"
     >
       <Modal className="fixed inset-y-0 left-0 flex w-[min(20rem,85vw)] flex-col bg-surface shadow-3 outline-none data-entering:animate-sheet-in data-exiting:animate-sheet-out">
         <AriaDialog className="flex min-h-0 flex-1 flex-col outline-none">
           {({ close }) => (
             <>
               <div className="flex h-(--layout-topbar) items-center justify-between gap-4 border-b border-line px-4">
-                <Heading slot="title" className="eyebrow text-fg-muted">
+                <Heading slot="title" className="text-body font-semibold text-fg">
                   {title}
                 </Heading>
                 <IconButton aria-label="Close" onPress={close} icon={<X aria-hidden="true" />} />

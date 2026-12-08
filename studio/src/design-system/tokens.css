@@ -25,68 +25,82 @@
   --aspect-*: initial;
   --breakpoint-*: initial;
 
-  /* Colour: surfaces, darkest first */
-  --color-canvas: #0a0a0c;
-  --color-surface: #111114;
-  --color-surface-raised: #18181c;
-  --color-surface-overlay: #1f1f24;
-  --color-surface-inverse: #f3efe6;
+  /* Colour: surfaces, darkest first. Graphite with a trace of violet, never pure black. */
+  --color-canvas: #0b0b0d;
+  --color-surface: #121114;
+  --color-surface-raised: #1a191c;
+  --color-surface-overlay: #232226;
+  --color-surface-inverse: #f2f1f5;
 
   /* Colour: translucent fills and lines for controls on any surface or artwork */
-  --color-fill: rgb(243 239 230 / 0.07);
-  --color-fill-hover: rgb(243 239 230 / 0.12);
-  --color-fill-pressed: rgb(243 239 230 / 0.16);
-  --color-line: rgb(243 239 230 / 0.09);
-  --color-line-strong: rgb(243 239 230 / 0.18);
-  --color-scrim: rgb(5 5 7 / 0.74);
+  --color-fill: rgb(242 241 245 / 0.07);
+  --color-fill-hover: rgb(242 241 245 / 0.12);
+  --color-fill-pressed: rgb(242 241 245 / 0.16);
+  --color-line: rgb(242 241 245 / 0.09);
+  --color-line-strong: rgb(242 241 245 / 0.18);
+  --color-scrim: rgb(6 6 8 / 0.74);
 
   /* Colour: text and icons */
-  --color-fg: #f3efe6;
-  --color-fg-muted: #aaa59c;
-  --color-fg-subtle: #928e86;
-  --color-fg-inverse: #121215;
+  --color-fg: #f2f1f5;
+  --color-fg-muted: #bebcc3;
+  --color-fg-subtle: #a2a0a8;
+  --color-fg-inverse: #17151a;
 
-  /* Colour: accent ("projector light") */
-  --color-accent: #d9bd8c;
-  --color-accent-hover: #e6cfa6;
-  --color-accent-pressed: #c9a971;
-  --color-accent-fg: #1a150c;
-  --color-accent-subtle: rgb(217 189 140 / 0.14);
-  --color-focus: #f0d7a6;
+  /* Colour: accent ("amethyst"). The solid tone fills primary controls under white text;
+     the light tone is for accent text, icons and thin indicators on dark surfaces. */
+  --color-accent: #c2a1f4;
+  --color-accent-solid: #7c49b8;
+  --color-accent-solid-hover: #8754c4;
+  --color-accent-solid-pressed: #7040a7;
+  --color-accent-fg: #ffffff;
+  --color-accent-subtle: rgb(124 73 184 / 0.24);
+  --color-focus: #d5bef9;
 
   /* Colour: status. Plain values are for text and icons on dark surfaces,
-     -subtle for tinted backgrounds, -solid for filled controls. */
-  --color-danger: #f07a72;
-  --color-danger-subtle: rgb(240 122 114 / 0.14);
-  --color-danger-solid: #b8322f;
-  --color-danger-solid-hover: #c23834;
-  --color-success: #6fd3a0;
-  --color-success-subtle: rgb(111 211 160 / 0.14);
-  --color-warning: #efb45f;
-  --color-warning-subtle: rgb(239 180 95 / 0.14);
-  --color-info: #8db8f2;
-  --color-info-subtle: rgb(141 184 242 / 0.14);
+     -subtle for tinted backgrounds, -solid for filled controls. Meaning only. */
+  --color-danger: #f47b74;
+  --color-danger-subtle: rgb(244 123 116 / 0.14);
+  --color-danger-solid: #ac3031;
+  --color-danger-solid-hover: #bd3d3b;
+  --color-success: #71d6a3;
+  --color-success-subtle: rgb(113 214 163 / 0.14);
+  --color-warning: #f2b966;
+  --color-warning-subtle: rgb(242 185 102 / 0.14);
+  --color-info: #8ebff3;
+  --color-info-subtle: rgb(142 191 243 / 0.14);
 
-  /* Typography: families */
+  /* Colour: identity tones for profiles (avatars), never for status. Violet, mauve, indigo,
+     teal and clay at one lightness, so they sit together and stay apart. */
+  --color-tone-1: #523c6a;
+  --color-tone-2: #623754;
+  --color-tone-3: #394473;
+  --color-tone-4: #1a4f5e;
+  --color-tone-5: #683834;
+
+  /* Typography: families. One family; display type uses its wide cut (font-stretch 125%). */
   --font-sans: "Mona Sans Variable", ui-sans-serif, system-ui, sans-serif;
-  --font-display: "Instrument Serif", ui-serif, Georgia, serif;
+  --font-display: "Mona Sans Variable", ui-sans-serif, system-ui, sans-serif;
   --font-mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
 
-  /* Typography: scale (size, line height, tracking) */
-  --text-display-1: 4.5rem;
+  /* Typography: scale (size, line height, tracking, weight) */
+  --text-display-1: 4rem;
   --text-display-1--line-height: 1;
-  --text-display-1--letter-spacing: -0.01em;
-  --text-display-2: 3.25rem;
-  --text-display-2--line-height: 1.05;
-  --text-display-2--letter-spacing: -0.005em;
-  --text-display-3: 2.25rem;
-  --text-display-3--line-height: 1.1;
+  --text-display-1--letter-spacing: -0.035em;
+  --text-display-1--font-weight: 650;
+  --text-display-2: 2.875rem;
+  --text-display-2--line-height: 1.04;
+  --text-display-2--letter-spacing: -0.03em;
+  --text-display-2--font-weight: 650;
+  --text-display-3: 2rem;
+  --text-display-3--line-height: 1.08;
+  --text-display-3--letter-spacing: -0.025em;
+  --text-display-3--font-weight: 640;
   --text-title-1: 1.75rem;
   --text-title-1--line-height: 1.2;
-  --text-title-1--letter-spacing: -0.01em;
+  --text-title-1--letter-spacing: -0.015em;
   --text-title-2: 1.375rem;
   --text-title-2--line-height: 1.25;
-  --text-title-2--letter-spacing: -0.005em;
+  --text-title-2--letter-spacing: -0.01em;
   --text-title-3: 1.125rem;
   --text-title-3--line-height: 1.35;
   --text-body-lg: 1.0625rem;
@@ -97,28 +111,24 @@
   --text-body-sm--line-height: 1.45;
   --text-caption: 0.75rem;
   --text-caption--line-height: 1.35;
-  --text-eyebrow: 0.6875rem;
-  --text-eyebrow--line-height: 1.2;
-  --text-eyebrow--letter-spacing: 0.16em;
 
   /* Spacing: one base unit; utilities multiply it (p-4 = 1rem) */
   --spacing: 0.25rem;
 
-  /* Radius */
-  --radius-xs: 0.25rem;
-  --radius-sm: 0.375rem;
-  --radius-md: 0.625rem;
-  --radius-lg: 0.875rem;
-  --radius-xl: 1.25rem;
-  --radius-artwork: 0.5rem;
+  /* Radius: small and consistent; pills only for chips, avatars and toggles */
+  --radius-xs: 0.1875rem;
+  --radius-sm: 0.25rem;
+  --radius-md: 0.375rem;
+  --radius-lg: 0.5rem;
+  --radius-xl: 0.75rem;
+  --radius-artwork: 0.375rem;
   --radius-full: 9999px;
 
-  /* Elevation */
+  /* Elevation: only for layers that float (menus, dialogs, toasts, tooltips) and artwork */
   --shadow-1: 0 1px 2px rgb(0 0 0 / 0.4);
   --shadow-2: 0 2px 6px rgb(0 0 0 / 0.3), 0 10px 24px -8px rgb(0 0 0 / 0.6);
-  --shadow-3: 0 0 0 1px rgb(243 239 230 / 0.06), 0 28px 64px -16px rgb(0 0 0 / 0.8);
+  --shadow-3: 0 0 0 1px rgb(242 241 245 / 0.06), 0 28px 64px -16px rgb(0 0 0 / 0.8);
   --shadow-artwork: 0 18px 40px -14px rgb(0 0 0 / 0.85);
-  --inset-shadow-highlight: inset 0 1px 0 rgb(243 239 230 / 0.06);
 
   /* Motion: easing curves */
   --ease-standard: cubic-bezier(0.2, 0, 0, 1);
@@ -135,7 +145,6 @@
   --animate-toast-in: fh-toast-in var(--duration-slow) var(--ease-enter);
   --animate-shimmer: fh-shimmer 1.6s linear infinite;
   --animate-spin: fh-spin 0.9s linear infinite;
-  --animate-pulse-ring: fh-pulse-ring 2.4s var(--ease-standard) infinite;
 
   /* Artwork aspect ratios */
   --aspect-poster: 2 / 3;
@@ -178,15 +187,15 @@
   /* Scrims: the only gradients in the interface, for text on artwork */
   --scrim-bottom: linear-gradient(
     to top,
-    rgb(10 10 12 / 0.94) 0%,
-    rgb(10 10 12 / 0.6) 38%,
-    rgb(10 10 12 / 0) 72%
+    rgb(11 11 13 / 0.94) 0%,
+    rgb(11 11 13 / 0.6) 38%,
+    rgb(11 11 13 / 0) 72%
   );
   --scrim-start: linear-gradient(
     to right,
-    rgb(10 10 12 / 0.92) 0%,
-    rgb(10 10 12 / 0.55) 45%,
-    rgb(10 10 12 / 0) 80%
+    rgb(11 11 13 / 0.92) 0%,
+    rgb(11 11 13 / 0.55) 45%,
+    rgb(11 11 13 / 0) 80%
   );
 }
 
@@ -269,18 +278,6 @@
   }
   to {
     background-position: -50% 0;
-  }
-}
-
-@keyframes fh-pulse-ring {
-  from {
-    transform: scale(1);
-    opacity: 0.45;
-  }
-  70%,
-  to {
-    transform: scale(2.6);
-    opacity: 0;
   }
 }
 

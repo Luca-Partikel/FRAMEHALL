@@ -53,7 +53,7 @@ function ProfileTile({
         onPress={onChoose}
         isDisabled={isDisabled}
         className={cx(
-          "group flex w-full cursor-default flex-col items-center gap-4 rounded-xl p-4 outline-none",
+          "group flex w-full cursor-default flex-col items-start gap-3 rounded-lg p-3 text-left outline-none",
           "transition-[background-color,scale] duration-(--duration-fast) ease-standard",
           "hover:bg-fill data-disabled:opacity-60 data-pressed:scale-98",
           "data-focus-visible:ring-2 data-focus-visible:ring-focus",
@@ -69,7 +69,7 @@ function ProfileTile({
             profile.active && "ring-2 ring-accent",
           )}
         />
-        <span className="flex flex-col items-center gap-1">
+        <span className="flex min-w-0 flex-col gap-0.5">
           <span className="max-w-40 truncate text-body-lg font-medium text-fg">
             {profile.display_name}
           </span>
@@ -390,9 +390,9 @@ export function ProfilePickerPage() {
     );
   } else if (!profiles.data || (chooseOnly && !select.isError)) {
     content = (
-      <LoadingRegion label="Loading profiles" className="flex justify-center gap-6">
+      <LoadingRegion label="Loading profiles" className="flex gap-6">
         {[0, 1, 2].map((key) => (
-          <div key={key} className="flex flex-col items-center gap-4 p-4">
+          <div key={key} className="flex flex-col gap-3 p-3">
             <Skeleton className="size-28 rounded-xl sm:size-32" />
             <Skeleton shape="text" className="w-20" />
           </div>
@@ -403,7 +403,7 @@ export function ProfilePickerPage() {
     content = (
       <ul
         aria-label="Profiles"
-        className="mx-auto grid max-w-3xl grid-cols-2 justify-center gap-2 sm:grid-cols-3 md:flex md:flex-wrap"
+        className="-mx-3 grid grid-cols-2 gap-2 sm:grid-cols-3 md:grid-cols-4"
       >
         {profiles.data.map((profile) => (
           <ProfileTile
@@ -421,19 +421,18 @@ export function ProfilePickerPage() {
 
   return (
     <AuthLayout
-      eyebrow={me.data ? `Signed in as ${me.data.user.username}` : undefined}
+      context={me.data ? `Signed in as ${me.data.user.username}` : undefined}
       title="Who is watching?"
       description="Each profile has its own watch history and content settings."
       width="wide"
-      card={false}
     >
       {failure && (
-        <div className="mx-auto mb-6 max-w-md">
+        <div className="mb-6 max-w-md">
           <FormAlert title={failure.title}>{failure.description}</FormAlert>
         </div>
       )}
       {content}
-      <div className="mt-10 flex flex-wrap justify-center gap-3">
+      <div className="mt-10 flex flex-wrap gap-3 border-t border-line pt-6">
         {hasActive && (
           <Button variant="secondary" onPress={finish}>
             Keep the current profile

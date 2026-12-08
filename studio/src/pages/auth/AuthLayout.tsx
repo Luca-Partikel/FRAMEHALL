@@ -5,14 +5,18 @@ import { cx } from "../../design-system/cx";
 import { Wordmark } from "../../design-system/Wordmark";
 
 export interface AuthLayoutProps {
-  /** Small label above the title, such as "First-run setup". */
-  eyebrow?: string;
   title: string;
   description?: ReactNode;
-  /** `wide` for the profile picker; forms use the default. */
+  /**
+   * Where the person is, shown at the top right next to the wordmark: "Signed in as anna",
+   * "Step 1 of 2". Plain text, not a label above the title.
+   */
+  context?: ReactNode;
+  /**
+   * `form`: title and form side by side on wide screens, stacked on narrow ones.
+   * `wide`: one column for content that needs the width (the profile choice).
+   */
   width?: "form" | "wide";
-  /** Put the content on a raised card (forms). */
-  card?: boolean;
   children: ReactNode;
 }
 
@@ -21,41 +25,43 @@ export interface AuthLayoutProps {
  * change and profile selection. The footer names the server Studio is talking to.
  */
 export function AuthLayout({
-  eyebrow,
   title,
   description,
+  context,
   width = "form",
-  card = true,
   children,
 }: AuthLayoutProps) {
   const info = useSystemInfo();
   return (
     <div className="flex min-h-dvh flex-col bg-canvas text-fg">
-      <header className="px-6 pt-6 sm:px-10 sm:pt-8">
+      <header className="flex items-center justify-between gap-4 px-6 pt-6 sm:px-10 sm:pt-8">
         <span className="sr-only">FRAMEHALL Studio</span>
         <Wordmark />
+        {context && <p className="text-right text-body-sm text-fg-muted">{context}</p>}
       </header>
-      <main
-        id="main"
-        className="flex flex-1 flex-col items-center justify-center px-4 py-12 sm:px-6"
-      >
-        <div className={cx("w-full", width === "form" ? "max-w-md" : "max-w-4xl")}>
-          <div className={cx(width === "wide" && "text-center")}>
-            {eyebrow && <p className="eyebrow text-accent">{eyebrow}</p>}
-            <h1 className="mt-3 font-display text-display-2 text-fg">{title}</h1>
-            {description && <div className="mt-3 text-body-lg text-fg-muted">{description}</div>}
-          </div>
-          <div
-            className={cx(
-              "mt-8",
-              card && "rounded-xl bg-surface p-6 shadow-2 ring-1 ring-line ring-inset sm:p-8",
+      <main id="main" className="flex flex-1 items-center px-6 py-12 sm:px-10 lg:py-16">
+        <div
+          className={cx(
+            "mx-auto w-full",
+            width === "form"
+              ? "grid max-w-5xl gap-10 lg:grid-cols-[minmax(0,1fr)_26rem] lg:gap-20"
+              : "max-w-4xl",
+          )}
+        >
+          <div className={cx(width === "form" && "lg:pt-2")}>
+            <h1 className="font-display text-display-3 text-balance text-fg sm:text-display-2">
+              {title}
+            </h1>
+            {description && (
+              <div className="mt-4 max-w-md text-body-lg text-pretty text-fg-muted">
+                {description}
+              </div>
             )}
-          >
-            {children}
           </div>
+          <div className={cx(width === "wide" && "mt-10")}>{children}</div>
         </div>
       </main>
-      <footer className="px-6 pb-6 text-center text-caption text-fg-subtle sm:px-10">
+      <footer className="border-t border-line px-6 py-4 text-caption text-fg-subtle sm:px-10">
         {info.data ? (
           <>
             {info.data.server_name} · {info.data.product} Core {info.data.version}

@@ -85,7 +85,11 @@ describe("colour contrast (WCAG 2.2 AA)", () => {
     }
   }
 
-  for (const bg of ["--color-accent", "--color-accent-hover", "--color-accent-pressed"]) {
+  for (const bg of [
+    "--color-accent-solid",
+    "--color-accent-solid-hover",
+    "--color-accent-solid-pressed",
+  ]) {
     it(`--color-accent-fg on ${bg} reaches 4.5:1`, () => {
       expect(contrastRatio(value("--color-accent-fg"), value(bg))).toBeGreaterThanOrEqual(4.5);
     });

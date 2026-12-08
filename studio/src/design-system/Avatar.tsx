@@ -2,19 +2,14 @@ import { Lock } from "lucide-react";
 
 import { cx } from "./cx";
 
-const tones = [
-  "bg-accent-subtle text-accent",
-  "bg-info-subtle text-info",
-  "bg-success-subtle text-success",
-  "bg-warning-subtle text-warning",
-  "bg-fill-hover text-fg",
-] as const;
+/** Identity tones: muted, distinct from each other and from the status colours. */
+const tones = ["bg-tone-1", "bg-tone-2", "bg-tone-3", "bg-tone-4", "bg-tone-5"] as const;
 
 const sizes = {
   sm: "size-8 rounded-sm text-body-sm",
   md: "size-10 rounded-md text-body",
   lg: "size-16 rounded-lg text-title-2",
-  xl: "size-28 rounded-xl text-display-3 sm:size-32",
+  xl: "size-28 rounded-xl font-display text-display-3 sm:size-32",
 } as const;
 
 export type AvatarSize = keyof typeof sizes;
@@ -51,7 +46,7 @@ export function Avatar({ name, size = "md", locked = false, className }: AvatarP
     <span
       aria-hidden="true"
       className={cx(
-        "relative grid shrink-0 place-items-center font-semibold select-none",
+        "relative grid shrink-0 place-items-center font-semibold text-fg select-none",
         sizes[size],
         avatarTone(name),
         className,

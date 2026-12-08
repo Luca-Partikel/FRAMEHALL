@@ -25,7 +25,6 @@
   },
   "dependencies": {
     "@fontsource-variable/mona-sans": "^5.3.1",
-    "@fontsource/instrument-serif": "^5.3.1",
     "@tanstack/react-query": "^5.108.6",
     "lucide-react": "^1.88.0",
     "openapi-fetch": "^0.17.0",

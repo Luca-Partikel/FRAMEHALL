@@ -86,11 +86,7 @@ export function SignInPage() {
   const signOutFailed = endedReason === SIGN_OUT_FAILED;
 
   return (
-    <AuthLayout
-      eyebrow="FRAMEHALL Studio"
-      title="Welcome back."
-      description="Sign in with your account on this server."
-    >
+    <AuthLayout title="Welcome back." description="Sign in with your account on this server.">
       <Form onSubmit={submit} className="flex flex-col gap-5">
         {signOutFailed && (
           <FormAlert

@@ -18,7 +18,7 @@ export function Switch({ children, className, ...props }: SwitchProps) {
           className={cx(
             "flex h-6 w-10 shrink-0 items-center rounded-full bg-fill-pressed p-0.5 ring-1 ring-line focus-ring-target ring-inset",
             "transition-colors duration-(--duration-fast) ease-standard",
-            "group-hover:bg-fill-hover group-data-selected:bg-accent group-data-selected:ring-transparent",
+            "group-hover:bg-fill-hover group-data-selected:bg-accent-solid group-data-selected:ring-transparent",
           )}
         >
           <span className="size-5 rounded-full bg-fg shadow-1 transition-transform duration-(--duration-base) ease-standard group-data-selected:translate-x-4 group-data-selected:bg-accent-fg" />

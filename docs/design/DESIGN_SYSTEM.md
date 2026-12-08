@@ -1,6 +1,7 @@
 # FRAMEHALL design system
 
-Status: **implemented in Studio (WP-F2), 2026-12-08.** Source of truth for
+Status: **implemented in Studio (WP-F2), 2026-12-08; reworked to the amethyst palette and
+one typeface, 2026-12-08.** Source of truth for
 values: [`studio/src/design-system/tokens.css`](../../studio/src/design-system/tokens.css).
 A unit test fails when this document and the stylesheet disagree, and checks
 the contrast of every text colour. The live gallery is the `/design-system`
@@ -12,13 +13,16 @@ token names and values (section 6).
 
 ## 1. Principles
 
-1. **Artwork carries the colour.** Surfaces are near-black and neutral so that
-   posters and backdrops read as they were made. The interface has one accent,
-   a warm "projector light", used for the primary action, the current item and
-   progress.
-2. **Cinematic, not decorative.** Titles that set the mood use a display serif;
-   everything you read and operate uses a clear sans. No decorative gradients:
-   the only gradients are the scrims that keep text legible on artwork.
+1. **Artwork carries the colour.** Surfaces are graphite with a trace of violet,
+   quiet enough that posters and backdrops read as they were made. The interface
+   has one accent, amethyst: a deep solid tone under white text for primary
+   controls, and a light tone for links, the current item, icons and progress.
+   Amethyst is flat: never a gradient, a glow or a tint behind text.
+2. **Made on purpose, not by default.** One typeface, Mona Sans, in two widths:
+   its wide cut for display titles, its normal width for everything you read and
+   operate. Hierarchy comes from size, weight and space, not from boxes, icons or
+   colour. No decorative gradients: the only gradients are the scrims that keep
+   text legible on artwork. Section 8 lists what FRAMEHALL never looks like.
 3. **Calm motion.** Elements enter on a decelerating curve and leave faster.
    Nothing moves without a reason, and reduced motion turns movement off.
 4. **Every state is designed.** Loading, empty, error, disabled, pending and
@@ -53,72 +57,88 @@ artwork underneath.
 
 | Token | Value | Use |
 | --- | --- | --- |
-| `--color-canvas` | `#0a0a0c` | Page background |
-| `--color-surface` | `#111114` | Sidebar, cards, panels |
-| `--color-surface-raised` | `#18181c` | Inputs, nested cards, artwork wells |
-| `--color-surface-overlay` | `#1f1f24` | Dialogs, toasts, popovers |
-| `--color-surface-inverse` | `#f3efe6` | Tooltips (light on dark) |
+| `--color-canvas` | `#0b0b0d` | Page background |
+| `--color-surface` | `#121114` | Sidebar, state panels |
+| `--color-surface-raised` | `#1a191c` | Inputs, artwork wells |
+| `--color-surface-overlay` | `#232226` | Dialogs, toasts, menus |
+| `--color-surface-inverse` | `#f2f1f5` | Tooltips (light on dark) |
 
 #### Fills and lines
 
 | Token | Value | Use |
 | --- | --- | --- |
-| `--color-fill` | `rgb(243 239 230 / 0.07)` | Secondary buttons, chips, quiet hover |
-| `--color-fill-hover` | `rgb(243 239 230 / 0.12)` | Hover on fills, current navigation item |
-| `--color-fill-pressed` | `rgb(243 239 230 / 0.16)` | Pressed fills, switch track |
-| `--color-line` | `rgb(243 239 230 / 0.09)` | Hairline borders and dividers |
-| `--color-line-strong` | `rgb(243 239 230 / 0.18)` | Hover borders, checkbox outlines |
-| `--color-scrim` | `rgb(5 5 7 / 0.74)` | Behind dialogs and sheets; progress track on artwork |
+| `--color-fill` | `rgb(242 241 245 / 0.07)` | Secondary buttons, chips, quiet hover |
+| `--color-fill-hover` | `rgb(242 241 245 / 0.12)` | Hover on fills |
+| `--color-fill-pressed` | `rgb(242 241 245 / 0.16)` | Pressed fills, switch track |
+| `--color-line` | `rgb(242 241 245 / 0.09)` | Hairline borders and dividers between rows |
+| `--color-line-strong` | `rgb(242 241 245 / 0.18)` | Hover borders, checkbox outlines |
+| `--color-scrim` | `rgb(6 6 8 / 0.74)` | Behind dialogs and sheets; progress track on artwork |
 
 #### Text and icons
 
 | Token | Value | Use |
 | --- | --- | --- |
-| `--color-fg` | `#f3efe6` | Primary text and icons |
-| `--color-fg-muted` | `#aaa59c` | Secondary text, descriptions |
-| `--color-fg-subtle` | `#928e86` | Tertiary text, placeholders, section labels |
-| `--color-fg-inverse` | `#121215` | Text on the inverse surface |
+| `--color-fg` | `#f2f1f5` | Primary text and icons |
+| `--color-fg-muted` | `#bebcc3` | Secondary text, descriptions |
+| `--color-fg-subtle` | `#a2a0a8` | Tertiary text, placeholders, navigation group labels |
+| `--color-fg-inverse` | `#17151a` | Text on the inverse surface |
 
 #### Accent and focus
 
 | Token | Value | Use |
 | --- | --- | --- |
-| `--color-accent` | `#d9bd8c` | Primary actions, current item, progress |
-| `--color-accent-hover` | `#e6cfa6` | Primary hover |
-| `--color-accent-pressed` | `#c9a971` | Primary pressed |
-| `--color-accent-fg` | `#1a150c` | Text and icons on accent |
-| `--color-accent-subtle` | `rgb(217 189 140 / 0.14)` | Accent-tinted backgrounds |
-| `--color-focus` | `#f0d7a6` | Keyboard focus ring |
+| `--color-accent` | `#c2a1f4` | Accent text, links, current-item icons, progress, the logo mark |
+| `--color-accent-solid` | `#7c49b8` | Primary buttons, selected checkboxes and switches, text selection |
+| `--color-accent-solid-hover` | `#8754c4` | Primary hover |
+| `--color-accent-solid-pressed` | `#7040a7` | Primary pressed |
+| `--color-accent-fg` | `#ffffff` | Text and icons on the solid accent |
+| `--color-accent-subtle` | `rgb(124 73 184 / 0.24)` | Current navigation item, accent badges |
+| `--color-focus` | `#d5bef9` | Keyboard focus ring |
 
 #### Status
 
 | Token | Value | Use |
 | --- | --- | --- |
-| `--color-danger` | `#f07a72` | Error text and icons |
-| `--color-danger-subtle` | `rgb(240 122 114 / 0.14)` | Error backgrounds |
-| `--color-danger-solid` | `#b8322f` | Destructive buttons |
-| `--color-danger-solid-hover` | `#c23834` | Destructive hover |
-| `--color-success` | `#6fd3a0` | Success text and icons |
-| `--color-success-subtle` | `rgb(111 211 160 / 0.14)` | Success backgrounds |
-| `--color-warning` | `#efb45f` | Warning text and icons |
-| `--color-warning-subtle` | `rgb(239 180 95 / 0.14)` | Warning backgrounds |
-| `--color-info` | `#8db8f2` | Informational text and icons |
-| `--color-info-subtle` | `rgb(141 184 242 / 0.14)` | Informational backgrounds |
+| `--color-danger` | `#f47b74` | Error text and icons |
+| `--color-danger-subtle` | `rgb(244 123 116 / 0.14)` | Error backgrounds |
+| `--color-danger-solid` | `#ac3031` | Destructive buttons |
+| `--color-danger-solid-hover` | `#bd3d3b` | Destructive hover |
+| `--color-success` | `#71d6a3` | Success text and icons |
+| `--color-success-subtle` | `rgb(113 214 163 / 0.14)` | Success backgrounds |
+| `--color-warning` | `#f2b966` | Warning text and icons |
+| `--color-warning-subtle` | `rgb(242 185 102 / 0.14)` | Warning backgrounds |
+| `--color-info` | `#8ebff3` | Informational text and icons |
+| `--color-info-subtle` | `rgb(142 191 243 / 0.14)` | Informational backgrounds |
+
+#### Profile tones
+
+Five muted tones at one lightness tell profiles apart on avatars. They are
+identity, never status, and white text reaches at least 7.9:1 on each.
+
+| Token | Value | Use |
+| --- | --- | --- |
+| `--color-tone-1` | `#523c6a` | Violet |
+| `--color-tone-2` | `#623754` | Mauve |
+| `--color-tone-3` | `#394473` | Indigo |
+| `--color-tone-4` | `#1a4f5e` | Teal |
+| `--color-tone-5` | `#683834` | Clay |
 
 ### 2.2 Typography
 
-Instrument Serif (display) and Mona Sans (interface) are SIL OFL 1.1 fonts
-bundled with Studio through Fontsource; no font service is contacted. Mona
-Sans is variable in weight (200–900) and width (75–125): the logotype uses
-width 125, the `eyebrow` style 112.
+Mona Sans is an SIL OFL 1.1 font bundled with Studio through Fontsource; no
+font service is contacted. It is variable in weight (200–900) and width
+(75–125). Display titles use width 125 (the `font-display` class sets it), the
+logotype too; everything else uses width 100. There is no second typeface and
+no italic display accent.
 
 | Style | Family | Weight | Use |
 | --- | --- | --- | --- |
-| display-1 to display-3 | Instrument Serif | 400 | Hero titles, page titles, gallery section titles |
-| title-1 to title-3 | Mona Sans | 600 | Screen, card, dialog and group titles |
+| display-1 to display-3 | Mona Sans, width 125 | 640–650 | Hero titles, page titles, gallery section titles |
+| title-1 to title-3 | Mona Sans | 600 | Screen, section, dialog and group titles |
 | body-lg, body, body-sm | Mona Sans | 400, 500 for emphasis | Reading and interface text |
-| caption | Mona Sans | 400 | Help text, timestamps |
-| eyebrow | Mona Sans, width 112, uppercase | 600 | Section labels and badges |
+| caption | Mona Sans | 400, 600 for badges | Help text, timestamps, badges |
+
+Labels are sentence case. Nothing is set in capitals with wide tracking.
 
 Responsive titles step down a level per breakpoint: a hero uses display-3 on
 phones, display-2 on tablets and display-1 on desktops.
@@ -128,28 +148,32 @@ phones, display-2 on tablets and display-1 on desktops.
 | Token | Value | Use |
 | --- | --- | --- |
 | `--font-sans` | `"Mona Sans Variable", ui-sans-serif, system-ui, sans-serif` | Interface text (Mona Sans, variable weight and width) |
-| `--font-display` | `"Instrument Serif", ui-serif, Georgia, serif` | Display titles (Instrument Serif) |
+| `--font-display` | `"Mona Sans Variable", ui-sans-serif, system-ui, sans-serif` | Display titles (Mona Sans at width 125) |
 | `--font-mono` | `ui-monospace, "SF Mono", Menlo, Consolas, monospace` | Codes, paths, token names |
 
 #### Type scale
 
 | Token | Value | Use |
 | --- | --- | --- |
-| `--text-display-1` | `4.5rem` | Hero titles on large screens |
+| `--text-display-1` | `4rem` | Hero titles and page titles on large screens |
 | `--text-display-1--line-height` | `1` | Line height |
-| `--text-display-1--letter-spacing` | `-0.01em` | Tracking |
-| `--text-display-2` | `3.25rem` | Hero titles on tablets, page titles on desktop |
-| `--text-display-2--line-height` | `1.05` | Line height |
-| `--text-display-2--letter-spacing` | `-0.005em` | Tracking |
-| `--text-display-3` | `2.25rem` | Page and section titles |
-| `--text-display-3--line-height` | `1.1` | Line height |
+| `--text-display-1--letter-spacing` | `-0.035em` | Tracking |
+| `--text-display-1--font-weight` | `650` | Weight |
+| `--text-display-2` | `2.875rem` | Page titles on tablets and laptops, sign-in titles |
+| `--text-display-2--line-height` | `1.04` | Line height |
+| `--text-display-2--letter-spacing` | `-0.03em` | Tracking |
+| `--text-display-2--font-weight` | `650` | Weight |
+| `--text-display-3` | `2rem` | Page titles on phones, gallery section titles |
+| `--text-display-3--line-height` | `1.08` | Line height |
+| `--text-display-3--letter-spacing` | `-0.025em` | Tracking |
+| `--text-display-3--font-weight` | `640` | Weight |
 | `--text-title-1` | `1.75rem` | Screen titles in dense admin views |
 | `--text-title-1--line-height` | `1.2` | Line height |
-| `--text-title-1--letter-spacing` | `-0.01em` | Tracking |
-| `--text-title-2` | `1.375rem` | Card and dialog titles |
+| `--text-title-1--letter-spacing` | `-0.015em` | Tracking |
+| `--text-title-2` | `1.375rem` | Dialog titles |
 | `--text-title-2--line-height` | `1.25` | Line height |
-| `--text-title-2--letter-spacing` | `-0.005em` | Tracking |
-| `--text-title-3` | `1.125rem` | Group titles, card titles on artwork |
+| `--text-title-2--letter-spacing` | `-0.01em` | Tracking |
+| `--text-title-3` | `1.125rem` | Section titles inside a page, card titles on artwork |
 | `--text-title-3--line-height` | `1.35` | Line height |
 | `--text-body-lg` | `1.0625rem` | Lead paragraphs, descriptions |
 | `--text-body-lg--line-height` | `1.55` | Line height |
@@ -159,16 +183,16 @@ phones, display-2 on tablets and display-1 on desktops.
 | `--text-body-sm--line-height` | `1.45` | Line height |
 | `--text-caption` | `0.75rem` | Captions, field help, timestamps |
 | `--text-caption--line-height` | `1.35` | Line height |
-| `--text-eyebrow` | `0.6875rem` | Uppercase section labels (`eyebrow` utility) |
-| `--text-eyebrow--line-height` | `1.2` | Line height |
-| `--text-eyebrow--letter-spacing` | `0.16em` | Tracking |
 
 ### 2.3 Space, radius and elevation
 
 Spacing uses one base unit of 0.25rem (4 px at the default root size). Use
 the steps 1, 2, 3, 4, 6, 8, 10, 12, 16 and 24 for layout; half steps (0.5,
-1.5, 2.5, 3.5) only inside components. Shadows on near-black surfaces are
-deep and soft; `shadow-3` adds a hairline so dialogs separate from the scrim.
+1.5, 2.5, 3.5) only inside components. Radii are small (3 to 12 px) and
+pills are only for chips, avatars and switches. Shadows belong to layers that
+float above the page (menus, dialogs, sheets, toasts, tooltips) and to artwork;
+buttons, rows and panels lie flat. `shadow-3` adds a hairline so dialogs
+separate from the scrim.
 
 #### Spacing
 
@@ -180,23 +204,22 @@ deep and soft; `shadow-3` adds a hairline so dialogs separate from the scrim.
 
 | Token | Value | Use |
 | --- | --- | --- |
-| `--radius-xs` | `0.25rem` | Badges, checkboxes |
-| `--radius-sm` | `0.375rem` | Small buttons, tooltips |
-| `--radius-md` | `0.625rem` | Buttons, inputs, navigation items |
-| `--radius-lg` | `0.875rem` | Cards, toasts, state panels |
-| `--radius-xl` | `1.25rem` | Dialogs, hero |
-| `--radius-artwork` | `0.5rem` | Posters and backdrops |
+| `--radius-xs` | `0.1875rem` | Checkboxes, inline focus rings |
+| `--radius-sm` | `0.25rem` | Small buttons, badges, tooltips |
+| `--radius-md` | `0.375rem` | Buttons, inputs, navigation items, alerts |
+| `--radius-lg` | `0.5rem` | Menus, toasts, state panels, profile tiles |
+| `--radius-xl` | `0.75rem` | Dialogs, hero, large avatars |
+| `--radius-artwork` | `0.375rem` | Posters and backdrops |
 | `--radius-full` | `9999px` | Pills, switches, avatars |
 
 #### Elevation
 
 | Token | Value | Use |
 | --- | --- | --- |
-| `--shadow-1` | `0 1px 2px rgb(0 0 0 / 0.4)` | Resting buttons |
+| `--shadow-1` | `0 1px 2px rgb(0 0 0 / 0.4)` | Small floating marks (the PIN badge on avatars, switch thumbs) |
 | `--shadow-2` | `0 2px 6px rgb(0 0 0 / 0.3), 0 10px 24px -8px rgb(0 0 0 / 0.6)` | Popovers, tooltips |
-| `--shadow-3` | `0 0 0 1px rgb(243 239 230 / 0.06), 0 28px 64px -16px rgb(0 0 0 / 0.8)` | Dialogs, sheets, toasts |
+| `--shadow-3` | `0 0 0 1px rgb(242 241 245 / 0.06), 0 28px 64px -16px rgb(0 0 0 / 0.8)` | Dialogs, sheets, toasts, menus |
 | `--shadow-artwork` | `0 18px 40px -14px rgb(0 0 0 / 0.85)` | Artwork on hover and focus |
-| `--inset-shadow-highlight` | `inset 0 1px 0 rgb(243 239 230 / 0.06)` | Top-edge highlight on filled buttons |
 
 ### 2.4 Motion
 
@@ -236,7 +259,6 @@ states, so components unmount only after their exit animation.
 | `--animate-toast-in` | `fh-toast-in var(--duration-slow) var(--ease-enter)` | Toast entering |
 | `--animate-shimmer` | `fh-shimmer 1.6s linear infinite` | Skeleton shimmer (only without reduced motion) |
 | `--animate-spin` | `fh-spin 0.9s linear infinite` | Spinner (only without reduced motion) |
-| `--animate-pulse-ring` | `fh-pulse-ring 2.4s var(--ease-standard) infinite` | Live "online" indicator (only without reduced motion) |
 
 ### 2.5 Artwork, layout and layering
 
@@ -288,8 +310,8 @@ states, so components unmount only after their exit animation.
 
 | Token | Value | Use |
 | --- | --- | --- |
-| `--scrim-bottom` | `linear-gradient( to top, rgb(10 10 12 / 0.94) 0%, rgb(10 10 12 / 0.6) 38%, rgb(10 10 12 / 0) 72% )` | Text over the lower part of artwork |
-| `--scrim-start` | `linear-gradient( to right, rgb(10 10 12 / 0.92) 0%, rgb(10 10 12 / 0.55) 45%, rgb(10 10 12 / 0) 80% )` | Text over the start side of hero artwork |
+| `--scrim-bottom` | `linear-gradient( to top, rgb(11 11 13 / 0.94) 0%, rgb(11 11 13 / 0.6) 38%, rgb(11 11 13 / 0) 72% )` | Text over the lower part of artwork |
+| `--scrim-start` | `linear-gradient( to right, rgb(11 11 13 / 0.92) 0%, rgb(11 11 13 / 0.55) 45%, rgb(11 11 13 / 0) 80% )` | Text over the start side of hero artwork |
 
 ## 3. Components
 
@@ -313,17 +335,17 @@ axe check.
 | `BackdropCard` | 16:9 card for episodes, continue watching, collections | Title and metadata on a scrim, optional progress |
 | `Hero` | Cinematic backdrop with display title, metadata, description and actions | Scrims from the start edge and the bottom keep text legible on any artwork |
 | `WatchProgress` | Thin playback progress bar | Clamped to 0–100 %, text alternative included |
-| `Badge` | Short status or quality label | Tones `neutral`, `accent`, `success`, `warning`, `danger`, `info` |
+| `Badge` | Short status or quality label, sentence case | Tones `neutral`, `accent`, `success`, `warning`, `danger`, `info`; flat tint, no outline |
 | `Dialog` / `DialogTrigger` | Modal tasks | Focus moves in and is trapped, Escape and the close button close it, focus returns to the trigger, outside click closes unless `isDismissable` is false; rises from the bottom edge on phones; title and description are its accessible name and description |
 | `ConfirmDialog` | Confirmation that needs an explicit answer | `alertdialog` role, Cancel takes focus, no outside-click dismissal, `danger` tone for destructive actions |
 | `Sheet` | Panel from the start edge (phone navigation, filters) | Same focus behaviour as dialogs |
-| `NavItem`, `NavSection` | Sidebar, rail and sheet navigation | Current page marked with the accent bar and `aria-current="page"`; compact mode shows icons with tooltips and keeps the label as accessible name |
+| `NavItem`, `NavSection` | Sidebar, rail and sheet navigation | Current page: amethyst-tinted background, amethyst icon, semibold label and `aria-current="page"`; compact mode shows icons with tooltips and keeps the label as accessible name |
 | `Tooltip` | Supplementary hint | Never the only name of a control |
 | `MenuTrigger`, `Menu`, `MenuItem`, `MenuSeparator` | A short list of actions (account menu) | Arrow keys move, Enter or Space runs an item, Escape closes and returns focus to the trigger; `danger` tone for actions that end something; menus hold actions, never navigation |
-| `Avatar` | A profile's initials on a tinted tile (`sm`, `md`, `lg`, `xl`) | Tone derived from the name, so a profile keeps its colour everywhere; optional lock badge for a PIN; decorative, the name is always shown or announced next to it |
+| `Avatar` | A profile's initials on a toned tile (`sm`, `md`, `lg`, `xl`) | One of the five profile tones, derived from the name, so a profile keeps its colour everywhere; optional lock badge for a PIN; decorative, the name is always shown or announced next to it |
 | `Skeleton`, `PosterCardSkeleton`, `LoadingRegion` | Loading placeholders | Skeletons are hidden from assistive technology; the region announces what is loading once and sets `aria-busy` |
 | `Spinner` | Short waits | Indeterminate progress bar with a label |
-| `ErrorState` | Something failed | Human explanation, problem `code` from Core for support, retry action (pending while `retrying`), optional `role="alert"` for errors that appear after an action |
+| `ErrorState` | Something failed | Left-aligned: icon beside the title, human explanation, problem `code` from Core for support, retry action (pending while `retrying`), optional `role="alert"` for errors that appear after an action |
 | `EmptyState` | Nothing to show yet | Says why and offers the next step |
 | `ToastRegion`, `toast` | Confirmation of what happened | Landmark region (F6), at most three visible, 6 s timeout, errors stay until dismissed |
 | `Wordmark` | FRAMEHALL mark and logotype | Decorative; pair with a text alternative |
@@ -343,8 +365,10 @@ axe check.
   on screen, marked as out of date, when a re-check fails.
 - Every screen designs loading, empty and error states before it is reviewed.
 - Screens before the shell (setup, sign-in, password change, profile choice)
-  share one layout: wordmark, serif title, one card, the server's name in the
-  footer. Errors that belong to a field (from Core's `errors` or a known
+  share one layout: wordmark with where you are ("Signed in as anna", "step 1
+  of 2") on the right, a wide display title beside the form on large screens
+  and above it on small ones, no card around the form, the server's name in
+  the footer. Errors that belong to a field (from Core's `errors` or a known
   `code`) appear on that field; everything else appears above the form and is
   announced. A wrong password or PIN empties its field. Something that still
   needs the user but is not a failed submit (sign-out did not reach the
@@ -384,12 +408,12 @@ overflow, keyboard focus and axe.
 
 The Apple apps adopt the same tokens by name: colours as named colour assets
 (`canvas`, `surface`, `fg`, `accent` …) with the values above, the type styles
-mapped to the same sizes (display styles may use the system serif if
-Instrument Serif is not bundled), the same radii and the same motion curves.
+mapped to the same sizes (display styles use Mona Sans at width 125, or SF Pro
+Expanded where Mona Sans is not bundled), the same radii and the same motion curves.
 Platform conventions win where they matter: system navigation, Dynamic Type,
 and on tvOS the focus engine. Guidance for FRAMEHALL TV:
 
-- Focus is shown by scale (1.08) and `shadow-artwork`, plus the accent ring on
+- Focus is shown by scale (1.08) and `shadow-artwork`, plus the amethyst ring on
   controls that do not scale.
 - Keep text and controls inside the title-safe area (60 px top and bottom,
   80 px sides at 1920 × 1080).
@@ -402,3 +426,26 @@ and on tvOS the focus engine. Guidance for FRAMEHALL TV:
 2. Add or change components in `studio/src/design-system/` with tests and an
    axe check, and show them in the gallery.
 3. Attach screenshots of the gallery at desktop and phone widths.
+
+## 8. What FRAMEHALL never looks like
+
+Interfaces assembled from defaults look alike. These patterns are the usual
+signs, so FRAMEHALL does not use them. A review rejects them like a contrast
+failure.
+
+| Never | Instead |
+| --- | --- |
+| Purple-to-blue (or any) gradients on backgrounds, buttons or text; gradient text | Flat amethyst on graphite; gradients only as scrims on artwork |
+| Glows, coloured shadows, aurora blobs, glass panels (`backdrop-filter: blur`) | Solid surfaces; shadows only under floating layers |
+| Tailwind's default indigo and violet (indigo-500, violet-600, `#7c3aed` and kin), neon purple | One amethyst picked for this product, redder and deeper than the defaults, used sparingly |
+| A display serif or an italic serif word in a sans headline | Mona Sans in two widths |
+| Small uppercase labels with wide tracking above every heading ("eyebrows") | Sentence case; context in the header or the description |
+| An icon in a rounded tile above every heading; emoji as icons | Icons only where they carry meaning, beside text, from one set (Lucide) |
+| Everything in cards, cards inside cards, rows of three identical cards | Rows and hairlines; a box only for something that floats or stands alone |
+| A coloured stripe on one side of cards or navigation items | A tinted background for the current item |
+| Centred everything | Left-aligned text; centring only for a single short message |
+| Looping pulses, bounces and decorative motion | Motion that answers an action; nothing loops except loading indicators |
+| Status dots without a stated meaning; status colours used as decoration | A dot only next to the words it repeats; status colours for status |
+| Filler copy ("Welcome to your dashboard", "Build faster. Ship smarter.", "Coming soon") | Specific words: what this server is, what works, what does not exist yet |
+| Stat banners and hero metrics with nothing behind them | Numbers only where they come from live data |
+| Every button primary | One primary action per view |

@@ -63,7 +63,7 @@ export function ChangePasswordPage() {
 
   return (
     <AuthLayout
-      eyebrow={user ? `Signed in as ${user.username}` : undefined}
+      context={user ? `Signed in as ${user.username}` : undefined}
       title="Choose your own password."
       description="Someone else set the password of this account. Choose a new one that only you know to continue."
     >

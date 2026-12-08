@@ -63,13 +63,13 @@ export function AppShell() {
     <div className="min-h-dvh bg-canvas">
       <a
         href="#main"
-        className="fixed top-3 left-3 z-(--z-toast) -translate-y-24 rounded-md bg-accent px-4 py-2 text-body font-medium text-accent-fg focus-ring focus:translate-y-0"
+        className="fixed top-3 left-3 z-(--z-toast) -translate-y-24 rounded-md bg-accent-solid px-4 py-2 text-body font-medium text-accent-fg focus-ring focus:translate-y-0"
       >
         Skip to content
       </a>
 
       {layout === "phone" ? (
-        <header className="sticky top-0 z-(--z-shell) flex h-(--layout-topbar) items-center gap-2 border-b border-line bg-canvas/90 px-2 backdrop-blur-md">
+        <header className="sticky top-0 z-(--z-shell) flex h-(--layout-topbar) items-center gap-2 border-b border-line bg-canvas px-2">
           <IconButton
             aria-label="Open navigation"
             icon={<Menu aria-hidden="true" />}
@@ -111,12 +111,9 @@ export function AppShell() {
             <MainNavigation compact={layout === "tablet"} />
           </div>
           {layout === "desktop" ? (
-            <div className="flex flex-col gap-3 pb-6">
-              <AccountMenu />
+            <div className="flex flex-col gap-2 border-t border-line pt-3 pb-4">
               <ServerStatus />
-              <p className="px-3 font-display text-title-3 text-fg-subtle italic">
-                Your Personal Cinema.
-              </p>
+              <AccountMenu />
             </div>
           ) : (
             <div className="flex flex-col items-center gap-1 pb-2">
