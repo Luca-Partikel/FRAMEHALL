@@ -18,3 +18,4 @@ Index of the ADRs in [`docs/adr/`](adr/). Template: [`0000-template.md`](adr/000
 | [0012](adr/0012-apple-applications.md) | Apple applications | Accepted (baseline) | Apple |
 | [0013](adr/0013-license.md) | License and trademark | Accepted, legal review pending | Owner |
 | [0014](adr/0014-deployment.md) | Deployment and storage layout | Accepted (baseline) | Installer/DevOps |
+| [0015](adr/0015-https-by-default.md) | HTTPS by default, plain HTTP only as an explicit opt-in | Accepted | Security |
