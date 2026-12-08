@@ -53,8 +53,8 @@ describe("permissionsOf", () => {
     expect(permissionsOf("superadmin").has("audit.read")).toBe(true);
     expect(permissionsOf("admin").has("settings.manage")).toBe(true);
     expect(permissionsOf("admin").has("audit.read")).toBe(false);
-    expect([...permissionsOf("user")]).toEqual(["profiles.manage"]);
-    expect(permissionsOf("child").size).toBe(0);
+    expect([...permissionsOf("user")]).toEqual(["profiles.manage", "sessions.own"]);
+    expect([...permissionsOf("child")]).toEqual(["sessions.own"]);
   });
 
   it("allows nothing while a child profile is active", () => {

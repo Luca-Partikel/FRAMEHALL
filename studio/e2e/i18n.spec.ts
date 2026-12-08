@@ -129,4 +129,40 @@ test.describe("on a German device", () => {
     await page.getByRole("button", { name: "Änderungen speichern" }).click();
     await expect(page.getByText("Einstellungen gespeichert")).toBeVisible();
   });
+
+  test("manages profiles, devices and users in German", async ({ page, core }) => {
+    const anna = core.users[0];
+    if (!anna) throw new Error("fake Core has no user");
+    core.addSession(anna, { deviceName: "Wohnzimmer-TV" });
+    const ben = core.addUser({ username: "ben", password: "paper boats drift" });
+    core.profilesOf(ben).push(core.makeProfile("Ben"));
+
+    await page.goto("/account/profiles");
+    await expect(page.getByRole("heading", { level: 1, name: "Profile" })).toBeVisible();
+    await expect(page.getByText("Aktuelles Profil")).toBeVisible();
+    await expectGermanScreenFits(page);
+    await page.getByRole("button", { name: "Profil hinzufügen" }).click();
+    const add = page.getByRole("dialog", { name: "Profil hinzufügen" });
+    await add.locator("label").filter({ hasText: "Kinderprofil" }).click();
+    await expect(add.getByRole("radio", { name: "Bis 12 Jahre" })).toBeChecked();
+    await expectGermanScreenFits(page);
+    await add.getByRole("button", { name: "Abbrechen" }).click();
+
+    await page.goto("/account/devices");
+    await expect(page.getByRole("heading", { level: 1, name: "Angemeldete Geräte" })).toBeVisible();
+    await expect(page.getByText("Dieses Gerät")).toBeVisible();
+    await expectGermanScreenFits(page);
+
+    await page.goto("/users");
+    await expect(page.getByRole("heading", { level: 1, name: "Benutzer" })).toBeVisible();
+    await page.getByRole("button", { name: "Benutzer hinzufügen" }).click();
+    await expect(page.getByLabel("Vorläufiges Passwort")).toBeVisible();
+    await expectGermanScreenFits(page);
+    await page.getByRole("button", { name: "Abbrechen" }).click();
+
+    await page.getByRole("link", { name: /^ben/ }).click();
+    await expect(page.getByRole("heading", { level: 1, name: "ben" })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Rolle ändern" })).toBeVisible();
+    await expectGermanScreenFits(page);
+  });
 });

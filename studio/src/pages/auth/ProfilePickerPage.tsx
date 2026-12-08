@@ -18,12 +18,12 @@ import { safeNext } from "../../app/next-path";
 import { usePageTitle } from "../../app/use-page-title";
 import { takeHallIntro } from "../../brand/start";
 import { Button } from "../../design-system/Button";
+import { FormAlert } from "../../design-system/FormAlert";
 import { PasswordField } from "../../design-system/PasswordField";
 import { PIN_LENGTH, PinField } from "../../design-system/PinField";
 import { LoadingRegion } from "../../design-system/Skeleton";
 import { ErrorState } from "../../design-system/StatePanel";
 import { useFormat } from "../../i18n/format";
-import { FormAlert } from "../../design-system/FormAlert";
 import { type HallProfile, ProfileHall } from "./hall/ProfileHall";
 
 const PIN = new RegExp(`^[0-9]{${PIN_LENGTH}}$`);
@@ -262,6 +262,7 @@ function toHallProfile(t: TFunction, profile: Profile): HallProfile {
           ? t("profiles.namePin", { name })
           : name,
     pin: profile.has_pin || profile.pin_locked,
+    picture: profile.avatar,
     note: profile.pin_locked
       ? { text: t("profiles.locked"), tone: "warning" }
       : profile.active

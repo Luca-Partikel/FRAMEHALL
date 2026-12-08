@@ -12,9 +12,12 @@ export type Permission =
   | "libraries.manage"
   | "settings.manage"
   | "audit.read"
-  | "jobs.manage";
+  | "jobs.manage"
+  /** Studio's own: seeing and signing out the account's devices (not with a child profile). */
+  | "sessions.own";
 
 const ADMIN: readonly Permission[] = [
+  "sessions.own",
   "users.read",
   "users.manage",
   "sessions.manage",
@@ -28,8 +31,8 @@ const ADMIN: readonly Permission[] = [
 const BY_ROLE: Record<Role, readonly Permission[]> = {
   superadmin: [...ADMIN, "audit.read"],
   admin: ADMIN,
-  user: ["profiles.manage"],
-  child: [],
+  user: ["profiles.manage", "sessions.own"],
+  child: ["sessions.own"],
 };
 
 /**

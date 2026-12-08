@@ -83,6 +83,10 @@ Terms the iPhone, iPad and Apple TV apps needed beyond the list above (catalog:
 | Directed by …, Created by … | Regie: …, Idee: … | |
 | Picture (profile picture) | Bild | "Bild ändern", "Bild entfernen" |
 | Devices | Geräte | Signed-in devices |
+| Users, user | Benutzer | Studio page for accounts |
+| Owner, administrator, member, child account | Eigentümer, Administrator, Mitglied, Kinderkonto | Account roles |
+| Temporary password | Vorläufiges Passwort | Set by an administrator, replaced at the next sign-in |
+| Age limit, Up to 12 | Altersgrenze, Bis 12 Jahre | Highest age rating a kids profile shows |
 | Certificate, fingerprint | Zertifikat, Fingerabdruck | |
 | Pair again (with the server) | Erneut koppeln | After the server's certificate changed |
 | Top Shelf | Top Shelf | Apple's name, not translated |

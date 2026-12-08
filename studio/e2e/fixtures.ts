@@ -12,14 +12,15 @@ export { FakeCore };
 export async function serveFakeCore(page: Page, core: FakeCore) {
   await page.route(/\/(api|health)\//, async (route) => {
     const request = route.request();
-    const body = request.postData();
+    // Bytes, not text: profile pictures are uploaded as raw image bodies.
+    const body = request.postDataBuffer();
     let response: Response;
     try {
       response = await core.handle(
         new Request(request.url(), {
           method: request.method(),
           headers: request.headers(),
-          ...(body !== null && { body }),
+          ...(body !== null && { body: new Uint8Array(body) }),
         }),
       );
     } catch {
@@ -29,7 +30,7 @@ export async function serveFakeCore(page: Page, core: FakeCore) {
     await route.fulfill({
       status: response.status,
       headers: Object.fromEntries(response.headers),
-      body: await response.text(),
+      body: Buffer.from(await response.arrayBuffer()),
     });
   });
 }

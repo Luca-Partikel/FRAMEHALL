@@ -1,4 +1,12 @@
-import { House, Settings, SwatchBook, type LucideIcon } from "lucide-react";
+import {
+  House,
+  MonitorSmartphone,
+  Settings,
+  SwatchBook,
+  UserRound,
+  UsersRound,
+  type LucideIcon,
+} from "lucide-react";
 
 import type { Permission } from "../api/permissions";
 import type en from "../i18n/locales/en.json";
@@ -33,8 +41,26 @@ export const navigation: NavGroup[] = [
     ],
   },
   {
+    label: "app.navGroups.account",
+    items: [
+      {
+        to: "/account/profiles",
+        label: "app.nav.profiles",
+        icon: UserRound,
+        permission: "profiles.manage",
+      },
+      {
+        to: "/account/devices",
+        label: "app.nav.devices",
+        icon: MonitorSmartphone,
+        permission: "sessions.own",
+      },
+    ],
+  },
+  {
     label: "app.navGroups.server",
     items: [
+      { to: "/users", label: "app.nav.users", icon: UsersRound, permission: "users.read" },
       { to: "/settings", label: "app.nav.settings", icon: Settings, permission: "settings.manage" },
     ],
   },

@@ -47,7 +47,7 @@ export function AccountMenu({ variant = "full", placement = "top start" }: Accou
           variant === "full" ? "w-full px-3 py-2.5" : "p-1.5",
         )}
       >
-        <Avatar name={name} size={variant === "full" ? "md" : "sm"} />
+        <Avatar name={name} picture={profile?.avatar} size={variant === "full" ? "md" : "sm"} />
         {variant === "full" && (
           <>
             <span className="flex min-w-0 flex-1 flex-col">
