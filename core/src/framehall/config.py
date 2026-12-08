@@ -141,6 +141,10 @@ class Settings(BaseSettings):
     # The built Studio web app (``vite build``), served from ``/`` (framehall.studio).
     # Unset: Core serves only ``/api`` and ``/health``.
     studio_dir: Path | None = None
+    # The interactive API documentation at /api/docs. FastAPI's page loads Swagger
+    # UI from a public CDN, which would run in the Studio's origin with an
+    # administrator's session (WEB-02, F-01). Unset: off in production.
+    api_docs: bool | None = None
     # How often an open event socket re-reads its session, role and profile.
     events_revalidate_seconds: float = Field(default=60.0, gt=0, le=3600)
     # Directories that libraries may use, comma-separated. Server configuration
@@ -351,6 +355,13 @@ class Settings(BaseSettings):
     def protected_dirs(self) -> list[Path]:
         """FRAMEHALL's own directories, which no library may contain or lie in."""
         return [self.config_dir, *(self.data_dir / name for name in DATA_FOLDERS)]
+
+    @property
+    def effective_api_docs(self) -> bool:
+        """Whether Core serves /api/docs: as set, else everywhere but in production."""
+        if self.api_docs is not None:
+            return self.api_docs
+        return self.environment != "production"
 
     @property
     def effective_cookie_secure(self) -> CookieSecure:

@@ -34,6 +34,11 @@ OpenAPI document is the authoritative contract.
 - `operationId` is the endpoint function's name (`list_users`,
   `select_profile`), unique across the API; code generators use it for
   method names, so renaming an endpoint function is an API change.
+- The interactive documentation at `/api/docs` is served in development and
+  test, and in production only with `FRAMEHALL_API_DOCS=true`: FastAPI's page
+  loads Swagger UI from a public CDN, which would run in the Studio's origin
+  with an administrator's session (threat model F-01, WEB-02). There is no
+  OAuth helper page.
 
 ### Data format
 

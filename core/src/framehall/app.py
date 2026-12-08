@@ -95,7 +95,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         version=__version__,
         lifespan=lifespan,
         openapi_url="/api/v1/openapi.json",
-        docs_url="/api/docs",
+        # Off in production by default (Settings.api_docs); the OpenAPI document stays.
+        docs_url="/api/docs" if settings.effective_api_docs else None,
+        # Nothing signs in through Swagger UI; FastAPI would put this helper
+        # outside /api, among the Studio's paths.
+        swagger_ui_oauth2_redirect_url=None,
         redoc_url=None,
         generate_unique_id_function=operation_id,
     )
