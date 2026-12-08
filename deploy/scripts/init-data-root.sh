@@ -8,9 +8,10 @@
 #
 # Creates the missing directories with the owners the containers run as and
 # generates the missing secret files. It never changes, overwrites or deletes
-# anything that already exists, so it is safe to run again; the one exception
-# moves profile pictures from metadata/ to profiles/ (see move_avatars). The
-# installer (WP-I6) runs it.
+# anything that already exists, so it is safe to run again, with two
+# exceptions: it moves profile pictures from metadata/ to profiles/ (see
+# move_avatars), and it writes valkey_users.conf again from the services'
+# *_redis_url files (see valkey_user). The installer (WP-I6) runs it.
 set -eu
 
 CORE_UID=10001        # core/Dockerfile
@@ -244,10 +245,16 @@ require_pair postgres_password database_url
 require_pair database_url postgres_password
 require_pair valkey.conf redis_url
 require_pair redis_url valkey.conf
-require_pair downloader_db_password downloader_database_url
-require_pair downloader_database_url downloader_db_password
-require_pair valkey_users.conf downloader_redis_url
-require_pair downloader_redis_url valkey_users.conf
+# Services that handle input from outside get a database role of their own
+# (Security DL-1, CONT-06): the downloader fetches from the internet, the
+# worker runs FFprobe on every file, the transcoder FFmpeg, and the metadata
+# worker parses provider answers. The subscription cycle runs apart from the
+# worker, so the container with FFprobe holds no Source Manager rights.
+role_services="downloader worker subscriptions transcoder metadata"
+for service in $role_services; do
+    require_pair "${service}_db_password" "${service}_database_url"
+    require_pair "${service}_database_url" "${service}_db_password"
+done
 
 if [ ! -e "$secrets/postgres_password" ]; then
     password=$(random_secret)
@@ -269,32 +276,69 @@ else
     printf 'kept     %s (and redis_url)\n' "$secrets/valkey.conf"
 fi
 
-# The downloader fetches from the internet, so it gets its own database role
-# and Valkey user instead of the owner's passwords (Security DL-1). Migrate
-# gives the role framehall_downloader its password. Valkey keeps only the
-# user's SHA-256 and lets it publish and subscribe on the job wake-up channel,
-# nothing else: not the event bus, whose messages name their audience
-# (Security DR-5).
-if [ ! -e "$secrets/downloader_db_password" ]; then
-    password=$(random_secret)
-    write_secret "$secrets/downloader_db_password" "$CORE_UID:$CORE_UID" "$password"
-    write_secret "$secrets/downloader_database_url" "$CORE_UID:$CORE_UID" \
-        "postgresql+asyncpg://framehall_downloader:${password}@postgres:5432/framehall"
-else
-    printf 'kept     %s (and downloader_database_url)\n' "$secrets/downloader_db_password"
-fi
+# Each of them connects as framehall_<service>, not as the owner; migrate gives
+# the role its password from <service>_db_password on every start.
+for service in $role_services; do
+    if [ ! -e "$secrets/${service}_db_password" ]; then
+        password=$(random_secret)
+        write_secret "$secrets/${service}_db_password" "$CORE_UID:$CORE_UID" "$password"
+        write_secret "$secrets/${service}_database_url" "$CORE_UID:$CORE_UID" \
+            "postgresql+asyncpg://framehall_${service}:${password}@postgres:5432/framehall"
+    else
+        printf 'kept     %s (and %s_database_url)\n' "$secrets/${service}_db_password" "$service"
+    fi
+done
 
-if [ ! -e "$secrets/valkey_users.conf" ]; then
-    password=$(random_secret)
+# And a Valkey user of its own, which may use only what its jobs need. None
+# may publish on the event bus, whose messages name their audience (Security
+# DR-5, CONT-06). Each password is made once and kept in <service>_redis_url;
+# valkey_users.conf holds only the passwords' SHA-256 and is written again
+# from those files on every run, so the permissions always come from this
+# script (an update can change them, and adds the users a new version needs).
+valkey_users=""
+# valkey_user SERVICE PERMISSIONS
+valkey_user() {
+    url="$secrets/$1_redis_url"
+    if [ ! -e "$url" ]; then
+        write_secret "$url" "$CORE_UID:$CORE_UID" "redis://$1:$(random_secret)@valkey:6379/0"
+    fi
+    password=$(sed -n "s|^redis://$1:\([0-9a-f]\{64\}\)@valkey:6379/0\$|\1|p" "$url")
+    [ -n "$password" ] \
+        || fail "$url does not hold the URL redis://$1:<password>@valkey:6379/0; remove it to get a new password"
     digest=$(printf '%s' "$password" | sha256sum | cut -d ' ' -f 1)
-    write_secret "$secrets/valkey_users.conf" "$VALKEY_UID:$VALKEY_UID" \
-        "user downloader on #${digest} resetkeys resetchannels &framehall:jobs:wake -@all +subscribe +unsubscribe +publish +ping +client|setinfo"
-    write_secret "$secrets/downloader_redis_url" "$CORE_UID:$CORE_UID" \
-        "redis://downloader:${password}@valkey:6379/0"
+    valkey_users="${valkey_users}user $1 on #${digest} $2
+"
+}
+# No keys for any of them. All may wake the job queues; each worker publishes
+# id-only hints on its own queues' channels, which Core reads and checks
+# before it builds events itself. None may publish on framehall:events:*
+# (Security DR-5, CONT-06).
+wake="&framehall:jobs:wake"
+commands="-@all +subscribe +unsubscribe +publish +ping +client|setinfo"
+valkey_user downloader "resetkeys resetchannels $wake $commands"
+valkey_user worker "resetkeys resetchannels $wake &framehall:hints:media:* $commands"
+valkey_user subscriptions "resetkeys resetchannels $wake &framehall:hints:default:* $commands"
+valkey_user transcoder "resetkeys resetchannels $wake &framehall:hints:transcode:* &framehall:hints:copies:* $commands"
+valkey_user metadata "resetkeys resetchannels $wake &framehall:hints:metadata:* $commands"
+
+users_conf="$secrets/valkey_users.conf"
+new_conf="$secrets/.valkey_users.conf.new"
+(umask 077 && printf '%s' "$valkey_users" > "$new_conf")
+if [ -e "$users_conf" ] && cmp -s "$new_conf" "$users_conf"; then
+    rm -f "$new_conf"
+    printf 'kept     %s\n' "$users_conf"
 else
-    printf 'kept     %s (and downloader_redis_url)\n' "$secrets/valkey_users.conf"
+    chown "$VALKEY_UID:$VALKEY_UID" "$new_conf"
+    chmod 0400 "$new_conf"
+    if [ -e "$users_conf" ]; then
+        printf 'updated  %s\n' "$users_conf"
+    else
+        printf 'created  %s\n' "$users_conf"
+        created=$((created + 1))
+    fi
+    mv -f "$new_conf" "$users_conf"
 fi
-unset password digest
+unset password digest valkey_users new_conf wake commands
 
 # The TMDB key, for Core and the metadata worker. Created empty, which means
 # no key: then only TVmaze answers (shows). docs/DEPLOYMENT.md says how to put

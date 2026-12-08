@@ -71,6 +71,22 @@ def tree(changes: dict[str, Entry] | None = None) -> FakeTree:
         "/srv/framehall/config/secrets/downloader_db_password": Entry(FILE | 0o400, 10001, 10001),
         "/srv/framehall/config/secrets/downloader_database_url": Entry(FILE | 0o400, 10001, 10001),
         "/srv/framehall/config/secrets/downloader_redis_url": Entry(FILE | 0o400, 10001, 10001),
+        "/srv/framehall/config/secrets/worker_db_password": Entry(FILE | 0o400, 10001, 10001),
+        "/srv/framehall/config/secrets/worker_database_url": Entry(FILE | 0o400, 10001, 10001),
+        "/srv/framehall/config/secrets/worker_redis_url": Entry(FILE | 0o400, 10001, 10001),
+        "/srv/framehall/config/secrets/transcoder_db_password": Entry(FILE | 0o400, 10001, 10001),
+        "/srv/framehall/config/secrets/transcoder_database_url": Entry(FILE | 0o400, 10001, 10001),
+        "/srv/framehall/config/secrets/transcoder_redis_url": Entry(FILE | 0o400, 10001, 10001),
+        "/srv/framehall/config/secrets/metadata_db_password": Entry(FILE | 0o400, 10001, 10001),
+        "/srv/framehall/config/secrets/metadata_database_url": Entry(FILE | 0o400, 10001, 10001),
+        "/srv/framehall/config/secrets/metadata_redis_url": Entry(FILE | 0o400, 10001, 10001),
+        "/srv/framehall/config/secrets/subscriptions_db_password": Entry(
+            FILE | 0o400, 10001, 10001
+        ),
+        "/srv/framehall/config/secrets/subscriptions_database_url": Entry(
+            FILE | 0o400, 10001, 10001
+        ),
+        "/srv/framehall/config/secrets/subscriptions_redis_url": Entry(FILE | 0o400, 10001, 10001),
         "/srv/framehall/config/secrets/tmdb_api_key": Entry(FILE | 0o400, 10001, 10001),
     }
     entries.update(changes or {})
