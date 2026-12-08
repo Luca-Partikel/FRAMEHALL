@@ -11,12 +11,14 @@ Expected properties of each file are asserted in ``tests/media/``.
 from __future__ import annotations
 
 from tests.fixtures.media.generator import (
+    BinaryInput,
     MediaFixture,
     PseudoRandomBytes,
     TextInput,
     Truncate,
     by_name,
 )
+from tests.fixtures.media.pgs import PgsCue, pgs_subtitles
 
 DURATION = "2"
 VIDEO_SIZE = "320x180"
@@ -107,6 +109,17 @@ HDR10_X265 = (
     ":max-cll=1000,400"
 )
 HLG_X265 = ":colorprim=bt2020:transfer=arib-std-b67:colormatrix=bt2020nc"
+
+# Picture subtitles on a 320x180 canvas (see h264_pgs_mkv).
+PGS_SUBTITLES = pgs_subtitles(
+    (
+        PgsCue(start=0.0, end=1.0, x=80, y=140, width=160, height=24, luma=235),
+        PgsCue(start=1.0, end=2.0, x=40, y=10, width=64, height=20, luma=128),
+    ),
+    width=320,
+    height=180,
+)
+
 
 CATALOG: tuple[MediaFixture, ...] = (
     MediaFixture(
@@ -293,6 +306,49 @@ CATALOG: tuple[MediaFixture, ...] = (
                 "-color_primaries", "bt2020", "-color_trc", "arib-std-b67",
                 "-colorspace", "bt2020nc",
                 *BITEXACT, "{out}",
+            ),
+        ),
+    ),
+    MediaFixture(
+        name="h264_pgs_mkv",
+        filename="h264_pgs.mkv",
+        description=(
+            "H.264 in Matroska with Blu-ray PGS picture subtitles (eng): a white box"
+            " at the bottom for the first second, a grey box at the top for the second"
+        ),
+        tags=frozenset({"video"}),
+        inputs=(BinaryInput(name="subtitles.sup", data=PGS_SUBTITLES),),
+        commands=(
+            (
+                *_video(25),
+                "-i", "{work}/subtitles.sup",
+                "-map", "0:v", "-map", "1:s",
+                "-c:v", "libx264", "-preset", "veryfast", "-pix_fmt", "yuv420p",
+                "-threads", "1", "-g", "25",
+                "-c:s", "copy", "-metadata:s:s:0", "language=eng",
+                *BITEXACT, "{out}",
+            ),
+        ),
+    ),
+    MediaFixture(
+        name="h264_rotated_mp4",
+        filename="h264_rotated.mp4",
+        description=(
+            "H.264 in MP4 recorded sideways like a phone held upright: 320x180 coded,"
+            " displayed rotated by 90 degrees clockwise"
+        ),
+        tags=frozenset({"video"}),
+        commands=(
+            (
+                *_video(25),
+                "-c:v", "libx264", "-preset", "veryfast", "-pix_fmt", "yuv420p",
+                "-threads", "1", "-g", "25",
+                *BITEXACT, "{work}/upright.mp4",
+            ),
+            (
+                # FFmpeg counts this rotation counter-clockwise.
+                "-display_rotation", "270", "-i", "{work}/upright.mp4",
+                "-c", "copy", *BITEXACT, "{out}",
             ),
         ),
     ),

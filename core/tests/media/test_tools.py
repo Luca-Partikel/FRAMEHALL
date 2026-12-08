@@ -16,7 +16,13 @@ from framehall.media import (
     MediaToolTimeoutError,
     tool_version,
 )
-from framehall.media.tools import parse_version, run_tool
+from framehall.media.tools import (
+    clean_stderr,
+    file_url,
+    input_options,
+    parse_version,
+    run_tool,
+)
 
 PYTHON = sys.executable
 
@@ -148,3 +154,34 @@ async def test_real_tool_versions(media_tools: MediaTools) -> None:
 async def test_tool_version_of_something_else() -> None:
     with pytest.raises(MediaToolOutputError, match="cannot determine the version"):
         await tool_version(PYTHON)
+
+
+async def test_extra_environment() -> None:
+    script = "import os; print(os.environ['EXTRA'], os.environ['AV_LOG_FORCE_NOCOLOR'])"
+    result = await run_tool(
+        [PYTHON, "-c", script],
+        time_limit=30,
+        env={"EXTRA": "yes", "AV_LOG_FORCE_NOCOLOR": "0"},
+    )
+    assert result.stdout == b"yes 1\n"
+
+
+def test_input_options_and_urls() -> None:
+    options = input_options()
+    assert options[:2] == ["-protocol_whitelist", "file"]
+    assert options[2] == "-format_whitelist"
+    assert "hls" not in options[3].split(",")
+    assert file_url(Path("/media/a:b.mkv")) == "file:/media/a:b.mkv"
+
+
+def test_clean_stderr() -> None:
+    source = Path("/srv/media/Film.mkv")
+    output = Path("/var/cache/session")
+    text = (
+        "[matroska,webm @ 0x55d1f00] file:/srv/media/Film.mkv: bad\n\n"
+        "  Could not open /var/cache/session/segment_1.m4s  \n" + "x" * 400
+    )
+    lines = clean_stderr(text, source, output)
+    assert lines[0] == "[matroska,webm] Film.mkv: bad"
+    assert lines[1] == "Could not open session/segment_1.m4s"
+    assert len(lines[2]) == 300

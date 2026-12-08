@@ -28,6 +28,7 @@ class Video:
     hdr: HdrFormat = HdrFormat.SDR
     interlaced: bool | None = False
     codec_tag: str | None = None
+    rotation: int = 0
 
 
 @dataclass(frozen=True)
@@ -47,6 +48,7 @@ class Subtitle:
     language: str | None
     forced: bool = False
     title: str | None = None
+    text_based: bool = True
 
 
 @dataclass(frozen=True)
@@ -70,6 +72,17 @@ EXPECTED: dict[str, Expected] = {
         video=(Video("h264", 320, 180, "25/1", 8, codec_tag="avc1"),),
         audio=(Audio("aac", 2, "eng", default=True),),
         title="FRAMEHALL H.264 sample",
+    ),
+    "h264_pgs_mkv": Expected(
+        kind=MediaKind.VIDEO,
+        container="matroska",
+        video=(Video("h264", 320, 180, "25/1", 8),),
+        subtitles=(Subtitle("hdmv_pgs_subtitle", "eng", text_based=False),),
+    ),
+    "h264_rotated_mp4": Expected(
+        kind=MediaKind.VIDEO,
+        container="mp4",
+        video=(Video("h264", 320, 180, "25/1", 8, codec_tag="avc1", rotation=90),),
     ),
     "hevc_multi_mkv": Expected(
         kind=MediaKind.VIDEO,
@@ -221,7 +234,7 @@ async def test_fixture_analysis(
         assert stream.hdr_format is video.hdr
         assert stream.interlaced is video.interlaced
         assert stream.codec_tag == video.codec_tag
-        assert stream.rotation == 0
+        assert stream.rotation == video.rotation
         assert stream.dolby_vision is None
 
     assert len(analysis.audio_streams) == len(expected.audio)
@@ -242,7 +255,7 @@ async def test_fixture_analysis(
         assert subtitle_stream.language == subtitle.language
         assert subtitle_stream.disposition.forced is subtitle.forced
         assert subtitle_stream.title == subtitle.title
-        assert subtitle_stream.text_based
+        assert subtitle_stream.text_based is subtitle.text_based
 
     assert tuple(chapter.title for chapter in analysis.chapters) == expected.chapters
     assert len(analysis.attached_pictures) == expected.attached_pictures

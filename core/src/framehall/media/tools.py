@@ -14,7 +14,7 @@ import os
 import re
 import shutil
 import time
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -33,6 +33,8 @@ DEFAULT_MAX_STDOUT_BYTES = 16 * 1024 * 1024
 DEFAULT_MAX_STDERR_BYTES = 64 * 1024
 _READ_CHUNK = 64 * 1024
 _VERSION_PATTERN = re.compile(r"^\S+ version (\S+)")
+_ADDRESS = re.compile(r" @ 0x[0-9a-f]+")
+_STDERR_LINE_LIMIT = 300
 
 # Only local files may be opened. This stops playlists or reference files
 # inside a library from making FFmpeg fetch network URLs.
@@ -185,6 +187,7 @@ async def run_tool(
     time_limit: float,
     max_stdout_bytes: int = DEFAULT_MAX_STDOUT_BYTES,
     max_stderr_bytes: int = DEFAULT_MAX_STDERR_BYTES,
+    env: Mapping[str, str] | None = None,
 ) -> ToolResult:
     """Run ``argv`` without a shell and return its exit status and output.
 
@@ -192,7 +195,8 @@ async def run_tool(
     started, :class:`MediaToolTimeoutError` when it runs longer than
     ``time_limit`` seconds and :class:`MediaToolOutputError` when stdout grows
     beyond ``max_stdout_bytes``. A non-zero exit status is returned, not
-    raised: callers decide what it means.
+    raised: callers decide what it means. ``env`` adds variables to the
+    inherited environment.
     """
     if not argv:
         msg = "empty command"
@@ -209,7 +213,7 @@ async def run_tool(
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
             start_new_session=True,
-            env={**os.environ, "AV_LOG_FORCE_NOCOLOR": "1"},
+            env={**os.environ, **(env or {}), "AV_LOG_FORCE_NOCOLOR": "1"},
         )
     except (FileNotFoundError, PermissionError, NotADirectoryError) as exc:
         msg = f"media tool cannot be started: {argv[0]}"
@@ -269,3 +273,32 @@ async def tool_version(executable: str, *, time_limit: float = 10.0) -> str:
         msg = f"cannot determine the version of {Path(executable).name}"
         raise MediaToolOutputError(msg, detail=(text or result.stderr_text())[:500])
     return version
+
+
+def input_options() -> list[str]:
+    """Options placed before ``-i`` that restrict what FFmpeg and FFprobe may open."""
+    return [
+        "-protocol_whitelist",
+        ",".join(PROTOCOL_WHITELIST),
+        "-format_whitelist",
+        ",".join(DEMUXER_WHITELIST),
+    ]
+
+
+def file_url(path: Path) -> str:
+    """``path`` as an FFmpeg input or output name that is always read as a local file."""
+    # The explicit protocol keeps names containing ':' from being read as URLs.
+    return f"file:{path}"
+
+
+def clean_stderr(text: str, *paths: Path) -> list[str]:
+    """Non-empty stderr lines without memory addresses and with paths cut to file names."""
+    lines = []
+    for raw_line in text.splitlines():
+        line = _ADDRESS.sub("", raw_line)
+        for path in paths:
+            line = line.replace(file_url(path), path.name).replace(str(path), path.name)
+        line = line.strip()
+        if line:
+            lines.append(line[:_STDERR_LINE_LIMIT])
+    return lines
