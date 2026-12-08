@@ -87,18 +87,30 @@ def validator_of(response: SafeResponse) -> str | None:
     return candidate if candidate.isascii() else None
 
 
-def _open_regular(path: Path, flags: int) -> int:
-    """Open without following links or blocking; refuse anything but a plain file."""
+def _open_regular(path: Path, flags: int, *, truncate: bool = False) -> int:
+    """Open without following links or blocking; refuse anything but a plain file.
+
+    ``truncate`` empties the file only after the checks, so a planted hard
+    link to another file is refused before anything is changed.
+    """
+    if flags & os.O_TRUNC:
+        msg = "pass truncate=True instead of O_TRUNC"
+        raise ValueError(msg)
     try:
         fd = os.open(path, flags | os.O_NOFOLLOW | os.O_NONBLOCK, 0o640)
     except OSError as error:
         if isinstance(error, FileNotFoundError):
             raise
         raise PathRejectedError(PathRejection.SPECIAL_FILE) from None
-    info = os.fstat(fd)
-    if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+    try:
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+            raise PathRejectedError(PathRejection.SPECIAL_FILE)
+        if truncate:
+            os.ftruncate(fd, 0)
+    except BaseException:
         os.close(fd)
-        raise PathRejectedError(PathRejection.SPECIAL_FILE)
+        raise
     return fd
 
 
@@ -132,7 +144,7 @@ def _write_validator(path: Path, value: str | None) -> None:
         with contextlib.suppress(FileNotFoundError):
             os.unlink(path)
         return
-    fd = _open_regular(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC)
+    fd = _open_regular(path, os.O_WRONLY | os.O_CREAT, truncate=True)
     try:
         _write_all(fd, value.encode("ascii"))
     finally:
@@ -140,7 +152,7 @@ def _write_validator(path: Path, value: str | None) -> None:
 
 
 def _truncate(partial: Path) -> None:
-    os.close(_open_regular(partial, os.O_WRONLY | os.O_TRUNC))
+    os.close(_open_regular(partial, os.O_WRONLY, truncate=True))
 
 
 def _write_all(fd: int, data: bytes) -> None:
@@ -175,8 +187,8 @@ async def _write_body(
     expected: int | None,
     progress: ProgressCallback | None,
 ) -> int:
-    flags = os.O_WRONLY | os.O_CREAT | (os.O_APPEND if offset else os.O_TRUNC)
-    fd = await asyncio.to_thread(_open_regular, partial, flags)
+    flags = os.O_WRONLY | os.O_CREAT | (os.O_APPEND if offset else 0)
+    fd = await asyncio.to_thread(_open_regular, partial, flags, truncate=not offset)
     written = offset
     try:
         async for chunk in response.iter_bytes(max_bytes=limit - offset):

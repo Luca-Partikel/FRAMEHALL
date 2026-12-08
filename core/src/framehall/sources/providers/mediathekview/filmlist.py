@@ -269,6 +269,10 @@ class FilmlistParser:
                     msg = "film list entry is too large"
                     raise FilmlistError(msg) from None
                 break
+            except (ValueError, RecursionError):
+                # Numbers beyond Python's digit limit, values nested too deeply.
+                msg = "film list entry cannot be decoded"
+                raise FilmlistError(msg) from None
             if end - pos > self._max_entry_chars:
                 msg = "film list entry is too large"
                 raise FilmlistError(msg)
