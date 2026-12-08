@@ -78,6 +78,728 @@
         }
       }
     },
+    "/api/v1/system/diagnostics": {
+      "get": {
+        "tags": [
+          "system"
+        ],
+        "summary": "Diagnostics for administrators",
+        "description": "Database schema, Valkey, profile picture sandbox, job queues and free space in the data folders Core can see. ADMIN and SUPERADMIN. A check that fails says `error` and nothing else; the server log has the reason.",
+        "operationId": "system_diagnostics",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Diagnostics"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/problem+json": {},
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/problem+json": {},
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/settings": {
+      "get": {
+        "tags": [
+          "settings"
+        ],
+        "summary": "The server settings",
+        "description": "Every setting with the value in effect, the defaults and which settings an administrator set. ADMIN and SUPERADMIN.",
+        "operationId": "get_settings",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SettingsOut"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/problem+json": {},
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/problem+json": {},
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      },
+      "patch": {
+        "tags": [
+          "settings"
+        ],
+        "summary": "Change server settings",
+        "description": "Send the `version` you loaded and only the settings to change; `null` returns a setting to its default. `409 settings_version_conflict` (with the current `version`) when someone changed them in the meantime. Audited as `settings.changed`; signed-in clients get `settings.updated`. A change that changes nothing keeps the version.",
+        "operationId": "change_settings",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SettingsUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SettingsOut"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/problem+json": {},
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/problem+json": {},
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/problem+json": {},
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Unprocessable Content",
+            "content": {
+              "application/problem+json": {},
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/audit": {
+      "get": {
+        "tags": [
+          "audit"
+        ],
+        "summary": "The audit log",
+        "description": "Newest first. Filters: `action` (exact, or a group such as `auth.*`), `actor_user_id`, `target_type` with `target_id`, `since` and `until` (RFC 3339 with a time zone; `since` inclusive, `until` exclusive). SUPERADMIN only.",
+        "operationId": "list_audit_events",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "action",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "maxLength": 100,
+                  "pattern": "^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)*(\\.\\*)?$"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Action"
+            }
+          },
+          {
+            "name": "actor_user_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Actor User Id"
+            }
+          },
+          {
+            "name": "target_type",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "maxLength": 50,
+                  "pattern": "^[a-z][a-z0-9_]*$"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Target Type"
+            }
+          },
+          {
+            "name": "target_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Target Id"
+            }
+          },
+          {
+            "name": "since",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Since"
+            }
+          },
+          {
+            "name": "until",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Until"
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "maxLength": 64
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The `next_cursor` of the previous page.",
+              "title": "Cursor"
+            },
+            "description": "The `next_cursor` of the previous page."
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 200,
+              "minimum": 1,
+              "description": "Page size (default 50).",
+              "default": 50,
+              "title": "Limit"
+            },
+            "description": "Page size (default 50)."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Page_AuditEventOut_"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {},
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {},
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {},
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {},
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unprocessable Content"
+          }
+        }
+      }
+    },
+    "/api/v1/jobs": {
+      "get": {
+        "tags": [
+          "jobs"
+        ],
+        "summary": "Background jobs",
+        "description": "Newest first. Filters: `state` (repeat it for several), `queue`, `type`. ADMIN and SUPERADMIN.",
+        "operationId": "list_jobs",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "state",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/JobState"
+                  }
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "State"
+            }
+          },
+          {
+            "name": "queue",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "pattern": "^[a-z][a-z0-9_]{0,31}$"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Queue"
+            }
+          },
+          {
+            "name": "type",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "maxLength": 100,
+                  "pattern": "^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)+$"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Type"
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "maxLength": 64
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The `next_cursor` of the previous page.",
+              "title": "Cursor"
+            },
+            "description": "The `next_cursor` of the previous page."
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 200,
+              "minimum": 1,
+              "description": "Page size (default 50).",
+              "default": 50,
+              "title": "Limit"
+            },
+            "description": "Page size (default 50)."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Page_JobOut_"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {},
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {},
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {},
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {},
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unprocessable Content"
+          }
+        }
+      }
+    },
+    "/api/v1/jobs/{job_id}": {
+      "get": {
+        "tags": [
+          "jobs"
+        ],
+        "summary": "A background job and its state changes",
+        "description": "ADMIN and SUPERADMIN.",
+        "operationId": "get_job",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "job_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Job Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JobDetailOut"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {},
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {},
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {},
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/jobs/{job_id}/cancel": {
+      "post": {
+        "tags": [
+          "jobs"
+        ],
+        "summary": "Cancel a background job",
+        "description": "A waiting or paused job is `cancelled` at once; a running one keeps running with `cancel_requested` until its worker stops it, within seconds. `409 job_not_cancellable` for types that are not cancelled here (`cancellable`), `409 job_state_conflict` for a finished job. Audited as `job.cancelled`. ADMIN and SUPERADMIN.",
+        "operationId": "cancel_job",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "job_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Job Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JobDetailOut"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {},
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {},
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {},
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {},
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/setup": {
       "get": {
         "tags": [
@@ -8000,7 +8722,7 @@
           "downloads"
         ],
         "summary": "Download an item for offline use",
-        "description": "`original` is the library file itself and is `ready` at once. The same item, version, quality and device name again answer `200` with the existing download. `409 profile_required` without an active profile; `409 download_limit_reached` beyond 500 per profile; `501 not_implemented` for transcoded qualities until the server makes download copies.",
+        "description": "`original` is the library file itself and is `ready` at once. The same item, version, quality and device name again answer `200` with the existing download. `403 downloads_not_allowed` when the server settings turn downloads off for the caller's role; `409 profile_required` without an active profile; `409 download_limit_reached` beyond 500 per profile; `501 not_implemented` for transcoded qualities until the server makes download copies.",
         "operationId": "create_offline_download",
         "security": [
           {
@@ -8048,6 +8770,17 @@
               }
             },
             "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {},
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Forbidden"
           },
           "404": {
             "content": {
@@ -8348,7 +9081,7 @@
           "downloads"
         ],
         "summary": "The file of a download",
-        "description": "Send the bearer header. One `Range` per request (several ranges get the whole file) and `If-Range` with the `ETag` resume an interrupted download; `Content-Disposition: attachment` names the file. `HEAD` answers the same headers. `429 download_busy` beyond 4 files at once per account.",
+        "description": "Send the bearer header. One `Range` per request (several ranges get the whole file) and `If-Range` with the `ETag` resume an interrupted download; `Content-Disposition: attachment` names the file. `HEAD` answers the same headers. `429 download_busy` beyond 4 files at once per account; `403 downloads_not_allowed` as for creating.",
         "operationId": "get_offline_download_file",
         "security": [
           {
@@ -8387,6 +9120,17 @@
               }
             },
             "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {},
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Forbidden"
           },
           "404": {
             "content": {
@@ -8705,6 +9449,112 @@
         ],
         "title": "AudioPlan"
       },
+      "AuditEventOut": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "action": {
+            "type": "string",
+            "title": "Action"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          },
+          "actor_user_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Actor User Id"
+          },
+          "actor_username": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Actor Username",
+            "description": "The actor's username now; `null` without an actor or once the account is deleted."
+          },
+          "target_type": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target Type"
+          },
+          "target_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target Id"
+          },
+          "ip_address": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ip Address"
+          },
+          "request_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Request Id"
+          },
+          "details": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Details"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "action",
+          "created_at",
+          "actor_user_id",
+          "actor_username",
+          "target_type",
+          "target_id",
+          "ip_address",
+          "request_id",
+          "details"
+        ],
+        "title": "AuditEventOut"
+      },
       "CheckResult": {
         "properties": {
           "status": {
@@ -8825,6 +9675,54 @@
         "title": "ClientPlatform",
         "description": "The kind of client a session belongs to."
       },
+      "DatabaseCheck": {
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "ok",
+              "error"
+            ],
+            "title": "Status"
+          },
+          "server_version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Server Version",
+            "description": "PostgreSQL's version, when reachable."
+          },
+          "revisions": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Revisions",
+            "description": "Migration revisions of the database."
+          },
+          "expected_revisions": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Expected Revisions",
+            "description": "Revisions this Core version needs."
+          }
+        },
+        "type": "object",
+        "required": [
+          "status",
+          "server_version",
+          "revisions",
+          "expected_revisions"
+        ],
+        "title": "DatabaseCheck"
+      },
       "Delivery": {
         "type": "string",
         "enum": [
@@ -8832,6 +9730,67 @@
           "hls"
         ],
         "title": "Delivery"
+      },
+      "Diagnostics": {
+        "properties": {
+          "version": {
+            "type": "string",
+            "title": "Version"
+          },
+          "server_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Server Id"
+          },
+          "checked_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Checked At"
+          },
+          "database": {
+            "$ref": "#/components/schemas/DatabaseCheck"
+          },
+          "valkey": {
+            "$ref": "#/components/schemas/ServiceCheck"
+          },
+          "profile_pictures": {
+            "$ref": "#/components/schemas/PictureCheck"
+          },
+          "jobs": {
+            "items": {
+              "$ref": "#/components/schemas/QueueCount"
+            },
+            "type": "array",
+            "title": "Jobs",
+            "description": "Queues with unfinished or recently failed jobs."
+          },
+          "storage": {
+            "items": {
+              "$ref": "#/components/schemas/StorageSpace"
+            },
+            "type": "array",
+            "title": "Storage"
+          }
+        },
+        "type": "object",
+        "required": [
+          "version",
+          "server_id",
+          "checked_at",
+          "database",
+          "valkey",
+          "profile_pictures",
+          "jobs",
+          "storage"
+        ],
+        "title": "Diagnostics"
       },
       "DownloadCreate": {
         "properties": {
@@ -10298,6 +11257,489 @@
         "title": "ItemUpdate",
         "description": "Manual metadata. Any change sets ``metadata_state`` to ``manual``."
       },
+      "JobDetailOut": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "type": {
+            "type": "string",
+            "title": "Type"
+          },
+          "queue": {
+            "type": "string",
+            "title": "Queue"
+          },
+          "state": {
+            "$ref": "#/components/schemas/JobState"
+          },
+          "priority": {
+            "type": "integer",
+            "title": "Priority"
+          },
+          "attempts": {
+            "type": "integer",
+            "title": "Attempts"
+          },
+          "max_attempts": {
+            "type": "integer",
+            "title": "Max Attempts"
+          },
+          "references": {
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "integer"
+                }
+              ]
+            },
+            "type": "object",
+            "title": "References",
+            "description": "The payload's ids, flags and whole numbers, such as `library_id`; no text."
+          },
+          "progress": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/JobProgressOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "error": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/JobErrorOut"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The last failure, also after a retry."
+          },
+          "cancellable": {
+            "type": "boolean",
+            "title": "Cancellable",
+            "description": "Administrators may cancel jobs of this type here."
+          },
+          "periodic": {
+            "type": "boolean",
+            "title": "Periodic",
+            "description": "Workers keep one job of this type waiting."
+          },
+          "cancel_requested": {
+            "type": "boolean",
+            "title": "Cancel Requested",
+            "description": "Running, and its worker stops it soon."
+          },
+          "pause_requested": {
+            "type": "boolean",
+            "title": "Pause Requested"
+          },
+          "worker": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Worker",
+            "description": "The worker running it."
+          },
+          "created_by_user_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created By User Id"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Updated At"
+          },
+          "run_after": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Run After",
+            "description": "When a waiting job may start."
+          },
+          "started_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Started At"
+          },
+          "finished_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finished At"
+          },
+          "events": {
+            "items": {
+              "$ref": "#/components/schemas/JobEventOut"
+            },
+            "type": "array",
+            "title": "Events",
+            "description": "State changes, oldest first; the newest 50."
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "type",
+          "queue",
+          "state",
+          "priority",
+          "attempts",
+          "max_attempts",
+          "references",
+          "progress",
+          "error",
+          "cancellable",
+          "periodic",
+          "cancel_requested",
+          "pause_requested",
+          "worker",
+          "created_by_user_id",
+          "created_at",
+          "updated_at",
+          "run_after",
+          "started_at",
+          "finished_at",
+          "events"
+        ],
+        "title": "JobDetailOut"
+      },
+      "JobErrorOut": {
+        "properties": {
+          "code": {
+            "type": "string",
+            "title": "Code"
+          },
+          "message": {
+            "type": "string",
+            "title": "Message"
+          }
+        },
+        "type": "object",
+        "required": [
+          "code",
+          "message"
+        ],
+        "title": "JobErrorOut"
+      },
+      "JobEventOut": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "from_state": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/JobState"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "to_state": {
+            "$ref": "#/components/schemas/JobState"
+          },
+          "attempt": {
+            "type": "integer",
+            "title": "Attempt"
+          },
+          "worker": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Worker"
+          },
+          "details": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Details"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "from_state",
+          "to_state",
+          "attempt",
+          "worker",
+          "details",
+          "created_at"
+        ],
+        "title": "JobEventOut"
+      },
+      "JobOut": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "type": {
+            "type": "string",
+            "title": "Type"
+          },
+          "queue": {
+            "type": "string",
+            "title": "Queue"
+          },
+          "state": {
+            "$ref": "#/components/schemas/JobState"
+          },
+          "priority": {
+            "type": "integer",
+            "title": "Priority"
+          },
+          "attempts": {
+            "type": "integer",
+            "title": "Attempts"
+          },
+          "max_attempts": {
+            "type": "integer",
+            "title": "Max Attempts"
+          },
+          "references": {
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "integer"
+                }
+              ]
+            },
+            "type": "object",
+            "title": "References",
+            "description": "The payload's ids, flags and whole numbers, such as `library_id`; no text."
+          },
+          "progress": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/JobProgressOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "error": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/JobErrorOut"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The last failure, also after a retry."
+          },
+          "cancellable": {
+            "type": "boolean",
+            "title": "Cancellable",
+            "description": "Administrators may cancel jobs of this type here."
+          },
+          "periodic": {
+            "type": "boolean",
+            "title": "Periodic",
+            "description": "Workers keep one job of this type waiting."
+          },
+          "cancel_requested": {
+            "type": "boolean",
+            "title": "Cancel Requested",
+            "description": "Running, and its worker stops it soon."
+          },
+          "pause_requested": {
+            "type": "boolean",
+            "title": "Pause Requested"
+          },
+          "worker": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Worker",
+            "description": "The worker running it."
+          },
+          "created_by_user_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created By User Id"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Updated At"
+          },
+          "run_after": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Run After",
+            "description": "When a waiting job may start."
+          },
+          "started_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Started At"
+          },
+          "finished_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finished At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "type",
+          "queue",
+          "state",
+          "priority",
+          "attempts",
+          "max_attempts",
+          "references",
+          "progress",
+          "error",
+          "cancellable",
+          "periodic",
+          "cancel_requested",
+          "pause_requested",
+          "worker",
+          "created_by_user_id",
+          "created_at",
+          "updated_at",
+          "run_after",
+          "started_at",
+          "finished_at"
+        ],
+        "title": "JobOut"
+      },
+      "JobProgressOut": {
+        "properties": {
+          "current": {
+            "type": "number",
+            "title": "Current"
+          },
+          "total": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Total"
+          }
+        },
+        "type": "object",
+        "required": [
+          "current",
+          "total"
+        ],
+        "title": "JobProgressOut"
+      },
+      "JobState": {
+        "type": "string",
+        "enum": [
+          "queued",
+          "running",
+          "paused",
+          "retry_scheduled",
+          "succeeded",
+          "failed",
+          "cancelled"
+        ],
+        "title": "JobState"
+      },
       "LibraryCreate": {
         "properties": {
           "name": {
@@ -10786,6 +12228,34 @@
         "title": "MetadataState",
         "description": "Where an item's title, overview, artwork and people come from."
       },
+      "Page_AuditEventOut_": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/AuditEventOut"
+            },
+            "type": "array",
+            "title": "Items"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor"
+          }
+        },
+        "type": "object",
+        "required": [
+          "items",
+          "next_cursor"
+        ],
+        "title": "Page[AuditEventOut]"
+      },
       "Page_DownloadOut_": {
         "properties": {
           "items": {
@@ -10813,6 +12283,34 @@
           "next_cursor"
         ],
         "title": "Page[DownloadOut]"
+      },
+      "Page_JobOut_": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/JobOut"
+            },
+            "type": "array",
+            "title": "Items"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor"
+          }
+        },
+        "type": "object",
+        "required": [
+          "items",
+          "next_cursor"
+        ],
+        "title": "Page[JobOut]"
       },
       "Page_ProfileOut_": {
         "properties": {
@@ -11194,6 +12692,35 @@
           "creator"
         ],
         "title": "PersonRole"
+      },
+      "PictureCheck": {
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "ok",
+              "unavailable"
+            ],
+            "title": "Status",
+            "description": "`unavailable`: profile picture uploads answer 503 on this machine."
+          },
+          "landlock_abi": {
+            "type": "integer",
+            "title": "Landlock Abi",
+            "description": "0 when the kernel has no Landlock."
+          },
+          "machine": {
+            "type": "string",
+            "title": "Machine"
+          }
+        },
+        "type": "object",
+        "required": [
+          "status",
+          "landlock_abi",
+          "machine"
+        ],
+        "title": "PictureCheck"
       },
       "PinBody": {
         "properties": {
@@ -11899,6 +13426,40 @@
         ],
         "title": "ProgressUpdate"
       },
+      "QueueCount": {
+        "properties": {
+          "queue": {
+            "type": "string",
+            "title": "Queue"
+          },
+          "queued": {
+            "type": "integer",
+            "title": "Queued",
+            "description": "Waiting, including retries that are due later."
+          },
+          "running": {
+            "type": "integer",
+            "title": "Running"
+          },
+          "paused": {
+            "type": "integer",
+            "title": "Paused"
+          },
+          "failed_last_day": {
+            "type": "integer",
+            "title": "Failed Last Day"
+          }
+        },
+        "type": "object",
+        "required": [
+          "queue",
+          "queued",
+          "running",
+          "paused",
+          "failed_last_day"
+        ],
+        "title": "QueueCount"
+      },
       "RatingOut": {
         "properties": {
           "source": {
@@ -12261,6 +13822,23 @@
         "type": "object",
         "title": "SelectBody"
       },
+      "ServiceCheck": {
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "ok",
+              "error"
+            ],
+            "title": "Status"
+          }
+        },
+        "type": "object",
+        "required": [
+          "status"
+        ],
+        "title": "ServiceCheck"
+      },
       "SessionInfo": {
         "properties": {
           "id": {
@@ -12356,6 +13934,141 @@
           "current"
         ],
         "title": "SessionInfo"
+      },
+      "SettingsChanges": {
+        "properties": {
+          "server_name": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 100,
+                "description": "Shown by every client and the setup."
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Server Name"
+          },
+          "download_roles": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/UserRole"
+                },
+                "type": "array",
+                "maxItems": 4,
+                "description": "Roles whose accounts may download items for offline use."
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Download Roles"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "SettingsChanges",
+        "description": "Settings to change; a setting left out stays, ``null`` returns it to its default."
+      },
+      "SettingsOut": {
+        "properties": {
+          "version": {
+            "type": "integer",
+            "title": "Version",
+            "description": "Grows by one with every change."
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Updated At"
+          },
+          "updated_by": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated By",
+            "description": "Who changed them last; `null` if nobody."
+          },
+          "settings": {
+            "$ref": "#/components/schemas/SettingsValues"
+          },
+          "defaults": {
+            "$ref": "#/components/schemas/SettingsValues",
+            "description": "What each setting is when it is not set."
+          },
+          "customised": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Customised",
+            "description": "Settings set by an administrator."
+          }
+        },
+        "type": "object",
+        "required": [
+          "version",
+          "updated_at",
+          "updated_by",
+          "settings",
+          "defaults",
+          "customised"
+        ],
+        "title": "SettingsOut"
+      },
+      "SettingsUpdate": {
+        "properties": {
+          "version": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Version",
+            "description": "The `version` the change is based on."
+          },
+          "settings": {
+            "$ref": "#/components/schemas/SettingsChanges"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "version",
+          "settings"
+        ],
+        "title": "SettingsUpdate"
+      },
+      "SettingsValues": {
+        "properties": {
+          "server_name": {
+            "type": "string",
+            "maxLength": 100,
+            "title": "Server Name",
+            "description": "Shown by every client and the setup."
+          },
+          "download_roles": {
+            "items": {
+              "$ref": "#/components/schemas/UserRole"
+            },
+            "type": "array",
+            "maxItems": 4,
+            "title": "Download Roles",
+            "description": "Roles whose accounts may download items for offline use."
+          }
+        },
+        "type": "object",
+        "required": [
+          "server_name",
+          "download_roles"
+        ],
+        "title": "SettingsValues",
+        "description": "Every setting with the value in effect."
       },
       "SetupRequest": {
         "properties": {
@@ -14336,6 +16049,30 @@
           "url"
         ],
         "title": "SourceUrlLookupIn"
+      },
+      "StorageSpace": {
+        "properties": {
+          "folder": {
+            "type": "string",
+            "title": "Folder",
+            "description": "A folder of the data directory, by name."
+          },
+          "free_bytes": {
+            "type": "integer",
+            "title": "Free Bytes"
+          },
+          "total_bytes": {
+            "type": "integer",
+            "title": "Total Bytes"
+          }
+        },
+        "type": "object",
+        "required": [
+          "folder",
+          "free_bytes",
+          "total_bytes"
+        ],
+        "title": "StorageSpace"
       },
       "StreamAction": {
         "type": "string",
