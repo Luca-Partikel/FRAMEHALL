@@ -1,0 +1,121 @@
+name: Website
+
+# Runs for every pull request and push, without `paths` filters, so that the
+# result job (Website result) can be a required check: GitHub keeps a required
+# check pending when a `paths` filter skips its workflow. The `changes` job
+# decides with tools/ci_changes.py whether anything the websites are built from
+# changed; if not, the build is skipped and the result job passes.
+
+on:
+  pull_request:
+  push:
+    branches: ["**"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: website-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    working-directory: website
+
+jobs:
+  changes:
+    name: Detect changes
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    defaults:
+      run:
+        working-directory: .
+    outputs:
+      run: ${{ steps.scope.outputs.run }}
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The comparison with the commit where a branch left main needs history.
+          fetch-depth: 0
+          persist-credentials: false
+
+      # The documentation site renders docs/ and the Markdown files listed in
+      # website/src/doc/nav.mjs; the API reference renders core/openapi.json; the
+      # icons and the hall image come from Studio. A renamed heading or file there
+      # must not break a link, so changes there rebuild the sites too.
+      - name: Decide whether the websites are affected
+        id: scope
+        run: >-
+          python3 tools/ci_changes.py detect --output "$GITHUB_OUTPUT"
+          'website/**'
+          'docs/**'
+          'CHANGELOG.md'
+          'CODE_OF_CONDUCT.md'
+          'CONTRIBUTING.md'
+          'SECURITY.md'
+          'apple/README.md'
+          'core/README.md'
+          'e2e/README.md'
+          'installer/README.md'
+          'studio/README.md'
+          'core/openapi.json'
+          'studio/public/**'
+          'studio/src/assets/brand/**'
+          '.github/workflows/ci-website.yml'
+          'tools/ci_changes.py'
+
+  build:
+    name: Build and check the sites
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.run != 'false' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: website/package-lock.json
+
+      - name: Install
+        # No dependency needs an install script; none may run.
+        run: npm ci --ignore-scripts
+
+      # Builds all three sites and checks links, anchors, images, the CSP rules,
+      # escaped Markdown HTML and German "du".
+      - name: Build and check
+        run: npm test
+
+      - name: Audit locked dependencies (npm audit)
+        run: npm audit --audit-level=high
+
+  result:
+    # The check to require in the ruleset for main. It fails when any job
+    # failed or was cancelled, and passes when every job passed or was skipped
+    # because nothing the websites are built from changed.
+    name: Website result
+    if: always()
+    needs: [changes, build]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    defaults:
+      run:
+        working-directory: .
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Every job passed or was skipped
+        env:
+          NEEDS_JSON: ${{ toJSON(needs) }}
+        run: python3 tools/ci_changes.py results

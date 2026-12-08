@@ -310,6 +310,7 @@ class WorkflowTests(unittest.TestCase):
         "ci-installer": "Installer result",
         "ci-deploy": "Deploy result",
         "ci-apple": "Apple result",
+        "ci-website": "Website result",
     }
 
     def read(self, name: str) -> str:

@@ -6,9 +6,10 @@ FRAMEHALL is a free, open-source, self-hosted media and streaming platform.
 You run it on your own server, keep your own data, and use it without any
 mandatory cloud service, account or subscription.
 
-> **Status: early development.** The architecture and the foundation are being
-> built. Nothing here is ready for use yet. See [docs/ROADMAP.md](docs/ROADMAP.md)
-> for what exists and what is planned.
+> **Status: early development.** FRAMEHALL installs from source and has no
+> release yet ([docs/INSTALLATION.md](docs/INSTALLATION.md)); use a machine you
+> can set up again. See [docs/ROADMAP.md](docs/ROADMAP.md) for what exists and
+> what is planned.
 
 ## What it is built for
 
@@ -71,4 +72,6 @@ The FRAMEHALL name and logo are not covered by the software license.
 ## Links
 
 - Website: https://framehall.de
+- Documentation: https://doc.framehall.de
+- API reference: https://api.framehall.de
 - Repository: https://github.com/Luca-Partikel/FRAMEHALL

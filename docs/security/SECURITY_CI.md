@@ -149,7 +149,7 @@ Hosted sessions cannot change GitHub settings; the owner sets these once:
    `Python dependencies and security tests`, `Secret scanning`, the
    `CodeQL` jobs, `API flows` and the result job of each module workflow
    (`Core result`, `Studio result`, `Installer result`, `Deploy result`,
-   `Apple result`; the full list is in docs/testing/TEST_STRATEGY.md §7),
+   `Apple result`, `Website result`; the full list is in docs/testing/TEST_STRATEGY.md §7),
    require code scanning results without high or critical alerts, and
    block force pushes and deletion (threat model SUP-06).
 

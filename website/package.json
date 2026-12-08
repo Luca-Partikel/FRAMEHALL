@@ -1,0 +1,22 @@
+{
+  "name": "@framehall/website",
+  "version": "0.1.0",
+  "private": true,
+  "description": "FRAMEHALL websites: product site, documentation and API reference, built as static files",
+  "license": "AGPL-3.0-only",
+  "type": "module",
+  "engines": {
+    "node": ">=22.12"
+  },
+  "scripts": {
+    "build": "node build.mjs",
+    "build:preview": "node build.mjs --preview",
+    "test": "node --test test/*.test.mjs",
+    "serve": "node tools/serve.mjs"
+  },
+  "dependencies": {
+    "@fontsource-variable/mona-sans": "5.3.1",
+    "highlight.js": "11.12.0",
+    "markdown-it": "15.0.3"
+  }
+}

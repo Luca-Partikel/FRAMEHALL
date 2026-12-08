@@ -1,0 +1,10 @@
+{
+  "name": "Vorname Nachname",
+  "street": "Musterstraße 1",
+  "postalCode": "12345",
+  "city": "Musterstadt",
+  "country": "Deutschland",
+  "countryEn": "Germany",
+  "email": "kontakt@example.org",
+  "accessLogDays": 0
+}
