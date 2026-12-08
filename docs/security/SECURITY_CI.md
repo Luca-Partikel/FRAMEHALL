@@ -145,10 +145,13 @@ Hosted sessions cannot change GitHub settings; the owner sets these once:
 4. **Dependabot alerts:** enable (alerts only; update pull requests are
    optional).
 5. **Rules → Rulesets** for `main`: require a pull request, require the
-   status checks `Attribution and secrets`, `Lint, types and tests`,
-   `Python dependencies and security tests`, `Secret scanning` and the
-   `CodeQL` jobs, require code scanning results without high or critical
-   alerts, and block force pushes and deletion (threat model SUP-06).
+   status checks `Attribution and secrets`,
+   `Python dependencies and security tests`, `Secret scanning`, the
+   `CodeQL` jobs, `API flows` and the result job of each module workflow
+   (`Core result`, `Studio result`, `Installer result`, `Deploy result`,
+   `Apple result`; the full list is in docs/testing/TEST_STRATEGY.md §7),
+   require code scanning results without high or critical alerts, and
+   block force pushes and deletion (threat model SUP-06).
 
 ## 8. Planned additions
 
