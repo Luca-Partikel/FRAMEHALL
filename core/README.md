@@ -6,7 +6,8 @@ Python server and worker of FRAMEHALL (package `framehall`). Architecture:
 ## Status
 
 Foundation skeleton plus the database foundation (WP-B1), authentication
-(WP-B2) and user administration (WP-B3). It contains:
+(WP-B2), user administration (WP-B3) and the job framework (WP-B5). It
+contains:
 
 - settings from `FRAMEHALL_*` environment variables (with `*_FILE` variants for secrets)
 - structured JSON logging with redaction of sensitive fields
@@ -17,7 +18,7 @@ Foundation skeleton plus the database foundation (WP-B1), authentication
   migration: `server_instance`, `users`, `profiles`, `auth_sessions`,
   `audit_events` (schema in [`docs/DATABASE.md`](../docs/DATABASE.md)), plus
   `record_audit_event()` for writing audit records
-- the CLI: `framehall serve | migrate | check-config | setup-token | users reset-password`
+- the CLI: `framehall serve | worker | migrate | check-config | setup-token | users reset-password`
 - first-run setup with a one-time setup token, login, refresh token rotation
   with reuse detection, logout and session management for bearer (apps) and
   cookie + CSRF (browser) clients, Argon2id hashing and Redis rate limits
@@ -25,10 +26,13 @@ Foundation skeleton plus the database foundation (WP-B1), authentication
 - user administration with roles and permissions, password change,
   temporary passwords, re-authentication for sensitive operations and the
   account recovery command (WP-B3)
+- the persistent job framework (WP-B5): `jobs` and `job_events` tables,
+  `framehall.jobs` (typed job types, scheduling, cancel, pause, resume,
+  progress) and the worker with leases, retries and per-queue concurrency
 - a test suite that runs against real PostgreSQL and Redis
 
-It does **not** yet contain profile endpoints, jobs, events or any media
-functionality. Those are the Backend, Media Engine and Source
+It does **not** yet contain profile endpoints, job endpoints, events or any
+media functionality. Those are the Backend, Media Engine and Source
 Manager work packages in [`docs/TASKS.md`](../docs/TASKS.md).
 
 ## Development setup
@@ -101,6 +105,11 @@ PostgreSQL advisory lock so concurrent starts do not race.
 | `FRAMEHALL_SESSION_MAX_AGE_WEB_DAYS` | `90` | Absolute lifetime of browser sessions in days (1–3650), however often they refresh |
 | `FRAMEHALL_SESSION_MAX_AGE_APP_DAYS` | `365` | Absolute lifetime of app sessions (iOS, iPadOS, tvOS, other) in days |
 | `FRAMEHALL_COOKIE_SECURE` | `always` in production, else `auto` | `Secure` flag of session cookies: `always`, `auto` (when the request used HTTPS) or `never`. In production, `auto` or `never` is the explicit opt-in to browser sessions over plain HTTP and logs a warning at every start |
+| `FRAMEHALL_WORKER_QUEUES` | `default=2,media=1,transcode=1,sources=2` | Queues of `framehall worker` with how many of their jobs run at once |
+| `FRAMEHALL_JOB_LEASE_SECONDS` | `60` | Lease of a running job (10–3600); renewed every third of it |
+| `FRAMEHALL_JOB_POLL_SECONDS` | `5` | How often an idle worker looks for jobs when no wake-up arrives |
+| `FRAMEHALL_JOB_RETENTION_DAYS` | `30` | Finished jobs are deleted after this many days |
+| `FRAMEHALL_WORKER_SHUTDOWN_GRACE_SECONDS` | `30` | On SIGTERM, how long running jobs may finish before they are returned to the queue |
 
 ## First run
 
@@ -127,3 +136,46 @@ It prints a temporary password once, signs out every session of the account
 and writes an audit event; the owner must choose a new password at the next
 sign-in. `--enable` also enables a disabled account. Access to the host is
 the authorisation, so keep shell access to the server restricted.
+
+## Background jobs
+
+`framehall worker` runs background jobs ([ADR-0005](../docs/adr/0005-job-system.md));
+the API process only schedules them. Run one or more workers next to the API:
+
+```sh
+uv run framehall worker                          # queues from FRAMEHALL_WORKER_QUEUES
+uv run framehall worker --queues transcode=1     # only transcodes, one at a time
+uv run framehall worker --burst                  # exit when no job is ready
+```
+
+A worker stops on SIGTERM or SIGINT: it waits for running jobs up to the
+shutdown grace and returns the rest to the queue without using an attempt.
+If a worker dies, its jobs are retried by another worker once their lease
+expires.
+
+Declaring work in a module:
+
+```python
+class ScanPayload(BaseModel):
+    library_id: uuid.UUID
+
+
+SCAN = JobType("library.scan", ScanPayload, queue="default", max_attempts=3)
+
+
+@SCAN.handler
+async def scan(payload: ScanPayload, context: JobContext) -> None:
+    await context.report_progress(1, 10, "reading the folder")
+
+
+# in a service function, after checking permissions:
+await enqueue(db, SCAN, ScanPayload(library_id=library.id), idempotency_key=str(library.id))
+await db.commit()
+await wake_workers(db, redis)
+```
+
+List the module in `JOB_MODULES` (`src/framehall/jobs/registry.py`). Handlers
+must be idempotent (a job may run again after a crash), must not block the
+event loop (use `asyncio.to_thread` or a subprocess), and re-validate paths
+and URLs from the payload. Raise `PermanentJobError` for failures a retry
+cannot fix.

@@ -93,9 +93,9 @@ the identity, session, server and audit tables described under
 
 ## Implemented schema
 
-Revisions `ae1695b47301` (WP-B1), `1bef4a907893` (WP-B2) and `5c1e0a7d2f43`
-(WP-B3). All ids are
-UUIDv7, all timestamps `timestamptz`.
+Revisions `ae1695b47301` (WP-B1), `1bef4a907893` (WP-B2), `5c1e0a7d2f43`
+(WP-B3) and `cdc9598b6147` (WP-B5, jobs). All ids are UUIDv7, all
+timestamps `timestamptz`.
 
 ### `server_instance`
 
@@ -213,6 +213,51 @@ change it describes. The audit log API is WP-B7.
 | `details` | jsonb | JSON object, default `{}`. Values under sensitive keys (password, token, PIN, ...) are masked before writing |
 | `created_at` | timestamptz | |
 
+### `jobs`
+
+Persistent background work (ADR-0005), written through `framehall.jobs`.
+States: `queued`, `running`, `paused`, `retry_scheduled`, `succeeded`,
+`failed`, `cancelled` (the last three are final). Every transition is a row in
+`job_events`.
+
+| Column | Type | Notes |
+| --- | --- | --- |
+| `id` | uuid | |
+| `type` | varchar(100) | Job type, dot-separated lowercase (`media.analyse`) |
+| `queue` | varchar(32) | Lowercase letters, digits, `_` |
+| `state` | varchar(32) | Check constraint `ck_jobs_state` |
+| `priority` | smallint | -100 to 100, higher runs first; default 0 |
+| `payload` | jsonb | JSON object validated by the job type's model; never holds secrets |
+| `attempts` | integer | Attempts started; 0 to `max_attempts` |
+| `max_attempts` | integer | 1 to 100 |
+| `run_after` | timestamptz | Not claimed before this time (delays, retry backoff) |
+| `lease_owner`, `lease_expires_at` | varchar(200), timestamptz | Set exactly while `running` (`ck_jobs_lease_while_running`) |
+| `interruption` | varchar(32), null | `cancel` or `pause` requested for a running job |
+| `idempotency_key` | varchar(200), null | Unique per `type` among unfinished jobs (`uq_jobs_type_idempotency_key`, partial) |
+| `progress` | jsonb, null | `{"current", "total", "message"}` |
+| `result` | jsonb, null | Result model of a succeeded job |
+| `error` | jsonb, null | `{"type", "message"}` of the last failure |
+| `created_by_user_id` | uuid, null | FK `users`, `ON DELETE SET NULL`. Indexed |
+| `started_at`, `finished_at` | timestamptz, null | `finished_at` is set exactly in final states |
+| `created_at`, `updated_at` | timestamptz | |
+
+Indexes: `ix_jobs_claim` (`queue`, `priority DESC`, `run_after`, `id`) on
+waiting jobs; `ix_jobs_lease_expires_at` on running jobs;
+`ix_jobs_finished_at` for purging.
+
+### `job_events`
+
+| Column | Type | Notes |
+| --- | --- | --- |
+| `id` | uuid | Time ordered |
+| `job_id` | uuid | FK `jobs`, `ON DELETE CASCADE`. Indexed |
+| `from_state` | varchar(32), null | `NULL` when the job was created |
+| `to_state` | varchar(32) | |
+| `attempt` | integer | The job's attempt number at the transition |
+| `worker` | varchar(200), null | Worker that made the transition |
+| `details` | jsonb | For example `{"error": "TimeoutError", "retry_in_seconds": 20}` or `{"reason": "lease_expired", "previous_worker": "..."}` |
+| `created_at` | timestamptz | |
+
 ## Planned schema overview
 
 Mirrors [ARCHITECTURE.md](ARCHITECTURE.md) §5. Every group is documented in
@@ -222,7 +267,7 @@ detail here when its migration lands.
 | --- | --- | --- |
 | Identity | `users`, `profiles`, `auth_sessions`, `auth_rotated_refresh_tokens`, `audit_events` (implemented), `devices` | B1–B4 |
 | Server | `server_instance` (implemented), `server_settings` | B1, B7 |
-| Jobs | `jobs`, `job_events` | B5 |
+| Jobs | `jobs`, `job_events` (implemented) | B5 |
 | Library | `libraries`, `media_items`, `media_versions`, `media_streams`, `metadata`, `artwork`, `collections` | B9–B14, M6 |
 | Playback | `playback_progress`, `watchlist_entries`, `playback_sessions` | B4, M7 |
 | Sources | `providers`, `sources`, `subscriptions`, `source_items`, `downloads`, `automation_rules` | S2–S7 |
