@@ -641,6 +641,66 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/v1/playback/sessions": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Start playing an item
+     * @description Chooses the version and mode (Direct Play, remux, direct stream or transcode) for the player's capabilities and returns the media URL. The URL carries a stream token in its path: never put it into the page URL, history or storage, and never show it. `409 profile_required` without an active profile; `422 playback_not_possible` with `reasons` when nothing works; `429 playback_session_limit` beyond 5 sessions per account; `503 transcode_capacity` or `503 playback_preparing` with `Retry-After`.
+     */
+    post: operations["start_playback_session"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/playback/sessions/{session_id}/progress": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Report the position
+     * @description Every 10 seconds while playing: keeps the session alive and saves the watch progress. `410 playback_session_ended` with `reason` once it ended.
+     */
+    post: operations["report_playback_progress"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/playback/sessions/{session_id}": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    post?: never;
+    /**
+     * Stop playing
+     * @description Ends a playback session of the account, from any of its devices; its conversion stops. Stopping an ended session succeeds.
+     */
+    delete: operations["stop_playback_session"];
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -659,6 +719,21 @@ export interface components {
       /** Thumb */
       thumb?: string | null;
     };
+    /**
+     * AudioCodecSupport
+     * @description One audio codec the client decodes, with its limits.
+     */
+    AudioCodecSupport: {
+      /** Codec */
+      codec: string;
+      /**
+       * Max Channels
+       * @default 2
+       */
+      max_channels: number;
+      /** Max Sample Rate */
+      max_sample_rate?: number | null;
+    };
     /** AudioOut */
     AudioOut: {
       /** Index */
@@ -674,6 +749,20 @@ export interface components {
       /** Default */
       default: boolean;
     };
+    /** AudioPlan */
+    AudioPlan: {
+      /** Stream Index */
+      stream_index: number;
+      action: components["schemas"]["StreamAction"];
+      /** Codec */
+      codec: string;
+      /** Channels */
+      channels?: number | null;
+      /** Sample Rate */
+      sample_rate?: number | null;
+      /** Bitrate */
+      bitrate?: number | null;
+    };
     /** CheckResult */
     CheckResult: {
       /**
@@ -685,11 +774,68 @@ export interface components {
       detail?: string | null;
     };
     /**
+     * ClientCapabilities
+     * @description Playback abilities a client declares for itself.
+     */
+    ClientCapabilities: {
+      /**
+       * Containers
+       * @description Containers played directly from a file (mp4, m4v, mov, webm, matroska, ...)
+       */
+      containers: string[];
+      /**
+       * Video Codecs
+       * @default []
+       */
+      video_codecs: components["schemas"]["VideoCodecSupport"][];
+      /**
+       * Audio Codecs
+       * @default []
+       */
+      audio_codecs: components["schemas"]["AudioCodecSupport"][];
+      /**
+       * Subtitle Formats
+       * @description Separate subtitle files the client renders (webvtt, ass)
+       * @default [
+       *       "webvtt"
+       *     ]
+       */
+      subtitle_formats: string[];
+      /**
+       * Embedded Subtitle Codecs
+       * @description Subtitle codecs rendered from inside a directly played file
+       * @default []
+       */
+      embedded_subtitle_codecs: string[];
+      /**
+       * Hls
+       * @description Plays HLS with fMP4 segments
+       * @default true
+       */
+      hls: boolean;
+      /**
+       * Audio Track Selection
+       * @description Can switch between audio tracks inside one file
+       * @default false
+       */
+      audio_track_selection: boolean;
+      /**
+       * Max Bitrate
+       * @description Bits per second
+       */
+      max_bitrate?: number | null;
+    };
+    /**
      * ClientPlatform
      * @description The kind of client a session belongs to.
      * @enum {string}
      */
     ClientPlatform: "web" | "ios" | "ipados" | "tvos" | "other";
+    /**
+     * Delivery
+     * @enum {string}
+     */
+    Delivery: "file" | "hls";
     /** EventTicket */
     EventTicket: {
       /** Ticket */
@@ -728,11 +874,32 @@ export interface components {
       /** Next Cursor */
       next_cursor: string | null;
     };
+    /**
+     * FrameRate
+     * @description Exact frame rate as a fraction, for example 24000/1001.
+     */
+    FrameRate: {
+      /** Numerator */
+      numerator: number;
+      /** Denominator */
+      denominator: number;
+    };
     /** HTTPValidationError */
     HTTPValidationError: {
       /** Detail */
       detail?: components["schemas"]["ValidationError"][];
     };
+    /**
+     * HdrFormat
+     * @description Dynamic range of a video stream.
+     *
+     *     ``DOLBY_VISION`` wins over the base layer's signalling; the base layer's
+     *     format is then available as :attr:`DolbyVision.compatible_format`.
+     *     ``HDR10_PLUS`` is reported when HDR10+ dynamic metadata was found in the
+     *     first frame.
+     * @enum {string}
+     */
+    HdrFormat: "sdr" | "hdr10" | "hdr10_plus" | "hlg" | "dolby_vision";
     /** HomeOut */
     HomeOut: {
       /** Continue Watching */
@@ -1065,7 +1232,143 @@ export interface components {
        */
       pin: string;
     };
-    /** ProblemDetails */
+    /** PlaybackDecision */
+    PlaybackDecision: {
+      mode: components["schemas"]["PlaybackMode"];
+      delivery: components["schemas"]["Delivery"];
+      /**
+       * Container
+       * @description Original container for files, fmp4 for HLS segments
+       */
+      container: string;
+      video?: components["schemas"]["VideoPlan"] | null;
+      audio?: components["schemas"]["AudioPlan"] | null;
+      subtitle?: components["schemas"]["SubtitlePlan"] | null;
+      /** Estimated Bitrate */
+      estimated_bitrate?: number | null;
+      /**
+       * Reasons
+       * @default []
+       */
+      reasons: components["schemas"]["Reason"][];
+    };
+    /**
+     * PlaybackMode
+     * @enum {string}
+     */
+    PlaybackMode: "direct_play" | "remux" | "direct_stream" | "transcode";
+    /** PlaybackProgress */
+    PlaybackProgress: {
+      /** Position Seconds */
+      position_seconds: number;
+      state: components["schemas"]["PlayerState"];
+    };
+    /**
+     * PlaybackRequest
+     * @description The user's choices for one playback.
+     */
+    PlaybackRequest: {
+      /** Audio Stream Index */
+      audio_stream_index?: number | null;
+      /** Subtitle Stream Index */
+      subtitle_stream_index?: number | null;
+      /**
+       * Audio Languages
+       * @description Preferred audio languages, best first (ISO 639 codes)
+       * @default []
+       */
+      audio_languages: string[];
+      /**
+       * Max Bitrate
+       * @description Quality limit in bits/s
+       */
+      max_bitrate?: number | null;
+      /**
+       * Max Height
+       * @description Quality limit, e.g. 720
+       */
+      max_height?: number | null;
+      /**
+       * Allow Direct Play
+       * @default true
+       */
+      allow_direct_play: boolean;
+    };
+    /** PlaybackSessionCreate */
+    PlaybackSessionCreate: {
+      /**
+       * Item Id
+       * Format: uuid
+       */
+      item_id: string;
+      /**
+       * Version Id
+       * @description A version of the item; without one the server picks the version that plays with the least work (Direct Play first), then the largest.
+       */
+      version_id?: string | null;
+      /**
+       * Start Seconds
+       * @default 0
+       */
+      start_seconds: number;
+      /** @description What the player can play; without it a conservative baseline. */
+      capabilities?: components["schemas"]["ClientCapabilities"] | null;
+      /** @description Audio and subtitle choice, quality limits. */
+      request?: components["schemas"]["PlaybackRequest"] | null;
+      /**
+       * Replaces
+       * @description A playback session of this account to end first, for example when the audio track changes; it ends as `replaced`.
+       */
+      replaces?: string | null;
+    };
+    /** PlaybackSessionOut */
+    PlaybackSessionOut: {
+      /**
+       * Id
+       * Format: uuid
+       */
+      id: string;
+      /**
+       * Item Id
+       * Format: uuid
+       */
+      item_id: string;
+      /**
+       * Version Id
+       * Format: uuid
+       */
+      version_id: string;
+      mode: components["schemas"]["PlaybackMode"];
+      delivery: components["schemas"]["Delivery"];
+      /**
+       * Url
+       * @description Media URL with the stream token in its path. Never put it into the page URL, history or storage, and never show it.
+       */
+      url: string;
+      /** Subtitles */
+      subtitles: components["schemas"]["framehall__playback__schemas__SubtitleOut"][];
+      /** Duration Seconds */
+      duration_seconds: number | null;
+      /** Start Seconds */
+      start_seconds: number;
+      /** Reasons */
+      reasons: components["schemas"]["Reason"][];
+      decision: components["schemas"]["PlaybackDecision"];
+      /**
+       * Expires At
+       * Format: date-time
+       */
+      expires_at: string;
+    };
+    /**
+     * PlayerState
+     * @enum {string}
+     */
+    PlayerState: "playing" | "paused" | "buffering";
+    /**
+     * ProblemDetails
+     * @description RFC 9457 problem details; ``AppError.extensions`` add members (e.g. ``reasons``).
+     */
     ProblemDetails: {
       /**
        * Type
@@ -1084,6 +1387,8 @@ export interface components {
       instance?: string | null;
       /** Errors */
       errors?: components["schemas"]["FieldError"][] | null;
+    } & {
+      [key: string]: unknown;
     };
     /** ProfileCreate */
     ProfileCreate: {
@@ -1212,6 +1517,45 @@ export interface components {
         [key: string]: components["schemas"]["CheckResult"];
       };
     };
+    /** Reason */
+    Reason: {
+      code: components["schemas"]["ReasonCode"];
+      /** Stream Index */
+      stream_index?: number | null;
+      /** Message */
+      message: string;
+    };
+    /**
+     * ReasonCode
+     * @description Why a cheaper playback mode was not possible.
+     * @enum {string}
+     */
+    ReasonCode:
+      | "direct_play_disabled"
+      | "container_unsupported"
+      | "video_codec_unsupported"
+      | "video_profile_unsupported"
+      | "video_level_unsupported"
+      | "video_resolution_unsupported"
+      | "video_bit_depth_unsupported"
+      | "video_frame_rate_unsupported"
+      | "video_dynamic_range_unsupported"
+      | "video_interlaced_unsupported"
+      | "video_codec_tag_unsupported"
+      | "video_not_streamable"
+      | "audio_codec_unsupported"
+      | "audio_channels_unsupported"
+      | "audio_sample_rate_unsupported"
+      | "audio_not_streamable"
+      | "audio_track_selection"
+      | "subtitle_burn_in_required"
+      | "bitrate_limit"
+      | "resolution_limit"
+      | "not_playable"
+      | "hls_unsupported"
+      | "transcoding_disabled"
+      | "no_video_encoder"
+      | "no_audio_encoder";
     /** ReauthenticateRequest */
     ReauthenticateRequest: {
       /** Password */
@@ -1340,30 +1684,26 @@ export interface components {
       /** Setup Required */
       setup_required: boolean;
     };
-    /** SubtitleOut */
-    SubtitleOut: {
+    /**
+     * StreamAction
+     * @enum {string}
+     */
+    StreamAction: "copy" | "transcode";
+    /**
+     * SubtitleDelivery
+     * @enum {string}
+     */
+    SubtitleDelivery: "embedded" | "external" | "burn_in";
+    /** SubtitlePlan */
+    SubtitlePlan: {
+      /** Stream Index */
+      stream_index: number;
+      delivery: components["schemas"]["SubtitleDelivery"];
       /**
-       * Index
-       * @description Stream index in the file; null for a sidecar file.
+       * Format
+       * @description Codec inside the file, or the format of the separate file
        */
-      index: number | null;
-      /** Codec */
-      codec: string;
-      /** Language */
-      language: string | null;
-      /** Title */
-      title: string | null;
-      /** Forced */
-      forced: boolean;
-      /** Hearing Impaired */
-      hearing_impaired: boolean;
-      /**
-       * Text
-       * @description Text subtitles become WebVTT; picture subtitles are burned in.
-       */
-      text: boolean;
-      /** External */
-      external: boolean;
+      format: string;
     };
     /** SystemInfo */
     SystemInfo: {
@@ -1540,7 +1880,7 @@ export interface components {
       /** Audio */
       audio: components["schemas"]["AudioOut"][];
       /** Subtitles */
-      subtitles: components["schemas"]["SubtitleOut"][];
+      subtitles: components["schemas"]["framehall__library__item_schemas__SubtitleOut"][];
       analysis_state: components["schemas"]["AnalysisState"];
       /** Analysis Error */
       analysis_error: string | null;
@@ -1549,6 +1889,54 @@ export interface components {
        * @description Server path of the file; only for holders of `libraries.manage`.
        */
       path: string | null;
+    };
+    /**
+     * VideoCodecSupport
+     * @description One video codec the client decodes, with its limits.
+     *
+     *     ``None`` means "no limit". ``max_level`` uses FFmpeg's numbering:
+     *     H.264 level 4.1 is 41, HEVC level 5.1 is 153 (level times 30).
+     */
+    VideoCodecSupport: {
+      /** Codec */
+      codec: string;
+      /**
+       * Profiles
+       * @description Accepted profiles (FFmpeg names, e.g. High, Main 10)
+       */
+      profiles?: string[] | null;
+      /** Max Level */
+      max_level?: number | null;
+      /** Max Width */
+      max_width?: number | null;
+      /** Max Height */
+      max_height?: number | null;
+      /**
+       * Max Bit Depth
+       * @default 8
+       */
+      max_bit_depth: number;
+      /** Max Frame Rate */
+      max_frame_rate?: number | null;
+      /**
+       * Dynamic Ranges
+       * @description Formats shown natively, without tone mapping
+       * @default [
+       *       "sdr"
+       *     ]
+       */
+      dynamic_ranges: components["schemas"]["HdrFormat"][];
+      /**
+       * Interlaced
+       * @description Interlaced video is displayed correctly
+       * @default true
+       */
+      interlaced: boolean;
+      /**
+       * Codec Tags
+       * @description Accepted ISO BMFF sample entries, e.g. hvc1 (not hev1)
+       */
+      codec_tags?: string[] | null;
     };
     /** VideoOut */
     VideoOut: {
@@ -1564,6 +1952,83 @@ export interface components {
       frame_rate: number | null;
       /** Bit Depth */
       bit_depth: number | null;
+    };
+    /** VideoPlan */
+    VideoPlan: {
+      /** Stream Index */
+      stream_index: number;
+      action: components["schemas"]["StreamAction"];
+      /** Codec */
+      codec: string;
+      /** Codec Tag */
+      codec_tag?: string | null;
+      /** Width */
+      width?: number | null;
+      /** Height */
+      height?: number | null;
+      /** Bitrate */
+      bitrate?: number | null;
+      frame_rate?: components["schemas"]["FrameRate"] | null;
+      /** Bit Depth */
+      bit_depth?: number | null;
+      /** @description What the client will display */
+      dynamic_range: components["schemas"]["HdrFormat"];
+      /**
+       * Tone Map
+       * @default false
+       */
+      tone_map: boolean;
+      /**
+       * Deinterlace
+       * @default false
+       */
+      deinterlace: boolean;
+    };
+    /** SubtitleOut */
+    framehall__library__item_schemas__SubtitleOut: {
+      /**
+       * Index
+       * @description Stream index in the file; null for a sidecar file.
+       */
+      index: number | null;
+      /** Codec */
+      codec: string;
+      /** Language */
+      language: string | null;
+      /** Title */
+      title: string | null;
+      /** Forced */
+      forced: boolean;
+      /** Hearing Impaired */
+      hearing_impaired: boolean;
+      /**
+       * Text
+       * @description Text subtitles become WebVTT; picture subtitles are burned in.
+       */
+      text: boolean;
+      /** External */
+      external: boolean;
+    };
+    /** SubtitleOut */
+    framehall__playback__schemas__SubtitleOut: {
+      /**
+       * Index
+       * @description Stream index in the file
+       */
+      index: number;
+      /** Language */
+      language: string | null;
+      /** Name */
+      name: string | null;
+      /** Forced */
+      forced: boolean;
+      /**
+       * Format
+       * @description `webvtt`
+       */
+      format: string;
+      /** Url */
+      url: string;
     };
   };
   responses: never;
@@ -4260,6 +4725,213 @@ export interface operations {
         content: {
           "application/problem+json": unknown;
           "application/json": components["schemas"]["ProblemDetails"];
+        };
+      };
+    };
+  };
+  start_playback_session: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["PlaybackSessionCreate"];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      201: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["PlaybackSessionOut"];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": unknown;
+          "application/json": components["schemas"]["ProblemDetails"];
+        };
+      };
+      /** @description Not Found */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": unknown;
+          "application/json": components["schemas"]["ProblemDetails"];
+        };
+      };
+      /** @description Conflict */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": unknown;
+          "application/json": components["schemas"]["ProblemDetails"];
+        };
+      };
+      /** @description Unprocessable Content */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": unknown;
+          "application/json": components["schemas"]["ProblemDetails"];
+        };
+      };
+      /** @description Too Many Requests */
+      429: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": unknown;
+          "application/json": components["schemas"]["ProblemDetails"];
+        };
+      };
+      /** @description Service Unavailable */
+      503: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": unknown;
+          "application/json": components["schemas"]["ProblemDetails"];
+        };
+      };
+    };
+  };
+  report_playback_progress: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        session_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["PlaybackProgress"];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      204: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description Unauthorized */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": unknown;
+          "application/json": components["schemas"]["ProblemDetails"];
+        };
+      };
+      /** @description Not Found */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": unknown;
+          "application/json": components["schemas"]["ProblemDetails"];
+        };
+      };
+      /** @description Conflict */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": unknown;
+          "application/json": components["schemas"]["ProblemDetails"];
+        };
+      };
+      /** @description Gone */
+      410: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": unknown;
+          "application/json": components["schemas"]["ProblemDetails"];
+        };
+      };
+      /** @description Unprocessable Content */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": unknown;
+          "application/json": components["schemas"]["ProblemDetails"];
+        };
+      };
+    };
+  };
+  stop_playback_session: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        session_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      204: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description Unauthorized */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": unknown;
+          "application/json": components["schemas"]["ProblemDetails"];
+        };
+      };
+      /** @description Not Found */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": unknown;
+          "application/json": components["schemas"]["ProblemDetails"];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
         };
       };
     };
