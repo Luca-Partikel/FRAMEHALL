@@ -129,7 +129,9 @@ def open_root(root: Path, identity: RootIdentity | None = None) -> Iterator[int]
     A root that others may write to is refused with ``writable_by_others``
     unless it has the sticky bit (DJ-7): providers write into the work
     directory by name, and whoever can rename entries in the root could swap
-    the staging folder for a link while a download runs.
+    the staging folder for a link while a download runs. The sticky bit does
+    not hold back the folder's owner, so the root must also belong to this
+    process's user or to root (DJ-7b), else ``root_not_owned``.
     """
     if not root.is_absolute():
         raise _unsafe()
@@ -145,6 +147,8 @@ def open_root(root: Path, identity: RootIdentity | None = None) -> Iterator[int]
             raise DestinationError("import_root_changed")
         if info.st_mode & (stat.S_IWGRP | stat.S_IWOTH) and not info.st_mode & stat.S_ISVTX:
             raise DestinationError("writable_by_others")
+        if info.st_uid not in {os.geteuid(), 0}:
+            raise DestinationError("root_not_owned")
         yield fd
     finally:
         os.close(fd)
