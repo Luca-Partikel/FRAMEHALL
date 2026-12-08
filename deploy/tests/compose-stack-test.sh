@@ -11,7 +11,8 @@
 #      at the same path, read-only; the transcoder writes transcode/, which
 #      Core reads but cannot change; the downloader takes the sources queue,
 #      is the only service on the egress network, writes downloads/ and
-#      sources/ and has no media;
+#      sources/, has no media, and has process and memory limits and only the
+#      settings every process needs;
 #   2. data survives `docker compose down` and a new `up`;
 #   3. managed Caddy mode: Core is unpublished and ready over HTTPS with a
 #      certificate from Caddy's internal CA, by host name and by IP address;
@@ -221,6 +222,18 @@ if compose exec -T downloader test -e /srv/framehall/media; then
     fail "the downloader has a media folder"
 fi
 echo "downloads/ and sources/ writable, no /srv/framehall/media"
+
+log "checking the downloader's limits and minimal environment"
+limits=$($sudo docker inspect --format '{{.HostConfig.PidsLimit}} {{.HostConfig.Memory}}' \
+    "$(compose ps --quiet downloader)")
+printf 'downloader pids and memory limits: %s\n' "$limits"
+[ "$limits" = "512 2147483648" ] || fail "the downloader is not limited to 512 processes and 2 GiB"
+for variable in FRAMEHALL_MEDIA_ROOTS FRAMEHALL_TRUSTED_PROXIES FRAMEHALL_COOKIE_SECURE; do
+    if compose exec -T downloader printenv "$variable" >/dev/null; then
+        fail "the downloader has $variable"
+    fi
+done
+echo "no media, proxy or cookie settings in the downloader"
 
 log "checking that the transcoder writes transcode/ and Core can only read it"
 compose exec -T transcoder sh -c 'printf "segment\n" > /srv/framehall/transcode/stack-test-segment'

@@ -39,16 +39,20 @@ x-hardening: &hardening
   cap_drop: [ALL]
   security_opt: ["no-new-privileges:true"]
 
-x-core-environment: &core-environment
+# What every FRAMEHALL process needs: the database, Valkey and its folders.
+x-base-environment: &base-environment
   FRAMEHALL_DATABASE_URL_FILE: /run/secrets/database_url
   FRAMEHALL_REDIS_URL_FILE: /run/secrets/redis_url
   FRAMEHALL_DATA_DIR: /srv/framehall
   FRAMEHALL_CONFIG_DIR: /srv/framehall/config
-  # Where Core and the worker see the media folder (mounted read-only at the
-  # same path in both, Security LR-4); libraries can only use folders in it.
-  FRAMEHALL_MEDIA_ROOTS: /srv/framehall/media
   FRAMEHALL_SERVER_NAME: ${FRAMEHALL_SERVER_NAME:-FRAMEHALL}
   FRAMEHALL_LOG_LEVEL: ${FRAMEHALL_LOG_LEVEL:-INFO}
+
+x-core-environment: &core-environment
+  <<: *base-environment
+  # Where Core and the workers see the media folder (mounted read-only at the
+  # same path in each, Security LR-4); libraries can only use folders in it.
+  FRAMEHALL_MEDIA_ROOTS: /srv/framehall/media
   FRAMEHALL_TRUSTED_PROXIES: ${FRAMEHALL_TRUSTED_PROXIES:-}
   # Session cookies only over HTTPS (ADR-0015). "auto" is the explicit
   # opt-in for browser logins over plain HTTP on a local network.
@@ -225,7 +229,9 @@ services:
     # downloads/ and sources/. No media: it never reads or writes libraries.
     command: ["worker"]
     environment:
-      <<: *core-environment
+      # Only what every process needs: no media roots, proxy or cookie
+      # settings (Security DL-4).
+      <<: *base-environment
       FRAMEHALL_WORKER_QUEUES: sources=4
     volumes:
       # One volume: a download is staged and hard-linked inside it, and its
@@ -243,6 +249,10 @@ services:
     healthcheck: *worker-healthcheck
     # An interrupted download goes back to the queue and resumes later.
     stop_grace_period: 45s
+    # It runs parsers on content from the internet: cap its processes and
+    # memory (Security DL-3).
+    pids_limit: 512
+    mem_limit: ${FRAMEHALL_DOWNLOADER_MEMORY_LIMIT:-2g}
     networks: [backend, egress]
     restart: unless-stopped
 
