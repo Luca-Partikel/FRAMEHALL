@@ -13,29 +13,19 @@ export interface AuthLayoutProps {
    * "Step 1 of 2". Plain text, not a label above the title.
    */
   context?: ReactNode;
-  /**
-   * `form`: one narrow column on the hall backdrop, on its dark left side on wide screens.
-   * `wide`: one column for content that needs the width (the profile choice), without backdrop.
-   */
-  width?: "form" | "wide";
   children: ReactNode;
 }
 
 /**
- * Full-screen layout for everything before the app shell: setup, sign-in, password
- * change and profile selection. The footer names the server Studio is talking to.
+ * Full-screen layout for setup, sign-in and the password change: one narrow column on the
+ * hall backdrop, on its dark left side on wide screens. The footer names the server Studio
+ * is talking to. (The profile choice is a scene of its own: hall/ProfileHall.tsx.)
  */
-export function AuthLayout({
-  title,
-  description,
-  context,
-  width = "form",
-  children,
-}: AuthLayoutProps) {
+export function AuthLayout({ title, description, context, children }: AuthLayoutProps) {
   const info = useSystemInfo();
   return (
     <div className="relative isolate flex min-h-dvh flex-col bg-canvas text-fg">
-      {width === "form" && <HallBackdrop />}
+      <HallBackdrop />
       <header className="flex items-center justify-between gap-4 px-6 pt-6 sm:px-10 sm:pt-8">
         <span className="sr-only">FRAMEHALL Studio</span>
         <Wordmark />
@@ -43,16 +33,11 @@ export function AuthLayout({
       </header>
       <main
         id="main"
-        className={cx(
-          "flex flex-1 px-6 sm:px-10",
-          // Narrow screens: the content starts below the doorway in the backdrop band.
-          width === "form"
-            ? "items-start pt-52 pb-12 sm:pt-64 lg:items-center lg:py-16"
-            : "items-center py-12 lg:py-16",
-        )}
+        // Narrow screens: the content starts below the doorway in the backdrop band.
+        className="flex flex-1 items-start px-6 pt-52 pb-12 sm:px-10 sm:pt-64 lg:items-center lg:py-16"
       >
-        <div className={cx("mx-auto w-full", width === "form" ? "max-w-6xl" : "max-w-4xl")}>
-          <div className={cx(width === "form" && "max-w-md")}>
+        <div className="mx-auto w-full max-w-6xl">
+          <div className="max-w-md">
             <h1 className="font-display text-display-3 text-balance text-fg sm:text-display-2">
               {title}
             </h1>

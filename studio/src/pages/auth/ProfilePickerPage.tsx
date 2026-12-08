@@ -1,6 +1,6 @@
 import { LogOut } from "lucide-react";
 import { type SyntheticEvent, useEffect, useRef, useState } from "react";
-import { Button as AriaButton, Form } from "react-aria-components";
+import { Form } from "react-aria-components";
 import { useLocation, useNavigate } from "react-router";
 
 import {
@@ -14,15 +14,15 @@ import {
 import { ApiProblem, describeError } from "../../api/problem";
 import { safeNext } from "../../app/next-path";
 import { usePageTitle } from "../../app/use-page-title";
-import { Avatar } from "../../design-system/Avatar";
+import { takeHallIntro } from "../../brand/start";
 import { Button } from "../../design-system/Button";
-import { cx } from "../../design-system/cx";
 import { Dialog } from "../../design-system/Dialog";
 import { PasswordField } from "../../design-system/PasswordField";
-import { LoadingRegion, Skeleton } from "../../design-system/Skeleton";
+import { LoadingRegion } from "../../design-system/Skeleton";
 import { ErrorState } from "../../design-system/StatePanel";
 import { TextField } from "../../design-system/TextField";
-import { AuthLayout, FormAlert } from "./AuthLayout";
+import { FormAlert } from "./AuthLayout";
+import { type HallProfile, ProfileHall } from "./hall/ProfileHall";
 
 const PIN = /^[0-9]{4,8}$/;
 
@@ -30,68 +30,6 @@ const PIN = /^[0-9]{4,8}$/;
 const DEFAULT_PIN_WAIT_SECONDS = 60;
 
 const timeFormat = new Intl.DateTimeFormat(undefined, { timeStyle: "short" });
-
-function ProfileTile({
-  profile,
-  onChoose,
-  isDisabled,
-}: {
-  profile: Profile;
-  onChoose: () => void;
-  isDisabled: boolean;
-}) {
-  const state = profile.pin_locked
-    ? "Locked"
-    : profile.active
-      ? "Current profile"
-      : profile.has_pin
-        ? "PIN protected"
-        : undefined;
-  return (
-    <li>
-      <AriaButton
-        onPress={onChoose}
-        isDisabled={isDisabled}
-        className={cx(
-          "group flex w-full cursor-default flex-col items-start gap-3 rounded-lg p-3 text-left outline-none",
-          "transition-[background-color,scale] duration-(--duration-fast) ease-standard",
-          "hover:bg-fill data-disabled:opacity-60 data-pressed:scale-98",
-          "data-focus-visible:ring-2 data-focus-visible:ring-focus",
-        )}
-      >
-        <Avatar
-          name={profile.display_name}
-          size="xl"
-          locked={profile.has_pin || profile.pin_locked}
-          className={cx(
-            "transition-shadow duration-(--duration-fast) ease-standard",
-            "group-hover:ring-2 group-hover:ring-fg/60",
-            profile.active && "ring-2 ring-accent",
-          )}
-        />
-        <span className="flex min-w-0 flex-col gap-0.5">
-          <span className="max-w-40 truncate text-body-lg font-medium text-fg">
-            {profile.display_name}
-          </span>
-          {state && (
-            <span
-              className={cx(
-                "text-caption",
-                profile.pin_locked
-                  ? "text-warning"
-                  : profile.active
-                    ? "text-accent"
-                    : "text-fg-muted",
-              )}
-            >
-              {state}
-            </span>
-          )}
-        </span>
-      </AriaButton>
-    </li>
-  );
-}
 
 function PinDialog({
   profile,
@@ -102,7 +40,7 @@ function PinDialog({
   profile: Profile | null;
   onClose: () => void;
   onLocked: (profile: Profile) => void;
-  onSelected: () => void;
+  onSelected: (profile: Profile) => void;
 }) {
   const select = useSelectProfile();
   const [pin, setPin] = useState("");
@@ -141,7 +79,7 @@ function PinDialog({
       {
         onSuccess: () => {
           setPin("");
-          onSelected();
+          onSelected(profile);
         },
         onError: (error) => {
           setPin("");
@@ -311,10 +249,40 @@ function UnlockDialog({
   );
 }
 
+function toHallProfile(profile: Profile): HallProfile {
+  const state = profile.pin_locked
+    ? "locked"
+    : profile.active
+      ? "current profile"
+      : profile.has_pin
+        ? "PIN protected"
+        : undefined;
+  return {
+    id: profile.id,
+    name: profile.display_name,
+    label: state ? `${profile.display_name}, ${state}` : profile.display_name,
+    pin: profile.has_pin || profile.pin_locked,
+    note: profile.pin_locked
+      ? { text: "Locked", tone: "warning" }
+      : profile.active
+        ? { text: "Current profile", tone: "accent" }
+        : undefined,
+  };
+}
+
+/** Problems that the PIN and unlock dialogs handle themselves. */
+const HANDLED_CODES = ["pin_required", "profile_locked"];
+
+function failureOf(error: Error | null) {
+  if (!error || (error instanceof ApiProblem && HANDLED_CODES.includes(error.code))) return;
+  return describeError(error);
+}
+
 /**
  * "Who is watching?": the session's active profile decides what content it may see.
  * Profiles can be protected with a PIN; ten wrong PINs lock a profile until the account
- * password is entered again.
+ * password is entered again. Shown as the profile hall: right after a sign-in with the intro
+ * on, the intro plays into it; choosing a profile opens its door into Studio.
  */
 export function ProfilePickerPage() {
   usePageTitle("Choose a profile");
@@ -323,18 +291,26 @@ export function ProfilePickerPage() {
   const me = useMe();
   const profiles = useProfiles();
   const select = useSelectProfile();
+  const autoSelect = useSelectProfile();
   const signOut = useSignOut();
+  const [intro] = useState(takeHallIntro);
   const [pinFor, setPinFor] = useState<Profile | null>(null);
   const [unlockFor, setUnlockFor] = useState<Profile | null>(null);
+  const [opening, setOpening] = useState<{ id: string } | "door" | null>(null);
   const autoSelected = useRef(false);
 
   const next = safeNext(location.search);
   const hasActive = Boolean(me.data?.session.profile_id);
+  const list = profiles.data;
   const finish = () => void navigate(next, { replace: true });
+  const open = (profile: Profile) => {
+    setOpening({ id: profile.id });
+  };
 
   const choose = (profile: Profile) => {
+    if (select.isPending || opening !== null) return;
     if (profile.active) {
-      finish();
+      open(profile);
       return;
     }
     if (profile.pin_locked) {
@@ -348,7 +324,9 @@ export function ProfilePickerPage() {
     select.mutate(
       { profileId: profile.id },
       {
-        onSuccess: finish,
+        onSuccess: () => {
+          open(profile);
+        },
         onError: (error) => {
           if (!(error instanceof ApiProblem)) return;
           if (error.code === "pin_required") setPinFor(profile);
@@ -358,109 +336,113 @@ export function ProfilePickerPage() {
     );
   };
 
-  // One profile without a PIN: nothing to choose.
-  const only = profiles.data?.length === 1 ? profiles.data[0] : undefined;
+  // One profile without a PIN: nothing to choose. Its doorway opens by itself.
+  const only = list?.length === 1 ? list[0] : undefined;
   const chooseOnly = only && !only.has_pin && !only.pin_locked && !only.active ? only : undefined;
   useEffect(() => {
     if (!chooseOnly || autoSelected.current) return;
     autoSelected.current = true;
-    select.mutate({ profileId: chooseOnly.id }, { onSuccess: finish });
+    autoSelect.mutate(
+      { profileId: chooseOnly.id },
+      {
+        onSuccess: () => {
+          setOpening("door");
+        },
+      },
+    );
   });
+  const opensAlone =
+    (chooseOnly !== undefined && autoSelect.isIdle) || autoSelect.isPending || autoSelect.isSuccess;
 
-  const failure =
-    select.error &&
-    !(
-      select.error instanceof ApiProblem &&
-      ["pin_required", "profile_locked"].includes(select.error.code)
-    )
-      ? describeError(select.error)
-      : undefined;
+  const failure = failureOf(select.error) ?? failureOf(autoSelect.error);
+  const openingIndex =
+    opening === null || opening === "door"
+      ? opening
+      : (list?.findIndex((profile) => profile.id === opening.id) ?? -1);
 
-  let content;
-  if (profiles.error && !profiles.data) {
+  let status;
+  if (profiles.error && !list) {
     const message = describeError(profiles.error);
-    content = (
-      <ErrorState
-        title={message.title}
-        description={message.description}
-        code={message.code}
-        retrying={profiles.isFetching}
-        onRetry={() => void profiles.refetch()}
-      />
-    );
-  } else if (!profiles.data || (chooseOnly && !select.isError)) {
-    content = (
-      <LoadingRegion label="Loading profiles" className="flex gap-6">
-        {[0, 1, 2].map((key) => (
-          <div key={key} className="flex flex-col gap-3 p-3">
-            <Skeleton className="size-28 rounded-xl sm:size-32" />
-            <Skeleton shape="text" className="w-20" />
-          </div>
-        ))}
-      </LoadingRegion>
-    );
-  } else {
-    content = (
-      <ul
-        aria-label="Profiles"
-        className="-mx-3 grid grid-cols-2 gap-2 sm:grid-cols-3 md:grid-cols-4"
-      >
-        {profiles.data.map((profile) => (
-          <ProfileTile
-            key={profile.id}
-            profile={profile}
-            isDisabled={select.isPending}
-            onChoose={() => {
-              choose(profile);
-            }}
-          />
-        ))}
-      </ul>
-    );
+    status = {
+      delay: false,
+      content: (
+        <ErrorState
+          title={message.title}
+          description={message.description}
+          code={message.code}
+          retrying={profiles.isFetching}
+          onRetry={() => void profiles.refetch()}
+        />
+      ),
+    };
+  } else if (!list || opensAlone) {
+    status = {
+      delay: true,
+      content: (
+        <LoadingRegion label={opensAlone ? "Opening your profile" : "Loading profiles"}>
+          <p aria-hidden="true" className="text-body text-fg-muted">
+            {opensAlone ? "Opening your profile…" : "Loading profiles…"}
+          </p>
+        </LoadingRegion>
+      ),
+    };
   }
 
   return (
-    <AuthLayout
-      context={me.data ? `Signed in as ${me.data.user.username}` : undefined}
-      title="Who is watching?"
-      description="Each profile has its own watch history and content settings."
-      width="wide"
-    >
-      {failure && (
-        <div className="mb-6 max-w-md">
-          <FormAlert title={failure.title}>{failure.description}</FormAlert>
-        </div>
-      )}
-      {content}
-      <div className="mt-10 flex flex-wrap gap-3 border-t border-line pt-6">
-        {hasActive && (
-          <Button variant="secondary" onPress={finish}>
-            Keep the current profile
-          </Button>
-        )}
-        <Button
-          variant="ghost"
-          icon={<LogOut aria-hidden="true" />}
-          isPending={signOut.isPending}
-          pendingLabel="Signing out"
-          onPress={() => {
-            signOut.mutate(undefined, {
-              onSettled: () => void navigate("/sign-in", { replace: true }),
-            });
-          }}
-        >
-          Sign out
-        </Button>
-      </div>
+    <>
+      <ProfileHall
+        profiles={list && !opensAlone ? list.map(toHallProfile) : undefined}
+        initialFocus={Math.max(0, list?.findIndex((profile) => profile.active) ?? 0)}
+        intro={intro}
+        heading="Who is watching?"
+        context={me.data ? `Signed in as ${me.data.user.username}` : undefined}
+        alert={failure && <FormAlert title={failure.title}>{failure.description}</FormAlert>}
+        status={intro && opensAlone ? undefined : status}
+        onChoose={(index) => {
+          const profile = list?.[index];
+          if (profile) choose(profile);
+        }}
+        opening={openingIndex}
+        onOpened={finish}
+        actions={
+          <>
+            {hasActive && (
+              <Button
+                variant="secondary"
+                onPress={() => {
+                  const active = list?.find((profile) => profile.active);
+                  if (active) open(active);
+                  else finish();
+                }}
+              >
+                Keep the current profile
+              </Button>
+            )}
+            <Button
+              variant="ghost"
+              icon={<LogOut aria-hidden="true" />}
+              isPending={signOut.isPending}
+              pendingLabel="Signing out"
+              onPress={() => {
+                signOut.mutate(undefined, {
+                  onSettled: () => void navigate("/sign-in", { replace: true }),
+                });
+              }}
+            >
+              Sign out
+            </Button>
+          </>
+        }
+      />
       <PinDialog
         profile={pinFor}
         onClose={() => {
           setPinFor(null);
         }}
         onLocked={setUnlockFor}
-        onSelected={() => {
+        onSelected={(profile) => {
           setPinFor(null);
-          finish();
+          open(profile);
         }}
       />
       <UnlockDialog
@@ -473,6 +455,6 @@ export function ProfilePickerPage() {
           else choose({ ...profile, pin_locked: false });
         }}
       />
-    </AuthLayout>
+    </>
   );
 }

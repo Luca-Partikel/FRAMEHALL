@@ -3,7 +3,7 @@ import { isStartPreferenceOn } from "./preferences";
 
 // Sound that starts later than this after the intro would no longer belong to it.
 const LATEST_START_MS = 1000;
-const FADE_OUT_S = 0.25;
+const FADE_OUT_S = 0.3;
 
 let context: AudioContext | undefined;
 let decoded: Promise<AudioBuffer | undefined> | undefined;

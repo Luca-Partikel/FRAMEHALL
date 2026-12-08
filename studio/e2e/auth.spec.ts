@@ -158,6 +158,8 @@ test.describe("profiles", () => {
 
     await page.goto("/");
     await expect(page.getByRole("heading", { level: 1, name: "Who is watching?" })).toBeVisible();
+    // Contrast checks need the profiles at rest, not mid-flight.
+    await expect(page.locator("[data-motion]")).toHaveAttribute("data-motion", "idle");
     await expectNoAxeViolations(page);
     await expectNoHorizontalOverflow(page);
 
@@ -214,7 +216,7 @@ test.describe("profiles", () => {
 
     const menu = await openAccountMenu(page, testInfo, "Jonas");
     await menu.getByRole("menuitem", { name: "Switch profile" }).click();
-    await expect(page.getByRole("button", { name: /Jonas/ })).toContainText("Current profile");
+    await expect(page.getByRole("button", { name: "Jonas, current profile" })).toBeFocused();
     await page.getByRole("button", { name: /Anna/ }).click();
     await expect(page.getByRole("heading", OVERVIEW)).toBeVisible();
     expect(core.activeProfile).toBe(own?.id);
