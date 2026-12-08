@@ -1,0 +1,352 @@
+"""``/api/v1/jobs`` (WP-B5): what administrators see of jobs, and cancelling."""
+
+from __future__ import annotations
+
+import json
+import uuid
+from datetime import UTC, datetime, timedelta
+from typing import Any
+
+import httpx
+import pytest
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import AsyncEngine
+
+from framehall.db.ids import uuid7
+from framehall.jobs import router as jobs_router
+from framehall.jobs.registry import load_job_types
+from framehall.users.models import UserRole
+from tests.accounts import UserFactory, bearer, fetch_value, login
+from tests.accounts import clean_state as clean_state
+from tests.accounts import create_user as create_user
+
+JOBS = "/api/v1/jobs"
+Headers = dict[str, str]
+
+
+@pytest.fixture
+async def adam(client: httpx.AsyncClient, create_user: UserFactory) -> Headers:
+    await create_user("adam", role=UserRole.ADMIN)
+    return bearer((await login(client, "adam"))["access_token"])
+
+
+async def _insert(
+    db_engine: AsyncEngine,
+    job_type: str,
+    queue: str,
+    state: str = "queued",
+    payload: dict[str, Any] | None = None,
+    *,
+    attempts: int = 0,
+    progress: dict[str, Any] | None = None,
+    error: dict[str, Any] | None = None,
+    result: dict[str, Any] | None = None,
+    started_at: datetime | None = None,
+) -> uuid.UUID:
+    """A job row as a worker or module leaves it; ids are UUIDv7-ordered by insertion."""
+    job_id = uuid7()
+    now = datetime.now(UTC)
+    running = state == "running"
+
+    def as_json(value: dict[str, Any] | None) -> str | None:
+        return None if value is None else json.dumps(value)
+
+    async with db_engine.begin() as connection:
+        await connection.execute(
+            text(
+                "INSERT INTO jobs (id, type, queue, state, payload, max_attempts, attempts, "
+                "finished_at, lease_owner, lease_expires_at, progress, error, result, "
+                "started_at) VALUES (:id, :type, :queue, :state, CAST(:payload AS jsonb), 3, "
+                ":attempts, :finished_at, :lease_owner, :lease_expires_at, "
+                "CAST(:progress AS jsonb), CAST(:error AS jsonb), CAST(:result AS jsonb), "
+                ":started_at)"
+            ),
+            {
+                "id": job_id,
+                "type": job_type,
+                "queue": queue,
+                "state": state,
+                "payload": json.dumps(payload or {}),
+                "attempts": attempts,
+                "finished_at": now if state in ("succeeded", "failed", "cancelled") else None,
+                "lease_owner": "worker-7" if running else None,
+                "lease_expires_at": now + timedelta(minutes=1) if running else None,
+                "progress": as_json(progress),
+                "error": as_json(error),
+                "result": as_json(result),
+                "started_at": started_at,
+            },
+        )
+        await connection.execute(
+            text(
+                "INSERT INTO job_events (id, job_id, from_state, to_state, attempt) "
+                "VALUES (:id, :job_id, NULL, 'queued', 0)"
+            ),
+            {"id": uuid7(), "job_id": job_id},
+        )
+    return job_id
+
+
+async def _get(client: httpx.AsyncClient, headers: Headers, **params: Any) -> dict[str, Any]:
+    response = await client.get(JOBS, params=params, headers=headers)
+    assert response.status_code == 200, response.text
+    body: dict[str, Any] = response.json()
+    return body
+
+
+async def test_jobs_show_their_state_without_payload_text(
+    client: httpx.AsyncClient,
+    adam: Headers,
+    db_engine: AsyncEngine,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(load_job_types().get("sources.tick"), "every", timedelta(minutes=1))
+    library_id, task_id = uuid.uuid4(), uuid.uuid4()
+    scan = await _insert(
+        db_engine,
+        "library.scan",
+        "media",
+        "running",
+        {"library_id": str(library_id), "full": True},
+        attempts=1,
+        progress={"current": 40, "total": 120, "message": "/srv/media/Filme/Geheim"},
+        started_at=datetime.now(UTC),
+    )
+    lookup = await _insert(
+        db_engine,
+        "sources.lookup",
+        "sources",
+        "failed",
+        {
+            "task_id": str(task_id),
+            "kind": "url",
+            "provider_id": "web",
+            "url": "https://example.org/watch?token=abc",
+            "search": {"text": "private words"},
+        },
+        attempts=3,
+        error={"type": "provider_unavailable", "message": "The provider did not answer."},
+        result={"items": ["something private"]},
+    )
+    await _insert(db_engine, "sources.tick", "sources")
+
+    body = await _get(client, adam)
+    assert body["next_cursor"] is None
+    tick, failed, running = body["items"]
+    assert [tick["type"], failed["id"], running["id"]] == ["sources.tick", str(lookup), str(scan)]
+
+    assert running["state"] == "running"
+    assert running["references"] == {"library_id": str(library_id), "full": True}
+    assert running["progress"] == {"current": 40, "total": 120}
+    assert running["worker"] == "worker-7"
+    assert (running["cancellable"], running["periodic"]) == (True, False)
+    assert (running["cancel_requested"], running["pause_requested"]) == (False, False)
+    assert running["attempts"] == 1
+    assert running["started_at"] is not None
+
+    assert failed["references"] == {"task_id": str(task_id)}
+    assert failed["error"] == {
+        "code": "provider_unavailable",
+        "message": "The provider did not answer.",
+    }
+    assert (failed["cancellable"], failed["periodic"]) == (False, False)
+    assert failed["finished_at"] is not None
+    assert (tick["cancellable"], tick["periodic"]) == (False, True)
+
+    # Payload text, results and progress messages stay on the server.
+    for secret in ("token=abc", "private", "/srv/media"):
+        assert secret not in json.dumps(body)
+    assert {"payload", "result"}.isdisjoint(running)
+
+
+async def test_jobs_are_filtered_and_paged(
+    client: httpx.AsyncClient, adam: Headers, db_engine: AsyncEngine
+) -> None:
+    scans = [await _insert(db_engine, "library.scan", "media") for _ in range(3)]
+    failed = await _insert(db_engine, "library.metadata", "metadata", "failed")
+    paused = await _insert(db_engine, "sources.download", "sources", "paused")
+
+    def ids(body: dict[str, Any]) -> list[str]:
+        return [job["id"] for job in body["items"]]
+
+    assert ids(await _get(client, adam, queue="media")) == [str(job) for job in reversed(scans)]
+    assert ids(await _get(client, adam, type="library.metadata")) == [str(failed)]
+    assert ids(await _get(client, adam, state=["failed", "paused"])) == [
+        str(paused),
+        str(failed),
+    ]
+    assert ids(await _get(client, adam, state="queued", queue="metadata")) == []
+
+    seen: list[str] = []
+    cursor = None
+    while True:
+        params: dict[str, Any] = {"limit": 2}
+        if cursor:
+            params["cursor"] = cursor
+        page = await _get(client, adam, **params)
+        seen += ids(page)
+        cursor = page["next_cursor"]
+        if cursor is None:
+            break
+    assert seen == ids(await _get(client, adam))
+    assert len(seen) == 5
+
+
+@pytest.mark.parametrize(
+    "params",
+    [
+        {"state": "done"},
+        {"queue": "Media"},
+        {"queue": "x" * 33},
+        {"type": "scan"},
+        {"type": "library.Scan"},
+    ],
+)
+async def test_bad_job_filters_are_refused(
+    client: httpx.AsyncClient, adam: Headers, params: dict[str, str]
+) -> None:
+    response = await client.get(JOBS, params=params, headers=adam)
+    assert (response.status_code, response.json()["code"]) == (422, "validation_error")
+
+
+async def test_a_job_shows_its_newest_state_changes_oldest_first(
+    client: httpx.AsyncClient,
+    adam: Headers,
+    db_engine: AsyncEngine,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    job_id = await _insert(db_engine, "library.scan", "media", "retry_scheduled", attempts=1)
+    async with db_engine.begin() as connection:
+        for from_state, to_state, details in (
+            ("queued", "running", {}),
+            ("running", "retry_scheduled", {"error": "job_error", "retry_in_seconds": 60}),
+        ):
+            await connection.execute(
+                text(
+                    "INSERT INTO job_events (id, job_id, from_state, to_state, attempt, worker, "
+                    "details) VALUES (:id, :job_id, :from_state, :to_state, 1, 'worker-7', "
+                    "CAST(:details AS jsonb))"
+                ),
+                {
+                    "id": uuid7(),
+                    "job_id": job_id,
+                    "from_state": from_state,
+                    "to_state": to_state,
+                    "details": json.dumps(details),
+                },
+            )
+
+    response = await client.get(f"{JOBS}/{job_id}", headers=adam)
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["state"] == "retry_scheduled"
+    assert [(event["from_state"], event["to_state"]) for event in body["events"]] == [
+        (None, "queued"),
+        ("queued", "running"),
+        ("running", "retry_scheduled"),
+    ]
+    assert body["events"][-1]["details"] == {"error": "job_error", "retry_in_seconds": 60}
+    assert body["events"][-1]["worker"] == "worker-7"
+
+    monkeypatch.setattr(jobs_router, "EVENTS_SHOWN", 2)
+    newest = (await client.get(f"{JOBS}/{job_id}", headers=adam)).json()["events"]
+    assert [event["to_state"] for event in newest] == ["running", "retry_scheduled"]
+
+    missing = await client.get(f"{JOBS}/{uuid.uuid4()}", headers=adam)
+    assert (missing.status_code, missing.json()["code"]) == (404, "job_not_found")
+
+
+async def _cancel_audits(db_engine: AsyncEngine) -> list[dict[str, Any]]:
+    rows = await fetch_value(
+        db_engine,
+        "SELECT coalesce(jsonb_agg(jsonb_build_object('target', target_id, 'details', details) "
+        "ORDER BY id), '[]') FROM audit_events WHERE action = 'job.cancelled'",
+    )
+    return json.loads(rows) if isinstance(rows, str) else list(rows)
+
+
+@pytest.mark.parametrize("state", ["queued", "retry_scheduled", "paused"])
+async def test_a_waiting_job_is_cancelled_at_once(
+    client: httpx.AsyncClient, adam: Headers, db_engine: AsyncEngine, state: str
+) -> None:
+    job_id = await _insert(db_engine, "library.scan", "media", state)
+    response = await client.post(f"{JOBS}/{job_id}/cancel", headers=adam)
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["state"] == "cancelled"
+    assert body["finished_at"] is not None
+    assert body["events"][-1]["from_state"] == state
+    assert body["events"][-1]["to_state"] == "cancelled"
+    [audit] = await _cancel_audits(db_engine)
+    assert audit == {
+        "target": str(job_id),
+        "details": {"type": "library.scan", "queue": "media", "state": state},
+    }
+
+    again = await client.post(f"{JOBS}/{job_id}/cancel", headers=adam)
+    assert (again.status_code, again.json()["code"]) == (409, "job_state_conflict")
+
+
+async def test_a_running_job_is_stopped_by_its_worker(
+    client: httpx.AsyncClient, adam: Headers, db_engine: AsyncEngine
+) -> None:
+    job_id = await _insert(db_engine, "library.metadata", "metadata", "running")
+    for _ in range(2):
+        response = await client.post(f"{JOBS}/{job_id}/cancel", headers=adam)
+        assert response.status_code == 200, response.text
+        body = response.json()
+        assert (body["state"], body["cancel_requested"]) == ("running", True)
+    assert (
+        await fetch_value(db_engine, "SELECT interruption FROM jobs WHERE id = :id", id=job_id)
+        == "cancel"
+    )
+    # Asked once, audited once.
+    assert len(await _cancel_audits(db_engine)) == 1
+
+
+@pytest.mark.parametrize(
+    ("job_type", "queue"),
+    [
+        ("sources.download", "sources"),
+        ("media.stream", "transcode"),
+        ("sources.tick", "sources"),
+        ("someone.elses", "default"),
+    ],
+)
+async def test_jobs_that_their_module_controls_are_not_cancelled_here(
+    client: httpx.AsyncClient, adam: Headers, db_engine: AsyncEngine, job_type: str, queue: str
+) -> None:
+    job_id = await _insert(db_engine, job_type, queue)
+    response = await client.post(f"{JOBS}/{job_id}/cancel", headers=adam)
+    assert (response.status_code, response.json()["code"]) == (409, "job_not_cancellable")
+    assert await fetch_value(db_engine, "SELECT state FROM jobs WHERE id = :id", id=job_id) == (
+        "queued"
+    )
+    assert await _cancel_audits(db_engine) == []
+
+
+async def test_a_finished_job_is_not_cancelled(
+    client: httpx.AsyncClient, adam: Headers, db_engine: AsyncEngine
+) -> None:
+    job_id = await _insert(db_engine, "library.scan", "media", "succeeded")
+    response = await client.post(f"{JOBS}/{job_id}/cancel", headers=adam)
+    assert (response.status_code, response.json()["code"]) == (409, "job_state_conflict")
+    assert await _cancel_audits(db_engine) == []
+
+
+@pytest.mark.parametrize("role", [UserRole.USER, UserRole.CHILD])
+async def test_only_administrators_see_and_cancel_jobs(
+    client: httpx.AsyncClient, create_user: UserFactory, db_engine: AsyncEngine, role: UserRole
+) -> None:
+    job_id = await _insert(db_engine, "library.scan", "media")
+    await create_user("tom", role=role)
+    tom = bearer((await login(client, "tom"))["access_token"])
+    for response in (
+        await client.get(JOBS, headers=tom),
+        await client.get(f"{JOBS}/{job_id}", headers=tom),
+        await client.post(f"{JOBS}/{job_id}/cancel", headers=tom),
+    ):
+        assert (response.status_code, response.json()["code"]) == (403, "permission_denied")
+    assert await fetch_value(db_engine, "SELECT state FROM jobs WHERE id = :id", id=job_id) == (
+        "queued"
+    )

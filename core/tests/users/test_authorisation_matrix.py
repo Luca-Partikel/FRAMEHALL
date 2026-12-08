@@ -200,6 +200,10 @@ MATRIX = (
     Case("GET", "/api/v1/system/diagnostics", ADMINS_ONLY_READ),
     # The audit log is for SUPERADMIN accounts only.
     Case("GET", "/api/v1/audit", (401, 403, 403, 403, 200)),
+    # {job_id} names no job.
+    Case("GET", "/api/v1/jobs", ADMINS_ONLY_READ),
+    Case("GET", "/api/v1/jobs/{job_id}", (401, 403, 403, 404, 404)),
+    Case("POST", "/api/v1/jobs/{job_id}/cancel", (401, 403, 403, 404, 404)),
     # Downloads belong to a profile; {download_id} names none.
     Case("POST", "/api/v1/downloads", PROGRESS, body={"item_id": "{item_id}"}),
     Case("GET", "/api/v1/downloads", PROGRESS),
@@ -351,6 +355,7 @@ async def test_authorisation_matrix(
         kind="poster",
         person_id=uuid.uuid4(),
         download_id=uuid.uuid4(),
+        job_id=uuid.uuid4(),
     )
     body = case.body
     if body is not None and "roots" in body:
@@ -404,6 +409,7 @@ def test_role_permissions() -> None:
         Permission.USERS_MANAGE,
         Permission.SESSIONS_MANAGE,
         Permission.SETTINGS_MANAGE,
+        Permission.JOBS_MANAGE,
         Permission.PROFILES_MANAGE,
         Permission.PROFILES_RESTRICT,
         Permission.LIBRARIES_MANAGE,

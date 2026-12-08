@@ -281,6 +281,25 @@ async def test_scan_requests_share_one_job(
     assert single["scan"]["state"] == "failed"
 
 
+async def test_a_cancelled_scan_is_not_shown_as_queued(
+    client: httpx.AsyncClient, admin: dict[str, str], media_dir: Path
+) -> None:
+    library = (
+        await _create(client, admin, name="Filme", kind="movies", roots=[str(media_dir)])
+    ).json()
+    job_id = library["scan"]["job_id"]
+    cancelled = await client.post(f"/api/v1/jobs/{job_id}/cancel", headers=admin)
+    assert cancelled.json()["state"] == "cancelled"
+    single = (await client.get(f"/api/v1/libraries/{library['id']}", headers=admin)).json()
+    assert single["scan"]["state"] == "idle"
+    # The next request starts a new scan.
+    again = await client.post(f"/api/v1/libraries/{library['id']}/scan", headers=admin)
+    assert again.status_code == 202
+    assert again.json()["job_id"] != job_id
+    single = (await client.get(f"/api/v1/libraries/{library['id']}", headers=admin)).json()
+    assert single["scan"]["state"] == "queued"
+
+
 async def test_folder_picker_endpoint(
     client: httpx.AsyncClient, admin: dict[str, str], viewer: dict[str, str], media_dir: Path
 ) -> None:
