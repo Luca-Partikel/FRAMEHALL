@@ -89,6 +89,8 @@ class SafeResponse:
             raise FetchError(FetchFailure.TIMEOUT) from None
         except httpx.TransportError:
             raise FetchError(FetchFailure.CONNECTION) from None
+        except httpx.DecodingError:
+            raise FetchError(FetchFailure.PROTOCOL) from None
 
 
 def _pinned_request(
@@ -127,6 +129,13 @@ class SafeHttpClient:
         timeout: httpx.Timeout = DEFAULT_TIMEOUT,
     ) -> None:
         self._resolver = resolver
+        if transport is None:
+            # No keep-alive: pooled connections are matched by address and
+            # port only, so a connection whose certificate was checked for one
+            # host name could otherwise serve a request for another name.
+            transport = httpx.AsyncHTTPTransport(
+                limits=httpx.Limits(max_keepalive_connections=0), trust_env=False
+            )
         self._client = httpx.AsyncClient(
             transport=transport,
             timeout=timeout,
@@ -158,7 +167,7 @@ class SafeHttpClient:
                 continue
             except httpx.TimeoutException:
                 raise FetchError(FetchFailure.TIMEOUT) from None
-            except httpx.TransportError:
+            except (httpx.TransportError, httpx.DecodingError):
                 raise FetchError(FetchFailure.PROTOCOL) from None
         log.info("source_fetch_connect_failed", host=url.host, error=type(last_error).__name__)
         raise FetchError(FetchFailure.CONNECTION)

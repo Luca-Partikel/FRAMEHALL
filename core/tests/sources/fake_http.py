@@ -18,6 +18,8 @@ class SeenRequest:
     path: str
     sni: str | None
     range: str | None
+    if_range: str | None = None
+    accept_encoding: str | None = None
 
 
 @dataclass
@@ -40,6 +42,8 @@ class FakeServer:
                 path=request.url.raw_path.decode(),
                 sni=request.extensions.get("sni_hostname"),
                 range=request.headers.get("range"),
+                if_range=request.headers.get("if-range"),
+                accept_encoding=request.headers.get("accept-encoding"),
             )
         )
         raw_path = request.url.raw_path.decode().partition("?")[0]
@@ -58,13 +62,24 @@ def media_file(
     *,
     content_type: str = "video/mp4",
     supports_range: bool = True,
+    etag: str | None = '"v1"',
     extra_headers: Mapping[str, str] | None = None,
 ) -> Handler:
-    """A handler that serves ``body`` like a static file server."""
+    """A handler that serves ``body`` like a static file server.
+
+    Honours ``Range`` and ``If-Range`` (a range is served only while the
+    ``If-Range`` validator matches ``etag``).
+    """
 
     def handler(request: httpx.Request) -> httpx.Response:
-        headers = {"content-type": content_type, "accept-ranges": "bytes", **(extra_headers or {})}
+        headers = {"content-type": content_type, "accept-ranges": "bytes"}
+        if etag is not None:
+            headers["etag"] = etag
+        headers |= extra_headers or {}
         requested = request.headers.get("range")
+        if_range = request.headers.get("if-range")
+        if if_range is not None and if_range != etag:
+            requested = None
         if supports_range and requested and requested.startswith("bytes="):
             start_text, _, end_text = requested[6:].partition("-")
             start = int(start_text)

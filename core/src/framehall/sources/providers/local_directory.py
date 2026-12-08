@@ -100,7 +100,7 @@ class LocalDirectoryProvider(Provider):
         path = self.settings.roots.get(name)
         if path is None:
             raise PathRejectedError(PathRejection.UNKNOWN_ROOT)
-        return LocalRoot.open(name, path)
+        return LocalRoot.open(name, path, protected=self.context.protected_paths)
 
     @staticmethod
     def _split(location: str) -> tuple[str, str]:
@@ -174,12 +174,11 @@ class LocalDirectoryProvider(Provider):
             return [SelfTestCheck("roots", passed=False, detail="no roots configured")]
         return await asyncio.to_thread(self._check_roots, roots)
 
-    @staticmethod
-    def _check_roots(roots: dict[str, Path]) -> list[SelfTestCheck]:
+    def _check_roots(self, roots: dict[str, Path]) -> list[SelfTestCheck]:
         checks: list[SelfTestCheck] = []
         for name, path in roots.items():
             try:
-                root = LocalRoot.open(name, path)
+                root = LocalRoot.open(name, path, protected=self.context.protected_paths)
             except PathRejectedError as error:
                 checks.append(SelfTestCheck(f"root:{name}", False, error.reason.value))
                 continue
