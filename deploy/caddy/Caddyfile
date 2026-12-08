@@ -1,0 +1,23 @@
+# FRAMEHALL-managed Caddy (compose.caddy.yaml): HTTPS by default (ADR-0015).
+# The settings come from .env through compose.caddy.yaml:
+#   FRAMEHALL_SITE_ADDRESS      host names and IP addresses that clients use,
+#                               comma-separated: "framehall.lan, 192.168.1.20"
+#   FRAMEHALL_TLS_ISSUER        internal (Caddy's own certificate authority)
+#                               or acme (a public certificate)
+#   FRAMEHALL_TLS_DEFAULT_NAME  the certificate for clients that send no server
+#                               name, as they do when they connect by IP address
+# Core sets the security headers.
+{
+	# The administrator trusts the internal root certificate on each device;
+	# Caddy cannot install it anywhere from inside the container.
+	skip_install_trust
+	default_sni {$FRAMEHALL_TLS_DEFAULT_NAME}
+}
+
+{$FRAMEHALL_SITE_ADDRESS} {
+	tls {
+		issuer {$FRAMEHALL_TLS_ISSUER}
+	}
+	encode zstd gzip
+	reverse_proxy core:8080
+}

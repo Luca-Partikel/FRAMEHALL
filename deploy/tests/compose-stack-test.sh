@@ -1,0 +1,233 @@
+#!/bin/sh
+# End-to-end test of the production Compose project (WP-I3).
+#
+# Prepares a throwaway data root with scripts/init-data-root.sh, installs the
+# Compose project into it the way the installer will, and checks:
+#   1. direct mode: migrations run once, Core becomes healthy and ready, every
+#      container runs hardened as its own non-root user, PostgreSQL and Valkey
+#      are unpublished and Valkey requires its password;
+#   2. data survives `docker compose down` and a new `up`;
+#   3. managed Caddy mode: Core is unpublished and ready over HTTPS with a
+#      certificate from Caddy's internal CA, by host name and by IP address;
+#      plain HTTP redirects to HTTPS; a client cannot spoof its address with
+#      X-Forwarded-For;
+#   4. init-data-root.sh run again changes nothing and refuses a lone half of
+#      a secret pair.
+#
+# Usage: deploy/tests/compose-stack-test.sh
+# Needs: docker with the compose plugin, curl, openssl, python3, root or sudo (the
+# data root is owned by the container users). Removes everything it created.
+set -eu
+
+repo=$(cd "$(dirname "$0")/../.." && pwd)
+project="framehall-stacktest-$$"
+
+log() { printf '==> %s\n' "$*"; }
+fail() { printf 'FAIL: %s\n' "$*" >&2; exit 1; }
+
+sudo=""
+if [ "$(id -u)" -ne 0 ]; then
+    sudo="sudo"
+fi
+
+free_port() {
+    python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])'
+}
+
+if [ -z "${FRAMEHALL_IMAGE:-}" ]; then
+    FRAMEHALL_IMAGE=framehall-core:stack-test
+    log "building $FRAMEHALL_IMAGE from core/Dockerfile"
+    docker build --tag "$FRAMEHALL_IMAGE" "$repo/core"
+fi
+
+root=$(mktemp -d)
+chmod 0755 "$root"
+compose_dir="$root/config/compose"
+
+# Like an administrator: run Compose inside the project directory, where it
+# reads .env and the COMPOSE_FILE list.
+compose() { (cd "$compose_dir" && $sudo docker compose -p "$project" "$@"); }
+
+cleanup() {
+    status=$?
+    if [ "$status" -ne 0 ] && [ -d "$compose_dir" ]; then
+        log "logs of the failed run"
+        compose logs --no-color || true
+    fi
+    log "removing the test stack and $root"
+    if [ -d "$compose_dir" ]; then
+        compose down --volumes --remove-orphans >/dev/null 2>&1 || true
+    fi
+    $sudo rm -rf "$root"
+    exit "$status"
+}
+trap cleanup EXIT
+trap 'exit 130' INT TERM
+
+log "preparing the data root"
+$sudo "$repo/deploy/scripts/init-data-root.sh" "$root"
+secrets_before=$($sudo sh -c "cd '$root/config/secrets' && sha256sum *")
+
+# Install the project the way the installer does: compose files and Caddyfile
+# into config/compose, settings into .env.
+$sudo cp "$repo/deploy/compose.yaml" "$repo/deploy/compose.direct.yaml" \
+    "$repo/deploy/compose.caddy.yaml" "$compose_dir/"
+$sudo mkdir -p "$compose_dir/caddy"
+$sudo cp "$repo/deploy/caddy/Caddyfile" "$compose_dir/caddy/"
+
+# write_env COMPOSE_FILE [VARIABLE=VALUE...]
+write_env() {
+    {
+        printf 'COMPOSE_FILE=%s\n' "$1"
+        printf 'FRAMEHALL_DATA_ROOT=%s\n' "$root"
+        printf 'FRAMEHALL_IMAGE=%s\n' "$FRAMEHALL_IMAGE"
+        shift
+        printf '%s\n' "$@"
+    } | $sudo tee "$compose_dir/.env" >/dev/null
+}
+
+# check_ready BASE_URL [CURL_OPTION...]
+check_ready() {
+    url=$1
+    shift
+    body=$(curl --fail --silent --show-error --max-time 10 --noproxy '*' "$@" "$url/health/ready") \
+        || fail "$url/health/ready did not answer with 200"
+    printf '%s\n' "$body"
+    printf '%s' "$body" | python3 -c '
+import json, sys
+body = json.load(sys.stdin)
+assert body["status"] == "ready" and all(c["status"] == "ok" for c in body["checks"].values()), body
+' || fail "not every readiness check is ok"
+}
+
+psql() { compose exec -T postgres psql -U framehall -d framehall -tAc "$1"; }
+
+# check_hardening SERVICE UID
+check_hardening() {
+    container=$(compose ps --quiet "$1")
+    hardening=$(docker inspect --format \
+        '{{.Config.User}} {{.HostConfig.ReadonlyRootfs}} {{.HostConfig.CapDrop}} {{.HostConfig.CapAdd}} {{.HostConfig.SecurityOpt}}' \
+        "$container")
+    printf '%-9s %s\n' "$1:" "$hardening"
+    case $hardening in
+        "$2:$2 true [ALL] [] [no-new-privileges:true]") ;;
+        *) fail "$1 is not hardened as expected" ;;
+    esac
+    [ "$(compose exec -T "$1" id -u)" = "$2" ] || fail "$1 does not run as uid $2"
+}
+
+# check_unpublished SERVICE
+check_unpublished() {
+    ports=$(docker inspect --format '{{json .NetworkSettings.Ports}}' "$(compose ps --quiet "$1")")
+    case $ports in
+        *HostPort*) fail "$1 publishes a port: $ports" ;;
+    esac
+}
+
+# --- 1. direct mode ----------------------------------------------------------
+core_port=$(free_port)
+write_env "compose.yaml:compose.direct.yaml" \
+    FRAMEHALL_CORE_BIND=127.0.0.1 "FRAMEHALL_CORE_PORT=$core_port"
+compose config --quiet
+
+log "direct mode: starting the stack"
+compose up --detach --wait --wait-timeout 180
+
+[ "$(docker inspect --format '{{.State.ExitCode}}' "$(compose ps --all --quiet migrate)")" = 0 ] \
+    || fail "the migrate service did not exit with 0"
+check_ready "http://127.0.0.1:$core_port"
+
+log "checking that PostgreSQL and Valkey are not published"
+check_unpublished postgres
+check_unpublished valkey
+
+log "checking the container hardening (user, read-only, capabilities)"
+check_hardening core 10001
+check_hardening postgres 999
+check_hardening valkey 999
+
+log "checking that Valkey requires its password"
+reply=$(compose exec -T valkey valkey-cli ping 2>&1 || true)
+case $reply in
+    *NOAUTH*) printf 'valkey without password: %s\n' "$reply" ;;
+    *) fail "Valkey answered without authentication: $reply" ;;
+esac
+
+# --- 2. persistence --------------------------------------------------------------
+log "writing a marker row, then down and up again"
+psql "CREATE TABLE stack_test_marker (value text); INSERT INTO stack_test_marker VALUES ('kept');" >/dev/null
+compose down
+compose up --detach --wait --wait-timeout 180
+[ "$(psql 'SELECT value FROM stack_test_marker')" = kept ] || fail "the marker row is gone"
+psql "DROP TABLE stack_test_marker" >/dev/null
+check_ready "http://127.0.0.1:$core_port"
+
+# --- 3. managed Caddy mode ---------------------------------------------------------
+http_port=$(free_port)
+https_port=$(free_port)
+write_env "compose.yaml:compose.caddy.yaml" \
+    "FRAMEHALL_SITE_ADDRESS=framehall.test, 127.0.0.1" \
+    FRAMEHALL_TLS_ISSUER=internal FRAMEHALL_TLS_DEFAULT_NAME=127.0.0.1 \
+    "FRAMEHALL_HTTP_PORT=$http_port" "FRAMEHALL_HTTPS_PORT=$https_port"
+compose config --quiet
+log "Caddy mode: switching the access mode"
+compose up --detach --wait --wait-timeout 180 --remove-orphans
+check_unpublished core
+check_hardening caddy 10002
+
+ca="$root/test-root.crt"
+$sudo cat "$root/config/caddy/data/caddy/pki/authorities/local/root.crt" | $sudo tee "$ca" >/dev/null
+openssl x509 -in "$ca" -noout -subject
+log "GET /health/ready over HTTPS by IP address (no server name sent)"
+check_ready "https://127.0.0.1:$https_port" --cacert "$ca"
+log "GET /health/ready over HTTPS by host name"
+check_ready "https://framehall.test:$https_port" --cacert "$ca" \
+    --resolve "framehall.test:$https_port:127.0.0.1"
+
+log "checking that plain HTTP redirects to HTTPS"
+redirect=$(curl --silent --show-error --max-time 10 --noproxy '*' --output /dev/null \
+    --write-out '%{http_code} %{redirect_url}' \
+    --resolve "framehall.test:$http_port:127.0.0.1" "http://framehall.test:$http_port/health/ready")
+printf '%s\n' "$redirect"
+case $redirect in
+    "308 https://framehall.test/health/ready") ;;
+    *) fail "plain HTTP did not redirect to HTTPS" ;;
+esac
+
+log "checking that X-Forwarded-For from a client is not trusted"
+probe="probe-$$-$(od -An -N4 -tx1 /dev/urandom | tr -d ' \n')"
+curl --fail --silent --show-error --max-time 10 --noproxy '*' --cacert "$ca" --output /dev/null \
+    --header 'X-Forwarded-For: 203.0.113.7' "https://127.0.0.1:$https_port/health/live?$probe"
+caddy_ip=$(docker inspect --format '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' \
+    "$(compose ps --quiet caddy)")
+access=$(compose logs --no-color --no-log-prefix core | grep -F "$probe" || true)
+printf '%s\n' "$access"
+[ -n "$access" ] || fail "no access log line for the probe request"
+case $access in
+    *203.0.113.7*) fail "Core took the client's X-Forwarded-For as its address" ;;
+    *"$caddy_ip:"*) fail "Core logged Caddy ($caddy_ip) instead of the client" ;;
+esac
+
+# --- 4. init-data-root.sh is idempotent ------------------------------------------
+log "running init-data-root.sh again"
+second=$($sudo "$repo/deploy/scripts/init-data-root.sh" "$root")
+printf '%s\n' "$second" | tail -n 1
+case $second in
+    *"(0 new entries)"*) ;;
+    *) fail "the second run created entries" ;;
+esac
+[ "$($sudo sh -c "cd '$root/config/secrets' && sha256sum *")" = "$secrets_before" ] \
+    || fail "the secrets changed"
+
+log "checking that init-data-root.sh refuses a lone half of a secret pair"
+partial="$root/partial-root"
+$sudo mkdir -p "$partial/config/secrets"
+$sudo cp "$root/config/secrets/database_url" "$partial/config/secrets/"
+if refusal=$($sudo "$repo/deploy/scripts/init-data-root.sh" "$partial" 2>&1); then
+    fail "init-data-root.sh accepted database_url without postgres_password"
+fi
+printf '%s\n' "$refusal" | tail -n 1
+$sudo test ! -e "$partial/config/secrets/postgres_password" \
+    || fail "init-data-root.sh wrote a new postgres_password next to an old database_url"
+
+log "PASS: the production stack works in direct and HTTPS (Caddy) mode and keeps its data"

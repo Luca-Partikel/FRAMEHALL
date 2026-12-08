@@ -1,8 +1,8 @@
 name: Deploy
 
 # Container image and Compose checks (Installer/DevOps workstream).
-# The image smoke test is deploy/tests/core-image-smoke.sh; run it locally
-# the same way.
+# deploy/tests/core-image-smoke.sh tests the image, deploy/tests/compose-stack-test.sh
+# the production Compose project; run them locally the same way.
 
 on:
   pull_request:
@@ -60,9 +60,29 @@ jobs:
         run: |
           docker compose -f deploy/compose.dev.yaml config --quiet
           docker compose -f deploy/tests/compose.core-image.yaml config --quiet
+          # The production project with the settings template, in both access modes.
+          cd deploy
+          docker compose --env-file .env.example config --quiet
+          COMPOSE_FILE=compose.yaml:compose.direct.yaml docker compose --env-file .env.example config --quiet
+
+      - name: Check the Caddyfile
+        env:
+          FRAMEHALL_IMAGE: framehall-core:config-check
+        run: |
+          caddy_image=$(cd deploy && docker compose --env-file .env.example config --format json \
+            | jq -r .services.caddy.image)
+          docker run --rm -i "$caddy_image" caddy fmt - < deploy/caddy/Caddyfile \
+            > "$RUNNER_TEMP/Caddyfile.formatted"
+          diff -u deploy/caddy/Caddyfile "$RUNNER_TEMP/Caddyfile.formatted"
+          for issuer in internal acme; do
+            docker run --rm -v "$PWD/deploy/caddy:/etc/caddy:ro" \
+              -e FRAMEHALL_SITE_ADDRESS="framehall.test, 192.0.2.10" \
+              -e FRAMEHALL_TLS_ISSUER="$issuer" -e FRAMEHALL_TLS_DEFAULT_NAME=192.0.2.10 \
+              "$caddy_image" caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
+          done
 
   core-image:
-    name: Core image (${{ matrix.arch }})
+    name: Core image and production stack (${{ matrix.arch }})
     needs: lint
     strategy:
       fail-fast: false
@@ -73,7 +93,7 @@ jobs:
           - arch: arm64
             runner: ubuntu-24.04-arm
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 20
+    timeout-minutes: 30
     steps:
       - name: Check out
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -99,3 +119,9 @@ jobs:
 
       - name: Build the image and check readiness against PostgreSQL and Valkey
         run: deploy/tests/core-image-smoke.sh
+
+      - name: Production stack in both access modes, with restart persistence
+        env:
+          # Built by the previous step.
+          FRAMEHALL_IMAGE: framehall-core:smoke-test
+        run: deploy/tests/compose-stack-test.sh
