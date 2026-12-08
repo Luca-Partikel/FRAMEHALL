@@ -45,6 +45,8 @@ from framehall.jobs.service import (
     WAKE_CHANNEL,
     database_now,
     purge_finished_jobs,
+    purge_periodic_jobs,
+    schedule_periodic,
     transition,
 )
 from framehall.jobs.types import (
@@ -85,6 +87,8 @@ class WorkerConfig:
     retention: timedelta | None = timedelta(days=30)
     purge_interval: float = 3600.0
     progress_interval: float = 1.0
+    # Keep one job of each periodic job type on these queues (JobType ``every``).
+    periodic_jobs: bool = True
     # Rewritten after every loop pass for `framehall worker --check` (framehall.jobs.health).
     health_file: Path | None = None
 
@@ -191,6 +195,7 @@ class Worker:
                     now = time.monotonic()
                     if now >= next_recovery:
                         await self.recover_expired()
+                        await self.schedule_periodic()
                         next_recovery = now + self.config.recovery_interval
                     if self.config.retention is not None and now >= next_purge:
                         await self._purge(self.config.retention)
@@ -593,9 +598,22 @@ class Worker:
         else:
             self._health_failing = False
 
+    async def schedule_periodic(self) -> int:
+        """Schedule the missing jobs of periodic types on this worker's queues."""
+        job_types = self._registry.periodic(self.config.queues)
+        if not self.config.periodic_jobs or not job_types:
+            return 0
+        async with self._sessionmaker() as db:
+            scheduled = await schedule_periodic(db, job_types)
+            await db.commit()
+        if scheduled:
+            self._log.debug("periodic_jobs_scheduled", jobs=scheduled)
+        return scheduled
+
     async def _purge(self, retention: timedelta) -> None:
         async with self._sessionmaker() as db:
             deleted = await purge_finished_jobs(db, older_than=retention)
+            deleted += await purge_periodic_jobs(db, self._registry.periodic(self.config.queues))
             await db.commit()
         if deleted:
             self._log.info("jobs_purged", deleted=deleted)

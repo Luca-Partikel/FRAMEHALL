@@ -9,6 +9,7 @@ start at once; without it they find the job at their next poll.
 from __future__ import annotations
 
 import uuid
+from collections.abc import Sequence
 from datetime import datetime, timedelta
 from typing import Any
 
@@ -40,6 +41,10 @@ WAKE_CHANNEL = "framehall:jobs:wake"
 _PENDING_WAKE = "framehall.jobs.pending_wake"
 _IDEMPOTENCY_KEY_MAX = 200
 _INSERT_ATTEMPTS = 3
+# The idempotency key of the jobs that workers keep for periodic job types.
+PERIODIC_KEY = "periodic"
+# Succeeded periodic jobs are kept this long, or two cycles when that is longer.
+PERIODIC_RETENTION = timedelta(days=1)
 
 # Allowed transitions; ``None`` is a new job.
 TRANSITIONS: dict[JobState | None, frozenset[JobState]] = {
@@ -177,6 +182,71 @@ async def enqueue[P: BaseModel](
         # The other job finished between the insert and the lookup: insert again.
     msg = "could not schedule the job: its idempotency key kept changing state"
     raise RuntimeError(msg)
+
+
+async def schedule_periodic(db: AsyncSession, job_types: Sequence[JobType[Any]]) -> int:
+    """Give every periodic type in ``job_types`` that has no unfinished job one,
+    due ``every`` after its last job ended (at once when it never ran); returns
+    how many were scheduled. Workers call this on every recovery pass; several
+    workers may call it at once (the idempotency key keeps one job per type).
+    """
+    periodic = {job_type.name: job_type for job_type in job_types if job_type.every is not None}
+    if not periodic:
+        return 0
+    active = set(
+        await db.scalars(
+            select(Job.type).where(
+                Job.type.in_(periodic),
+                Job.idempotency_key == PERIODIC_KEY,
+                Job.state.in_(ACTIVE_STATES),
+            )
+        )
+    )
+    missing = [job_type for name, job_type in periodic.items() if name not in active]
+    if not missing:
+        return 0
+    ended = await db.execute(
+        select(Job.type, func.max(Job.finished_at))
+        .where(Job.type.in_([job_type.name for job_type in missing]))
+        .where(Job.idempotency_key == PERIODIC_KEY)
+        .group_by(Job.type)
+    )
+    last: dict[str, datetime | None] = {name: finished for name, finished in ended.all()}
+    now = await database_now(db)
+    for job_type in missing:
+        every = job_type.every
+        if every is None:  # pragma: no cover - filtered above
+            continue
+        finished = last.get(job_type.name)
+        delay = max(finished + every - now, timedelta(0)) if finished else timedelta(0)
+        await enqueue(
+            db,
+            job_type,
+            job_type.payload(),
+            idempotency_key=PERIODIC_KEY,
+            delay=delay or None,
+        )
+    return len(missing)
+
+
+async def purge_periodic_jobs(db: AsyncSession, job_types: Sequence[JobType[Any]]) -> int:
+    """Delete succeeded jobs of periodic types older than ``PERIODIC_RETENTION``
+    (or two cycles); failed and cancelled ones stay for the usual retention."""
+    deleted = 0
+    for job_type in job_types:
+        if job_type.every is None:
+            continue
+        keep = max(PERIODIC_RETENTION, job_type.every * 2)
+        result = await db.execute(
+            delete(Job).where(
+                Job.type == job_type.name,
+                Job.idempotency_key == PERIODIC_KEY,
+                Job.state == JobState.SUCCEEDED,
+                Job.finished_at < func.clock_timestamp() - keep,
+            )
+        )
+        deleted += int(result.rowcount or 0)  # type: ignore[attr-defined]
+    return deleted
 
 
 async def wake_workers(db: AsyncSession, redis: Redis) -> None:

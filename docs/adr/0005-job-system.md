@@ -69,6 +69,13 @@ Implementation notes:
   a worker stopping waits `FRAMEHALL_WORKER_SHUTDOWN_GRACE_SECONDS` first.
 - Workers claim only job types they have a handler for; finished jobs are
   purged after `FRAMEHALL_JOB_RETENTION_DAYS`.
+- Periodic job types (`JobType(..., every=...)`, at least 1 s; payload from
+  the model's defaults): on every recovery pass, each worker gives every
+  periodic type on its queues that has no unfinished job one, with the
+  idempotency key `periodic`, due `every` after the previous job ended
+  (succeeded, failed or cancelled; at once if none did). The cycle so goes
+  on after failures and outages without a scheduler process; a paused job
+  pauses it. Their succeeded jobs are purged after a day (or two cycles).
 - Progress is stored on the job (at most one write per second); publishing
   `job.progress` events is WP-B6.
 
