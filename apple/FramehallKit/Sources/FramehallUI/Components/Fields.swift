@@ -136,24 +136,20 @@
                 }
                 .textContentType(new ? .newPassword : .password)
                 .autocorrectionDisabled()
-                #if os(iOS)
-                    .textInputAutocapitalization(.never)
-                #endif
+                // tvOS too: its keyboard (and an iPhone typing for it) would otherwise start
+                // with a capital letter, and the password would be wrong.
+                .textInputAutocapitalization(.never)
             case .verbatim:
                 TextField("", text: $text, prompt: placeholder)
                     .textContentType(.username)
                     .autocorrectionDisabled()
-                    #if os(iOS)
-                        .textInputAutocapitalization(.never)
-                    #endif
+                    .textInputAutocapitalization(.never)
             case .url:
                 TextField("", text: $text, prompt: placeholder)
                     .textContentType(.URL)
                     .autocorrectionDisabled()
-                    #if os(iOS)
-                        .keyboardType(.URL)
-                        .textInputAutocapitalization(.never)
-                    #endif
+                    .keyboardType(.URL)
+                    .textInputAutocapitalization(.never)
             case .text:
                 TextField("", text: $text, prompt: placeholder)
             }
