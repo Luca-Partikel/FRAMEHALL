@@ -12,6 +12,8 @@ dev = [
     "httpx>=0.29",
     # Creates and drops the throwaway role and database of each managed run.
     "psycopg[binary]>=3.2",
+    # Client for the events WebSocket (the same library Core's server uses).
+    "websockets>=17.4",
     "ruff>=0.17",
     "mypy>=2.4",
 ]
