@@ -5,7 +5,7 @@ import { cleanup } from "@testing-library/react";
 import { afterEach, beforeEach, vi } from "vitest";
 
 import type * as QueryClientModule from "../api/query-client";
-import { installFakeCore } from "./core-mock";
+import { clearCookies, installFakeCore } from "./core-mock";
 import { installMatchMedia, setViewport } from "./media";
 
 installMatchMedia();
@@ -33,4 +33,5 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
+  clearCookies();
 });

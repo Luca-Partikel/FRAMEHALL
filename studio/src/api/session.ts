@@ -11,13 +11,12 @@ export const REFRESH_PATH = "/api/v1/auth/refresh";
 
 const SAFE_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
 
-/** Endpoints whose 401 is the answer itself, not an expired session. */
-const NO_REFRESH_PATHS = new Set([
-  "/api/v1/auth/login",
-  "/api/v1/auth/logout",
-  "/api/v1/auth/refresh",
-  "/api/v1/setup",
-]);
+/**
+ * Endpoints whose 401 is the answer itself, not an expired session. Logout is not one of
+ * them: it needs a valid access token, and a session whose access cookie has expired must
+ * still be ended at Core, so its 401 is refreshed and replayed like any other.
+ */
+const NO_REFRESH_PATHS = new Set(["/api/v1/auth/login", "/api/v1/auth/refresh", "/api/v1/setup"]);
 
 /** Codes that mean the session is gone and the user has to sign in again. */
 export const SIGNED_OUT_CODES = new Set([
@@ -28,6 +27,9 @@ export const SIGNED_OUT_CODES = new Set([
 ]);
 
 export type Fetch = (request: Request) => Promise<Response>;
+
+type RefreshOutcome =
+  { renewed: true } | { renewed: false; signedOut: boolean; response: Response };
 
 export interface SessionFetchOptions {
   /** Origin of Core; defaults to the page's origin (Core serves Studio). */
@@ -72,35 +74,46 @@ function withCsrf(request: Request, cookies: string): Request {
  * that fail at the same time) and one replay of the original request with the renewed
  * CSRF token. So does a 401 `not_authenticated` while the CSRF cookie is present: the
  * access cookie expires with its token after 15 minutes and the browser drops it, so
- * Core sees no token at all, while the refresh and CSRF cookies live 30 days. A 409 `refresh_token_rotated` means another tab refreshed first: the
- * refresh is retried once with the newest cookies. Every other failure is returned
- * unchanged; signed-out codes are reported through `onSignedOut`.
+ * Core sees no token at all, while the refresh and CSRF cookies live 30 days. A 409
+ * `refresh_token_rotated` means another tab refreshed first: the refresh is retried once
+ * with the newest cookies.
+ *
+ * When the refresh fails with a signed-out code, the session is gone: the original 401 is
+ * returned and the code is reported through `onSignedOut`. When it fails for any other
+ * reason (Core busy, a CSRF failure), the refresh's own answer is returned, so a caller
+ * never mistakes an unreachable server for a finished session.
  */
 export function createSessionFetch(options: SessionFetchOptions = {}): Fetch {
   const baseFetch: Fetch = options.fetch ?? ((request) => globalThis.fetch(request));
   const readCookies = options.readCookies ?? (() => document.cookie);
   const baseUrl = options.baseUrl ?? window.location.origin;
-  let refreshing: Promise<boolean> | null = null;
+  let refreshing: Promise<RefreshOutcome> | null = null;
 
   const reportIfSignedOut = (code: string) => {
     if (SIGNED_OUT_CODES.has(code)) options.onSignedOut?.(code);
   };
 
-  async function refresh(): Promise<boolean> {
-    for (let attempt = 0; attempt < 2; attempt += 1) {
-      const request = new Request(new URL(REFRESH_PATH, baseUrl), {
-        method: "POST",
-        credentials: "same-origin",
-        headers: { Accept: "application/json" },
-      });
-      const response = await baseFetch(withCsrf(request, readCookies()));
-      if (response.ok) return true;
-      const problem = await peekProblem(response);
-      if (response.status === 409 && problem.code === "refresh_token_rotated") continue;
-      reportIfSignedOut(problem.code);
-      return false;
+  const sendRefresh = () =>
+    baseFetch(
+      withCsrf(
+        new Request(new URL(REFRESH_PATH, baseUrl), {
+          method: "POST",
+          credentials: "same-origin",
+          headers: { Accept: "application/json" },
+        }),
+        readCookies(),
+      ),
+    );
+
+  async function refresh(): Promise<RefreshOutcome> {
+    let response = await sendRefresh();
+    if (response.status === 409 && (await peekProblem(response)).code === "refresh_token_rotated") {
+      response = await sendRefresh();
     }
-    return false;
+    if (response.ok) return { renewed: true };
+    const { code } = await peekProblem(response);
+    reportIfSignedOut(code);
+    return { renewed: false, signedOut: SIGNED_OUT_CODES.has(code), response };
   }
 
   return async (request) => {
@@ -120,7 +133,9 @@ export function createSessionFetch(options: SessionFetchOptions = {}): Fetch {
     refreshing ??= refresh().finally(() => {
       refreshing = null;
     });
-    if (!(await refreshing)) return response;
-    return baseFetch(withCsrf(replay, readCookies()));
+    const outcome = await refreshing;
+    if (outcome.renewed) return baseFetch(withCsrf(replay, readCookies()));
+    // Every request waiting on the shared refresh gets its own copy of the answer.
+    return outcome.signedOut ? response : outcome.response.clone();
   };
 }

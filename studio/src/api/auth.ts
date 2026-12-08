@@ -12,10 +12,18 @@ export type Profile = components["schemas"]["ProfileOut"];
 export type SessionInfo = components["schemas"]["SessionInfo"];
 type TokenResponse = components["schemas"]["TokenResponse"];
 
+/** Signing out ended the session at Core. */
+export const SIGNED_OUT = "signed-out";
+/** Core could not be told: its cookies, and with them the session, may still be valid. */
+export const SIGN_OUT_FAILED = "sign-out-failed";
+
 export const authKeys = {
   setup: ["setup"] as const,
   me: ["auth", "me"] as const,
-  /** Why the last session ended, for the sign-in page (a Core problem code). */
+  /**
+   * Why the last session ended, for the sign-in page: a Core problem code, or how
+   * signing out went (`SIGNED_OUT`, `SIGN_OUT_FAILED`).
+   */
   signedOutReason: ["auth", "signed-out-reason"] as const,
   profiles: ["profiles"] as const,
 };
@@ -86,12 +94,14 @@ export function useMe() {
 
 /**
  * Forgets everything that belongs to the session, keeps public server information and
- * marks the session as ended.
+ * marks the session as ended. Without a reason of its own, the reason already recorded
+ * stays: requests still running when a session ends report it again.
  */
 export function endSession(queryClient: QueryClient, reason?: string) {
+  const recorded = reason ?? queryClient.getQueryData<string>(authKeys.signedOutReason);
   queryClient.removeQueries({ predicate: (query) => !isPublicKey(query.queryKey) });
   queryClient.setQueryData(authKeys.me, null);
-  if (reason) queryClient.setQueryData(authKeys.signedOutReason, reason);
+  if (recorded) queryClient.setQueryData(authKeys.signedOutReason, recorded);
 }
 
 /** Codes that mean a session existed and has ended (not a first visit). */
@@ -101,9 +111,14 @@ const ENDED_SESSION_CODES = new Set([
   "refresh_token_reused",
 ]);
 
-/** Called by the session layer when Core reports that the session is gone. */
+/**
+ * Called by the session layer when Core reports that the session is gone. A session that
+ * has already ended here keeps the reason recorded then: requests still running when the
+ * user signed out report the same ending again.
+ */
 export function handleSignedOut(queryClient: QueryClient, code: string) {
-  endSession(queryClient, ENDED_SESSION_CODES.has(code) ? code : undefined);
+  const alreadyEnded = queryClient.getQueryData(authKeys.me) === null;
+  endSession(queryClient, !alreadyEnded && ENDED_SESSION_CODES.has(code) ? code : undefined);
 }
 
 /** Server information and the session query itself survive a sign-out. */
@@ -174,17 +189,30 @@ export function useSetup() {
   });
 }
 
+/**
+ * Ends the session at Core, then forgets it here. An expired access token is renewed
+ * first (session.ts), because Core needs it to end the session.
+ *
+ * Only Core can clear the HttpOnly session cookies. If it could not be told (network
+ * failure, server error, CSRF failure), this tab still forgets the session, but the reason
+ * `SIGN_OUT_FAILED` makes the sign-in page say that the session may still be active on
+ * this device and offer to try again. A 401 with a signed-out code means the session had
+ * already ended, which is a successful sign-out.
+ */
 export function useSignOut() {
   const api = useApi();
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: () => call(() => api.POST("/api/v1/auth/logout")),
-    // Signed out locally even if Core could not be told: the cookies may still be valid,
-    // but this tab no longer shows anything of the session.
-    onSettled: () => {
-      endSession(queryClient);
+    onSettled: (_data, error) => {
+      const ended = error === null || isSignedOutProblem(error);
+      endSession(queryClient, ended ? SIGNED_OUT : SIGN_OUT_FAILED);
     },
   });
+}
+
+function isSignedOutProblem(error: unknown): boolean {
+  return error instanceof ApiProblem && error.status === 401 && SIGNED_OUT_CODES.has(error.code);
 }
 
 export interface PasswordChangeInput {

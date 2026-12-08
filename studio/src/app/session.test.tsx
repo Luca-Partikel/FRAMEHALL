@@ -160,6 +160,56 @@ describe("sign-in", () => {
 
     expect(await screen.findByRole("heading", { level: 1, name: "Welcome back." })).toBeVisible();
     expect(router.state.location.pathname).toBe("/sign-in");
+    expect(await screen.findByText("You are signed out.")).toBeVisible();
+    expect(core.session).toBeNull();
+  });
+
+  it("ends the session at the server after the access cookie has expired", async () => {
+    const user = userEvent.setup();
+    const core = installFakeCore();
+    // The browser keeps the readable CSRF cookie (30 days) after the access cookie (15 minutes).
+    document.cookie = "framehall_csrf=fhc_test; path=/";
+    renderRoutes(routes, "/");
+    await screen.findByRole("heading", OVERVIEW);
+    core.accessExpired = true;
+
+    await user.click(await screen.findByRole("button", { name: /Anna/ }));
+    await user.click(await screen.findByRole("menuitem", { name: "Sign out" }));
+
+    expect(await screen.findByText("You are signed out.")).toBeVisible();
+    expect(core.requests.filter((r) => r.startsWith("POST /api/v1/auth/"))).toEqual([
+      "POST /api/v1/auth/logout",
+      "POST /api/v1/auth/refresh",
+      "POST /api/v1/auth/logout",
+    ]);
+    expect(core.session).toBeNull();
+    expect(document.cookie).not.toContain("framehall_csrf");
+  });
+
+  it("says when the server could not end the session, and signs out again", async () => {
+    const user = userEvent.setup();
+    const core = installFakeCore();
+    const { container } = renderRoutes(routes, "/");
+    await screen.findByRole("heading", OVERVIEW);
+    core.state = "unreachable";
+
+    await user.click(await screen.findByRole("button", { name: /Anna/ }));
+    await user.click(await screen.findByRole("menuitem", { name: "Sign out" }));
+
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("Sign-out did not finish.");
+    expect(alert).toHaveTextContent("your session may still be active on this device");
+    expect(screen.queryByText("You are signed out.")).not.toBeInTheDocument();
+    expect(core.session).not.toBeNull();
+    await expectNoAxeViolations(container);
+
+    await user.click(within(alert).getByRole("button", { name: "Sign out again" }));
+    expect(await within(alert).findByText("Sign-out still did not finish.")).toBeVisible();
+
+    core.state = "healthy";
+    await user.click(within(alert).getByRole("button", { name: "Sign out again" }));
+    expect(await screen.findByText("You are signed out.")).toBeVisible();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
     expect(core.session).toBeNull();
   });
 });
@@ -226,6 +276,38 @@ describe("profiles", () => {
     await user.click(within(dialog).getByRole("button", { name: "Open profile" }));
     expect(await screen.findByRole("heading", OVERVIEW)).toBeVisible();
     expect(core.activeProfile).toBe(kids.id);
+  });
+
+  it("waits out a PIN rate limit instead of counting more tries toward the lock", async () => {
+    const user = userEvent.setup();
+    const { core, kids } = coreWithKidsProfile();
+    core.pinAttemptsBeforeRateLimit = 1;
+    core.pinRetryAfterSeconds = 1;
+    renderRoutes(routes, "/");
+
+    const list = within(await screen.findByRole("list", { name: "Profiles" }));
+    await user.click(list.getByRole("button", { name: /Kids/ }));
+    const dialog = within(await screen.findByRole("dialog", { name: "Enter the PIN for Kids" }));
+    for (const pin of ["1111", "2222"]) {
+      await user.type(dialog.getByLabelText("PIN"), pin);
+      await user.click(dialog.getByRole("button", { name: "Open profile" }));
+    }
+
+    const alert = await dialog.findByRole("alert");
+    expect(alert).toHaveTextContent("Too many attempts");
+    expect(alert).toHaveTextContent(/You can try again at .+\. Until then, every try would count/);
+    expect(dialog.getByRole("button", { name: "Open profile" })).toBeDisabled();
+    await user.type(dialog.getByLabelText("PIN"), "2468{Enter}");
+    expect(core.requests.filter((r) => r.endsWith("/select"))).toHaveLength(2);
+    expect(kids.locked).toBe(false);
+
+    await waitFor(
+      () => {
+        expect(dialog.getByRole("button", { name: "Open profile" })).toBeEnabled();
+      },
+      { timeout: 2000 },
+    );
+    expect(dialog.queryByRole("alert")).not.toBeInTheDocument();
   });
 
   it("switches profiles from the account menu and can keep the current one", async () => {
