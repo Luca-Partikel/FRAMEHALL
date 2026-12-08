@@ -25,6 +25,7 @@ class ItemKind(StrEnum):
 class CollectionKind(StrEnum):
     PLAYLIST = "playlist"
     CHANNEL = "channel"
+    DIRECTORY = "directory"
 
 
 class Availability(StrEnum):
@@ -39,17 +40,19 @@ def check_remote_url(value: str, *, allow_local: bool = False) -> None:
     """Refuse URLs from providers that are not plain ``http``/``https`` links.
 
     Remote data ends up as links and images in clients, so ``javascript:``,
-    ``data:`` and similar schemes, credentials and control characters are
-    refused here (syntax only, no DNS). ``local:`` locators of the local
+    ``data:`` and similar schemes, credentials, control and format characters
+    are refused here (syntax only, no DNS). ``local:`` locators of the local
     directory provider are accepted where ``allow_local`` is set.
     """
     if allow_local and value.startswith("local:"):
-        if not _LOCAL_LOCATOR.fullmatch(value):
+        if not _LOCAL_LOCATOR.fullmatch(value) or not value.isprintable():
             msg = "invalid local locator"
             raise ValueError(msg)
         return
+    # ``isprintable`` is false for control and format characters such as
+    # U+202E (right-to-left override), which can disguise a link's text.
     if len(value) > MAX_REMOTE_URL_LENGTH or any(
-        char.isspace() or ord(char) < 0x20 or ord(char) == 0x7F for char in value
+        char.isspace() or not char.isprintable() for char in value
     ):
         msg = "invalid remote URL"
         raise ValueError(msg)
@@ -108,6 +111,7 @@ class RemoteItem:
     url: str
     description: str | None = None
     duration_seconds: float | None = None
+    size_bytes: int | None = None
     published_at: datetime | None = None
     available_from: datetime | None = None
     available_until: datetime | None = None
@@ -154,6 +158,8 @@ class CollectionPage:
     url: str
     entries: tuple[ItemReference, ...]
     next_cursor: str | None = None
+    truncated: bool = False
+    """The provider stopped listing at a limit; entries beyond it are missing."""
 
     def __post_init__(self) -> None:
         check_remote_url(self.url, allow_local=True)

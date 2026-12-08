@@ -311,6 +311,28 @@ def test_own_connected_and_denied_networks() -> None:
         assert rejection(raw, policy) is UrlRejection.ADDRESS_NOT_ALLOWED
 
 
+def test_broad_listing_does_not_open_attached_networks() -> None:
+    """Security re-review R1: a listing wider than an attached network does not count."""
+
+    def local_policy(*listed: str) -> UrlPolicy:
+        rules = NetworkRules(
+            local_networks=frozenset(ipaddress.ip_network(item) for item in listed),
+            connected_networks=frozenset(
+                {ipaddress.ip_network("172.18.0.0/16"), ipaddress.ip_network("192.168.1.0/24")}
+            ),
+        )
+        return UrlPolicy(schemes=ANY, ports=None, network_scope=NetworkScope.LOCAL, network=rules)
+
+    broad = local_policy("172.16.0.0/12", "192.168.0.0/16")
+    assert rejection("http://172.18.0.5/", broad) is UrlRejection.ADDRESS_NOT_ALLOWED
+    assert rejection("http://192.168.1.20/", broad) is UrlRejection.ADDRESS_NOT_ALLOWED
+    validate_url("http://172.20.0.5/", broad)  # inside the listing, not attached
+    exact = local_policy("192.168.1.0/24", "172.18.0.7/32")
+    validate_url("http://192.168.1.20/", exact)  # the LAN under host networking
+    validate_url("http://172.18.0.7/", exact)  # one host listed on purpose
+    assert rejection("http://172.18.0.8/", exact) is UrlRejection.ADDRESS_NOT_ALLOWED
+
+
 @pytest.mark.parametrize(
     ("address", "public", "local"),
     [

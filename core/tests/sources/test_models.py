@@ -27,6 +27,10 @@ BAD_URLS = [
     "https://example.com/a b",
     "https://example.com/\r\nx",
     "local:Media/x.mkv",
+    "local:media/\u202evkm.exe",
+    "https://example.com/\u202egnp.exe",  # right-to-left override disguises the name
+    "https://exa\u200bmple.com/",  # zero-width space
+    "https://example.com/\u00a0x",  # no-break space
 ]
 
 

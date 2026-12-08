@@ -16,6 +16,7 @@ dependencies = [
     "alembic>=1.20",
     "redis>=8.2",
     "structlog>=26.1",
+    "httpx>=0.29",
 ]
 
 [project.urls]
@@ -29,7 +30,6 @@ framehall = "framehall.cli:main"
 dev = [
     "pytest>=9.2",
     "pytest-asyncio>=1.5",
-    "httpx>=0.29",
     "ruff>=0.17",
     "mypy>=2.4",
 ]

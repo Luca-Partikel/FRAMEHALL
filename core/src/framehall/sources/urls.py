@@ -176,6 +176,32 @@ def _in_any(address: IPAddress, networks: Iterable[IPNetwork]) -> bool:
     return any(address.version == network.version and address in network for network in networks)
 
 
+def _is_listed(address: IPAddress, rules: NetworkRules) -> bool:
+    """Whether the administrator listed ``address`` for the local scope.
+
+    In a network the server is attached to (such as the Docker network of the
+    FRAMEHALL services), only a listing at least as narrow as that network
+    counts: listing the LAN ``192.168.1.0/24`` works under host networking,
+    but a broad ``172.16.0.0/12`` does not open the service networks inside it.
+    """
+    listed = [
+        network
+        for network in rules.local_networks
+        if network.version == address.version and address in network
+    ]
+    if not listed:
+        return False
+    attached = [
+        network.prefixlen
+        for network in rules.connected_networks
+        if network.version == address.version and address in network
+    ]
+    if not attached:
+        return True
+    narrowest_attached = max(attached)
+    return any(network.prefixlen >= narrowest_attached for network in listed)
+
+
 def _classify(address: IPAddress, scope: NetworkScope, rules: NetworkRules) -> NetworkScope | None:
     """``PUBLIC`` or ``LOCAL`` for an allowed address, ``None`` for a refused one."""
     if isinstance(address, ipaddress.IPv6Address):
@@ -191,7 +217,7 @@ def _classify(address: IPAddress, scope: NetworkScope, rules: NetworkRules) -> N
     if address in rules.own_addresses or _in_any(address, rules.denied_networks):
         return None
     if _in_any(address, _LOCAL_NETWORKS) or _in_any(address, rules.connected_networks):
-        listed = _in_any(address, rules.local_networks)
+        listed = _is_listed(address, rules)
         return NetworkScope.LOCAL if scope is NetworkScope.LOCAL and listed else None
     if address.is_global and not address.is_multicast:
         return NetworkScope.PUBLIC

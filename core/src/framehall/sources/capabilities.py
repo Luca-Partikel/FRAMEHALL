@@ -22,6 +22,7 @@ class Capability(StrEnum):
     RESOLVE_ITEM = "resolve_item"
     LIST_PLAYLIST = "list_playlist"
     LIST_CHANNEL = "list_channel"
+    LIST_DIRECTORY = "list_directory"
     MONITOR = "monitor"
     LIST_FORMATS = "list_formats"
     SUBTITLES = "subtitles"

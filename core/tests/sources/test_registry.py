@@ -114,7 +114,7 @@ def _provider(
         ({"implements_playlist": True}, "does not declare list_playlist"),
         (
             {"capabilities": frozenset({Capability.RESOLVE_ITEM, Capability.MONITOR})},
-            "monitor requires list_channel or list_playlist",
+            "monitor requires list_channel or list_directory or list_playlist",
         ),
         (
             {"capabilities": frozenset({Capability.RESOLVE_ITEM, Capability.DOWNLOAD})},
@@ -300,6 +300,19 @@ async def test_provider_can_decline_a_url_on_its_host(registry: ProviderRegistry
         registry.find_for_url("https://videos.example.com/about")
 
 
+async def test_wrong_port_is_reported_only_to_the_provider_it_concerns(
+    registry: ProviderRegistry,
+) -> None:
+    await registry.configure("video-site", KEY)
+    await registry.enable("video-site")
+    with pytest.raises(UrlRejectedError) as caught:
+        registry.find_for_url("https://videos.example.com:8443/watch?v=v1")
+    assert caught.value.reason is UrlRejection.PORT_NOT_ALLOWED
+    for raw in ("https://other.example.net:8443/watch", "https://videos.example.com:8443/about"):
+        with pytest.raises(NoProviderForUrlError):
+            registry.find_for_url(raw)
+
+
 @pytest.mark.parametrize(
     ("raw", "reason"),
     [
@@ -464,6 +477,63 @@ def test_sensitive_config_fields_must_be_secret() -> None:
         with pytest.raises(ProviderRegistrationError, match=f"config field {field} looks"):
             registry.register(provider_with(model, f"leaky-{model.__name__.lower()}"))
     registry.register(provider_with(Fine, "fine"))
+
+
+@pytest.mark.parametrize(
+    "name",
+    ["access_key", "private_key", "signing_key", "ssh_keys", "passphrase", "netrc_path", "PIN"],
+)
+def test_more_secret_names_are_recognised(name: str) -> None:
+    """Security re-review R2."""
+    from framehall.sources.provider import is_secret_field_name
+
+    assert is_secret_field_name(name)
+
+
+@pytest.mark.parametrize("name", ["sort_key", "page_size", "monitor_interval", "keyword", "roots"])
+def test_ordinary_names_are_not_secret(name: str) -> None:
+    from framehall.sources.provider import is_secret_field_name
+
+    assert not is_secret_field_name(name)
+
+
+def test_secrets_must_be_top_level_fields() -> None:
+    """Security re-review R6: masking and keep-on-omit work on top-level fields only."""
+    from pydantic import BaseModel, Field, SecretStr
+
+    from framehall.sources import ProviderConfig
+
+    class Login(BaseModel):
+        user: str = ""
+        password: SecretStr | None = None
+
+    class NestedSecret(ProviderConfig):
+        login: Login = Login()
+
+    class SecretList(ProviderConfig):
+        tokens: list[SecretStr] = Field(default_factory=list)
+
+    class SecretMap(ProviderConfig):
+        headers: dict[str, SecretStr] = Field(default_factory=dict)
+
+    registry = ProviderRegistry(network_rules=NetworkRules())
+    cases: list[tuple[type[ProviderConfig], str]] = [
+        (NestedSecret, "login"),
+        (SecretList, "tokens"),
+        (SecretMap, "headers"),
+    ]
+    for model, field in cases:
+        cls = _provider(provider_id=f"nested-{field}")
+        cls.info = ProviderInfo(
+            id=f"nested-{field}",
+            name="Test",
+            description="",
+            capabilities=frozenset({Capability.RESOLVE_ITEM}),
+            url_policy=UrlPolicy(),
+            config_model=model,
+        )
+        with pytest.raises(ProviderRegistrationError, match=f"config field {field} nests"):
+            registry.register(cls)
 
 
 async def test_masked_secret_is_refused(registry: ProviderRegistry) -> None:
