@@ -5,7 +5,8 @@ Python server and worker of FRAMEHALL (package `framehall`). Architecture:
 
 ## Status
 
-Foundation skeleton plus the database foundation (WP-B1). It contains:
+Foundation skeleton plus the database foundation (WP-B1) and authentication
+(WP-B2). It contains:
 
 - settings from `FRAMEHALL_*` environment variables (with `*_FILE` variants for secrets)
 - structured JSON logging with redaction of sensitive fields
@@ -16,12 +17,15 @@ Foundation skeleton plus the database foundation (WP-B1). It contains:
   migration: `server_instance`, `users`, `profiles`, `auth_sessions`,
   `audit_events` (schema in [`docs/DATABASE.md`](../docs/DATABASE.md)), plus
   `record_audit_event()` for writing audit records
-- the CLI: `framehall serve | migrate | check-config`
+- the CLI: `framehall serve | migrate | check-config | setup-token`
+- first-run setup with a one-time setup token, login, refresh token rotation
+  with reuse detection, logout and session management for bearer (apps) and
+  cookie + CSRF (browser) clients, Argon2id hashing and Redis rate limits
+  (WP-B2, endpoints in [`docs/API.md`](../docs/API.md))
 - a test suite that runs against real PostgreSQL and Redis
 
-It does **not** yet contain authentication, user or profile endpoints, jobs,
-events or any media functionality: the tables exist, the API using them does
-not. Those are the Backend, Media Engine and Source
+It does **not** yet contain user administration, profile endpoints, jobs,
+events or any media functionality. Those are the Backend, Media Engine and Source
 Manager work packages in [`docs/TASKS.md`](../docs/TASKS.md).
 
 ## Development setup
@@ -91,6 +95,15 @@ PostgreSQL advisory lock so concurrent starts do not race.
 | `FRAMEHALL_LOG_LEVEL` | `INFO` | `DEBUG`, `INFO`, `WARNING`, `ERROR` |
 | `FRAMEHALL_LOG_FORMAT` | `json` | `json` or `console` |
 | `FRAMEHALL_TRUSTED_PROXIES` | empty | Comma-separated proxy addresses whose `X-Forwarded-*` headers are trusted |
+| `FRAMEHALL_COOKIE_SECURE` | `auto` | `Secure` flag of session cookies: `auto` (when the request used HTTPS), `always` or `never` |
+
+## First run
+
+On a fresh database the API logs a one-time setup token and writes it to
+`$FRAMEHALL_CONFIG_DIR/setup-token`. The setup wizard (or
+`POST /api/v1/setup`) uses it to create the first SUPERADMIN; the token is
+then deleted. `uv run framehall setup-token` prints a new token while setup is
+still open.
 
 `uv run framehall check-config` prints the effective settings with
 credentials masked.

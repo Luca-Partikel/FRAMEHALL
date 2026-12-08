@@ -72,14 +72,53 @@ Collections use cursor pagination:
 ### Rate limits
 
 Rate-limited requests receive `429 Too Many Requests` with a `Retry-After`
-header and a problem document. Login, token refresh, PIN entry and first-run
-setup are rate limited per client and per account (ADR-0006).
+header (seconds) and a problem document with `code` `rate_limited`. Limits
+are kept in Redis; when Redis is unreachable, the limited endpoints answer
+`503 rate_limiter_unavailable` rather than run without protection.
+
+| Endpoint | Limit |
+| --- | --- |
+| `POST /api/v1/auth/login` | 20 attempts per client address per 15 minutes; 10 failed attempts per account per 15 minutes (from any address; a successful login clears it) |
+| `POST /api/v1/auth/refresh` | 60 per client address per minute |
+| `POST /api/v1/setup` | 10 per client address per 15 minutes |
+| PIN entry | Planned with WP-B4 |
+
+The client address is the TCP peer, or the forwarded address when the
+request came through a proxy listed in `FRAMEHALL_TRUSTED_PROXIES`.
 
 ### Authentication
 
-Planned in WP-B2 (ADR-0006): native apps send `Authorization: Bearer <access
-token>`; Studio uses `HttpOnly`, `Secure`, `SameSite=Strict` cookies plus a
-CSRF token header on state-changing requests. Tokens never appear in URLs.
+Implemented in WP-B2 (ADR-0006). Tokens never appear in URLs.
+
+- **Native apps** send `Authorization: Bearer <access token>`.
+- **Browser clients (Studio)** sign in with `"use_cookies": true` and receive
+  the tokens as cookies instead of in the response body:
+
+  | Cookie | Contents | Flags |
+  | --- | --- | --- |
+  | `framehall_access` | Access token | `HttpOnly`, `SameSite=Strict`, `Path=/`, 15 minutes |
+  | `framehall_refresh` | Refresh token | `HttpOnly`, `SameSite=Strict`, `Path=/api/v1/auth`, 30 days |
+  | `framehall_csrf` | CSRF token | readable by the page, `SameSite=Strict`, `Path=/`, 30 days |
+
+  Every state-changing request (anything but `GET`, `HEAD`, `OPTIONS`) that
+  authenticates with the cookie must send the CSRF token in the
+  `X-CSRF-Token` header; otherwise it fails with `403 csrf_failed`. The CSRF
+  token belongs to the session and changes on every refresh. Cookies are
+  marked `Secure` when the request arrived over HTTPS (`FRAMEHALL_COOKIE_SECURE=auto`,
+  the default; `always` and `never` override it).
+- Tokens are opaque random strings with a kind prefix (`fha_` access,
+  `fhr_` refresh, `fhc_` CSRF, `fhs_` setup). The server stores only their
+  SHA-256 hashes. Access tokens live 15 minutes, refresh tokens 30 days.
+- **Refresh rotation:** every refresh returns a new access and refresh token
+  and invalidates the old ones. Presenting an already exchanged refresh token
+  again signs the whole session out (`401 refresh_token_reused`), because it
+  means the token was copied. Within 10 seconds of the exchange the server
+  assumes a race between two requests of the same client instead and answers
+  `409 refresh_token_rotated` without signing out; the client retries with
+  its newest token.
+- Every authenticated request checks the session in the database, so
+  signing a session out takes effect immediately.
+- Clients should refresh when a request fails with `401 token_expired`.
 
 ### Events (WebSocket)
 
@@ -106,8 +145,8 @@ Planned in WP-B6:
 
 ## Implemented endpoints
 
-Status: the Core skeleton. Nothing below requires authentication yet, and no
-endpoint exposes user data.
+Status: Core skeleton, first-run setup and authentication (WP-B2). Endpoints
+marked "authenticated" need a valid access token (bearer header or cookie).
 
 ### `GET /health/live`
 
@@ -136,13 +175,120 @@ server before signing in.
 | `api_version` | API version, `v1` |
 | `server_name` | Display name configured for this server |
 
+### First-run setup
+
+While no SUPERADMIN account exists, the server keeps a one-time setup token
+in `<FRAMEHALL_CONFIG_DIR>/setup-token` (file mode 0600) and logs it once
+when it is created. `framehall setup-token` issues a new one. There are no
+default credentials.
+
+#### `GET /api/v1/setup`
+
+`{"setup_required": true | false}`. Public.
+
+#### `POST /api/v1/setup`
+
+Creates the first SUPERADMIN and its first profile, consumes the setup
+token, and signs the new account in. Body:
+
+| Field | Notes |
+| --- | --- |
+| `setup_token` | From the setup-token file or the server log |
+| `username` | 3–32 characters: letters, digits, `.`, `_`, `-`; stored in lowercase |
+| `password` | 12–256 characters |
+| `display_name` | Optional name of the first profile (defaults to the username) |
+| `device_name`, `platform`, `client_version`, `use_cookies` | As for login |
+
+`201` with the login response. Errors: `403 invalid_setup_token`,
+`409 setup_completed` (also for a second attempt with the same token),
+`422 validation_error`, `429 rate_limited`.
+
+### Authentication
+
+#### `POST /api/v1/auth/login`
+
+Body: `username` (case-insensitive), `password`, `device_name` (1–100
+characters, shown in the session list), `platform` (`web`, `ios`, `ipados`,
+`tvos`, `other`), optional `client_version`, optional `use_cookies`.
+
+`200`:
+
+```json
+{
+  "token_type": "Bearer",
+  "access_token": "fha_...",
+  "access_expires_at": "2026-12-08T09:45:00Z",
+  "refresh_token": "fhr_...",
+  "refresh_expires_at": "2027-01-07T09:30:00Z",
+  "user": { "id": "...", "username": "anna", "role": "user" },
+  "session": {
+    "id": "...", "device_name": "iPhone", "platform": "ios", "client_version": "1.0",
+    "ip_address": "192.0.2.10", "profile_id": null, "created_at": "...",
+    "last_seen_at": "...", "refresh_expires_at": "...", "current": true
+  }
+}
+```
+
+With `use_cookies` the two token fields are `null` and the cookies carry the
+tokens. Errors: `401 invalid_credentials` (same answer for an unknown user
+and a wrong password), `403 account_disabled` (only after a correct
+password), `429 rate_limited`, `503 rate_limiter_unavailable`.
+
+#### `POST /api/v1/auth/refresh`
+
+Body `{"refresh_token": "fhr_..."}`, or no body when the refresh token is in
+the cookie (then the `X-CSRF-Token` header is required). Returns the same
+shape as login. Errors: `401 invalid_refresh_token`,
+`401 refresh_token_reused` (session signed out), `409 refresh_token_rotated`,
+`403 csrf_failed`, `429 rate_limited`.
+
+#### `POST /api/v1/auth/logout` (authenticated)
+
+Signs the current session out and clears the cookies. `204`.
+
+#### `GET /api/v1/auth/me` (authenticated)
+
+`{"user": {...}, "session": {...}}` for the caller.
+
+#### `GET /api/v1/auth/sessions` (authenticated)
+
+The caller's active sessions, oldest first, paginated (`limit`, `cursor`).
+`current` marks the session that made the request. `400 invalid_cursor` for a
+malformed cursor.
+
+#### `DELETE /api/v1/auth/sessions/{session_id}` (authenticated)
+
+Signs out one of the caller's own sessions. `204`; `404 session_not_found`
+for unknown, already ended or other users' sessions. Admin management of
+other users' sessions is part of WP-B3.
+
+### Authentication error codes
+
+| Status | `code` | Meaning |
+| --- | --- | --- |
+| 401 | `not_authenticated` | No access token sent |
+| 401 | `invalid_token` | Unknown token, session signed out or account disabled |
+| 401 | `token_expired` | Access token expired: refresh |
+| 401 | `invalid_credentials` | Login failed |
+| 401 | `invalid_refresh_token` | Unknown, expired or signed-out refresh token |
+| 401 | `refresh_token_reused` | An exchanged refresh token was used again; the session is signed out |
+| 403 | `account_disabled` | Correct password, but the account is disabled |
+| 403 | `csrf_failed` | Cookie request without the matching `X-CSRF-Token` header |
+| 403 | `invalid_setup_token` | Setup token missing or wrong |
+| 409 | `refresh_token_rotated` | Refresh raced with another request; retry with the newest token |
+| 409 | `setup_completed` | The server is already set up |
+| 429 | `rate_limited` | See rate limits |
+| 503 | `rate_limiter_unavailable` | Redis unreachable |
+
+401 responses carry `WWW-Authenticate: Bearer`.
+
 ## Planned endpoints
 
 Work package ids refer to [TASKS.md](TASKS.md).
 
 | Area | Work package |
 | --- | --- |
-| First-run setup, login, token refresh, logout, sessions and devices | B2 |
+| Admin management of other users' sessions | B3 |
 | Users, roles and permissions, password change | B3 |
 | Profiles, PINs, profile selection, child restrictions | B4 |
 | Jobs (status, cancellation) | B5 |

@@ -1,4 +1,4 @@
-"""Command line interface: ``framehall serve | migrate | check-config``."""
+"""Command line interface: ``framehall serve | migrate | check-config | setup-token``."""
 
 from __future__ import annotations
 
@@ -51,6 +51,29 @@ def _migrate(settings: Settings) -> int:
     return 0
 
 
+def _setup_token(settings: Settings) -> int:
+    from framehall.auth.setup import setup_required, setup_token_path, write_setup_token
+    from framehall.db.session import create_engine, create_sessionmaker
+
+    async def issue() -> str | None:
+        engine = create_engine(settings)
+        try:
+            async with create_sessionmaker(engine)() as session:
+                if not await setup_required(session):
+                    return None
+            return write_setup_token(settings)
+        finally:
+            await engine.dispose()
+
+    token = asyncio.run(issue())
+    if token is None:
+        print("Setup is already complete; no setup token is needed.", file=sys.stderr)
+        return 1
+    print(token)
+    print(f"Saved to {setup_token_path(settings)}", file=sys.stderr)
+    return 0
+
+
 def _check_config(settings: Settings) -> int:
     print(json.dumps(settings.redacted(), indent=2, sort_keys=True))
     return 0
@@ -67,6 +90,10 @@ def build_parser() -> argparse.ArgumentParser:
 
     sub.add_parser("migrate", help="apply database migrations up to the latest revision")
     sub.add_parser("check-config", help="print the effective settings with secrets masked")
+    sub.add_parser(
+        "setup-token",
+        help="issue a new first-run setup token (only while no SUPERADMIN exists)",
+    )
     return parser
 
 
@@ -79,4 +106,6 @@ def main(argv: Sequence[str] | None = None) -> int:
         return _serve(settings, args.host, args.port)
     if args.command == "migrate":
         return _migrate(settings)
+    if args.command == "setup-token":
+        return _setup_token(settings)
     return _check_config(settings)

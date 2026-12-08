@@ -8,17 +8,32 @@ from contextlib import asynccontextmanager
 import structlog
 from fastapi import FastAPI
 from redis.asyncio import Redis
+from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from framehall import __version__
 from framehall.api.errors import register_error_handlers
 from framehall.api.middleware import RequestIdMiddleware
 from framehall.api.router import api_router
+from framehall.auth.rate_limit import RateLimiter
+from framehall.auth.setup import ensure_setup_token
 from framehall.config import Settings, get_settings
 from framehall.db.session import create_engine, create_sessionmaker
 from framehall.health.router import router as health_router
 from framehall.logging import configure_logging
 
 log = structlog.get_logger(__name__)
+
+
+async def _prepare_setup(
+    settings: Settings, sessionmaker: async_sessionmaker[AsyncSession]
+) -> None:
+    """Issue the first-run setup token if needed. Startup continues if this fails:
+    the readiness check reports an unavailable or unmigrated database."""
+    try:
+        await ensure_setup_token(settings, sessionmaker)
+    except (SQLAlchemyError, OSError) as exc:
+        log.warning("setup_check_skipped", reason=type(exc).__name__)
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -33,6 +48,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         app.state.engine = engine
         app.state.sessionmaker = create_sessionmaker(engine)
         app.state.redis = redis
+        app.state.rate_limiter = RateLimiter(redis)
+        await _prepare_setup(settings, app.state.sessionmaker)
         log.info(
             "framehall_started",
             version=__version__,

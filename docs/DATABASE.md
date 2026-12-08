@@ -93,8 +93,8 @@ the identity, session, server and audit tables described under
 
 ## Implemented schema
 
-Revision `ae1695b47301` (WP-B1). All ids are UUIDv7, all timestamps
-`timestamptz`.
+Revisions `ae1695b47301` (WP-B1) and `1bef4a907893` (WP-B2). All ids are
+UUIDv7, all timestamps `timestamptz`.
 
 ### `server_instance`
 
@@ -142,8 +142,8 @@ deleted is enforced in the service layer (WP-B3).
 ### `auth_sessions`
 
 One row per signed-in device (ADR-0006). The session holds the hashes of the
-current access and refresh token; refreshing replaces both. Detecting reuse
-of an already rotated refresh token is part of WP-B2.
+current access and refresh token; refreshing replaces both and records the
+old refresh token hash in `auth_rotated_refresh_tokens`.
 
 | Column | Type | Notes |
 | --- | --- | --- |
@@ -154,6 +154,7 @@ of an already rotated refresh token is part of WP-B2.
 | `access_expires_at` | timestamptz | |
 | `refresh_token_hash` | bytea | SHA-256 of the refresh token: unique, exactly 32 bytes |
 | `refresh_expires_at` | timestamptz | |
+| `csrf_token_hash` | bytea, null | SHA-256 of the CSRF token of a cookie (browser) session, exactly 32 bytes; `NULL` for bearer sessions |
 | `device_name` | varchar(100) | 1–100 characters |
 | `platform` | varchar(32) | `web`, `ios`, `ipados`, `tvos`, `other` |
 | `client_version` | varchar(50), null | |
@@ -166,6 +167,27 @@ of an already rotated refresh token is part of WP-B2.
 Device details are columns of the session for now; a separate `devices`
 table follows if a device needs to outlive its sessions (for example for
 offline download management).
+
+Revoked and expired sessions stay in the table (they are filtered out of
+every lookup); removing old rows is a periodic job once the job framework
+exists (WP-B5).
+
+### `auth_rotated_refresh_tokens`
+
+Refresh tokens that were already exchanged. Presenting one again means the
+token was copied: the session is revoked with reason `refresh_token_reuse`
+(ADR-0006). `created_at` is the time of the exchange; within 10 seconds a
+repeat is treated as a race of the same client and does not revoke.
+
+| Column | Type | Notes |
+| --- | --- | --- |
+| `id` | uuid | |
+| `session_id` | uuid | `auth_sessions.id`, `ON DELETE CASCADE`, indexed |
+| `token_hash` | bytea | SHA-256 of the exchanged refresh token: unique, exactly 32 bytes |
+| `created_at` | timestamptz | When it was exchanged |
+
+Rows older than the refresh token lifetime (30 days) are deleted for a
+session whenever it refreshes again.
 
 ### `audit_events`
 
@@ -192,7 +214,7 @@ detail here when its migration lands.
 
 | Group | Tables | Work package |
 | --- | --- | --- |
-| Identity | `users`, `profiles`, `auth_sessions`, `audit_events` (implemented), `devices` | B1–B4 |
+| Identity | `users`, `profiles`, `auth_sessions`, `auth_rotated_refresh_tokens`, `audit_events` (implemented), `devices` | B1–B4 |
 | Server | `server_instance` (implemented), `server_settings` | B1, B7 |
 | Jobs | `jobs`, `job_events` | B5 |
 | Library | `libraries`, `media_items`, `media_versions`, `media_streams`, `metadata`, `artwork`, `collections` | B9–B14, M6 |
