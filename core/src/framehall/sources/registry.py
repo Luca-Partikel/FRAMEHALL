@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import asyncio
 import time
+import typing
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -27,6 +28,7 @@ from framehall.sources.capabilities import (
     decide_download,
 )
 from framehall.sources.errors import (
+    ConfigFieldError,
     NoProviderForUrlError,
     ProviderConfigError,
     ProviderDisabledError,
@@ -36,15 +38,18 @@ from framehall.sources.errors import (
     UrlRejection,
 )
 from framehall.sources.models import RemoteItem
+from framehall.sources.netinfo import detect_network_rules
 from framehall.sources.provider import (
     Provider,
     ProviderConfig,
+    ProviderContext,
     ProviderInfo,
     SelfTestCheck,
     validate_provider_class,
 )
 from framehall.sources.urls import (
     IPAddress,
+    NetworkRules,
     Resolver,
     ValidatedUrl,
     check_destination,
@@ -55,6 +60,8 @@ from framehall.sources.urls import (
 log = structlog.get_logger(__name__)
 
 SELF_TEST_TIMEOUT_SECONDS: Final = 15.0
+SECRET_MASK: Final = "**********"  # noqa: S105 - the mask, not a credential
+"""How status output shows secrets; refused as a submitted secret value."""
 
 # Rejections that only mean "this provider does not handle the URL". Any
 # other rejection is a problem with the URL itself and is reported as such.
@@ -138,6 +145,17 @@ class _Entry:
     instance: Provider | None = None
 
 
+def _secret_fields(model: type[ProviderConfig]) -> list[str]:
+    return [
+        name
+        for name, model_field in model.model_fields.items()
+        if any(
+            kind in (SecretStr, SecretBytes)
+            for kind in (model_field.annotation, *typing.get_args(model_field.annotation))
+        )
+    ]
+
+
 def _plain_values(value: Any) -> Any:
     """Configuration as storable data, with secrets unwrapped."""
     if isinstance(value, BaseModel):
@@ -159,10 +177,16 @@ class ProviderRegistry:
         resolver: Resolver = system_resolver,
         clock: Callable[[], datetime] = lambda: datetime.now(UTC),
         self_test_timeout: float = SELF_TEST_TIMEOUT_SECONDS,
+        network_rules: NetworkRules | None = None,
     ) -> None:
+        """``network_rules`` defaults to the detected own addresses and attached
+        networks with an empty administrator allowlist."""
+        if network_rules is None:
+            network_rules = detect_network_rules()
         self._store: ProviderStateStore = store or InMemoryProviderStateStore()
         self._resolver = resolver
         self._clock = clock
+        self._context = ProviderContext(resolver=resolver, network_rules=network_rules)
         self._self_test_timeout = self_test_timeout
         self._entries: dict[str, _Entry] = {}
         self._lock = asyncio.Lock()
@@ -235,7 +259,7 @@ class ProviderRegistry:
             entry = self._entry(provider_id)
             config = self._effective_config(entry)
             entry.enabled = True
-            entry.instance = entry.cls(config)
+            entry.instance = entry.cls(config, self._context)
             await self._persist(entry)
         log.info("source_provider_enabled", provider=provider_id)
         return self.status(provider_id)
@@ -250,15 +274,36 @@ class ProviderRegistry:
         return self.status(provider_id)
 
     async def configure(self, provider_id: str, values: Mapping[str, Any]) -> ProviderStatus:
-        """Replace the provider's configuration after validating it."""
+        """Replace the provider's configuration after validating it.
+
+        Secret fields that are left out keep their stored value, so a client
+        can change other settings without sending credentials again. The
+        mask shown in status output is refused as a secret value.
+        """
         async with self._lock:
             entry = self._entry(provider_id)
+            submitted = dict(values)
+            masked = [
+                ConfigFieldError(
+                    location=(name,),
+                    message="Send the secret itself, not the masked value.",
+                    type="masked_secret",
+                )
+                for name in _secret_fields(entry.info.config_model)
+                if submitted.get(name) == SECRET_MASK
+            ]
+            if masked:
+                raise ProviderConfigError(provider_id, masked)
+            if entry.config is not None:
+                for name in _secret_fields(entry.info.config_model):
+                    if name not in submitted:
+                        submitted[name] = getattr(entry.config, name)
             try:
-                config = entry.info.config_model.model_validate(dict(values))
+                config = entry.info.config_model.model_validate(submitted)
             except ValidationError as error:
                 raise ProviderConfigError.from_validation_error(provider_id, error) from None
             entry.config = config
-            entry.instance = entry.cls(config) if entry.enabled else None
+            entry.instance = entry.cls(config, self._context) if entry.enabled else None
             await self._persist(entry)
         log.info("source_provider_configured", provider=provider_id)
         return self.status(provider_id)
@@ -293,7 +338,7 @@ class ProviderRegistry:
         if not entry.enabled:
             raise ProviderDisabledError(provider_id)
         if entry.instance is None:
-            entry.instance = entry.cls(self._effective_config(entry))
+            entry.instance = entry.cls(self._effective_config(entry), self._context)
         return entry.instance
 
     def _enabled(self) -> list[Provider]:
@@ -316,7 +361,7 @@ class ProviderRegistry:
         problem: UrlRejectedError | None = None
         for provider in self._enabled():
             try:
-                url = validate_url(raw_url, provider.info.url_policy)
+                url = validate_url(raw_url, provider.url_policy)
             except UrlRejectedError as rejection:
                 if rejection.reason not in _NOT_MINE and problem is None:
                     problem = rejection
@@ -330,7 +375,7 @@ class ProviderRegistry:
     async def accept_url(self, raw_url: str) -> AcceptedUrl:
         """:meth:`find_for_url` plus the DNS check of the destination."""
         provider, url = self.find_for_url(raw_url)
-        addresses = await check_destination(url, provider.info.url_policy, resolver=self._resolver)
+        addresses = await check_destination(url, provider.url_policy, resolver=self._resolver)
         return AcceptedUrl(provider=provider, url=url, addresses=addresses)
 
     def decide_download(
@@ -370,7 +415,7 @@ class ProviderRegistry:
             fields = ", ".join(".".join(map(str, item.location)) for item in error.errors)
             checks.append(SelfTestCheck("configuration", passed=False, detail=f"invalid: {fields}"))
         else:
-            checks.extend(await self._run_self_test(entry.cls(config)))
+            checks.extend(await self._run_self_test(entry.cls(config, self._context)))
         duration_ms = int((time.monotonic() - started) * 1000)
         passed = bool(checks) and all(check.passed for check in checks)
         log.info("source_provider_tested", provider=provider_id, passed=passed)
@@ -387,7 +432,13 @@ class ProviderRegistry:
             log.warning("source_provider_self_test_timeout", provider=provider_id)
             return [SelfTestCheck("self_test", passed=False, detail="timed out")]
         except Exception as error:
-            log.warning("source_provider_self_test_failed", provider=provider_id, exc_info=True)
+            # Exception text can contain URLs with keys in the query string:
+            # log the type only.
+            log.warning(
+                "source_provider_self_test_failed",
+                provider=provider_id,
+                error=type(error).__name__,
+            )
             return [
                 SelfTestCheck("self_test", passed=False, detail=f"error: {type(error).__name__}")
             ]

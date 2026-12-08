@@ -14,10 +14,13 @@ checks before FRAMEHALL contacts it:
 
 Remote providers use :attr:`NetworkScope.PUBLIC`: only globally routable
 addresses. :attr:`NetworkScope.LOCAL`, for sources on the administrator's own
-network, also allows the private ranges (RFC 1918, RFC 6598, RFC 4193). No
-scope allows loopback, link-local (which includes cloud metadata services),
-unspecified, multicast, documentation or reserved addresses, or single-label
-host names such as the Compose service names ``postgres`` and ``redis``.
+network, additionally reaches the private networks and host names the
+administrator lists in :class:`NetworkRules`, and nothing else; the list is
+empty by default. No scope reaches loopback, link-local (which includes
+cloud metadata services), unspecified, multicast, documentation or reserved
+addresses, the server's own addresses, networks the server is attached to
+(Docker networks) unless listed, single-label host names such as the Compose
+service names ``postgres`` and ``redis``, or ``*.docker.internal``.
 """
 
 from __future__ import annotations
@@ -25,8 +28,8 @@ from __future__ import annotations
 import asyncio
 import ipaddress
 import socket
-from collections.abc import Awaitable, Callable, Sequence
-from dataclasses import dataclass
+from collections.abc import Awaitable, Callable, Iterable, Sequence
+from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import Final
 from urllib.parse import urljoin, urlsplit, urlunsplit
@@ -34,6 +37,7 @@ from urllib.parse import urljoin, urlsplit, urlunsplit
 from framehall.sources.errors import UrlRejectedError, UrlRejection
 
 type IPAddress = ipaddress.IPv4Address | ipaddress.IPv6Address
+type IPNetwork = ipaddress.IPv4Network | ipaddress.IPv6Network
 type Resolver = Callable[[str, int], Awaitable[Sequence[str]]]
 """Resolves ``(host, port)`` to address strings; injectable for tests."""
 
@@ -80,8 +84,11 @@ _NAT64: Final = _V6("64:ff9b::/96")
 _IPV4_COMPATIBLE: Final = _V6("::/96")
 
 # Names that always mean "this machine" or a private naming scope.
-_INTERNAL_SUFFIXES: Final = ("localhost", "localdomain")
+_INTERNAL_SUFFIXES: Final = ("localhost", "localdomain", "docker.internal", "containers.internal")
 _PRIVATE_SUFFIXES: Final = ("local", "lan", "internal", "intranet", "home.arpa", "corp")
+
+
+LOCAL_DEFAULT_PORTS: Final = frozenset({80, 443})
 
 
 class NetworkScope(StrEnum):
@@ -90,19 +97,44 @@ class NetworkScope(StrEnum):
 
 
 @dataclass(frozen=True, slots=True)
+class NetworkRules:
+    """Server-wide network rules: administrator settings plus detected facts.
+
+    - ``local_networks`` and ``local_hosts``: what local-scope providers may
+      reach (for example a NAS). Empty by default.
+    - ``local_ports``: ports allowed for local destinations.
+    - ``denied_networks``: refused in every scope (administrator deny list).
+    - ``own_addresses``: the server's interface addresses; always refused.
+    - ``connected_networks``: networks the server is attached to, such as the
+      Docker networks of the FRAMEHALL services; refused unless listed in
+      ``local_networks``.
+    """
+
+    local_networks: frozenset[IPNetwork] = frozenset()
+    local_hosts: frozenset[str] = frozenset()
+    local_ports: frozenset[int] = LOCAL_DEFAULT_PORTS
+    denied_networks: frozenset[IPNetwork] = frozenset()
+    own_addresses: frozenset[IPAddress] = frozenset()
+    connected_networks: frozenset[IPNetwork] = frozenset()
+
+
+@dataclass(frozen=True, slots=True)
 class UrlPolicy:
     """What a provider accepts.
 
     ``hosts`` lists domains; a URL matches a domain or any of its subdomains.
     An empty ``hosts`` accepts any host that passes the network checks.
-    ``ports`` of ``None`` accepts any port.
+    ``ports`` of ``None`` accepts any port. The defaults accept HTTPS on port
+    443 only; providers widen them explicitly. ``network`` carries the
+    server-wide rules; the registry fills it in.
     """
 
-    schemes: frozenset[str] = frozenset({"https", "http"})
+    schemes: frozenset[str] = frozenset({"https"})
     hosts: frozenset[str] = frozenset()
-    ports: frozenset[int] | None = None
+    ports: frozenset[int] | None = frozenset({443})
     network_scope: NetworkScope = NetworkScope.PUBLIC
     allow_insecure_redirects: bool = False
+    network: NetworkRules = field(default_factory=NetworkRules)
 
 
 @dataclass(frozen=True, slots=True)
@@ -140,21 +172,45 @@ def _is_tunnel_address(address: ipaddress.IPv6Address) -> bool:
     )
 
 
-def is_address_allowed(address: IPAddress, scope: NetworkScope) -> bool:
-    """Whether a source in ``scope`` may connect to ``address``."""
+def _in_any(address: IPAddress, networks: Iterable[IPNetwork]) -> bool:
+    return any(address.version == network.version and address in network for network in networks)
+
+
+def _classify(address: IPAddress, scope: NetworkScope, rules: NetworkRules) -> NetworkScope | None:
+    """``PUBLIC`` or ``LOCAL`` for an allowed address, ``None`` for a refused one."""
     if isinstance(address, ipaddress.IPv6Address):
         if address.scope_id:
-            return False
+            return None
         embedded = _embedded_ipv4(address)
         if embedded is not None:
-            return is_address_allowed(embedded, scope)
+            return _classify(embedded, scope, rules)
         if _is_tunnel_address(address):
-            return False
-    if any(address in network for network in _ALWAYS_BLOCKED):
-        return False
-    if any(address in network for network in _LOCAL_NETWORKS):
-        return scope is NetworkScope.LOCAL
-    return address.is_global and not address.is_multicast
+            return None
+    if _in_any(address, _ALWAYS_BLOCKED):
+        return None
+    if address in rules.own_addresses or _in_any(address, rules.denied_networks):
+        return None
+    if _in_any(address, _LOCAL_NETWORKS) or _in_any(address, rules.connected_networks):
+        listed = _in_any(address, rules.local_networks)
+        return NetworkScope.LOCAL if scope is NetworkScope.LOCAL and listed else None
+    if address.is_global and not address.is_multicast:
+        return NetworkScope.PUBLIC
+    return None
+
+
+def is_address_allowed(
+    address: IPAddress, scope: NetworkScope, rules: NetworkRules | None = None
+) -> bool:
+    """Whether a source in ``scope`` may connect to ``address`` (any port)."""
+    return _classify(address, scope, rules or NetworkRules()) is not None
+
+
+def _check_address(address: IPAddress, port: int, policy: UrlPolicy) -> None:
+    kind = _classify(address, policy.network_scope, policy.network)
+    if kind is None:
+        raise _reject(UrlRejection.ADDRESS_NOT_ALLOWED)
+    if kind is NetworkScope.LOCAL and port not in policy.network.local_ports:
+        raise _reject(UrlRejection.PORT_NOT_ALLOWED)
 
 
 def _looks_numeric(host: str) -> bool:
@@ -200,10 +256,10 @@ def _check_host_name(host: str, policy: UrlPolicy) -> None:
         raise _reject(UrlRejection.AMBIGUOUS_HOST)
     if "." not in host or _host_matches(host, frozenset(_INTERNAL_SUFFIXES)):
         raise _reject(UrlRejection.INTERNAL_HOST)
-    if policy.network_scope is NetworkScope.PUBLIC and _host_matches(
-        host, frozenset(_PRIVATE_SUFFIXES)
-    ):
-        raise _reject(UrlRejection.INTERNAL_HOST)
+    if _host_matches(host, frozenset(_PRIVATE_SUFFIXES)):
+        listed = _host_matches(host, policy.network.local_hosts)
+        if policy.network_scope is not NetworkScope.LOCAL or not listed:
+            raise _reject(UrlRejection.INTERNAL_HOST)
     if policy.hosts and not _host_matches(host, policy.hosts):
         raise _reject(UrlRejection.HOST_NOT_ALLOWED)
 
@@ -259,8 +315,7 @@ def validate_url(raw: str, policy: UrlPolicy) -> ValidatedUrl:
     else:
         if policy.hosts:
             raise _reject(UrlRejection.HOST_NOT_ALLOWED)
-        if not is_address_allowed(ip, policy.network_scope):
-            raise _reject(UrlRejection.ADDRESS_NOT_ALLOWED)
+        _check_address(ip, effective_port, policy)
         host = ip.compressed
         netloc_host = f"[{host}]" if ip.version == 6 else host
 
@@ -313,8 +368,7 @@ async def check_destination(
             address = ipaddress.ip_address(raw)
         except ValueError:
             raise _reject(UrlRejection.ADDRESS_NOT_ALLOWED) from None
-        if not is_address_allowed(address, policy.network_scope):
-            raise _reject(UrlRejection.ADDRESS_NOT_ALLOWED)
+        _check_address(address, url.port, policy)
         if address not in addresses:
             addresses.append(address)
     return tuple(addresses)

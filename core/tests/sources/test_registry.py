@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ipaddress
 from datetime import UTC, datetime
 
 import pytest
@@ -13,6 +14,7 @@ from framehall.sources import (
     DownloadRules,
     InMemoryProviderStateStore,
     ItemKind,
+    NetworkRules,
     NoProviderForUrlError,
     Provider,
     ProviderConfigError,
@@ -52,7 +54,9 @@ def store() -> InMemoryProviderStateStore:
 
 @pytest.fixture
 def registry(store: InMemoryProviderStateStore, resolver: FakeResolver) -> ProviderRegistry:
-    registry = ProviderRegistry(store, resolver=resolver, clock=lambda: NOW)
+    registry = ProviderRegistry(
+        store, resolver=resolver, clock=lambda: NOW, network_rules=NetworkRules()
+    )
     for cls in (VideoSiteProvider, LinkOnlyProvider, AnyPublicUrlProvider):
         registry.register(cls)
     return registry
@@ -120,7 +124,7 @@ def _provider(
     ],
 )
 def test_inconsistent_providers_are_refused(kwargs: dict[str, object], message: str) -> None:
-    registry = ProviderRegistry()
+    registry = ProviderRegistry(network_rules=NetworkRules())
     with pytest.raises(ProviderRegistrationError, match=message):
         registry.register(_provider(**kwargs))  # type: ignore[arg-type]
 
@@ -131,7 +135,7 @@ def test_provider_without_declaration_is_refused() -> None:
             return True
 
     with pytest.raises(ProviderRegistrationError, match="no ProviderInfo"):
-        ProviderRegistry().register(NoInfo)
+        ProviderRegistry(network_rules=NetworkRules()).register(NoInfo)
 
 
 # State, configuration and persistence
@@ -204,14 +208,14 @@ async def test_enabled_by_default_needs_no_configuration(registry: ProviderRegis
 async def test_state_survives_a_restart(
     store: InMemoryProviderStateStore, resolver: FakeResolver
 ) -> None:
-    first = ProviderRegistry(store, resolver=resolver)
+    first = ProviderRegistry(store, resolver=resolver, network_rules=NetworkRules())
     first.register(VideoSiteProvider)
     first.register(LinkOnlyProvider)
     await first.configure("video-site", KEY)
     await first.enable("video-site")
     await first.disable("link-only")
 
-    second = ProviderRegistry(store, resolver=resolver)
+    second = ProviderRegistry(store, resolver=resolver, network_rules=NetworkRules())
     second.register(VideoSiteProvider)
     second.register(LinkOnlyProvider)
     await second.load()
@@ -225,7 +229,7 @@ async def test_invalid_stored_configuration_disables_the_provider(
 ) -> None:
     store.states["video-site"] = ProviderState("video-site", True, {"page_size": 5}, NOW)
     store.states["removed-plugin"] = ProviderState("removed-plugin", True, None, NOW)
-    registry = ProviderRegistry(store)
+    registry = ProviderRegistry(store, network_rules=NetworkRules())
     registry.register(VideoSiteProvider)
     await registry.load()
     assert not registry.status("video-site").enabled
@@ -258,7 +262,7 @@ async def test_self_test_passes_and_fails(registry: ProviderRegistry) -> None:
 
 
 async def test_self_test_errors_and_timeouts_are_results() -> None:
-    registry = ProviderRegistry(self_test_timeout=0.05)
+    registry = ProviderRegistry(self_test_timeout=0.05, network_rules=NetworkRules())
     registry.register(BrokenSelfTestProvider)
     registry.register(SlowSelfTestProvider)
     broken = await registry.test("broken")
@@ -334,7 +338,8 @@ async def test_accept_url_checks_dns(registry: ProviderRegistry, resolver: FakeR
 
 
 async def test_local_provider_reaches_the_lan_but_not_the_host(resolver: FakeResolver) -> None:
-    registry = ProviderRegistry(resolver=resolver)
+    rules = NetworkRules(local_networks=frozenset({ipaddress.ip_network("192.168.1.0/24")}))
+    registry = ProviderRegistry(resolver=resolver, network_rules=rules)
     registry.register(LanProvider)
     await registry.enable("lan")
     accepted = await registry.accept_url("http://lan.example.com/movie.mkv")
@@ -410,3 +415,95 @@ async def test_playlist_listing(registry: ProviderRegistry) -> None:
     page = await provider.list_playlist(url)
     assert [entry.external_id for entry in page.entries] == ["v1"]
     assert page.next_cursor is None
+
+
+# Security review findings 4 to 6
+
+
+def test_sensitive_config_fields_must_be_secret() -> None:
+    from pydantic import BaseModel, SecretStr
+
+    from framehall.sources import ProviderConfig
+
+    class Leaky(ProviderConfig):
+        api_key: str
+
+    class Nested(BaseModel):
+        password: str
+
+    class LeakyNested(ProviderConfig):
+        login: Nested
+
+    class Fine(ProviderConfig):
+        api_key: SecretStr | None = None
+        cookies: SecretStr | None = None
+        page_size: int = 10
+
+    class LeakyCookies(ProviderConfig):
+        cookies: str = ""
+
+    def provider_with(model: type[ProviderConfig], provider_id: str) -> type[Provider]:
+        cls = _provider(provider_id=provider_id)
+        cls.info = ProviderInfo(
+            id=provider_id,
+            name="Test",
+            description="",
+            capabilities=frozenset({Capability.RESOLVE_ITEM}),
+            url_policy=UrlPolicy(),
+            config_model=model,
+        )
+        return cls
+
+    registry = ProviderRegistry(network_rules=NetworkRules())
+    leaky: list[tuple[type[ProviderConfig], str]] = [
+        (Leaky, "api_key"),
+        (LeakyNested, "login.password"),
+        (LeakyCookies, "cookies"),
+    ]
+    for model, field in leaky:
+        with pytest.raises(ProviderRegistrationError, match=f"config field {field} looks"):
+            registry.register(provider_with(model, f"leaky-{model.__name__.lower()}"))
+    registry.register(provider_with(Fine, "fine"))
+
+
+async def test_masked_secret_is_refused(registry: ProviderRegistry) -> None:
+    await registry.configure("video-site", KEY)
+    with pytest.raises(ProviderConfigError) as caught:
+        await registry.configure("video-site", {"api_key": "**********", "page_size": 5})
+    assert [(error.location, error.type) for error in caught.value.errors] == [
+        (("api_key",), "masked_secret")
+    ]
+
+
+async def test_omitted_secret_keeps_its_stored_value(
+    registry: ProviderRegistry, store: InMemoryProviderStateStore
+) -> None:
+    await registry.configure("video-site", KEY)
+    await registry.configure("video-site", {"page_size": 7})
+    assert store.states["video-site"].config == {"api_key": "k-123", "page_size": 7}
+
+
+async def test_self_test_failure_logs_no_exception_text() -> None:
+    from structlog.testing import capture_logs
+
+    registry = ProviderRegistry(network_rules=NetworkRules())
+    registry.register(BrokenSelfTestProvider)
+    with capture_logs() as logs:
+        await registry.test("broken")
+    failure = next(entry for entry in logs if entry["event"] == "source_provider_self_test_failed")
+    assert failure["error"] == "RuntimeError"
+    assert "exc_info" not in failure
+    assert "secret=abc" not in repr(logs)
+
+
+async def test_external_link_refuses_non_http_urls(registry: ProviderRegistry) -> None:
+    provider = registry.get("link-only")
+    item = RemoteItem(
+        provider_id="link-only",
+        external_id="x",
+        kind=ItemKind.VIDEO,
+        title="t",
+        url="local:media/x.mkv",
+    )
+    with pytest.raises(ValueError, match="http or https"):
+        provider.external_link(item)

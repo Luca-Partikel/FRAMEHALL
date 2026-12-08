@@ -6,9 +6,15 @@ These are plain immutable values. Persistence (``source_items``,
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 from datetime import datetime
 from enum import StrEnum
+from typing import Final
+from urllib.parse import urlsplit
+
+MAX_REMOTE_URL_LENGTH: Final = 2048
+_LOCAL_LOCATOR: Final = re.compile(r"^local:[a-z0-9][a-z0-9_-]{0,39}(/[^\x00-\x1f\x7f]*)?$")
 
 
 class ItemKind(StrEnum):
@@ -27,6 +33,34 @@ class Availability(StrEnum):
     AVAILABLE = "available"
     GEO_BLOCKED = "geo_blocked"
     UNAVAILABLE = "unavailable"  # removed, private, members-only, not yet published
+
+
+def check_remote_url(value: str, *, allow_local: bool = False) -> None:
+    """Refuse URLs from providers that are not plain ``http``/``https`` links.
+
+    Remote data ends up as links and images in clients, so ``javascript:``,
+    ``data:`` and similar schemes, credentials and control characters are
+    refused here (syntax only, no DNS). ``local:`` locators of the local
+    directory provider are accepted where ``allow_local`` is set.
+    """
+    if allow_local and value.startswith("local:"):
+        if not _LOCAL_LOCATOR.fullmatch(value):
+            msg = "invalid local locator"
+            raise ValueError(msg)
+        return
+    if len(value) > MAX_REMOTE_URL_LENGTH or any(
+        char.isspace() or ord(char) < 0x20 or ord(char) == 0x7F for char in value
+    ):
+        msg = "invalid remote URL"
+        raise ValueError(msg)
+    try:
+        parts = urlsplit(value)
+    except ValueError:
+        msg = "invalid remote URL"
+        raise ValueError(msg) from None
+    if parts.scheme.lower() not in ("http", "https") or not parts.hostname or "@" in parts.netloc:
+        msg = "remote URLs must be http or https without credentials"
+        raise ValueError(msg)
 
 
 def _require_aware(name: str, value: datetime | None) -> None:
@@ -48,12 +82,19 @@ class LicenseInfo:
     url: str | None = None
     attribution: str | None = None
 
+    def __post_init__(self) -> None:
+        if self.url is not None:
+            check_remote_url(self.url)
+
 
 @dataclass(frozen=True, slots=True)
 class Thumbnail:
     url: str
     width: int | None = None
     height: int | None = None
+
+    def __post_init__(self) -> None:
+        check_remote_url(self.url)
 
 
 @dataclass(frozen=True, slots=True)
@@ -79,6 +120,7 @@ class RemoteItem:
         if not self.external_id:
             msg = "external_id must not be empty"
             raise ValueError(msg)
+        check_remote_url(self.url, allow_local=True)
         _require_aware("published_at", self.published_at)
         _require_aware("available_from", self.available_from)
         _require_aware("available_until", self.available_until)
@@ -97,6 +139,7 @@ class ItemReference:
     published_at: datetime | None = None
 
     def __post_init__(self) -> None:
+        check_remote_url(self.url, allow_local=True)
         _require_aware("published_at", self.published_at)
 
 
@@ -111,6 +154,9 @@ class CollectionPage:
     url: str
     entries: tuple[ItemReference, ...]
     next_cursor: str | None = None
+
+    def __post_init__(self) -> None:
+        check_remote_url(self.url, allow_local=True)
 
 
 @dataclass(frozen=True, slots=True)

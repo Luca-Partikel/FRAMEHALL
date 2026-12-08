@@ -10,17 +10,32 @@ declare. Callers still check capabilities before calling (ADR-0010).
 from __future__ import annotations
 
 import re
+import types
+import typing
 from abc import ABC, abstractmethod
 from collections.abc import Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import ClassVar, Final
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, SecretBytes, SecretStr
 
+from framehall.logging import is_sensitive_key
 from framehall.sources.capabilities import Capability, DownloadRules
 from framehall.sources.errors import CapabilityNotSupportedError, ProviderRegistrationError
-from framehall.sources.models import CollectionPage, MediaFormat, RemoteItem, SubtitleTrack
-from framehall.sources.urls import UrlPolicy, ValidatedUrl
+from framehall.sources.models import (
+    CollectionPage,
+    MediaFormat,
+    RemoteItem,
+    SubtitleTrack,
+    check_remote_url,
+)
+from framehall.sources.urls import (
+    NetworkRules,
+    Resolver,
+    UrlPolicy,
+    ValidatedUrl,
+    system_resolver,
+)
 
 PROVIDER_ID_PATTERN: Final = re.compile(r"^[a-z][a-z0-9-]{1,39}$")
 
@@ -52,6 +67,14 @@ class ProviderInfo:
 
 
 @dataclass(frozen=True, slots=True)
+class ProviderContext:
+    """Server-wide services and rules the registry hands to every provider."""
+
+    resolver: Resolver = system_resolver
+    network_rules: NetworkRules = field(default_factory=NetworkRules)
+
+
+@dataclass(frozen=True, slots=True)
 class SelfTestCheck:
     name: str
     passed: bool
@@ -68,8 +91,14 @@ class Provider(ABC):
 
     info: ClassVar[ProviderInfo]
 
-    def __init__(self, config: ProviderConfig) -> None:
+    def __init__(self, config: ProviderConfig, context: ProviderContext | None = None) -> None:
         self.config = config
+        self.context = context or ProviderContext()
+
+    @property
+    def url_policy(self) -> UrlPolicy:
+        """The URL policy in effect, with the server-wide network rules applied."""
+        return replace(self.info.url_policy, network=self.context.network_rules)
 
     @abstractmethod
     def handles(self, url: ValidatedUrl) -> bool:
@@ -102,6 +131,7 @@ class Provider(ABC):
         """Link to the operator's own player for ``item``."""
         if Capability.EXTERNAL_LINK not in self.info.capabilities:
             raise self._unsupported(Capability.EXTERNAL_LINK)
+        check_remote_url(item.url)
         return item.url
 
     async def self_test(self) -> Sequence[SelfTestCheck]:
@@ -130,6 +160,32 @@ _CAPABILITY_REQUIREMENTS: Final = {
     Capability.DOWNLOAD: frozenset({Capability.RESOLVE_ITEM}),
     Capability.EXTERNAL_LINK: frozenset({Capability.RESOLVE_ITEM}),
 }
+
+
+_SECRET_TYPES: Final = (SecretStr, SecretBytes)
+
+
+def _field_types(annotation: object) -> tuple[object, ...]:
+    origin = typing.get_origin(annotation)
+    if origin is typing.Union or origin is types.UnionType:
+        return tuple(arg for arg in typing.get_args(annotation) if arg is not type(None))
+    return (annotation,)
+
+
+def unprotected_secret_fields(model: type[BaseModel], prefix: str = "") -> list[str]:
+    """Fields with sensitive names (``api_key``, ``password``, ``cookies``...)
+    that are not typed ``SecretStr`` or ``SecretBytes``."""
+    found: list[str] = []
+    for name, model_field in model.model_fields.items():
+        kinds = _field_types(model_field.annotation)
+        if (is_sensitive_key(name) or name.lower() in {"cookies", "cookie_file"}) and not all(
+            kind in _SECRET_TYPES for kind in kinds
+        ):
+            found.append(prefix + name)
+        for kind in kinds:
+            if isinstance(kind, type) and issubclass(kind, BaseModel):
+                found.extend(unprotected_secret_fields(kind, f"{prefix}{name}."))
+    return found
 
 
 def validate_provider_class(cls: type[Provider]) -> ProviderInfo:
@@ -163,6 +219,9 @@ def validate_provider_class(cls: type[Provider]) -> ProviderInfo:
         problems.append("has download rules but does not declare download")
     if not (isinstance(info.config_model, type) and issubclass(info.config_model, ProviderConfig)):
         problems.append("config_model must be a ProviderConfig subclass")
+    else:
+        for name in unprotected_secret_fields(info.config_model):
+            problems.append(f"config field {name} looks sensitive and must be SecretStr")
     if problems:
         msg = f"provider {info.id!r} is invalid: " + "; ".join(problems)
         raise ProviderRegistrationError(msg)
