@@ -135,6 +135,7 @@
   --animate-toast-in: fh-toast-in var(--duration-slow) var(--ease-enter);
   --animate-shimmer: fh-shimmer 1.6s linear infinite;
   --animate-spin: fh-spin 0.9s linear infinite;
+  --animate-pulse-ring: fh-pulse-ring 2.4s var(--ease-standard) infinite;
 
   /* Artwork aspect ratios */
   --aspect-poster: 2 / 3;
@@ -268,6 +269,18 @@
   }
   to {
     background-position: -50% 0;
+  }
+}
+
+@keyframes fh-pulse-ring {
+  from {
+    transform: scale(1);
+    opacity: 0.45;
+  }
+  70%,
+  to {
+    transform: scale(2.6);
+    opacity: 0;
   }
 }
 

@@ -66,6 +66,8 @@ export interface ErrorStateProps {
   /** Offers a retry button when provided. */
   onRetry?: () => void;
   retryLabel?: string;
+  /** A retry is in progress: the button shows a spinner and ignores presses. */
+  retrying?: boolean;
   /** Announce the error immediately (for errors that appear after an action). */
   announce?: boolean;
   headingLevel?: 2 | 3;
@@ -79,6 +81,7 @@ export function ErrorState({
   code,
   onRetry,
   retryLabel = "Try again",
+  retrying = false,
   announce = false,
   headingLevel = 2,
   className,
@@ -95,7 +98,13 @@ export function ErrorState({
       className={className}
       actions={
         onRetry && (
-          <Button variant="secondary" icon={<RotateCw aria-hidden="true" />} onPress={onRetry}>
+          <Button
+            variant="secondary"
+            icon={<RotateCw aria-hidden="true" />}
+            onPress={onRetry}
+            isPending={retrying}
+            pendingLabel="Trying again"
+          >
             {retryLabel}
           </Button>
         )

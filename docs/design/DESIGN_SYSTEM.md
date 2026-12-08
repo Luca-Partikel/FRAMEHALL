@@ -236,6 +236,7 @@ states, so components unmount only after their exit animation.
 | `--animate-toast-in` | `fh-toast-in var(--duration-slow) var(--ease-enter)` | Toast entering |
 | `--animate-shimmer` | `fh-shimmer 1.6s linear infinite` | Skeleton shimmer (only without reduced motion) |
 | `--animate-spin` | `fh-spin 0.9s linear infinite` | Spinner (only without reduced motion) |
+| `--animate-pulse-ring` | `fh-pulse-ring 2.4s var(--ease-standard) infinite` | Live "online" indicator (only without reduced motion) |
 
 ### 2.5 Artwork, layout and layering
 
@@ -319,7 +320,7 @@ axe check.
 | `Tooltip` | Supplementary hint | Never the only name of a control |
 | `Skeleton`, `PosterCardSkeleton`, `LoadingRegion` | Loading placeholders | Skeletons are hidden from assistive technology; the region announces what is loading once and sets `aria-busy` |
 | `Spinner` | Short waits | Indeterminate progress bar with a label |
-| `ErrorState` | Something failed | Human explanation, problem `code` from Core for support, retry action, optional `role="alert"` for errors that appear after an action |
+| `ErrorState` | Something failed | Human explanation, problem `code` from Core for support, retry action (pending while `retrying`), optional `role="alert"` for errors that appear after an action |
 | `EmptyState` | Nothing to show yet | Says why and offers the next step |
 | `ToastRegion`, `toast` | Confirmation of what happened | Landmark region (F6), at most three visible, 6 s timeout, errors stay until dismissed |
 | `Wordmark` | FRAMEHALL mark and logotype | Decorative; pair with a text alternative |
@@ -334,6 +335,9 @@ axe check.
   `ErrorState` so users can report it.
 - Loading: use skeletons that match the final layout for content, a spinner
   or a pending button for short actions.
+- Re-checks never replace an answer with a skeleton: an error stays on screen
+  (with a pending retry button) while Studio checks again, and old data stays
+  on screen, marked as out of date, when a re-check fails.
 - Every screen designs loading, empty and error states before it is reviewed.
 
 ## 4. Focus and keyboard

@@ -1,6 +1,6 @@
 # ADR-0008: Studio frontend stack
 
-- Status: Accepted (baseline 2026-12-08; WP-F1 details 2026-12-08)
+- Status: Accepted (baseline 2026-12-08; WP-F1 details 2026-12-08; WP-F3 details 2026-12-08)
 - Date: 2026-12-08
 - Owner: Frontend
 
@@ -34,6 +34,19 @@
 | End-to-end | Playwright against the production build (`vite preview`), projects for desktop, tablet and phone viewports, `@axe-core/playwright` | Responsive and accessibility checks on the real bundle |
 | Package manager | npm with a committed `package-lock.json`, `npm ci` in CI | Ships with Node.js; no extra tool to install |
 
+## WP-F3 decisions
+
+| Topic | Choice | Reason |
+| --- | --- | --- |
+| Server state | TanStack Query 5, one `QueryClient` per app | Caching, deduplication, background re-checks and retry policy in one place; the baseline decision |
+| HTTP client | `openapi-fetch` over generated `openapi-typescript` types | Paths, parameters and bodies are checked against Core's OpenAPI document at compile time; a thin `fetch` wrapper (a few kilobytes) with no generated runtime code |
+| Source of the types | A committed snapshot `studio/src/api/openapi.json` built from Core's application factory, until Core exports `core/openapi.json` (WP-B8); then the snapshot is a copy of that file | Studio can be built and type-checked without a running Core; CI regenerates the types and fails on drift |
+| `openapi-typescript` and TypeScript 6 | npm `overrides` lets it use the project's TypeScript | Its peer range still says TypeScript 5; the generator only uses stable compiler APIs and its output type-checks under 6.0 |
+| Errors | `ApiProblem` (RFC 9457 with Core's `code`, request ID, `Retry-After`) and `NetworkError` for lost connections and proxy error pages | Components branch on `code` only; one `describeError` gives consistent wording for error states and toasts |
+| Retries | Lost connections, `408` and `5xx` (except `501`) twice with backoff; never `4xx`, never mutations | Repeating a client error cannot succeed; repeating a write could apply it twice |
+| Browser session | Cookies only, as specified by WP-B2: `X-CSRF-Token` read from the `framehall_csrf` cookie on every unsafe request; on `401 token_expired` one shared refresh for all waiting requests, then a replay; signed-out codes end the session | Access and refresh tokens never reach JavaScript; concurrent requests share one refresh instead of racing Core's refresh-token rotation |
+| Bundling | Separate chunks for React and React Router, React Aria, and the data layer | Libraries change less often than Studio and stay cached across updates; keeps every chunk under the 500 kB warning |
+
 ## Alternatives considered
 
 - Next.js: server rendering adds a Node runtime to every installation without
@@ -48,6 +61,11 @@
   (date fields, tables, grid lists, toasts) and slower release activity.
 - Headless UI, Ariakit: smaller component sets.
 - Google Fonts CDN: rejected; it contacts a third party on every page load.
+- Orval or a hand-written client: Orval generates hooks and clients as code
+  that must be reviewed and kept in sync; a hand-written client duplicates
+  types, which the baseline decision rules out.
+- Bearer tokens in `localStorage` for the browser: rejected; any script
+  injection could read them. Core's cookie mode keeps them `HttpOnly`.
 
 ## Consequences
 
