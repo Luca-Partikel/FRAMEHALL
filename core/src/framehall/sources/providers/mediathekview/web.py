@@ -130,7 +130,7 @@ async def search(
         result = document["result"]
         raw_results = result["results"]
         info = result.get("queryInfo") or {}
-    except (ValueError, KeyError, TypeError):
+    except (ValueError, KeyError, TypeError, RecursionError):
         raise FetchError(FetchFailure.PROTOCOL) from None
     if not isinstance(raw_results, list):
         raise FetchError(FetchFailure.PROTOCOL)

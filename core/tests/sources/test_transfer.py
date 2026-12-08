@@ -12,7 +12,7 @@ import pytest
 from framehall.sources import UrlPolicy, validate_url
 from framehall.sources.http import FetchError, FetchFailure, SafeHttpClient, SafeResponse
 from framehall.sources.paths import PathRejectedError, PathRejection
-from framehall.sources.transfer import download_file, validator_of
+from framehall.sources.transfer import _open_regular, download_file, validator_of
 from tests.sources.conftest import FakeResolver
 from tests.sources.fake_http import FakeServer, media_file
 
@@ -108,6 +108,26 @@ async def test_a_partial_file_with_another_link_is_refused(
         await fetch(serve(), resolver, tmp_path)
     assert caught.value.reason is PathRejection.SPECIAL_FILE
     assert victim.read_bytes() == b"keep"
+
+
+async def test_a_validator_file_with_another_link_is_not_emptied(
+    resolver: FakeResolver, tmp_path: Path
+) -> None:
+    """Security review T-1: the link check comes before truncation."""
+    victim = tmp_path / "victim.txt"
+    victim.write_text("keep")
+    downloads = tmp_path / "downloads"
+    downloads.mkdir()
+    os.link(victim, downloads / "a.mp4.part.validator")
+    with pytest.raises(PathRejectedError) as caught:
+        await fetch(serve(etag='"v1"'), resolver, downloads)
+    assert caught.value.reason is PathRejection.SPECIAL_FILE
+    assert victim.read_text() == "keep"
+
+
+def test_truncation_needs_the_checked_path() -> None:
+    with pytest.raises(ValueError, match="truncate=True"):
+        _open_regular(Path("unused"), os.O_WRONLY | os.O_TRUNC)
 
 
 async def test_a_fifo_as_partial_file_neither_blocks_nor_is_used(
