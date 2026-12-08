@@ -17,6 +17,7 @@ import pytest
 from framehall_installer.plan.ownership import (
     bundle_problems,
     data_root_problems,
+    group_is_private,
     invoking_ids,
     path_problems,
 )
@@ -199,9 +200,15 @@ def bundle_tree(changes: dict[str, Entry] | None = None) -> FakeTree:
     return FakeTree(entries)
 
 
-def bundle(fake: FakeTree, environ: dict[str, str]) -> list[tuple[str, str]]:
+def bundle(
+    fake: FakeTree, environ: dict[str, str], *, private: bool = True
+) -> list[tuple[str, str]]:
     found = bundle_problems(
-        "/home/alex/fh/deploy", environ=environ, lstat=fake.lstat, realpath=fake.realpath
+        "/home/alex/fh/deploy",
+        environ=environ,
+        lstat=fake.lstat,
+        realpath=fake.realpath,
+        private_group=lambda _gid, _uid: private,
     )
     return [(problem.path, problem.reason) for problem in found]
 
@@ -241,6 +248,36 @@ def test_a_bundle_file_writable_by_others_or_a_shared_group_is_refused() -> None
         ("/home/alex/fh/deploy/caddy", "is writable by group 100"),
         ("/home/alex/fh/deploy/scripts/init-data-root.sh", "is writable by every user"),
     ]
+
+
+def test_group_write_needs_a_private_group() -> None:
+    # Security review I6-7: a shared primary group such as "users" is refused.
+    found = bundle(bundle_tree(), SUDO, private=False)
+    assert ("/home/alex/fh", "is writable by group 1000") in found
+    assert ("/home/alex/fh/deploy/compose.yaml", "is writable by group 1000") in found
+
+
+def test_group_is_private_reads_the_account_databases(monkeypatch: pytest.MonkeyPatch) -> None:
+    import grp
+    import pwd
+
+    groups = {
+        1000: grp.struct_group(("alex", "x", 1000, [])),
+        100: grp.struct_group(("users", "x", 100, ["alex", "sam"])),
+        1001: grp.struct_group(("shared", "x", 1001, [])),
+    }
+    accounts = [
+        pwd.struct_passwd(("alex", "x", 1000, 1000, "", "/home/alex", "/bin/sh")),
+        pwd.struct_passwd(("sam", "x", 1002, 1001, "", "/home/sam", "/bin/sh")),
+        pwd.struct_passwd(("kim", "x", 1003, 1001, "", "/home/kim", "/bin/sh")),
+    ]
+    monkeypatch.setattr(grp, "getgrgid", groups.__getitem__)
+    monkeypatch.setattr(pwd, "getpwuid", {a.pw_uid: a for a in accounts}.__getitem__)
+    monkeypatch.setattr(pwd, "getpwall", lambda: accounts)
+    assert group_is_private(1000, 1000)
+    assert not group_is_private(100, 1000)  # sam is a member
+    assert not group_is_private(1001, 1002)  # kim's primary group too
+    assert not group_is_private(4242, 1000)  # unknown group
 
 
 def test_invoking_ids() -> None:
