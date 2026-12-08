@@ -1,15 +1,15 @@
 name: Studio
 
+# Runs for every pull request and push, without `paths` filters, so that the
+# result job (Studio result) can be a required check: GitHub keeps a required
+# check pending when a `paths` filter skips its workflow. The `changes` job
+# decides with tools/ci_changes.py whether Studio changed; if not, the other
+# jobs are skipped and the result job passes.
+
 on:
   pull_request:
-    paths:
-      - "studio/**"
-      - ".github/workflows/ci-studio.yml"
   push:
     branches: ["**"]
-    paths:
-      - "studio/**"
-      - ".github/workflows/ci-studio.yml"
   workflow_dispatch:
 
 permissions:
@@ -24,8 +24,37 @@ defaults:
     working-directory: studio
 
 jobs:
+  changes:
+    name: Detect changes
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    defaults:
+      run:
+        working-directory: .
+    outputs:
+      run: ${{ steps.scope.outputs.run }}
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The comparison with the commit where a branch left main needs history.
+          fetch-depth: 0
+          persist-credentials: false
+
+      # core/openapi.json: the API types step compares Studio's snapshot with it.
+      - name: Decide whether Studio is affected
+        id: scope
+        run: >-
+          python3 tools/ci_changes.py detect --output "$GITHUB_OUTPUT"
+          'studio/**'
+          'core/openapi.json'
+          '.github/workflows/ci-studio.yml'
+          'tools/ci_changes.py'
+
   checks:
     name: Types, lint, unit tests and build
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.run != 'false' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -69,6 +98,8 @@ jobs:
 
   e2e:
     name: End-to-end and responsive checks
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.run != 'false' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -103,3 +134,26 @@ jobs:
           name: playwright-report
           path: studio/playwright-report
           retention-days: 7
+
+  result:
+    # The check to require in the ruleset for main. It fails when any job
+    # failed or was cancelled, and passes when every job passed or was skipped
+    # because Studio did not change.
+    name: Studio result
+    if: always()
+    needs: [changes, checks, e2e]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    defaults:
+      run:
+        working-directory: .
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Every job passed or was skipped
+        env:
+          NEEDS_JSON: ${{ toJSON(needs) }}
+        run: python3 tools/ci_changes.py results

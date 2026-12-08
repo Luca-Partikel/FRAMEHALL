@@ -1,17 +1,15 @@
 name: Core
 
+# Runs for every pull request and push, without `paths` filters, so that the
+# result job (Core result) can be a required check: GitHub keeps a required
+# check pending when a `paths` filter skips its workflow. The `changes` job
+# decides with tools/ci_changes.py whether Core changed; if not, the other
+# jobs are skipped and the result job passes.
+
 on:
   pull_request:
-    paths:
-      - "core/**"
-      - "deploy/compose.dev.yaml"
-      - ".github/workflows/ci-core.yml"
   push:
     branches: ["**"]
-    paths:
-      - "core/**"
-      - "deploy/compose.dev.yaml"
-      - ".github/workflows/ci-core.yml"
   workflow_dispatch:
 
 permissions:
@@ -22,8 +20,33 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  changes:
+    name: Detect changes
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      run: ${{ steps.scope.outputs.run }}
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The comparison with the commit where a branch left main needs history.
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Decide whether Core is affected
+        id: scope
+        run: >-
+          python3 tools/ci_changes.py detect --output "$GITHUB_OUTPUT"
+          'core/**'
+          'deploy/compose.dev.yaml'
+          '.github/workflows/ci-core.yml'
+          'tools/ci_changes.py'
+
   checks:
     name: Lint, types and tests
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.run != 'false' }}
     runs-on: ubuntu-24.04
     # The tests take about 10 minutes; a slow package mirror must not end the job.
     timeout-minutes: 35
@@ -133,3 +156,23 @@ jobs:
 
       - name: Tests
         run: uv run pytest
+
+  result:
+    # The check to require in the ruleset for main. It fails when any job
+    # failed or was cancelled, and passes when every job passed or was skipped
+    # because Core did not change.
+    name: Core result
+    if: always()
+    needs: [changes, checks]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Every job passed or was skipped
+        env:
+          NEEDS_JSON: ${{ toJSON(needs) }}
+        run: python3 tools/ci_changes.py results

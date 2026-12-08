@@ -1,19 +1,15 @@
 name: Installer
 
+# Runs for every pull request and push, without `paths` filters, so that the
+# result job (Installer result) can be a required check: GitHub keeps a
+# required check pending when a `paths` filter skips its workflow. The
+# `changes` job decides with tools/ci_changes.py whether the installer
+# changed; if not, the other jobs are skipped and the result job passes.
+
 on:
   pull_request:
-    paths:
-      - "installer/**"
-      # The installer deploys these files (its bundle) and its tests use them.
-      - "deploy/**"
-      - ".github/workflows/ci-installer.yml"
   push:
     branches: ["**"]
-    paths:
-      - "installer/**"
-      # The installer deploys these files (its bundle) and its tests use them.
-      - "deploy/**"
-      - ".github/workflows/ci-installer.yml"
   workflow_dispatch:
 
 permissions:
@@ -27,8 +23,34 @@ env:
   SHELLCHECK_IMAGE: docker.io/koalaman/shellcheck:v0.11.0@sha256:61862eba1fcf09a484ebcc6feea46f1782532571a34ed51fedf90dd25f925a8d
 
 jobs:
+  changes:
+    name: Detect changes
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      run: ${{ steps.scope.outputs.run }}
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The comparison with the commit where a branch left main needs history.
+          fetch-depth: 0
+          persist-credentials: false
+
+      # deploy/: the installer deploys these files (its bundle) and its tests use them.
+      - name: Decide whether the installer is affected
+        id: scope
+        run: >-
+          python3 tools/ci_changes.py detect --output "$GITHUB_OUTPUT"
+          'installer/**'
+          'deploy/**'
+          '.github/workflows/ci-installer.yml'
+          'tools/ci_changes.py'
+
   checks:
     name: Lint, types and tests (Python ${{ matrix.python }})
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.run != 'false' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     strategy:
@@ -66,6 +88,8 @@ jobs:
   detect:
     # Runs the real detection with each distribution's own python3 and tools.
     name: Detect on ${{ matrix.image }}
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.run != 'false' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     strategy:
@@ -105,6 +129,8 @@ jobs:
     # Docker's APT repository with the key bundled in the installer, on each
     # supported system, twice (the second run must change nothing).
     name: Install Docker on ${{ matrix.system }}
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.run != 'false' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     strategy:
@@ -155,7 +181,8 @@ jobs:
     # diagnose, repair, uninstall. The procedure for VMs is in
     # docs/INSTALLATION.md ("Testing the installer").
     name: Install, maintain and remove on the runner
-    needs: checks
+    needs: [changes, checks]
+    if: ${{ !cancelled() && needs.changes.outputs.run != 'false' && needs.checks.result == 'success' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -181,3 +208,23 @@ jobs:
 
       - name: Maintain end to end
         run: sudo env FRAMEHALL_E2E_DISPOSABLE=yes installer/tests/e2e/maintain-on-this-machine.sh
+
+  result:
+    # The check to require in the ruleset for main. It fails when any job
+    # failed or was cancelled, and passes when every job passed or was skipped
+    # because the installer did not change.
+    name: Installer result
+    if: always()
+    needs: [changes, checks, detect, docker-install, install]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Every job passed or was skipped
+        env:
+          NEEDS_JSON: ${{ toJSON(needs) }}
+        run: python3 tools/ci_changes.py results
