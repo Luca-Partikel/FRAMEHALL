@@ -800,7 +800,7 @@ days.
 
 | Endpoint | Notes |
 | --- | --- |
-| `GET /api/v1/items/{item_id}/artwork/{kind}` | `kind`: `poster`, `backdrop`, `logo`, `thumb`. The JPEG, PNG or WebP file (`X-Content-Type-Options: nosniff`). With the current `v`: `Cache-Control: private, max-age=31536000, immutable`; otherwise `private, no-cache`. An item the profile may not see: `404 item_not_found`; no such image: `404 artwork_not_found` |
+| `GET /api/v1/items/{item_id}/artwork/{kind}` | `kind`: `poster`, `backdrop`, `logo`, `thumb`. The JPEG, PNG or WebP file (`X-Content-Type-Options: nosniff`, `ETag`; `If-None-Match` with it answers `304`). With the current `v`: `Cache-Control: private, max-age=31536000, immutable`; otherwise `private, no-cache`. An item the profile may not see: `404 item_not_found`; no such image: `404 artwork_not_found` |
 | `GET /api/v1/people/{person_id}/image` | The person's photo, for profiles that may see at least one item crediting them; otherwise `404 artwork_not_found` |
 | `GET /api/v1/items/{item_id}/match-candidates` | `libraries.manage`. `{"metadata_state", "provider", "provider_id", "candidates": [{"provider", "provider_id", "media_type", "title", "original_title", "year", "overview", "score"}]}`; candidates are kept while the match is uncertain (`needs_confirmation`), up to 10 |
 | `POST /api/v1/items/{item_id}/match` | `libraries.manage`. `{"provider": "tmdb", "provider_id": "879"}` → `202 {"job_id"}`. Applies that entry, also to an edited item. A waiting match takes the newest pick; one already running answers `409 metadata_match_in_progress`. A provider that is not set up or has no such kind of entry (TVmaze and movies): `422 metadata_provider_unsupported` |

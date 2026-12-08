@@ -12,6 +12,7 @@ from __future__ import annotations
 import os
 import re
 import secrets
+import stat
 import uuid
 from pathlib import Path
 from typing import Final
@@ -20,6 +21,7 @@ import structlog
 
 from framehall.config import Settings
 from framehall.library.models import ARTWORK_FILE_PATTERN, ArtworkKind
+from framehall.media import OpenMediaFile
 from framehall.metadata import ImageKind
 
 log = structlog.get_logger(__name__)
@@ -48,6 +50,44 @@ def artwork_path(settings: Settings, file_name: str) -> Path:
         msg = "not a stored artwork file name"
         raise ValueError(msg)
     return artwork_dir(settings) / file_name[:2] / file_name
+
+
+_DIRECTORY_FLAGS: Final = os.O_RDONLY | os.O_CLOEXEC | os.O_DIRECTORY | os.O_NOFOLLOW
+_FILE_FLAGS: Final = os.O_RDONLY | os.O_CLOEXEC | os.O_NOFOLLOW | os.O_NOCTTY | os.O_NONBLOCK
+
+
+def open_artwork(settings: Settings, file_name: str) -> OpenMediaFile | None:
+    """Open a stored image for serving, following no link below the data folder
+    (Security MA-2): the worker that writes the store talks to the internet,
+    while Core can read its configuration. ``None`` if it is not a regular file
+    there (blocking)."""
+    path = artwork_path(settings, file_name)
+    try:
+        # <data>/metadata is a mount point; below it, nothing may be a link.
+        directory = os.open(
+            settings.data_dir / "metadata", os.O_RDONLY | os.O_CLOEXEC | os.O_DIRECTORY
+        )
+    except OSError:
+        return None
+    try:
+        for part in ("artwork", file_name[:2]):
+            inner = os.open(part, _DIRECTORY_FLAGS, dir_fd=directory)
+            os.close(directory)
+            directory = inner
+        fd = os.open(file_name, _FILE_FLAGS, dir_fd=directory)
+    except OSError:
+        return None
+    finally:
+        os.close(directory)
+    try:
+        info = os.fstat(fd)
+    except OSError:
+        os.close(fd)
+        return None
+    if not stat.S_ISREG(info.st_mode):
+        os.close(fd)
+        return None
+    return OpenMediaFile(fd=fd, path=path, size=info.st_size, mtime_ns=info.st_mtime_ns)
 
 
 def write_artwork(settings: Settings, data: bytes, content_type: str) -> str:

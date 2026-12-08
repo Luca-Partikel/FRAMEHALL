@@ -224,8 +224,10 @@ def test_metadata_settings(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> N
 def test_metadata_settings_are_checked(values: dict[str, str]) -> None:
     with pytest.raises(ValidationError) as raised:
         Settings.model_validate({"database_url": DB_URL, **values})
-    # What `framehall` prints (the messages) never repeats a refused key.
+    # Neither what `framehall` prints (the messages) nor the whole error
+    # repeats a refused value (Security MA-3).
     assert all("not-a-key" not in str(error["msg"]) for error in raised.value.errors())
+    assert "not-a-key" not in str(raised.value)
 
 
 def test_an_empty_tmdb_key_file_means_no_key(

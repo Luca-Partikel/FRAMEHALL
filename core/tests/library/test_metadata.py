@@ -771,6 +771,90 @@ async def test_provider_errors(
     assert retried.value.code == ProviderRateLimitedError.code
 
 
+async def test_provider_text_loses_control_characters(
+    sessions: Sessions,
+    settings: Settings,
+    catalogue: Catalogue,
+    db_engine: AsyncEngine,
+    provider: FakeProvider,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Security MA-1: PostgreSQL refuses NUL; bidi overrides disguise text."""
+    await _only(db_engine, catalogue, "hook", "matrix")
+    provider.found["Hook"] = [candidate("879", "Hook", 1991, MediaType.MOVIE)]
+    provider.found["The Matrix"] = [candidate("603", "The Matrix", 1999, MediaType.MOVIE)]
+    provider.entries["879"] = hook_details(
+        title="Hook\x00\u202e",
+        overview="Line one\x00.\r\n\r\nLine\x1b two\u2066.",
+        tagline="\x07What if?",
+        genres=("Adven\x00ture", "\x00"),
+    )
+    provider.entries["603"] = hook_details(provider_id="603", title="The Matrix", year=1999)
+    result, _ = await run(sessions, settings, MetadataPayload(library_id=catalogue.library_id))
+    assert result.matched == 2
+    hook = await _item(sessions, catalogue.ids["hook"])
+    assert (hook.title, hook.tagline, hook.genres) == ("Hook", "What if?", ["Adventure"])
+    assert hook.overview == "Line one.\n\nLine two."
+
+    # Should a value still be refused, that item waits and the others go on.
+    monkeypatch.setattr(matching, "_long_text", lambda value, limit=0: value)
+    provider.entries["879"] = hook_details(overview="Broken\x00")
+    result, _ = await run(
+        sessions, settings, MetadataPayload(library_id=catalogue.library_id, refresh=True)
+    )
+    assert result.refreshed == 1  # The Matrix
+    hook = await _item(sessions, catalogue.ids["hook"])
+    assert hook.overview == "Line one.\n\nLine two."
+
+
+async def test_images_are_served_only_as_regular_files_in_the_store(
+    sessions: Sessions,
+    settings: Settings,
+    catalogue: Catalogue,
+    db_engine: AsyncEngine,
+    provider: FakeProvider,
+    client: httpx.AsyncClient,
+    viewer: dict[str, str],
+    tmp_path: Path,
+) -> None:
+    """Security MA-2: the store is written by the worker that talks to the internet."""
+    await _only(db_engine, catalogue, "hook")
+    provider.found["Hook"] = [candidate("879", "Hook", 1991, MediaType.MOVIE)]
+    provider.entries["879"] = hook_details()
+    await run(sessions, settings, MetadataPayload(library_id=catalogue.library_id))
+    hook = catalogue.ids["hook"]
+    artwork = await _artwork(sessions, hook)
+    poster = f"/api/v1/items/{hook}/artwork/poster?v=1"
+
+    response = await client.get(poster, headers=viewer)
+    assert response.status_code == 200
+    etag = response.headers["etag"]
+    again = await client.get(poster, headers={**viewer, "If-None-Match": etag})
+    assert again.status_code == 304
+    assert again.content == b""
+
+    secret = tmp_path / "secret.txt"
+    secret.write_text("not an image")
+    # The poster file replaced by a link to a secret.
+    path = store.artwork_path(settings, artwork[ArtworkKind.POSTER].file_name)
+    path.unlink()
+    path.symlink_to(secret)
+    assert (await client.get(poster, headers=viewer)).status_code == 404
+    # A shard folder replaced by a link to another folder holding the same name.
+    backdrop = store.artwork_path(settings, artwork[ArtworkKind.BACKDROP].file_name)
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    backdrop.rename(elsewhere / backdrop.name)
+    shard = backdrop.parent
+    for entry in shard.iterdir():
+        entry.rename(elsewhere / entry.name)
+    shard.rmdir()
+    shard.symlink_to(elsewhere)
+    response = await client.get(f"/api/v1/items/{hook}/artwork/backdrop?v=1", headers=viewer)
+    assert response.status_code == 404
+    assert response.json()["code"] == "artwork_not_found"
+
+
 async def test_no_providers_means_nothing_to_do(
     sessions: Sessions,
     settings: Settings,
