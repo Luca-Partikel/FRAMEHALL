@@ -17,6 +17,7 @@ from framehall.jobs.types import JOB_TYPES, JobTypeRegistry
 JOB_MODULES: tuple[str, ...] = (
     "framehall.library.scan",
     "framehall.library.keyframes",
+    "framehall.media.streaming.jobs",
 )
 
 
