@@ -5,9 +5,11 @@
 # Compose project into it the way the installer will, and checks:
 #   1. direct mode: migrations run once, Core becomes healthy and ready, every
 #      container runs hardened as its own non-root user, PostgreSQL and Valkey
-#      are unpublished and Valkey requires its password; the worker takes jobs
-#      from its queues, has no route out, runs FFprobe, and sees the media at
-#      the same path as Core, read-only in both;
+#      are unpublished and Valkey requires its password; the worker and the
+#      transcoder take jobs from their queues, have no route out and run
+#      FFprobe and FFmpeg; Core, the worker and the transcoder see the media
+#      at the same path, read-only; the transcoder writes transcode/, which
+#      Core reads but cannot change;
 #   2. data survives `docker compose down` and a new `up`;
 #   3. managed Caddy mode: Core is unpublished and ready over HTTPS with a
 #      certificate from Caddy's internal CA, by host name and by IP address;
@@ -118,7 +120,7 @@ check_hardening() {
     hardening=$($sudo docker inspect --format \
         '{{.Config.User}} {{.HostConfig.ReadonlyRootfs}} {{.HostConfig.CapDrop}} {{.HostConfig.CapAdd}} {{.HostConfig.SecurityOpt}}' \
         "$container")
-    printf '%-9s %s\n' "$1:" "$hardening"
+    printf '%-11s %s\n' "$1:" "$hardening"
     case $hardening in
         "$2:$2 true [ALL] [] [no-new-privileges:true]") ;;
         *) fail "$1 is not hardened as expected" ;;
@@ -147,39 +149,63 @@ compose up --detach --wait --wait-timeout 180
     || fail "the migrate service did not exit with 0"
 check_ready "http://127.0.0.1:$core_port"
 
-log "checking that PostgreSQL, Valkey and the worker are not published"
+log "checking that PostgreSQL, Valkey, the worker and the transcoder are not published"
 check_unpublished postgres
 check_unpublished valkey
 check_unpublished worker
+check_unpublished transcoder
 
 log "checking the container hardening (user, read-only, capabilities)"
 check_hardening core 10001
 check_hardening worker 10001
+check_hardening transcoder 10001
 check_hardening postgres 999
 check_hardening valkey 999
 
-log "checking the worker"
-started=""
-for _ in $(seq 1 30); do
-    started=$(compose logs --no-color --no-log-prefix worker | grep -F worker_started || true)
-    [ -n "$started" ] && break
-    sleep 1
-done
-printf '%s\n' "$started"
-case $started in
-    *'"default": 2'*'"media": 1'* | *"'default': 2"*"'media': 1"*) ;;
-    *) fail "the worker did not start on the default and media queues" ;;
-esac
-# shellcheck disable=SC2016 # a Go template, not shell
-networks=$($sudo docker inspect --format '{{range $name, $_ := .NetworkSettings.Networks}}{{$name}} {{end}}' \
-    "$(compose ps --quiet worker)")
-printf 'worker networks: %s\n' "$networks"
-[ "$networks" = "${project}_backend " ] || fail "the worker is on other networks than backend"
-compose exec -T worker ffprobe -hide_banner -version | sed -n 1p
+# check_worker SERVICE QUEUES_IN_THE_LOG
+check_worker() {
+    started=""
+    for _ in $(seq 1 30); do
+        started=$(compose logs --no-color --no-log-prefix "$1" | grep -F worker_started || true)
+        [ -n "$started" ] && break
+        sleep 1
+    done
+    printf '%s\n' "$started"
+    case $started in
+        *"\"queues\": {$2}"*) ;;
+        *) fail "$1 did not start on the queues {$2}" ;;
+    esac
+    # shellcheck disable=SC2016 # a Go template, not shell
+    networks=$($sudo docker inspect \
+        --format '{{range $name, $_ := .NetworkSettings.Networks}}{{$name}} {{end}}' \
+        "$(compose ps --quiet "$1")")
+    printf '%s networks: %s\n' "$1" "$networks"
+    [ "$networks" = "${project}_backend " ] || fail "$1 is on other networks than backend"
+}
 
-log "checking that Core and the worker see the media read-only at the same path"
+log "checking the worker and the transcoder"
+check_worker worker '"default": 2, "media": 1'
+compose exec -T worker ffprobe -hide_banner -version | sed -n 1p
+check_worker transcoder '"transcode": 2'
+compose exec -T transcoder ffmpeg -hide_banner -version | sed -n 1p
+
+log "checking that the transcoder writes transcode/ and Core can only read it"
+compose exec -T transcoder sh -c 'printf "segment\n" > /srv/framehall/transcode/stack-test-segment'
+[ "$(compose exec -T core cat /srv/framehall/transcode/stack-test-segment)" = segment ] \
+    || fail "Core cannot read what the transcoder wrote"
+if denied=$(compose exec -T core sh -c ': > /srv/framehall/transcode/written-by-core' 2>&1); then
+    fail "Core could write into transcode/"
+fi
+printf 'core: %s\n' "$denied"
+case $denied in
+    *"Read-only file system"*) ;;
+    *) fail "core: writing into transcode/ failed for another reason" ;;
+esac
+compose exec -T transcoder rm /srv/framehall/transcode/stack-test-segment
+
+log "checking that Core, the worker and the transcoder see the media read-only at the same path"
 $sudo sh -c "printf 'stack test\n' > '$root/media/stack-test-file.txt'"
-for service in core worker; do
+for service in core worker transcoder; do
     seen=$(compose exec -T "$service" cat /srv/framehall/media/stack-test-file.txt) \
         || fail "$service cannot read /srv/framehall/media"
     [ "$seen" = "stack test" ] || fail "$service sees other media: $seen"

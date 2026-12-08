@@ -17,6 +17,7 @@
 #   media/           the user's media, read-only for Core and worker   root
 #                    (FRAMEHALL_MEDIA_ROOT puts it elsewhere, e.g. a NAS)
 #   metadata/ transcode/ cache/ downloads/                            10001
+#                    (transcode/: written by the transcoder, read-only for Core)
 #   backups/ logs/                                                     root
 #
 # Every container runs as a non-root user with a read-only root filesystem,
@@ -134,7 +135,8 @@ services:
       - ${FRAMEHALL_DATA_ROOT}/config/core:/srv/framehall/config
       - ${FRAMEHALL_MEDIA_ROOT:-${FRAMEHALL_DATA_ROOT}/media}:/srv/framehall/media:ro
       - ${FRAMEHALL_DATA_ROOT}/metadata:/srv/framehall/metadata
-      - ${FRAMEHALL_DATA_ROOT}/transcode:/srv/framehall/transcode
+      # Core serves HLS segments that the transcoder writes; it never writes here.
+      - ${FRAMEHALL_DATA_ROOT}/transcode:/srv/framehall/transcode:ro
       - ${FRAMEHALL_DATA_ROOT}/cache:/srv/framehall/cache
     depends_on:
       migrate:
@@ -149,8 +151,8 @@ services:
   worker:
     <<: *core
     # Background jobs (ADR-0003, ADR-0005), such as library scans, which run
-    # FFprobe here. The queues that need more join with their jobs: transcode
-    # (transcode/ and GPU devices) and sources (downloads/ and internet access).
+    # FFprobe here. The sources queue (downloads/ and internet access) joins
+    # with its jobs.
     command: ["worker"]
     environment:
       <<: *core-environment
@@ -174,6 +176,32 @@ services:
     # finish before the worker hands it back to the queue.
     stop_grace_period: 45s
     # No route out: PostgreSQL and Valkey are all it talks to.
+    networks: [backend]
+    restart: unless-stopped
+
+  transcoder:
+    <<: *core
+    # The transcode queue: FFmpeg for HLS sessions (Media Engine) runs here,
+    # never in Core, and writes segments into transcode/, which Core serves.
+    # GPU devices for hardware encoding are given to this service only
+    # (ADR-0003), once FRAMEHALL supports them.
+    command: ["worker"]
+    environment:
+      <<: *core-environment
+      FRAMEHALL_WORKER_QUEUES: transcode=2
+    volumes:
+      - ${FRAMEHALL_MEDIA_ROOT:-${FRAMEHALL_DATA_ROOT}/media}:/srv/framehall/media:ro
+      - ${FRAMEHALL_DATA_ROOT}/transcode:/srv/framehall/transcode
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      postgres:
+        condition: service_healthy
+      valkey:
+        condition: service_healthy
+    healthcheck:
+      disable: true
+    stop_grace_period: 45s
     networks: [backend]
     restart: unless-stopped
 
