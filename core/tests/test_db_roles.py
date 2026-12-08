@@ -28,6 +28,7 @@ from tests.conftest import SettingsFactory
 from tests.test_migrations import _cli
 
 BEFORE_ROLE = "b3f1c2a9d0e4"
+BEFORE_ROW_SECURITY = "138ee0200c0d"
 
 
 async def _is_superuser(connection: AsyncConnection) -> bool:
@@ -205,7 +206,15 @@ async def test_the_downgrade_takes_the_grants_back(empty_database_url: str) -> N
         await migrations.upgrade(settings)
         async with engine.connect() as connection:
             assert ("jobs", "UPDATE") in await _table_privileges(connection)
+            assert ("libraries", "UPDATE") not in await _table_privileges(connection)
             assert await _granted_connect(connection)
+            assert await _row_security(connection) == {"jobs", "job_events"}
+
+        await migrations.downgrade(settings, BEFORE_ROW_SECURITY)
+        async with engine.connect() as connection:
+            assert ("libraries", "UPDATE") in await _table_privileges(connection)
+            assert await _row_security(connection) == set()
+            assert not await connection.scalar(text("SELECT count(*) FROM pg_policies"))
 
         await migrations.downgrade(settings, BEFORE_ROLE)
         async with engine.connect() as connection:
@@ -222,6 +231,45 @@ async def test_the_downgrade_takes_the_grants_back(empty_database_url: str) -> N
             assert ("jobs", "UPDATE") in await _table_privileges(connection)
     finally:
         await engine.dispose()
+
+
+async def test_a_role_with_more_than_its_grants_is_reported(
+    make_settings: SettingsFactory, db_engine: AsyncEngine
+) -> None:
+    """Security DR-3: an administrator who made the role may have given it more."""
+    settings = make_settings()
+    assert await migrations.check_role_privileges(settings) == []
+    group = "framehall_test_group"
+    async with db_engine.connect() as connection:
+        if not await _is_superuser(connection):
+            pytest.skip("giving the role BYPASSRLS needs a superuser")
+        await connection.exec_driver_sql(f"DROP ROLE IF EXISTS {group}")
+        await connection.exec_driver_sql(f"CREATE ROLE {group} NOLOGIN")
+        await connection.exec_driver_sql(f"GRANT {group} TO {DOWNLOADER_ROLE}")
+        await connection.exec_driver_sql(f"ALTER ROLE {DOWNLOADER_ROLE} CREATEDB BYPASSRLS")
+        await connection.commit()
+    try:
+        assert await migrations.check_role_privileges(settings) == [
+            "CREATEDB",
+            "BYPASSRLS",
+            f"member of {group}",
+        ]
+    finally:
+        async with db_engine.connect() as connection:
+            await connection.exec_driver_sql(f"ALTER ROLE {DOWNLOADER_ROLE} NOCREATEDB NOBYPASSRLS")
+            await connection.exec_driver_sql(f"DROP ROLE {group}")
+            await connection.commit()
+    assert await migrations.check_role_privileges(settings) == []
+
+
+async def _row_security(connection: AsyncConnection) -> set[str]:
+    rows = await connection.scalars(
+        text(
+            "SELECT relname FROM pg_class WHERE relname IN ('jobs', 'job_events') "
+            "AND relrowsecurity"
+        )
+    )
+    return set(rows)
 
 
 async def test_a_user_who_may_not_create_roles_needs_the_role_made_first(

@@ -53,12 +53,13 @@ def _serve(settings: Settings, host: str, port: int) -> int:
 
 
 def _migrate(settings: Settings) -> int:
-    from framehall.db.migrations import apply_role_logins, upgrade
+    from framehall.db.migrations import apply_role_logins, check_role_privileges, upgrade
 
     configure_logging(settings)
     asyncio.run(upgrade(settings))
     if asyncio.run(apply_role_logins(settings)):
         structlog.get_logger(__name__).info("database_role_login_set", role="framehall_downloader")
+    asyncio.run(check_role_privileges(settings))
     return 0
 
 

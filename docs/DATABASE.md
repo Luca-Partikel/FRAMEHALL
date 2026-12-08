@@ -100,8 +100,9 @@ sessions and keyframes), `68ed4bc18a2d` (episodes' own age rating),
 `7079a1db8054` (watchlists), `b3f1c2a9d0e4` (scans asked for during a
 scan), `b19017ef7648` (the downloader's database role, see
 [Database roles](#database-roles)), `20a8d612299a` (WP-S5, source
-providers, downloads and import roots) and `138ee0200c0d` (WP-B11:
-metadata, artwork, people and ratings). All ids are UUIDv7, all
+providers, downloads and import roots), `138ee0200c0d` (WP-B11:
+metadata, artwork, people and ratings) and `3b7e41a3071a` (row-level
+security and column grants for the downloader's role). All ids are UUIDv7, all
 timestamps `timestamptz`.
 
 ### `server_instance`
@@ -543,9 +544,9 @@ that can use only what those jobs need:
 
 | Table | Privileges | Why |
 | --- | --- | --- |
-| `jobs` | `SELECT`, `INSERT`, `UPDATE`, `DELETE` | Claim, lease, retry and finish jobs; enqueue; delete finished jobs after the retention time |
-| `job_events` | `SELECT`, `INSERT` | Record transitions. They are deleted with their job by the foreign key, which runs as the table owner |
-| `libraries` | `SELECT`, `UPDATE` | Find the library of an import root and ask for its scan (`scan_state`, `scan_job_id`, `scan_again`) |
+| `jobs` | `SELECT`, `INSERT`, `UPDATE`, `DELETE`, limited by row-level security | Claim, lease, retry and finish jobs; enqueue; delete finished jobs after the retention time |
+| `job_events` | `SELECT`, `INSERT`, limited by row-level security | Record transitions. They are deleted with their job by the foreign key, which runs as the table owner |
+| `libraries` | `SELECT`; `UPDATE` of `scan_state`, `scan_job_id`, `scan_again`, `updated_at` only | Find the library of an import root and ask for its scan |
 | `library_roots` | `SELECT` | Check the import root (Security IR-1) |
 | `source_providers` | `SELECT` | Load the providers' settings for each attempt |
 | `source_downloads` | `SELECT`, `UPDATE` | Claim attempts, write progress and results; Core creates the rows |
@@ -554,6 +555,22 @@ that can use only what those jobs need:
 Nothing else: no accounts, sessions, profiles, audit log or catalogue.
 `CONNECT` on the database and `USAGE` on `public` are granted with the first
 table.
+
+**Row-level security** (Security DR-1) on `jobs` and `job_events` keeps the
+role to its own queue. Policies for `framehall_downloader` only; Core and
+the other workers connect as the owner, which row-level security does not
+restrict:
+
+| Table | Command | Rows |
+| --- | --- | --- |
+| `jobs` | `SELECT` | `queue = 'sources'`, or scans (`type = 'library.scan' AND queue = 'media'`): queueing a scan returns it and finds a waiting one |
+| `jobs` | `INSERT` | The same: its own jobs, and a scan after an import |
+| `jobs` | `UPDATE`, `DELETE` | `queue = 'sources'` only, before and after the change |
+| `job_events` | `SELECT`, `INSERT` | Events of a job it may see |
+
+So it cannot read other queues' payloads, cancel or change their runs, or
+hand the workers that run as the owner (worker, transcoder) any job but a
+library scan.
 
 - **Roles belong to the cluster, grants to a database.** Migrations create
   the role with `NOLOGIN` if it does not exist yet and grant per table with
@@ -574,8 +591,13 @@ table.
   administrator then runs `CREATE ROLE framehall_downloader NOLOGIN` once and
   the migration goes through (the end-to-end harness does this). Setting the
   password always needs `CREATEROLE`.
+- **More than its grants.** An administrator who creates the role may give
+  it attributes (`SUPERUSER`, `CREATEROLE`, `CREATEDB`, `BYPASSRLS`,
+  `REPLICATION`) or other roles. `framehall migrate` then logs the warning
+  `database_role_too_powerful` with what to take back (Security DR-3).
 - A table added later that downloader jobs use gets its grant in the
-  migration that creates it. The test
+  migration that creates it (`grant_columns_to_downloader` for single
+  columns). The test
   `tests/library/test_downloader_role.py` lists the role's complete set of
   privileges.
 

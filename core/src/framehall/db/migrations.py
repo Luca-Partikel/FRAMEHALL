@@ -16,7 +16,7 @@ from sqlalchemy import Connection, text
 from sqlalchemy.ext.asyncio import AsyncConnection
 
 from framehall.config import Settings
-from framehall.db.roles import DOWNLOADER_ROLE, enable_downloader_login
+from framehall.db.roles import DOWNLOADER_ROLE, downloader_role_problems, enable_downloader_login
 from framehall.db.session import create_engine
 
 log = structlog.get_logger(__name__)
@@ -106,6 +106,25 @@ async def apply_role_logins(settings: Settings) -> bool:
         # The migrations create it; someone dropped it since.
         log.warning("database_role_missing", role=DOWNLOADER_ROLE)
     return enabled
+
+
+async def check_role_privileges(settings: Settings) -> list[str]:
+    """Warn when a restricted role can do more than its grants (Security DR-3)."""
+    engine = create_engine(settings)
+    try:
+        async with engine.connect() as connection:
+            problems = await downloader_role_problems(connection)
+    finally:
+        await engine.dispose()
+    if problems:
+        log.warning(
+            "database_role_too_powerful",
+            role=DOWNLOADER_ROLE,
+            problems=problems,
+            hint=f"ALTER ROLE {DOWNLOADER_ROLE} NOSUPERUSER NOCREATEROLE NOCREATEDB "
+            "NOBYPASSRLS NOREPLICATION, and REVOKE the other roles from it",
+        )
+    return problems
 
 
 async def downgrade(settings: Settings, revision: str = "base") -> None:
