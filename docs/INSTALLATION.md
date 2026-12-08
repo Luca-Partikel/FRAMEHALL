@@ -84,7 +84,10 @@ the complete plan and asks once more before it changes anything. Then it:
    configured name, verified against the internal certificate authority.
 
 At the end it shows the addresses, the root certificate that devices need to
-trust, and the one-time **setup token** for creating the first administrator
+trust with its SHA-256 fingerprint (FRAMEHALL's apps download the root from
+`https://<address>/.well-known/framehall/root-ca.crt` and show the same
+fingerprint: accept it only if both match), and the one-time **setup token**
+for creating the first administrator
 in the browser (the token appears once on screen and is never logged; until
 setup is done Core keeps it in `<data>/config/core/setup-token`).
 
@@ -255,8 +258,9 @@ that backup are replaced; the safety backup keeps them.
 ### Repair and diagnostics
 
 `diagnose` reports the installation state, Docker, free space, the data
-directory, each container's health, readiness, backups and leftovers of
-earlier restores; it exits with 1 when it finds a problem. `--output FILE`
+directory, each container's health, readiness, the root certificate's
+fingerprint, backups and leftovers of earlier restores; it exits with 1 when
+it finds a problem. `--output FILE`
 also writes recent container and installer logs to a new root-only file for
 a bug report; it contains paths and addresses but no passwords.
 

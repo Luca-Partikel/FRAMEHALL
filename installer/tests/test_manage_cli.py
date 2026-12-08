@@ -26,6 +26,7 @@ from framehall_installer.plan.ready import NotReadyError, ReadyTarget
 from framehall_installer.plan.state import InstallState, InstallStatus
 from framehall_installer.unattended import EXIT_BLOCKED, EXIT_FAILED, EXIT_OK
 from tests.fakes import FakeCommands
+from tests.helpers import ROOT_CA_FINGERPRINT
 from tests.manage_support import DEPLOY, make_commands, make_installation, make_settings
 from tests.tui_support import fixture_report
 
@@ -280,8 +281,11 @@ def _diagnose(
     state: InstallState | None = None,
     report_change: dict[str, object] | None = None,
     ownership: object = lambda root: (),
+    root_ca: bool = True,
 ) -> list[diagnose.Section]:
     installation = make_installation(tmp_path)
+    if not root_ca:
+        Path(installation.data_root, CA_ROOT_CERTIFICATE).unlink()
     report, _ = fixture_report()
     if report_change:
         report = replace(report, **report_change)  # type: ignore[arg-type]
@@ -308,6 +312,16 @@ def test_a_healthy_installation_has_no_problems(tmp_path: Path) -> None:
     lines = diagnose.render(sections)
     assert lines[-1] == "No problems found."
     assert "  [     ok] core: Up 2 minutes (healthy)" in lines
+    assert any(
+        line.endswith(f"/root.crt, SHA-256 fingerprint {ROOT_CA_FINGERPRINT}") for line in lines
+    )
+
+
+def test_a_missing_root_certificate_is_a_problem(tmp_path: Path) -> None:
+    problems = _problems(_diagnose(tmp_path, root_ca=False))
+    assert len(problems) == 1
+    assert problems[0].startswith("root certificate ")
+    assert problems[0].endswith("/root.crt cannot be read")
 
 
 def test_diagnostics_name_each_problem_with_a_hint(tmp_path: Path) -> None:

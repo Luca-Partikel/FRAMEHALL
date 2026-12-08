@@ -50,6 +50,15 @@ check_ready https://127.0.0.1/health/ready --cacert "$ca"
 [ "$(curl --silent --noproxy '*' -o /dev/null -w '%{http_code}' http://127.0.0.1/)" = 308 ] ||
     fail "HTTP does not redirect to HTTPS"
 check_token_not_shown "$work/install.out"
+# The apps download the root and show its fingerprint; the summary prints the same.
+fingerprint=$(openssl x509 -in "$ca" -noout -fingerprint -sha256 | sed 's/^[^=]*=//')
+root_ca_url=https://framehall.test/.well-known/framehall/root-ca.crt
+grep -qF "Its SHA-256 fingerprint is $fingerprint. FRAMEHALL's apps download it from $root_ca_url" \
+    "$work/install.out" || fail "the summary does not give the root's fingerprint and address"
+curl --fail --silent --show-error --noproxy '*' --cacert "$ca" -o "$work/served-root.crt" \
+    https://127.0.0.1/.well-known/framehall/root-ca.crt
+cmp -s "$work/served-root.crt" "$ca" || fail "Caddy serves another root certificate"
+echo "root certificate served and printed, SHA-256 $fingerprint"
 
 log "2. a second installation is refused"
 if installer --yes --data-root "$data_root" --image "$image" >"$work/again.out" 2>&1; then

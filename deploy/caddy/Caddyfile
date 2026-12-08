@@ -19,5 +19,33 @@
 		issuer {$FRAMEHALL_TLS_ISSUER}
 	}
 	encode zstd gzip
-	reverse_proxy core:8080
+
+	# The internal root certificate (public, never its key) for FRAMEHALL's
+	# apps: devices such as Apple TV cannot easily install a root, so the
+	# apps download it here, show its SHA-256 fingerprint for the user to
+	# compare with the installer's, and pin it. Only with the internal
+	# issuer; otherwise the address answers 404.
+	@root_ca_internal {
+		path /.well-known/framehall/root-ca.crt
+		expression `"{$FRAMEHALL_TLS_ISSUER}" == "internal"`
+	}
+	@root_ca_other {
+		path /.well-known/framehall/root-ca.crt
+		expression `"{$FRAMEHALL_TLS_ISSUER}" != "internal"`
+	}
+	handle @root_ca_internal {
+		# One fixed file: no other path in the CA directory can be reached.
+		root * /data/caddy/pki/authorities/local
+		rewrite * /root.crt
+		header Content-Type application/x-pem-file
+		header Cache-Control no-cache
+		header X-Content-Type-Options nosniff
+		file_server
+	}
+	handle @root_ca_other {
+		respond 404
+	}
+	handle {
+		reverse_proxy core:8080
+	}
 }

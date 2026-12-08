@@ -19,6 +19,7 @@ from framehall_installer.detect.docker import DockerState
 from framehall_installer.detect.report import SystemReport
 from framehall_installer.manage.backup import RESERVE_BYTES, list_backups, size_text
 from framehall_installer.manage.maintenance import LEFTOVER_PATTERNS
+from framehall_installer.plan.certificate import file_fingerprint
 from framehall_installer.plan.commands import CommandFailedError, Commands
 from framehall_installer.plan.executor import compose_argv
 from framehall_installer.plan.ownership import OwnershipProblem
@@ -187,11 +188,26 @@ def _readiness(state: InstallState, check: ReadyCheck) -> Section:
     try:
         check(target)
     except NotReadyError as exc:
-        return Section(
-            "Readiness",
-            (Finding(f"{target.url}: {exc}", True, "Check the services above and their logs"),),
+        ready = Finding(f"{target.url}: {exc}", True, "Check the services above and their logs")
+    else:
+        ready = Finding(f"{target.url}: ready")
+    return Section("Readiness", (ready, *_root_certificate(target.ca_file)))
+
+
+def _root_certificate(path: str | None) -> tuple[Finding, ...]:
+    """The internal CA's root and its fingerprint, which apps show for comparison."""
+    if path is None:
+        return ()
+    fingerprint = file_fingerprint(path)
+    if fingerprint is None:
+        return (
+            Finding(
+                f"root certificate {path} cannot be read",
+                True,
+                "Caddy creates it when it starts: check the caddy service and its log",
+            ),
         )
-    return Section("Readiness", (Finding(f"{target.url}: ready"),))
+    return (Finding(f"root certificate {path}, SHA-256 fingerprint {fingerprint}"),)
 
 
 def _backups(data_root: str) -> Section:
