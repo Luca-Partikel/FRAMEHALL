@@ -40,6 +40,7 @@ from framehall.library.roots import (
     is_within,
     media_roots,
     overlaps,
+    protected_dirs,
     resolve_inside_roots,
     resolve_library_root,
 )
@@ -69,6 +70,20 @@ class LibraryRootInUseError(AppError):
             "library_root_in_use",
             "A folder is, contains or lies inside a folder of a library (or of this request).",
         )
+
+
+class ImportRootError(AppError):
+    """A folder that may not take imports (Security IR-1); ``reason`` says why."""
+
+    def __init__(self, reason: str) -> None:
+        super().__init__(
+            422,
+            "import_root_invalid",
+            "Imports go only into a folder that is itself the root of one library, "
+            "inside the media folders, overlapping no other library.",
+            extensions={"reason": reason},
+        )
+        self.reason = reason
 
 
 def _audit(
@@ -252,8 +267,8 @@ async def schedule_scan(
 async def library_for_path(db: AsyncSession, settings: Settings, path: Path) -> Library | None:
     """The library whose root holds ``path`` (resolved; inside the media folders), if any.
 
-    For imports into a library folder (the Source Manager): ``None`` means no
-    library holds that folder, and the import is refused.
+    A lookup only: imports pick their library with ``import_library``, which
+    also refuses links and overlapping roots (Security IR-1).
     """
     real = await asyncio.to_thread(resolve_inside_roots, path, media_roots(settings))
     if real is None:
@@ -263,6 +278,35 @@ async def library_for_path(db: AsyncSession, settings: Settings, path: Path) -> 
         if is_within(real, Path(root)) and (best is None or len(root) > best[0]):
             best = (len(root), library_id)
     return await db.get(Library, best[1]) if best is not None else None
+
+
+async def import_library(db: AsyncSession, settings: Settings, path: Path) -> Library:
+    """The library that imports into ``path`` belong to, locked for the scan request.
+
+    Enforces Security IR-1, so call it at every import attempt: ``path`` is
+    the real path of an existing folder (no link anywhere in it), lies inside
+    the media folders without being one of them, is exactly the root of a
+    library, and no other library root contains it or lies inside it. Raises
+    ``ImportRootError`` (reason ``outside_media_roots``, ``link``,
+    ``media_root``, ``not_a_library_root`` or ``overlapping_root``).
+    """
+    roots = media_roots(settings)
+    real = await asyncio.to_thread(resolve_inside_roots, path, roots)
+    if real is None or not path.is_absolute():
+        raise ImportRootError("outside_media_roots")
+    if real != path:
+        raise ImportRootError("link")
+    if real in roots:
+        raise ImportRootError("media_root")
+    if any(overlaps(real, item) for item in protected_dirs(settings)):
+        raise ImportRootError("outside_media_roots")
+    library_roots = list(await db.execute(select(LibraryRoot.library_id, LibraryRoot.path)))
+    owner = next((library_id for library_id, root in library_roots if Path(root) == real), None)
+    if owner is None:
+        raise ImportRootError("not_a_library_root")
+    if any(Path(root) != real and overlaps(real, Path(root)) for _, root in library_roots):
+        raise ImportRootError("overlapping_root")
+    return await get_library(db, owner, for_update=True)
 
 
 async def request_scan(db: AsyncSession, library: Library) -> Job:

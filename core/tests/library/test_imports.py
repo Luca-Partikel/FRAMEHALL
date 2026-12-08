@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from sqlalchemy import select, update
+from sqlalchemy import delete, select, update
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
 from framehall.config import Settings
@@ -20,7 +20,12 @@ from framehall.jobs.types import JobContext, Progress
 from framehall.library import scan
 from framehall.library.jobs import SCAN, ScanPayload, scan_idempotency_key
 from framehall.library.models import Library, LibraryKind, LibraryRoot, MediaItem, ScanState
-from framehall.library.service import library_for_path, request_scan
+from framehall.library.service import (
+    ImportRootError,
+    import_library,
+    library_for_path,
+    request_scan,
+)
 from tests.library.test_scan import sample as sample
 
 Sessions = async_sessionmaker[AsyncSession]
@@ -68,6 +73,54 @@ async def test_the_library_of_a_folder(
     narrowed = settings.model_copy(update={"media_roots": [media_dir / "Filme"]})
     async with sessions() as db:
         assert await library_for_path(db, narrowed, media_dir / "Downloads") is None
+
+
+async def test_an_import_root_is_exactly_one_library_root(
+    sessions: Sessions, settings: Settings, media_dir: Path, tmp_path: Path
+) -> None:
+    """Security IR-1: imports go only into a folder that is the root of one
+    library, inside the media folders, with no link and no overlapping root."""
+    for folder in ("Downloads", "Filme/Neu", "Serien", "Inner/Deep", "Loose"):
+        (media_dir / folder).mkdir(parents=True)
+    downloads = await _library(sessions, "Downloads", media_dir / "Downloads")
+    await _library(sessions, "Filme", media_dir / "Filme")
+    await _library(sessions, "Neu", media_dir / "Filme" / "Neu")  # inside another root
+    await _library(sessions, "Deep", media_dir / "Inner" / "Deep")
+    await _library(sessions, "Inner", media_dir / "Inner")  # contains another root
+    await _library(sessions, "Media", media_dir)  # the media folder itself
+    (media_dir / "Link").symlink_to(media_dir / "Downloads")
+    (tmp_path / "outside").mkdir()
+
+    async def reason(path: Path) -> str:
+        async with sessions() as db:
+            with pytest.raises(ImportRootError) as refused:
+                await import_library(db, settings, path)
+            assert refused.value.status == 422
+            assert refused.value.code == "import_root_invalid"
+            return refused.value.reason
+
+    # The media folder holds a library too, so every root overlaps it.
+    assert await reason(media_dir / "Downloads") == "overlapping_root"
+    async with sessions() as db:
+        await db.execute(delete(LibraryRoot).where(LibraryRoot.path == str(media_dir)))
+        await db.commit()
+
+    async with sessions() as db:
+        library = await import_library(db, settings, media_dir / "Downloads")
+        assert library.id == downloads
+    assert await reason(media_dir / "Link") == "link"
+    assert await reason(media_dir / "Filme" / ".." / "Downloads") == "link"
+    assert await reason(Path("Downloads")) == "outside_media_roots"
+    assert await reason(media_dir / "Downloads" / "YouTube") == "outside_media_roots"  # missing
+    (media_dir / "Downloads" / "YouTube").mkdir()
+    assert await reason(media_dir / "Downloads" / "YouTube") == "not_a_library_root"
+    assert await reason(media_dir / "Loose") == "not_a_library_root"
+    assert await reason(media_dir / "Filme") == "overlapping_root"
+    assert await reason(media_dir / "Filme" / "Neu") == "overlapping_root"
+    assert await reason(media_dir / "Inner") == "overlapping_root"
+    assert await reason(media_dir / "Inner" / "Deep") == "overlapping_root"
+    assert await reason(media_dir) == "media_root"
+    assert await reason(tmp_path / "outside") == "outside_media_roots"
 
 
 async def test_a_scan_asked_for_while_one_runs_walks_again(
