@@ -4,7 +4,8 @@
 invocation that writes an HLS playlist with fMP4 segments: streams are copied
 (remux), audio is re-encoded (direct stream) or video is re-encoded
 (transcode, with deinterlacing, HDR tone mapping, scaling, frame rate limits
-and burned-in subtitles). :func:`build_subtitle_command` converts a text
+and burned-in subtitles). :func:`build_copy_command` writes a download copy
+(:mod:`framehall.media.copies`). :func:`build_subtitle_command` converts a text
 subtitle stream, or a separate subtitle file, into WebVTT, ASS or SRT;
 :func:`build_subtitles_command` converts several streams to WebVTT in one pass.
 
@@ -25,6 +26,7 @@ from pathlib import Path
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from framehall.media.copies import CopyAudio, CopyPlan
 from framehall.media.decision import (
     AudioPlan,
     Delivery,
@@ -351,7 +353,16 @@ def build_hls_command(
     video_size = None
     if decision.video is not None and video is not None:
         video_args, video_size = _video_args(
-            path, analysis, video, decision.video, encoder, burn_in, hls, encoding, env
+            path,
+            analysis,
+            video,
+            decision.video,
+            encoder,
+            burn_in,
+            hls.start_seconds,
+            hls.segment_seconds,
+            encoding,
+            env,
         )
         argv += video_args
     if decision.audio is not None:
@@ -396,6 +407,149 @@ def build_hls_command(
     return FfmpegCommand(
         argv=tuple(argv), source=path, output=playlist, env=env, video_size=video_size
     )
+
+
+# Keyframes of download copies: often enough for quick seeks, rarely enough
+# to cost little.
+COPY_KEYFRAME_SECONDS = 4
+# Download copies yield the CPU to live streams (nice value of FFmpeg).
+COPY_NICENESS = 10
+
+
+def build_copy_command(
+    source: str | Path,
+    analysis: MediaAnalysis,
+    plan: CopyPlan,
+    output: str | Path,
+    *,
+    allowed_roots: Sequence[Path],
+    max_file_bytes: int,
+    tools: MediaTools | None = None,
+    encoding: EncodingOptions | None = None,
+    video_encoder: VideoEncoder | None = None,
+) -> FfmpegCommand:
+    """FFmpeg command that writes the download copy ``plan`` to the MP4 file ``output``.
+
+    ``output``'s folder must exist outside every library root. FFmpeg runs
+    with a lower CPU priority (:data:`COPY_NICENESS`) through ``nice``,
+    writes progress blocks to stdout and stops at ``max_file_bytes``. A video
+    transcode uses ``video_encoder`` or the CPU encoder for the planned codec.
+    Raises :class:`MediaCommandError` when the plan does not fit the file.
+    """
+    tools = tools or MediaTools()
+    encoding = encoding or EncodingOptions()
+    if max_file_bytes <= 0:
+        msg = "the size limit of a copy must be positive"
+        raise MediaCommandError(msg)
+    path = resolve_media_file(source, allowed_roots)
+    target = Path(output)
+    directory = output_directory(target.parent, allowed_roots)
+    target = directory / target.name
+    if target.suffix != ".mp4":
+        msg = "a download copy is an .mp4 file"
+        raise MediaCommandError(msg)
+    video = _video_stream(analysis, plan.video)
+    encoder = None
+    if plan.video.action is StreamAction.TRANSCODE:
+        encoder = _transcode_encoder(plan.video, video_encoder)
+
+    argv = [tools.nice, "-n", str(COPY_NICENESS), tools.ffmpeg]
+    argv += ["-nostdin", "-hide_banner", "-nostats", "-loglevel", "error", "-y"]
+    argv += ["-progress", "pipe:1", "-stats_period", "1"]
+    if encoder is not None:
+        argv += hardware_device_args(encoder)
+    argv += [*input_options(), "-i", file_url(path)]
+
+    env: dict[str, str] = {}
+    video_args, video_size = _video_args(
+        path,
+        analysis,
+        video,
+        plan.video,
+        encoder,
+        None,
+        0,
+        COPY_KEYFRAME_SECONDS,
+        encoding,
+        env,
+    )
+    argv += [*video_args, "-disposition:v:0", "default"]
+    for number, audio in enumerate(plan.audio):
+        argv += _copy_audio_args(analysis, audio, number)
+    for number, subtitle in enumerate(plan.subtitles):
+        stream = _subtitle_stream(analysis, subtitle.stream_index)
+        if not stream.text_based:
+            msg = f"{stream.codec} subtitles are pictures; a copy carries text subtitles only"
+            raise MediaCommandError(msg)
+        argv += [
+            "-map",
+            f"0:{stream.index}",
+            f"-c:s:{number}",
+            "mov_text",
+            f"-metadata:s:s:{number}",
+            f"language={_mp4_language(subtitle.language)}",
+            # Players find forced tracks by the flag mark_subtitle_tracks sets.
+            f"-disposition:s:{number}",
+            "forced" if subtitle.forced else "0",
+        ]
+    if encoding.threads:
+        argv += ["-threads", str(encoding.threads)]
+    argv += [
+        "-map_metadata",
+        "-1",
+        "-map_chapters",
+        "-1",
+        "-movflags",
+        "+faststart",
+        "-fs",
+        str(max_file_bytes),
+        "-f",
+        "mp4",
+        file_url(target),
+    ]
+    return FfmpegCommand(
+        argv=tuple(argv), source=path, output=target, env=env, video_size=video_size
+    )
+
+
+def _copy_audio_args(analysis: MediaAnalysis, audio: CopyAudio, number: int) -> list[str]:
+    plan = audio.plan
+    if not any(stream.index == plan.stream_index for stream in analysis.audio_streams):
+        msg = f"stream {plan.stream_index} is not an audio stream of this file"
+        raise MediaCommandError(msg)
+    args = ["-map", f"0:{plan.stream_index}"]
+    if plan.action is StreamAction.COPY:
+        args += [f"-c:a:{number}", "copy", f"-bsf:a:{number}", "aac_adtstoasc"]
+    else:
+        if plan.codec != "aac" or plan.channels not in (2, 6):
+            msg = "download copies carry AAC audio in stereo or 5.1"
+            raise MediaCommandError(msg)
+        args += [
+            f"-c:a:{number}",
+            "aac",
+            f"-profile:a:{number}",
+            "aac_low",
+            f"-ch_layout:a:{number}",
+            CHANNEL_LAYOUTS[plan.channels],
+        ]
+        if plan.sample_rate is not None:
+            args += [f"-ar:a:{number}", str(plan.sample_rate)]
+        if plan.bitrate is not None:
+            args += [f"-b:a:{number}", str(plan.bitrate)]
+    return [
+        *args,
+        f"-metadata:s:a:{number}",
+        f"language={_mp4_language(audio.language)}",
+        f"-disposition:a:{number}",
+        "default" if audio.default else "0",
+    ]
+
+
+def _mp4_language(language: str | None) -> str:
+    """ISO 639-2 code for the MP4 track header; ``und`` when unknown."""
+    if language is None or not re.fullmatch(r"[a-z]{3}", language):
+        return "und"
+    return language
 
 
 def hls_segment_name(number: int) -> str:
@@ -477,7 +631,8 @@ def _video_args(
     plan: VideoPlan,
     encoder: VideoEncoder | None,
     burn_in: SubtitleStream | None,
-    hls: HlsOptions,
+    start: int,
+    keyframe_seconds: int,
     encoding: EncodingOptions,
     env: dict[str, str],
 ) -> tuple[list[str], tuple[int, int] | None]:
@@ -507,11 +662,9 @@ def _video_args(
         raise MediaCommandError(msg)
 
     width, height = _rotated(video, plan.width, plan.height)
-    graph = _filter_graph(
-        source, analysis, video, plan, encoder, burn_in, hls.start_seconds, width, height
-    )
+    graph = _filter_graph(source, analysis, video, plan, encoder, burn_in, start, width, height)
     args = ["-filter_complex", graph, "-map", "[vout]", "-c:v", str(encoder.name)]
-    args += _encoder_args(encoder, video, plan, hls, encoding, env)
+    args += _encoder_args(encoder, video, plan, keyframe_seconds, encoding, env)
     return args, (width, height)
 
 
@@ -602,7 +755,7 @@ def _encoder_args(
     encoder: VideoEncoder,
     video: VideoStream,
     plan: VideoPlan,
-    hls: HlsOptions,
+    keyframe_seconds: int,
     encoding: EncodingOptions,
     env: dict[str, str],
 ) -> list[str]:
@@ -611,7 +764,7 @@ def _encoder_args(
         msg = "a video transcode needs a target bitrate"
         raise MediaCommandError(msg)
     frame_rate = plan.frame_rate.value if plan.frame_rate else 25.0
-    gop = max(1, math.ceil(frame_rate * hls.segment_seconds))
+    gop = max(1, math.ceil(frame_rate * keyframe_seconds))
     ten_bit = plan.bit_depth == 10
     hdr = plan.dynamic_range in (HdrFormat.HDR10, HdrFormat.HLG) and ten_bit
     name = str(encoder.name)
@@ -624,7 +777,7 @@ def _encoder_args(
         "-g",
         str(gop),
         "-force_key_frames",
-        f"expr:gte(t,n_forced*{hls.segment_seconds})",
+        f"expr:gte(t,n_forced*{keyframe_seconds})",
     ]
     if encoder.hardware:
         args += _hardware_encoder_args(encoder, ten_bit=ten_bit, preset=encoding.preset)
