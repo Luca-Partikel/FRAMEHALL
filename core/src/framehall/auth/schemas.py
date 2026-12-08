@@ -95,6 +95,11 @@ class LoginRequest(ClientDescription):
     password: str = Field(min_length=1, max_length=PASSWORD_MAX_LENGTH)
 
 
+class PasswordChangeRequest(BaseModel):
+    current_password: str = Field(min_length=1, max_length=PASSWORD_MAX_LENGTH)
+    new_password: str = Field(min_length=PASSWORD_MIN_LENGTH, max_length=PASSWORD_MAX_LENGTH)
+
+
 class RefreshRequest(BaseModel):
     refresh_token: str | None = Field(
         default=None,

@@ -8,7 +8,7 @@ import uuid
 import httpx
 from sqlalchemy.ext.asyncio import AsyncEngine
 
-from tests.auth.conftest import UserFactory, bearer, execute, fetch_value, login
+from tests.accounts import UserFactory, bearer, execute, fetch_value, login
 
 
 async def _refresh(client: httpx.AsyncClient, token: str) -> httpx.Response:

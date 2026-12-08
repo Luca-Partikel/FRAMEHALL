@@ -11,7 +11,7 @@ from fastapi import FastAPI
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from framehall.app import create_app
-from tests.auth.conftest import PASSWORD, UserFactory, bearer, fetch_value, login, login_body
+from tests.accounts import PASSWORD, UserFactory, bearer, fetch_value, login, login_body
 from tests.conftest import SettingsFactory, open_client
 
 UNREACHABLE_REDIS = "redis://127.0.0.1:1/0"

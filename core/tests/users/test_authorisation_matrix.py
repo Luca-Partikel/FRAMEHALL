@@ -1,0 +1,219 @@
+"""Authorisation matrix: every Backend endpoint called by every role.
+
+Each case says which status every kind of caller gets. Allowed calls are
+real, successful requests, so a case fails both when a role gets in that
+should not and when a role that should get in is turned away.
+
+``test_every_backend_endpoint_is_covered`` keeps the matrix complete: an
+endpoint under a Backend path prefix that is neither in ``MATRIX`` nor in
+``PUBLIC`` fails the suite, so new endpoints get their row here.
+"""
+
+from __future__ import annotations
+
+import uuid
+from dataclasses import dataclass, field
+from functools import cache
+from typing import Any
+
+import httpx
+import pytest
+from fastapi import FastAPI
+
+from framehall.auth.passwords import hash_secret
+from framehall.auth.permissions import (
+    ROLE_PERMISSIONS,
+    Permission,
+    can_manage,
+    has_permission,
+)
+from framehall.users.models import User, UserRole
+from tests.accounts import PASSWORD, UserFactory, bearer, login
+
+ROLES = ("anonymous", "child", "user", "admin", "superadmin")
+NEW_PASSWORD = "a brand new passphrase 42"
+
+# Path prefixes of the Backend modules. Other workstreams test the
+# authorisation of their own endpoints.
+BACKEND_PREFIXES = (
+    "/api/v1/auth",
+    "/api/v1/setup",
+    "/api/v1/system",
+    "/api/v1/users",
+    "/api/v1/profiles",
+    "/api/v1/jobs",
+    "/api/v1/events",
+    "/api/v1/settings",
+    "/api/v1/audit",
+)
+
+# Endpoints that take no access token by design.
+PUBLIC = {
+    ("GET", "/api/v1/system/info"),
+    ("GET", "/api/v1/setup"),
+    ("POST", "/api/v1/setup"),
+    ("POST", "/api/v1/auth/login"),
+    ("POST", "/api/v1/auth/refresh"),
+}
+
+
+@dataclass(frozen=True)
+class Case:
+    method: str
+    path: str
+    # Expected status for anonymous, child, user, admin, superadmin callers.
+    expected: tuple[int, int, int, int, int]
+    body: dict[str, Any] | None = field(default=None)
+
+    @property
+    def id(self) -> str:
+        return f"{self.method} {self.path}"
+
+
+ADMINS_ONLY_READ = (401, 403, 403, 200, 200)
+SIGNED_IN = (401, 200, 200, 200, 200)
+SIGNED_IN_NO_CONTENT = (401, 204, 204, 204, 204)
+
+MATRIX = (
+    Case("GET", "/api/v1/users", ADMINS_ONLY_READ),
+    Case(
+        "POST",
+        "/api/v1/users",
+        (401, 403, 403, 201, 201),
+        body={"username": "newcomer", "password": PASSWORD},
+    ),
+    Case("GET", "/api/v1/users/{user_id}", ADMINS_ONLY_READ),
+    Case("PATCH", "/api/v1/users/{user_id}", ADMINS_ONLY_READ, body={"disabled": True}),
+    Case("DELETE", "/api/v1/users/{user_id}", (401, 403, 403, 204, 204)),
+    Case("GET", "/api/v1/users/{user_id}/sessions", ADMINS_ONLY_READ),
+    Case("DELETE", "/api/v1/users/{user_id}/sessions/{session_id}", (401, 403, 403, 204, 204)),
+    Case("GET", "/api/v1/auth/me", SIGNED_IN),
+    Case("GET", "/api/v1/auth/sessions", SIGNED_IN),
+    Case("DELETE", "/api/v1/auth/sessions/{session_id}", SIGNED_IN_NO_CONTENT),
+    Case("POST", "/api/v1/auth/logout", SIGNED_IN_NO_CONTENT),
+    Case(
+        "POST",
+        "/api/v1/auth/password",
+        SIGNED_IN_NO_CONTENT,
+        body={"current_password": PASSWORD, "new_password": NEW_PASSWORD},
+    ),
+)
+
+CALLERS = {
+    "child": ("kid", UserRole.CHILD),
+    "user": ("anna", UserRole.USER),
+    "admin": ("adam", UserRole.ADMIN),
+    "superadmin": ("root", UserRole.SUPERADMIN),
+}
+
+
+@cache
+def _password_hash() -> str:
+    return hash_secret(PASSWORD)
+
+
+async def _make(create_user: UserFactory, username: str, role: UserRole) -> User:
+    return await create_user(username, role=role, password_hash=_password_hash())
+
+
+def _operations(app: FastAPI) -> set[tuple[str, str]]:
+    paths: dict[str, dict[str, Any]] = app.openapi()["paths"]
+    return {
+        (method.upper(), path)
+        for path, operations in paths.items()
+        for method in operations
+        if method in {"get", "post", "put", "patch", "delete"}
+    }
+
+
+def test_every_backend_endpoint_is_covered(app: FastAPI) -> None:
+    backend = {op for op in _operations(app) if op[1].startswith(BACKEND_PREFIXES)}
+    covered = {(case.method, case.path) for case in MATRIX} | PUBLIC
+    missing = sorted(backend - covered)
+    assert not missing, f"add these endpoints to MATRIX or PUBLIC in {__name__}: {missing}"
+    stale = sorted(covered - backend)
+    assert not stale, f"these matrix entries match no endpoint: {stale}"
+
+
+@pytest.mark.parametrize("role", ROLES)
+@pytest.mark.parametrize("case", MATRIX, ids=lambda case: case.id)
+async def test_authorisation_matrix(
+    client: httpx.AsyncClient, create_user: UserFactory, case: Case, role: str
+) -> None:
+    for username, user_role in CALLERS.values():
+        await _make(create_user, username, user_role)
+    target = await _make(create_user, "tom", UserRole.USER)
+    target_session = (await login(client, "tom"))["session"]["id"]
+
+    headers: dict[str, str] = {}
+    own_session_id = str(uuid.uuid4())
+    if role != "anonymous":
+        username, _ = CALLERS[role]
+        headers = bearer((await login(client, username))["access_token"])
+        own_session_id = (await login(client, username, device_name="Second device"))["session"][
+            "id"
+        ]
+
+    # {session_id}: the caller's own second session under /auth, the target's otherwise.
+    session_id = own_session_id if case.path.startswith("/api/v1/auth") else target_session
+    path = case.path.format(user_id=target.id, session_id=session_id)
+    response = await client.request(case.method, path, json=case.body, headers=headers)
+
+    expected = case.expected[ROLES.index(role)]
+    assert response.status_code == expected, response.text
+    if expected == 401:
+        assert response.json()["code"] == "not_authenticated"
+    if expected == 403:
+        assert response.json()["code"] == "permission_denied"
+
+
+@pytest.mark.parametrize(("method", "path"), sorted(PUBLIC))
+async def test_public_endpoints_need_no_token(
+    client: httpx.AsyncClient, create_user: UserFactory, method: str, path: str
+) -> None:
+    await _make(create_user, "anna", UserRole.USER)
+    bodies: dict[tuple[str, str], dict[str, Any]] = {
+        ("POST", "/api/v1/auth/login"): {
+            "username": "anna",
+            "password": PASSWORD,
+            "device_name": "Phone",
+            "platform": "ios",
+        },
+        ("POST", "/api/v1/auth/refresh"): {"refresh_token": "fhr_unknown"},
+        ("POST", "/api/v1/setup"): {
+            "setup_token": "fhs_unknown",
+            "username": "owner",
+            "password": NEW_PASSWORD,
+            "device_name": "Laptop",
+            "platform": "web",
+        },
+    }
+    response = await client.request(method, path, json=bodies.get((method, path)))
+    # The endpoint answers on its own terms, never with "sign in first".
+    assert response.status_code < 500, response.text
+    if response.status_code in {401, 403}:
+        assert response.json()["code"] not in {"not_authenticated", "permission_denied"}
+
+
+def test_role_permissions() -> None:
+    assert ROLE_PERMISSIONS[UserRole.SUPERADMIN] == frozenset(Permission)
+    assert ROLE_PERMISSIONS[UserRole.ADMIN] == {
+        Permission.USERS_READ,
+        Permission.USERS_MANAGE,
+        Permission.SESSIONS_MANAGE,
+    }
+    for role in (UserRole.USER, UserRole.CHILD):
+        assert not any(has_permission(role, permission) for permission in Permission)
+
+
+@pytest.mark.parametrize(
+    ("actor", "manageable"),
+    [
+        (UserRole.SUPERADMIN, set(UserRole)),
+        (UserRole.ADMIN, {UserRole.USER, UserRole.CHILD}),
+        (UserRole.USER, set()),
+        (UserRole.CHILD, set()),
+    ],
+)
+def test_who_manages_whom(actor: UserRole, manageable: set[UserRole]) -> None:
+    assert {target for target in UserRole if can_manage(actor, target)} == manageable
