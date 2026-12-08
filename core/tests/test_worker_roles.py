@@ -24,6 +24,7 @@ from framehall.db.roles import (
     WORKER_ROLE,
     role_problems,
 )
+from framehall.events.hints import JOBS_QUEUED_ELSEWHERE
 from framehall.jobs.registry import load_job_types
 from tests.conftest import RoleEngine
 
@@ -207,6 +208,18 @@ ADDS = {
         ("sources", "sources.tick"),
     },
 }
+
+
+def test_core_accepts_announcements_of_exactly_the_jobs_a_queue_adds_elsewhere() -> None:
+    """A job announces jobs it queued on other queues on its own queue's hint
+    channel; Core takes them there for the types its role may add."""
+    expected = {
+        queue: ADDS[role] for role, owned in OWN.items() if ADDS[role] for queue, _ in owned
+    }
+    assert {
+        queue: {(other, name) for other, names in elsewhere.items() for name in names}
+        for queue, elsewhere in JOBS_QUEUED_ELSEWHERE.items()
+    } == expected
 
 
 async def _table_privileges(connection: AsyncConnection, role: str) -> set[tuple[str, str]]:

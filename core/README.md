@@ -268,6 +268,13 @@ reads those rows itself and builds each event and its audience
 | `transcode` | `jobs`, `downloads` (`download.updated`), `playback_sessions` (`playback.session.ended`) |
 | `copies` | `jobs`, `downloads` |
 
+A job announces the jobs it queues on another queue on its own queue's
+channel too: a scan's `library.metadata` jobs on `media`, the subscription
+cycle's `sources.monitor`, `sources.download` and `sources.tick` jobs on
+`default`. Core accepts there only these types (the same list as the roles'
+row rules in [`docs/DATABASE.md`](../docs/DATABASE.md#database-roles)), and a
+worker sends nothing else Core would refuse.
+
 Core subscribes to exactly these channels and refuses a hint over 16 KiB,
 with unknown keys, ids that are not UUIDs or more than 200 ids; it keeps at
 most 2000 pending ids per kind and logs `hints_dropped` once a minute when
