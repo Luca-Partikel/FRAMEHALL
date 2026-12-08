@@ -103,8 +103,9 @@ scan), `b19017ef7648` (the downloader's database role, see
 providers, downloads and import roots), `138ee0200c0d` (WP-B11:
 metadata, artwork, people and ratings), `3b7e41a3071a` (row-level
 security and column grants for the downloader's role) and `36e6d6cb4379`
-(the downloader's role may queue only normal scans) and `05d02150bbae`
-(profile pictures). All ids are UUIDv7, all
+(the downloader's role may queue only normal scans), `05d02150bbae`
+(profile pictures) and `e6f674e4b4e9` (search: folded titles and names).
+All ids are UUIDv7, all
 timestamps `timestamptz`.
 
 ### `server_instance`
@@ -331,7 +332,20 @@ library.
 | `created_at`, `updated_at` | timestamptz | `created_at` is the item's "added" time |
 
 Indexes: `(library_id, match_key)` unique, `(library_id, kind, sort_title)`
-for lists, `(library_id, created_at)` for recently added.
+for lists, `(library_id, created_at)` for recently added, and for search
+trigram (`pg_trgm`, GIN) indexes on `framehall_fold(title)` and
+`framehall_fold(original_title)` (`ix_media_items_title_fold`,
+`ix_media_items_original_title_fold`).
+
+`framehall_fold(text)` (migration `e6f674e4b4e9`) is the form search
+compares: NFKD with combining marks removed, lower case, `ß` as `ss`, and
+every run of punctuation, symbols and spaces (ASCII, Latin-1, general and
+CJK punctuation) as one space, trimmed: `Spider-Man: No Way Home` is
+`spider man no way home`, `Amélie` is `amelie`. It is `IMMUTABLE` with a
+SQL-standard body, so indexes can use it and `search_path` cannot change
+it. The query is folded by the same function, so `%`, `_` and `\` never
+reach a `LIKE` pattern. Lower-casing follows the database's `LC_CTYPE`
+(the Compose database uses `en_US.utf8`).
 
 ### `item_artwork`
 
@@ -365,6 +379,9 @@ Cast and crew from a provider, shared by all items that credit them.
 | `provider`, `provider_id` | varchar(20), varchar(40) | Unique together |
 | `image_file`, `image_content_type`, `image_source_url`, `image_version` | varchar(64) unique, varchar(20), text, integer | Photo, kept for the leading 12 cast members and directors/creators; served by `GET /people/{id}/image` to profiles that may see one item the person is credited in. File and type are set together (`ck_people_image_complete`) |
 | `created_at`, `updated_at` | timestamptz | |
+
+Index: `framehall_fold(name)` with `gin_trgm_ops` (`ix_people_name_fold`)
+for search by name.
 
 ### `item_people`
 
