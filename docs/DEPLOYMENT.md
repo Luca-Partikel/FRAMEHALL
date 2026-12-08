@@ -354,6 +354,21 @@ the server side.
 | `database_url` | Core (10001) | `postgresql+asyncpg://framehall:<password>@postgres:5432/framehall` |
 | `valkey.conf` | Valkey (999) | `requirepass <password>`, persistence off |
 | `redis_url` | Core (10001) | `redis://:<password>@valkey:6379/0` |
+| `downloader_db_password` | migrate (10001) | Password of the downloader's database role |
+| `downloader_database_url` | downloader (10001) | `postgresql+asyncpg://framehall_downloader:<password>@postgres:5432/framehall` |
+| `valkey_users.conf` | Valkey (999) | The downloader's Valkey user: the password's SHA-256 and what it may do |
+| `downloader_redis_url` | downloader (10001) | `redis://downloader:<password>@valkey:6379/0` |
+
+The downloader fetches from the internet, so it gets neither the database
+owner's URL nor Valkey's default user (Security DL-1). Compose mounts only its
+own two URLs into it. Its database role `framehall_downloader`, created by a
+migration, may use the job tables and read and mark libraries, and cannot read
+accounts, sessions, profiles or playback; `migrate` gives the role its
+password from `downloader_db_password` on every start. Its Valkey user may only
+publish and subscribe on the job wake-up channel `framehall:jobs:wake` and
+answer `PING`: no keys, no other channel (the event bus included, because its
+messages name their audience) and no administration commands. Valkey loads
+the user from `valkey_users.conf` with `--include`.
 
 Each password is 256 bits from `/dev/urandom`. Secrets never appear in `.env`,
 the Compose files, environment variables or command lines; Compose mounts the
@@ -423,6 +438,13 @@ checks:
   Core's access log; after the steps for a leaked root key, Caddy has a new
   root, serves it at the download address, and the old root no longer
   verifies the server;
+- the downloader's own credentials: only its two URLs are mounted;
+  `migrate` gave its database role a password; it connects as
+  `framehall_downloader`, can read `jobs` and cannot read `users`,
+  `auth_sessions`, `profiles` or `playback_sessions`; Valkey refused nothing
+  the running worker did, and the downloader's user may publish and
+  subscribe on `framehall:jobs:wake` and gets `NOPERM` for the event bus,
+  other channels, keys, `KEYS`, `CONFIG`, `FLUSHALL` and `ACL`;
 - `init-data-root.sh` run again creates and changes nothing, and refuses a
   lone half of a secret pair; with a media folder elsewhere it creates only
   that folder's `Downloads/` (10001, 0750) and no `media/` in the data root,

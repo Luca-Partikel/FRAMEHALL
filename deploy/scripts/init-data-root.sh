@@ -135,6 +135,10 @@ require_pair postgres_password database_url
 require_pair database_url postgres_password
 require_pair valkey.conf redis_url
 require_pair redis_url valkey.conf
+require_pair downloader_db_password downloader_database_url
+require_pair downloader_database_url downloader_db_password
+require_pair valkey_users.conf downloader_redis_url
+require_pair downloader_redis_url valkey_users.conf
 
 if [ ! -e "$secrets/postgres_password" ]; then
     password=$(random_secret)
@@ -155,6 +159,32 @@ appendonly no"
 else
     printf 'kept     %s (and redis_url)\n' "$secrets/valkey.conf"
 fi
-unset password
+
+# The downloader fetches from the internet, so it gets its own database role
+# and Valkey user instead of the owner's passwords (Security DL-1). Migrate
+# gives the role framehall_downloader its password. Valkey keeps only the
+# user's SHA-256 and lets it publish and subscribe on the job wake-up channel,
+# nothing else: not the event bus, whose messages name their audience
+# (Security DR-5).
+if [ ! -e "$secrets/downloader_db_password" ]; then
+    password=$(random_secret)
+    write_secret "$secrets/downloader_db_password" "$CORE_UID:$CORE_UID" "$password"
+    write_secret "$secrets/downloader_database_url" "$CORE_UID:$CORE_UID" \
+        "postgresql+asyncpg://framehall_downloader:${password}@postgres:5432/framehall"
+else
+    printf 'kept     %s (and downloader_database_url)\n' "$secrets/downloader_db_password"
+fi
+
+if [ ! -e "$secrets/valkey_users.conf" ]; then
+    password=$(random_secret)
+    digest=$(printf '%s' "$password" | sha256sum | cut -d ' ' -f 1)
+    write_secret "$secrets/valkey_users.conf" "$VALKEY_UID:$VALKEY_UID" \
+        "user downloader on #${digest} resetkeys resetchannels &framehall:jobs:wake -@all +subscribe +unsubscribe +publish +ping +client|setinfo"
+    write_secret "$secrets/downloader_redis_url" "$CORE_UID:$CORE_UID" \
+        "redis://downloader:${password}@valkey:6379/0"
+else
+    printf 'kept     %s (and downloader_redis_url)\n' "$secrets/valkey_users.conf"
+fi
+unset password digest
 
 printf 'init-data-root: %s ready (%d new entries)\n' "$root" "$created"
