@@ -38,6 +38,23 @@ changes.
 - Source Manager provider research (`docs/sources/PROVIDERS.md`) and the
   provider interface with registry and URL safety checks
   (`core/src/framehall/sources/`).
+- Media Engine: deterministic test media generated with FFmpeg at test time
+  and FFprobe analysis into typed results (`core/src/framehall/media/`); the
+  Core CI job installs FFmpeg.
+- Threat model and authentication security requirements
+  (`docs/security/`), ADR-0015 (HTTPS by default, plain HTTP only as an
+  explicit opt-in) and the `Security` CI workflow: dependency audit, license
+  check, secret scanning and CodeQL.
+- Supported versions and the vulnerability disclosure process in
+  `SECURITY.md`.
+- Core container image (`core/Dockerfile`) with a readiness smoke test and
+  the `Deploy` CI workflow.
+- Installer system detection library and `framehall-installer detect`
+  (`installer/`), and the installer distribution and release signing
+  decision (ADR-0011).
+- FRAMEHALL Studio scaffold (`studio/`: Vite, React, strict TypeScript) with
+  the design system, app shell and component gallery
+  (`docs/design/DESIGN_SYSTEM.md`).
 - Test strategy and test review checklist (`docs/testing/`).
 - End-to-end test harness for a running stack (`e2e/`) and the `End-to-end`
   workflow.

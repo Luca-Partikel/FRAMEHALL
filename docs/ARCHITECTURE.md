@@ -178,18 +178,20 @@ import into the target library → notification.
 Python + Textual TUI ([ADR-0011](adr/0011-installer.md)). Detects hardware and
 existing services, configures storage and networking, writes the Compose
 project, deploys pinned images, runs migrations, prints the setup token and
-access URL. The `curl | bash` bootstrap is a planned distribution channel that
-requires signed releases first; an inspect-before-run path is always offered.
+access URL. Releases ship as a reproducible Python zipapp with a
+minisign-signed checksum list and CI build provenance (ADR-0011). The
+`curl | bash` bootstrap is a planned distribution channel that requires signed
+releases first; an inspect-before-run path is always offered.
 
 ## 10. Open decisions and risks
 
 | Topic | Status | Owner |
 | --- | --- | --- |
 | Job library: in-house on PostgreSQL vs. Procrastinate | Evaluate in Backend WP-B5, record in ADR-0005 | Backend |
-| Studio router/component library details | Decide in Frontend WP-F1 | Frontend |
+| Studio router/component library details | Decided in WP-F1 ([ADR-0008](adr/0008-frontend-stack.md)) | Frontend |
 | Mediathek download permissions per provider | Research before implementation | Source Manager |
 | YouTube terms of service and download legality per jurisdiction | Document; downloads only where permitted | Source Manager + owner |
-| Installer distribution format and signing (minisign/cosign) | Decide in Installer WP-I1 | Installer/DevOps |
+| Installer distribution format and signing | Decided in WP-I1 ([ADR-0011](adr/0011-installer.md)): zipapp, minisign, Sigstore provenance; owner generates the release key before the first release | Installer/DevOps + owner |
 | License identifier AGPL-3.0-only vs -or-later | Pending legal review | Owner |
 | Hardware transcoding test coverage in CI (no GPUs) | Self-hosted runner or manual matrix | Media Engine + QA |
 | Repository settings cannot be changed from hosted agent sessions | Owner changes them in GitHub | Owner |
