@@ -115,6 +115,31 @@ class InvalidCursorError(SourceError):
         super().__init__("The listing cursor is not valid.")
 
 
+class ItemNotFoundError(SourceError):
+    code: ClassVar[str] = "item_not_found"
+
+    def __init__(self) -> None:
+        super().__init__("The item is not known to this provider (any more).")
+
+
+class ProviderNotReadyError(SourceError):
+    """The provider cannot answer yet, for example before its first data import."""
+
+    code: ClassVar[str] = "provider_not_ready"
+
+    def __init__(self, reason: str) -> None:
+        super().__init__(f"The provider is not ready: {reason}.")
+        self.reason = reason
+
+
+class DownloadNotPermittedError(SourceError):
+    code: ClassVar[str] = "download_not_permitted"
+
+    def __init__(self, reason: str) -> None:
+        super().__init__(f"Downloading this item is not permitted: {reason}.")
+        self.reason = reason
+
+
 @dataclass(frozen=True, slots=True)
 class ConfigFieldError:
     """One invalid configuration field, without the submitted value."""

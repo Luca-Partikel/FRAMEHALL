@@ -134,6 +134,7 @@ class ProviderStatus:
     config: Mapping[str, Any] | None
     terms_url: str | None
     limitations: tuple[str, ...]
+    attribution: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -196,12 +197,14 @@ class ProviderRegistry:
         self_test_timeout: float = SELF_TEST_TIMEOUT_SECONDS,
         network_rules: NetworkRules | None = None,
         http_transport: httpx.AsyncBaseTransport | None = None,
+        state_directory: Path | None = None,
         protected_paths: Iterable[Path] = (),
     ) -> None:
         """``network_rules`` defaults to the detected own addresses and attached
-        networks with an empty administrator allowlist. ``protected_paths``
-        are the configuration, data and database directories, which no local
-        source root may expose."""
+        networks with an empty administrator allowlist. ``state_directory``
+        holds provider caches (for example ``<data_dir>/sources``);
+        ``protected_paths`` are the configuration, data and database
+        directories, which no local source root may expose."""
         if network_rules is None:
             network_rules = detect_network_rules()
         self._store: ProviderStateStore = store or InMemoryProviderStateStore()
@@ -212,6 +215,7 @@ class ProviderRegistry:
             network_rules=network_rules,
             http_transport=http_transport,
             clock=clock,
+            state_directory=state_directory,
             protected_paths=frozenset(protected_paths),
         )
         self._self_test_timeout = self_test_timeout
@@ -354,6 +358,7 @@ class ProviderRegistry:
             config=None if config is None else config.model_dump(mode="json"),
             terms_url=info.terms_url,
             limitations=info.limitations,
+            attribution=info.attribution,
         )
 
     def statuses(self) -> list[ProviderStatus]:
@@ -415,16 +420,28 @@ class ProviderRegistry:
         rights_basis: RightsBasis | None,
         now: datetime | None = None,
     ) -> DownloadDecision:
-        info = self._entry(provider_id).info
+        """Whether ``item`` may be downloaded; see :func:`decide_download`.
+
+        The administrator's confirmation of private use is read from the
+        provider's current settings; a disabled provider has none.
+        """
+        entry = self._entry(provider_id)
         if item.provider_id != provider_id:
             msg = "item belongs to another provider"
             raise ValueError(msg)
+        confirmed = False
+        if entry.info.download_rules.private_copy and entry.enabled:
+            try:
+                confirmed = self.get(provider_id).private_copy_confirmed
+            except ProviderConfigError:
+                confirmed = False
         return decide_download(
-            capabilities=info.capabilities,
-            rules=info.download_rules,
+            capabilities=entry.info.capabilities,
+            rules=entry.info.download_rules,
             item=item,
             rights_basis=rights_basis,
             now=now or self._clock(),
+            private_copy_confirmed=confirmed,
         )
 
     # Testing

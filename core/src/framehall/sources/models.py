@@ -119,6 +119,13 @@ class RemoteItem:
     drm_protected: bool = False
     license: LicenseInfo | None = None
     thumbnails: tuple[Thumbnail, ...] = field(default_factory=tuple)
+    channel: str | None = None
+    """The broadcaster, channel or uploader, as the provider names it."""
+    series: str | None = None
+    """The programme or series the item belongs to (MediathekView: topic)."""
+    private_copy_eligible: bool = False
+    """The provider allows this item as a private copy after the administrator's
+    confirmation (``DownloadRules.private_copy``)."""
 
     def __post_init__(self) -> None:
         if not self.external_id:
@@ -187,3 +194,70 @@ class SubtitleTrack:
     format: str
     name: str | None = None
     automatic: bool = False
+
+
+MAX_SEARCH_TEXT_LENGTH: Final = 200
+
+
+class SearchOrder(StrEnum):
+    NEWEST = "newest"
+    OLDEST = "oldest"
+
+
+def _check_search_text(name: str, value: str | None) -> None:
+    if value is None:
+        return
+    if len(value) > MAX_SEARCH_TEXT_LENGTH or not value.isprintable():
+        msg = f"{name} must be printable text of at most {MAX_SEARCH_TEXT_LENGTH} characters"
+        raise ValueError(msg)
+
+
+@dataclass(frozen=True, slots=True)
+class SearchQuery:
+    """A search at a provider; also the definition of a search subscription.
+
+    All given conditions must match; text comparisons ignore case.
+
+    - ``text``: words that must all occur in the title, series or description.
+    - ``channel``, ``series``: exact names, for subscriptions to a programme.
+    - ``include_future``: also items announced for later.
+    """
+
+    text: str = ""
+    channel: str | None = None
+    series: str | None = None
+    min_duration_seconds: int | None = None
+    max_duration_seconds: int | None = None
+    include_future: bool = False
+    order: SearchOrder = SearchOrder.NEWEST
+
+    def __post_init__(self) -> None:
+        _check_search_text("text", self.text)
+        _check_search_text("channel", self.channel)
+        _check_search_text("series", self.series)
+        for value in (self.min_duration_seconds, self.max_duration_seconds):
+            if value is not None and value < 0:
+                msg = "durations must not be negative"
+                raise ValueError(msg)
+        if (
+            self.min_duration_seconds is not None
+            and self.max_duration_seconds is not None
+            and self.min_duration_seconds > self.max_duration_seconds
+        ):
+            msg = "min_duration_seconds must not exceed max_duration_seconds"
+            raise ValueError(msg)
+
+    @property
+    def is_empty(self) -> bool:
+        return not (self.text.strip() or self.channel or self.series)
+
+
+@dataclass(frozen=True, slots=True)
+class SearchPage:
+    """One page of search results, in the requested order."""
+
+    provider_id: str
+    items: tuple[RemoteItem, ...]
+    next_cursor: str | None = None
+    total: int | None = None
+    """Number of matches, where the provider knows it."""

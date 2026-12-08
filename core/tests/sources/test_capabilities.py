@@ -141,3 +141,60 @@ def test_item_validation() -> None:
         replace(ITEM, external_id="")
     with pytest.raises(ValueError, match="duration"):
         replace(ITEM, duration_seconds=-1)
+
+
+# Private copies after the administrator's confirmation (MediathekView)
+
+PRIVATE = DownloadRules(private_copy=True)
+ELIGIBLE = replace(ITEM, private_copy_eligible=True)
+
+
+def decide_private(
+    item: RemoteItem = ELIGIBLE, *, confirmed: bool, rules: DownloadRules = PRIVATE
+) -> tuple[bool, DownloadReason]:
+    decision = decide_download(
+        capabilities=frozenset({Capability.SEARCH, Capability.DOWNLOAD}),
+        rules=rules,
+        item=item,
+        rights_basis=None,
+        now=NOW,
+        private_copy_confirmed=confirmed,
+    )
+    return decision.permitted, decision.reason
+
+
+def test_private_copy_needs_confirmation_and_an_eligible_item() -> None:
+    assert PRIVATE.permits_any
+    assert decide_private(confirmed=False) == (False, DownloadReason.PRIVATE_COPY_NOT_CONFIRMED)
+    assert decide_private(confirmed=True) == (True, DownloadReason.PRIVATE_COPY)
+    assert decide_private(ITEM, confirmed=True) == (
+        False,
+        DownloadReason.NOT_PERMITTED_BY_OPERATOR,
+    )
+    both = DownloadRules(private_copy=True, rights_bases=frozenset({RightsBasis.RIGHTS_HOLDER}))
+    assert decide_private(ITEM, confirmed=True, rules=both) == (
+        False,
+        DownloadReason.RIGHTS_BASIS_REQUIRED,
+    )
+    # A provider without private_copy rules ignores eligibility and confirmation.
+    assert decide_private(confirmed=True, rules=RIGHTS) == (
+        False,
+        DownloadReason.RIGHTS_BASIS_REQUIRED,
+    )
+
+
+@pytest.mark.parametrize(
+    ("change", "reason"),
+    [
+        ({"drm_protected": True}, DownloadReason.DRM_PROTECTED),
+        ({"availability": Availability.GEO_BLOCKED}, DownloadReason.GEO_BLOCKED),
+        ({"availability": Availability.UNAVAILABLE}, DownloadReason.UNAVAILABLE),
+        ({"available_from": NOW + timedelta(days=1)}, DownloadReason.NOT_YET_AVAILABLE),
+        ({"available_until": NOW}, DownloadReason.EXPIRED),
+    ],
+)
+def test_confirmation_never_overrides_protection(
+    change: dict[str, object], reason: DownloadReason
+) -> None:
+    item = replace(ELIGIBLE, **change)  # type: ignore[arg-type]
+    assert decide_private(item, confirmed=True) == (False, reason)

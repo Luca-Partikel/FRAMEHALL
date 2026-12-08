@@ -71,3 +71,21 @@ def test_models_check_their_urls() -> None:
             url="javascript:x",
             entries=(),
         )
+
+
+def test_search_query_validation() -> None:
+    from framehall.sources import SearchOrder, SearchQuery
+
+    assert SearchQuery().is_empty
+    assert not SearchQuery(series="Tatort").is_empty
+    assert SearchQuery(text="x", order=SearchOrder.OLDEST).order is SearchOrder.OLDEST
+    for bad in (
+        {"text": "x" * 201},
+        {"text": "a\x00b"},
+        {"channel": "ARD\n"},
+        {"series": "‮Tatort"},
+        {"min_duration_seconds": -1},
+        {"min_duration_seconds": 60, "max_duration_seconds": 30},
+    ):
+        with pytest.raises(ValueError):  # noqa: PT011
+            SearchQuery(**bad)

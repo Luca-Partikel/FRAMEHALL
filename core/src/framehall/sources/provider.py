@@ -29,6 +29,8 @@ from framehall.sources.models import (
     CollectionPage,
     MediaFormat,
     RemoteItem,
+    SearchPage,
+    SearchQuery,
     SubtitleTrack,
     check_remote_url,
 )
@@ -67,6 +69,8 @@ class ProviderInfo:
     enabled_by_default: bool = False
     terms_url: str | None = None
     limitations: tuple[str, ...] = ()
+    attribution: str | None = None
+    """Source note that clients show wherever the provider's data appears."""
 
 
 def _utc_now() -> datetime:
@@ -85,6 +89,8 @@ class ProviderContext:
     network_rules: NetworkRules = field(default_factory=NetworkRules)
     http_transport: httpx.AsyncBaseTransport | None = None
     clock: Callable[[], datetime] = _utc_now
+    state_directory: Path | None = None
+    """Where providers keep caches (each in a subdirectory named by its id)."""
     protected_paths: frozenset[Path] = frozenset()
     """Directories no local source may expose (configuration, data, database)."""
 
@@ -139,11 +145,23 @@ class Provider(ABC):
     async def list_directory(self, location: str, *, cursor: str | None = None) -> CollectionPage:
         raise self._unsupported(Capability.LIST_DIRECTORY)
 
+    async def search(self, query: SearchQuery, *, cursor: str | None = None) -> SearchPage:
+        raise self._unsupported(Capability.SEARCH)
+
+    async def get_item(self, external_id: str) -> RemoteItem:
+        """The item with ``external_id`` from an earlier search (``search`` capability)."""
+        raise self._unsupported(Capability.SEARCH)
+
     async def list_formats(self, item: RemoteItem) -> Sequence[MediaFormat]:
         raise self._unsupported(Capability.LIST_FORMATS)
 
     async def list_subtitles(self, item: RemoteItem) -> Sequence[SubtitleTrack]:
         raise self._unsupported(Capability.SUBTITLES)
+
+    @property
+    def private_copy_confirmed(self) -> bool:
+        """Whether the administrator confirmed private use (``DownloadRules.private_copy``)."""
+        return False
 
     def external_link(self, item: RemoteItem) -> str:
         """Link to the operator's own player for ``item``."""
@@ -161,25 +179,33 @@ class Provider(ABC):
         return [SelfTestCheck(name="configuration", passed=True)]
 
 
-# Capabilities that need a method of their own.
+# Capabilities that need methods of their own.
 _CAPABILITY_METHODS: Final = {
-    Capability.RESOLVE_ITEM: "resolve_item",
-    Capability.LIST_PLAYLIST: "list_playlist",
-    Capability.LIST_CHANNEL: "list_channel",
-    Capability.LIST_DIRECTORY: "list_directory",
-    Capability.LIST_FORMATS: "list_formats",
-    Capability.SUBTITLES: "list_subtitles",
+    Capability.RESOLVE_ITEM: ("resolve_item",),
+    Capability.LIST_PLAYLIST: ("list_playlist",),
+    Capability.LIST_CHANNEL: ("list_channel",),
+    Capability.LIST_DIRECTORY: ("list_directory",),
+    Capability.SEARCH: ("search", "get_item"),
+    Capability.LIST_FORMATS: ("list_formats",),
+    Capability.SUBTITLES: ("list_subtitles",),
 }
+
+_ITEM_SOURCES: Final = frozenset({Capability.RESOLVE_ITEM, Capability.SEARCH})
 
 # A capability on the left needs at least one of the capabilities on the right.
 _CAPABILITY_REQUIREMENTS: Final = {
     Capability.MONITOR: frozenset(
-        {Capability.LIST_PLAYLIST, Capability.LIST_CHANNEL, Capability.LIST_DIRECTORY}
+        {
+            Capability.LIST_PLAYLIST,
+            Capability.LIST_CHANNEL,
+            Capability.LIST_DIRECTORY,
+            Capability.SEARCH,
+        }
     ),
-    Capability.LIST_FORMATS: frozenset({Capability.RESOLVE_ITEM}),
-    Capability.SUBTITLES: frozenset({Capability.RESOLVE_ITEM}),
-    Capability.DOWNLOAD: frozenset({Capability.RESOLVE_ITEM, Capability.LIST_DIRECTORY}),
-    Capability.EXTERNAL_LINK: frozenset({Capability.RESOLVE_ITEM}),
+    Capability.LIST_FORMATS: _ITEM_SOURCES,
+    Capability.SUBTITLES: _ITEM_SOURCES,
+    Capability.DOWNLOAD: _ITEM_SOURCES | {Capability.LIST_DIRECTORY},
+    Capability.EXTERNAL_LINK: _ITEM_SOURCES,
 }
 
 
@@ -269,13 +295,14 @@ def validate_provider_class(cls: type[Provider]) -> ProviderInfo:
         problems.append("name must not be empty")
     if not info.capabilities:
         problems.append("at least one capability is required")
-    for capability, method in _CAPABILITY_METHODS.items():
-        implemented = getattr(cls, method) is not getattr(Provider, method)
+    for capability, methods in _CAPABILITY_METHODS.items():
         declared = capability in info.capabilities
-        if declared and not implemented:
-            problems.append(f"declares {capability.value} but does not implement {method}()")
-        if implemented and not declared:
-            problems.append(f"implements {method}() but does not declare {capability.value}")
+        for method in methods:
+            implemented = getattr(cls, method) is not getattr(Provider, method)
+            if declared and not implemented:
+                problems.append(f"declares {capability.value} but does not implement {method}()")
+            if implemented and not declared:
+                problems.append(f"implements {method}() but does not declare {capability.value}")
     for capability, required in _CAPABILITY_REQUIREMENTS.items():
         if capability in info.capabilities and not required & info.capabilities:
             names = " or ".join(sorted(item.value for item in required))

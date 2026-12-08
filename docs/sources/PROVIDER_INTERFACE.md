@@ -1,13 +1,14 @@
 # Provider interface, registry, URL safety and the first providers
 
-Status: **implemented and tested (WP-S2, security fixes, WP-S4), 2026-12-08.** Code:
+Status: **implemented and tested (WP-S2, security fixes, WP-S4, MediathekView), 2026-12-08.** Code:
 `core/src/framehall/sources/`; tests: `core/tests/sources/`. Decision record:
 [ADR-0010](../adr/0010-source-manager.md). Provider research and the
 download permission of each provider: [PROVIDERS.md](PROVIDERS.md).
 
-This package is the base for every source integration. It ships two
-providers: direct URLs and local directories (WP-S4, section 7). yt-dlp
-(WP-S3) and the broadcasters (WP-S8) build on the same interface.
+This package is the base for every source integration. It ships three
+providers: direct URLs and local directories (WP-S4, section 7) and
+MediathekView ([MEDIATHEKVIEW.md](MEDIATHEKVIEW.md)). yt-dlp (WP-S3) builds
+on the same interface.
 Persistence of provider state in PostgreSQL and the API come later (see
 "Limitations").
 
@@ -18,13 +19,15 @@ Persistence of provider state in PostgreSQL and the API come later (see
 | `urls.py` | `UrlPolicy`, `NetworkRules`, `validate_url`, `check_destination`, `validate_redirect`, `is_address_allowed` |
 | `netinfo.py` | Detection of the server's own addresses and attached networks from `/proc/net` |
 | `capabilities.py` | `Capability`, `DownloadRules`, `RightsBasis`, `decide_download` with `DownloadReason` |
-| `models.py` | `RemoteItem`, `LicenseInfo`, `CollectionPage`, `ItemReference`, `MediaFormat`, `SubtitleTrack` |
+| `models.py` | `RemoteItem`, `LicenseInfo`, `CollectionPage`, `ItemReference`, `MediaFormat`, `SubtitleTrack`, `SearchQuery`, `SearchPage` |
 | `provider.py` | `Provider` base class, `ProviderInfo`, `ProviderConfig`, `ProviderContext`, registration checks |
 | `registry.py` | `ProviderRegistry`, `ProviderStateStore` protocol, in-memory store |
 | `http.py` | `SafeHttpClient`: HTTP requests pinned to checked addresses, redirects re-checked |
+| `transfer.py` | `download_file`: size-limited, resumable file download into a `.part` file, published without overwriting |
 | `paths.py` | Path safety for local files: `LocalRoot`, `resolve_inside`, `scan_directory`, `safe_filename` |
 | `media.py` | Media type detection from file extensions and `Content-Type` |
-| `providers/` | Built-in providers (`BUILTIN_PROVIDERS`): direct URL, local directory |
+| `numbers.py` | `parse_decimal`: ASCII-only number parsing for headers, cursors and provider data |
+| `providers/` | Built-in providers (`BUILTIN_PROVIDERS`): direct URL, local directory, MediathekView (`providers/mediathekview/`) |
 | `errors.py` | Errors with stable codes; messages never contain URLs, paths or configuration values |
 
 Other modules import only from `framehall.sources`.
@@ -37,11 +40,18 @@ Other modules import only from `framehall.sources`.
 | `list_playlist` | `list_playlist(url, cursor=)` → `CollectionPage` | – |
 | `list_channel` | `list_channel(url, cursor=)` → `CollectionPage` | – |
 | `list_directory` | `list_directory(location, cursor=)` → `CollectionPage` | – |
-| `monitor` | (listings with stable ids, used by monitoring jobs) | `list_playlist`, `list_channel` or `list_directory` |
-| `list_formats` | `list_formats(item)` | `resolve_item` |
-| `subtitles` | `list_subtitles(item)` | `resolve_item` |
-| `download` | provider-specific for now (section 7); the download manager (WP-S5) adds the common job interface | `resolve_item` or `list_directory`, and non-empty download rules |
-| `external_link` | `external_link(item)` | `resolve_item` |
+| `search` | `search(query, cursor=)` → `SearchPage`, `get_item(external_id)` → `RemoteItem` | – |
+| `monitor` | (listings or searches with stable ids, used by monitoring jobs) | `list_playlist`, `list_channel`, `list_directory` or `search` |
+| `list_formats` | `list_formats(item)` | `resolve_item` or `search` |
+| `subtitles` | `list_subtitles(item)` | `resolve_item` or `search` |
+| `download` | provider-specific for now (section 7); the download manager (WP-S5) adds the common job interface | `resolve_item`, `search` or `list_directory`, and non-empty download rules |
+| `external_link` | `external_link(item)` | `resolve_item` or `search` |
+
+`SearchQuery` holds a text (at most 200 characters), optional exact channel
+and series filters, a duration range, whether future items are included and
+the sort order. A query without text, channel and series (`is_empty`)
+lists the newest items. `SearchPage.next_cursor` is opaque; a malformed or
+out-of-range cursor raises `InvalidCursorError`.
 
 `ProviderRegistry.register` refuses a provider that declares a capability
 without implementing its method, implements a method without declaring the
@@ -63,11 +73,18 @@ The first failing check gives the reason:
 6. Provider downloads from the administrator's own storage → permitted, `own_storage`
 7. Item licence (exact SPDX id) is in the provider's `open_licenses` → permitted, `open_license` (the licence is returned so it can be stored with the file)
 8. The source's recorded rights basis is in the provider's `rights_bases` → permitted, `rights_basis`
-9. Otherwise `rights_basis_required` (if the provider accepts a rights basis) or `not_permitted_by_operator`
+9. The provider's rules allow private copies (`private_copy`) and the item is
+   eligible (`RemoteItem.private_copy_eligible`) → permitted, `private_copy`,
+   only when the administrator has confirmed private use in the provider's
+   settings; otherwise `private_copy_not_confirmed`
+10. Otherwise `rights_basis_required` (if the provider accepts a rights basis) or `not_permitted_by_operator`
 
 Protection measures and availability come before every permission, so no
-licence or rights basis can unlock DRM-protected, geo-blocked or expired
-content.
+licence, rights basis or confirmation can unlock DRM-protected, geo-blocked
+or expired content. `ProviderRegistry.decide_download` passes the provider's
+`private_copy_confirmed` only while the provider is enabled. The private copy
+step exists for the owner's decision on public broadcaster media libraries
+(PROVIDERS.md sections 2 and 10, Q3, and [MEDIATHEKVIEW.md](MEDIATHEKVIEW.md) section 4).
 
 ## 4. URL safety (SSRF protection)
 
@@ -173,8 +190,17 @@ accepted = await registry.accept_url(raw)   # plus the DNS destination check
   port outside a provider's allowlist is reported as `port_not_allowed`
   when that provider would otherwise take the URL.
 - Providers get a `ProviderContext` from the registry: resolver, network
-  rules, HTTP transport (tests inject a fake one) and clock. They make HTTP
-  requests only through `SafeHttpClient` with that context.
+  rules, HTTP transport (tests inject a fake one), clock, the state
+  directory for caches (`state_directory`, one subdirectory per provider
+  id) and the directories no local source may expose (`protected_paths`).
+  They make HTTP requests only through `SafeHttpClient` with that context.
+- `ProviderInfo.attribution` is a data source credit that the interface
+  shows wherever the provider's results appear (MediathekView asks for one);
+  the registry reports it in the provider status.
+- Errors with stable codes for callers: `item_not_found` (an id the
+  provider no longer knows), `provider_not_ready` (for example no film list
+  imported yet, with a reason code), `download_not_permitted` (carries the
+  `DownloadReason`), `invalid_cursor`.
 
 ## 6. Adding a provider
 
@@ -266,6 +292,11 @@ media files on the server or on mounted shares (NAS).
 - Downloads are permitted as the administrator's own storage
   (`own_storage`); the media library imports the file in place.
 
+**MediathekView** (`mediathekview`, `providers/mediathekview/`): search in
+the German-language public broadcaster media libraries through the
+MediathekView film list or MediathekViewWeb, and private copies after the
+administrator's confirmation. Details: [MEDIATHEKVIEW.md](MEDIATHEKVIEW.md).
+
 ## 8. Limitations
 
 - Provider state is kept in the in-memory store. The PostgreSQL store (table
@@ -283,7 +314,8 @@ media files on the server or on mounted shares (NAS).
   settings should suggest listing single hosts rather than the whole LAN.
 - Downloads are provider methods for now; queueing, retries, limits,
   progress reporting and an overall time limit per job come with the
-  download manager (WP-S5).
+  download manager (WP-S5). Provider caches (the MediathekView index) live
+  in files under `state_directory`, not in PostgreSQL.
 - Paths are checked before they are opened. Whoever opens a local source
   file (download manager, media import) must check the opened descriptor
   again (device and inode match the checked path), because a directory on a

@@ -11,9 +11,14 @@ from framehall.sources.providers.local_directory import (
     LocalDirectoryConfig,
     LocalDirectoryProvider,
 )
+from framehall.sources.providers.mediathekview import MediathekViewConfig, MediathekViewProvider
 from framehall.sources.transfer import DownloadOutcome
 
-BUILTIN_PROVIDERS: tuple[type[Provider], ...] = (LocalDirectoryProvider, DirectUrlProvider)
+BUILTIN_PROVIDERS: tuple[type[Provider], ...] = (
+    LocalDirectoryProvider,
+    MediathekViewProvider,
+    DirectUrlProvider,
+)
 
 __all__ = [
     "BUILTIN_PROVIDERS",
@@ -22,5 +27,7 @@ __all__ = [
     "DownloadOutcome",
     "LocalDirectoryConfig",
     "LocalDirectoryProvider",
+    "MediathekViewConfig",
+    "MediathekViewProvider",
     "Probe",
 ]

@@ -23,6 +23,7 @@ class Capability(StrEnum):
     LIST_PLAYLIST = "list_playlist"
     LIST_CHANNEL = "list_channel"
     LIST_DIRECTORY = "list_directory"
+    SEARCH = "search"
     MONITOR = "monitor"
     LIST_FORMATS = "list_formats"
     SUBTITLES = "subtitles"
@@ -50,6 +51,10 @@ class DownloadRules:
     - ``open_licenses``: SPDX ids of licences under which the operator
       allows downloads, for example ``CC-BY-4.0``.
     - ``rights_bases``: recorded rights bases that allow a download.
+    - ``private_copy``: items the provider marks ``private_copy_eligible``
+      may be downloaded as a private copy once the administrator has
+      confirmed, in the provider's settings, that the copies are for private
+      use only. Without that confirmation they are refused.
 
     Empty rules mean the provider never downloads (metadata and links only).
     """
@@ -57,10 +62,16 @@ class DownloadRules:
     own_storage: bool = False
     open_licenses: frozenset[str] = frozenset()
     rights_bases: frozenset[RightsBasis] = frozenset()
+    private_copy: bool = False
 
     @property
     def permits_any(self) -> bool:
-        return self.own_storage or bool(self.open_licenses) or bool(self.rights_bases)
+        return (
+            self.own_storage
+            or bool(self.open_licenses)
+            or bool(self.rights_bases)
+            or self.private_copy
+        )
 
 
 class DownloadReason(StrEnum):
@@ -69,6 +80,7 @@ class DownloadReason(StrEnum):
     OWN_STORAGE = "own_storage"
     OPEN_LICENSE = "open_license"
     RIGHTS_BASIS = "rights_basis"
+    PRIVATE_COPY = "private_copy"
     NO_DOWNLOAD_CAPABILITY = "provider_offers_no_download"
     DRM_PROTECTED = "drm_protected"
     UNAVAILABLE = "unavailable"
@@ -76,6 +88,7 @@ class DownloadReason(StrEnum):
     NOT_YET_AVAILABLE = "not_yet_available"
     EXPIRED = "expired"
     RIGHTS_BASIS_REQUIRED = "rights_basis_required"
+    PRIVATE_COPY_NOT_CONFIRMED = "private_copy_not_confirmed"
     NOT_PERMITTED_BY_OPERATOR = "not_permitted_by_operator"
 
 
@@ -94,12 +107,15 @@ def decide_download(
     item: RemoteItem,
     rights_basis: RightsBasis | None,
     now: datetime,
+    private_copy_confirmed: bool = False,
 ) -> DownloadDecision:
     """Decide whether ``item`` may be downloaded.
 
     The checks run in a fixed order; the first failing check gives the
     reason. Protection measures (DRM, geo-blocking) and availability windows
-    are checked before any permission, so no rights basis can override them.
+    are checked before any permission, so no rights basis or confirmation
+    can override them. ``private_copy_confirmed`` is the administrator's
+    confirmation of private use in the provider's settings.
     """
     if now.utcoffset() is None:
         msg = "now must be timezone-aware"
@@ -133,6 +149,10 @@ def decide_download(
         )
     if rights_basis is not None and rights_basis in rules.rights_bases:
         return DownloadDecision(permitted=True, reason=DownloadReason.RIGHTS_BASIS)
+    if rules.private_copy and item.private_copy_eligible:
+        if private_copy_confirmed:
+            return DownloadDecision(permitted=True, reason=DownloadReason.PRIVATE_COPY)
+        return deny(DownloadReason.PRIVATE_COPY_NOT_CONFIRMED)
     if rules.rights_bases:
         return deny(DownloadReason.RIGHTS_BASIS_REQUIRED)
     return deny(DownloadReason.NOT_PERMITTED_BY_OPERATOR)

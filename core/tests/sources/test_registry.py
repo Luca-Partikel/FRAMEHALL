@@ -577,3 +577,47 @@ async def test_external_link_refuses_non_http_urls(registry: ProviderRegistry) -
     )
     with pytest.raises(ValueError, match="http or https"):
         provider.external_link(item)
+
+
+def test_search_capability_needs_search_and_get_item() -> None:
+    from dataclasses import replace
+
+    from framehall.sources import SearchPage, SearchQuery
+
+    class SearchOnly(Provider):
+        info = ProviderInfo(
+            id="search-only",
+            name="Search",
+            description="",
+            capabilities=frozenset({Capability.SEARCH, Capability.MONITOR}),
+            url_policy=UrlPolicy(),
+        )
+
+        def handles(self, url: ValidatedUrl) -> bool:
+            return False
+
+        async def search(self, query: SearchQuery, *, cursor: str | None = None) -> SearchPage:
+            return SearchPage(provider_id="search-only", items=())
+
+    registry = ProviderRegistry(network_rules=NetworkRules())
+    with pytest.raises(ProviderRegistrationError, match="does not implement get_item"):
+        registry.register(SearchOnly)
+
+    class Complete(SearchOnly):
+        info = replace(SearchOnly.info, id="complete")
+
+        async def get_item(self, external_id: str) -> RemoteItem:
+            raise NotImplementedError
+
+    registry.register(Complete)  # monitor is satisfied by search
+
+    class Undeclared(Complete):
+        info = replace(
+            SearchOnly.info, id="undeclared", capabilities=frozenset({Capability.RESOLVE_ITEM})
+        )
+
+        async def resolve_item(self, url: ValidatedUrl) -> RemoteItem:
+            raise NotImplementedError
+
+    with pytest.raises(ProviderRegistrationError, match="does not declare search"):
+        registry.register(Undeclared)

@@ -26,6 +26,7 @@ from framehall.sources.models import (
     ItemReference,
     RemoteItem,
 )
+from framehall.sources.numbers import parse_decimal
 from framehall.sources.paths import (
     ROOT_NAME_PATTERN,
     LocalRoot,
@@ -198,9 +199,7 @@ def _clean(relative: str) -> str:
 def _parse_cursor(cursor: str | None, total: int) -> int:
     if cursor is None:
         return 0
-    if not cursor.isdigit() or len(cursor) > 9:
-        raise InvalidCursorError
-    value = int(cursor)
-    if value > total:
+    value = parse_decimal(cursor, max_digits=9)
+    if value is None or value > total:
         raise InvalidCursorError
     return value
