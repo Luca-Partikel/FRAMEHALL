@@ -1,0 +1,527 @@
+"""Authentication flows: first-run setup, login, refresh, logout and sessions (ADR-0006).
+
+Functions here take an ``AsyncSession`` and commit their own changes, so an
+action and its audit record land in one transaction. Errors are ``AppError``
+subclasses with stable problem codes; messages never say whether a username
+exists.
+"""
+
+from __future__ import annotations
+
+import hmac
+import uuid
+from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
+
+import structlog
+from sqlalchemy import delete, func, select, update
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm.attributes import set_committed_value
+
+from framehall.api.errors import AppError
+from framehall.auth.models import (
+    AuthSession,
+    ClientPlatform,
+    RotatedRefreshToken,
+    SessionRevocationReason,
+)
+from framehall.auth.passwords import hash_password, verify_password
+from framehall.auth.rate_limit import (
+    LOGIN_FAILURES_PER_ACCOUNT,
+    LOGIN_PER_CLIENT,
+    REFRESH_PER_CLIENT,
+    SETUP_PER_CLIENT,
+    RateLimiter,
+)
+from framehall.auth.setup import read_setup_token, remove_setup_token, setup_required
+from framehall.auth.tokens import (
+    ACCESS_TOKEN_PREFIX,
+    CSRF_TOKEN_PREFIX,
+    REFRESH_TOKEN_PREFIX,
+    hash_token,
+    new_token,
+    tokens_equal,
+)
+from framehall.config import Settings
+from framehall.db.base import IPAddress
+from framehall.db.ids import uuid7
+from framehall.profiles.models import Profile
+from framehall.server.audit import record_audit_event
+from framehall.users.models import User, UserRole
+
+log = structlog.get_logger(__name__)
+
+ACCESS_TOKEN_TTL = timedelta(minutes=15)
+REFRESH_TOKEN_TTL = timedelta(days=30)
+# A rotated refresh token presented again within this window is treated as a
+# race between two requests of the same client (two tabs, app resume), not as
+# theft: the request fails with 409 and the session stays valid.
+REFRESH_REUSE_GRACE = timedelta(seconds=10)
+# last_seen_at is written at most this often per session.
+LAST_SEEN_INTERVAL = timedelta(seconds=60)
+# pg_advisory_xact_lock key serialising first-run setup.
+SETUP_LOCK_KEY = 0x46484E53  # "FHNS"
+
+
+# --- errors --------------------------------------------------------------------------------
+
+_BEARER_CHALLENGE = {"WWW-Authenticate": "Bearer"}
+
+
+class NotAuthenticatedError(AppError):
+    def __init__(self) -> None:
+        super().__init__(
+            401, "not_authenticated", "Authentication is required.", headers=_BEARER_CHALLENGE
+        )
+
+
+class InvalidTokenError(AppError):
+    def __init__(self) -> None:
+        super().__init__(
+            401,
+            "invalid_token",
+            "The access token is not valid.",
+            headers={"WWW-Authenticate": 'Bearer error="invalid_token"'},
+        )
+
+
+class TokenExpiredError(AppError):
+    def __init__(self) -> None:
+        super().__init__(
+            401,
+            "token_expired",
+            "The access token has expired; refresh it.",
+            headers={"WWW-Authenticate": 'Bearer error="invalid_token"'},
+        )
+
+
+class InvalidCredentialsError(AppError):
+    def __init__(self) -> None:
+        super().__init__(401, "invalid_credentials", "Username or password is incorrect.")
+
+
+class AccountDisabledError(AppError):
+    def __init__(self) -> None:
+        super().__init__(403, "account_disabled", "This account is disabled.")
+
+
+class InvalidRefreshTokenError(AppError):
+    def __init__(self) -> None:
+        super().__init__(401, "invalid_refresh_token", "The refresh token is not valid.")
+
+
+class RefreshTokenReusedError(AppError):
+    def __init__(self) -> None:
+        super().__init__(
+            401,
+            "refresh_token_reused",
+            "The refresh token was already used. The session has been signed out.",
+        )
+
+
+class RefreshTokenRotatedError(AppError):
+    def __init__(self) -> None:
+        super().__init__(
+            409,
+            "refresh_token_rotated",
+            "The refresh token was just exchanged by another request; use the newest token.",
+        )
+
+
+class CsrfError(AppError):
+    def __init__(self) -> None:
+        super().__init__(403, "csrf_failed", "The CSRF token is missing or does not match.")
+
+
+class SetupCompletedError(AppError):
+    def __init__(self) -> None:
+        super().__init__(409, "setup_completed", "This server is already set up.")
+
+
+class InvalidSetupTokenError(AppError):
+    def __init__(self) -> None:
+        super().__init__(
+            403,
+            "invalid_setup_token",
+            "The setup token is not valid. It is in the server log and in the "
+            "setup-token file of the configuration directory; "
+            "`framehall setup-token` issues a new one.",
+        )
+
+
+class SessionNotFoundError(AppError):
+    def __init__(self) -> None:
+        super().__init__(404, "session_not_found", "No such session.")
+
+
+# --- data ----------------------------------------------------------------------------------
+
+
+@dataclass(frozen=True, slots=True)
+class RequestOrigin:
+    """Where a request came from, as observed by the server."""
+
+    ip_address: IPAddress | None
+    request_id: str | None = None
+
+    @property
+    def rate_limit_subject(self) -> str:
+        return str(self.ip_address) if self.ip_address is not None else "unknown"
+
+
+@dataclass(frozen=True, slots=True)
+class ClientInfo:
+    """What a signing-in client says about itself, plus the request origin."""
+
+    device_name: str
+    platform: ClientPlatform
+    client_version: str | None
+    origin: RequestOrigin
+
+
+@dataclass(frozen=True, slots=True)
+class IssuedTokens:
+    """A session with freshly issued tokens. The plain tokens exist only here."""
+
+    session: AuthSession
+    user: User
+    access_token: str
+    refresh_token: str
+    csrf_token: str | None
+
+
+def normalize_username(username: str) -> str:
+    return username.strip().lower()
+
+
+def _now() -> datetime:
+    return datetime.now(UTC)
+
+
+def _new_tokens(auth_session: AuthSession, *, with_csrf: bool) -> tuple[str, str, str | None]:
+    """Generate tokens, store their hashes on ``auth_session`` and return the plain values."""
+    now = _now()
+    access_token = new_token(ACCESS_TOKEN_PREFIX)
+    refresh_token = new_token(REFRESH_TOKEN_PREFIX)
+    csrf_token = new_token(CSRF_TOKEN_PREFIX) if with_csrf else None
+    auth_session.access_token_hash = hash_token(access_token)
+    auth_session.access_expires_at = now + ACCESS_TOKEN_TTL
+    auth_session.refresh_token_hash = hash_token(refresh_token)
+    auth_session.refresh_expires_at = now + REFRESH_TOKEN_TTL
+    auth_session.csrf_token_hash = hash_token(csrf_token) if csrf_token else None
+    return access_token, refresh_token, csrf_token
+
+
+def _start_session(
+    db: AsyncSession, user: User, client: ClientInfo, *, use_cookies: bool
+) -> IssuedTokens:
+    auth_session = AuthSession(
+        id=uuid7(),
+        user_id=user.id,
+        device_name=client.device_name,
+        platform=client.platform,
+        client_version=client.client_version,
+        ip_address=client.origin.ip_address,
+    )
+    access_token, refresh_token, csrf_token = _new_tokens(auth_session, with_csrf=use_cookies)
+    db.add(auth_session)
+    return IssuedTokens(auth_session, user, access_token, refresh_token, csrf_token)
+
+
+def _revoke(auth_session: AuthSession, reason: SessionRevocationReason) -> None:
+    auth_session.revoked_at = _now()
+    auth_session.revoked_reason = reason
+
+
+# --- setup ---------------------------------------------------------------------------------
+
+
+async def complete_setup(
+    db: AsyncSession,
+    settings: Settings,
+    limiter: RateLimiter,
+    *,
+    setup_token: str,
+    username: str,
+    password: str,
+    display_name: str | None,
+    client: ClientInfo,
+    use_cookies: bool,
+) -> IssuedTokens:
+    """Create the first SUPERADMIN with its first profile and sign it in."""
+    await limiter.hit(SETUP_PER_CLIENT, client.origin.rate_limit_subject)
+    # Serialise concurrent attempts: exactly one can create the first SUPERADMIN.
+    await db.execute(select(func.pg_advisory_xact_lock(SETUP_LOCK_KEY)))
+    if not await setup_required(db):
+        raise SetupCompletedError
+    expected = read_setup_token(settings)
+    if expected is None or not tokens_equal(expected, setup_token):
+        log.warning("setup_token_rejected", ip_address=client.origin.rate_limit_subject)
+        raise InvalidSetupTokenError
+
+    name = normalize_username(username)
+    user = User(
+        id=uuid7(),
+        username=name,
+        role=UserRole.SUPERADMIN,
+        password_hash=await hash_password(password),
+        last_login_at=_now(),
+    )
+    db.add(user)
+    db.add(Profile(id=uuid7(), user_id=user.id, display_name=display_name or name))
+    issued = _start_session(db, user, client, use_cookies=use_cookies)
+    record_audit_event(
+        db,
+        "setup.completed",
+        actor_user_id=user.id,
+        target_type="user",
+        target_id=user.id,
+        ip_address=client.origin.ip_address,
+        request_id=client.origin.request_id,
+        details={"username": name},
+    )
+    await db.commit()
+    remove_setup_token(settings)
+    log.info("setup_completed", user_id=str(user.id))
+    return issued
+
+
+# --- login and refresh ---------------------------------------------------------------------
+
+
+async def login(
+    db: AsyncSession,
+    limiter: RateLimiter,
+    *,
+    username: str,
+    password: str,
+    client: ClientInfo,
+    use_cookies: bool,
+) -> IssuedTokens:
+    await limiter.hit(LOGIN_PER_CLIENT, client.origin.rate_limit_subject)
+    name = normalize_username(username)
+    await limiter.check(LOGIN_FAILURES_PER_ACCOUNT, name)
+
+    user = await db.scalar(select(User).where(User.username == name))
+    verification = await verify_password(user.password_hash if user else None, password)
+    if user is None or not verification.valid:
+        record_audit_event(
+            db,
+            "auth.login.failed",
+            actor_user_id=user.id if user else None,
+            ip_address=client.origin.ip_address,
+            request_id=client.origin.request_id,
+            details={"username": name, "reason": "invalid_credentials"},
+        )
+        await db.commit()
+        await limiter.hit(LOGIN_FAILURES_PER_ACCOUNT, name)
+        raise InvalidCredentialsError
+    if user.is_disabled:
+        record_audit_event(
+            db,
+            "auth.login.failed",
+            actor_user_id=user.id,
+            ip_address=client.origin.ip_address,
+            request_id=client.origin.request_id,
+            details={"username": name, "reason": "account_disabled"},
+        )
+        await db.commit()
+        raise AccountDisabledError
+
+    await limiter.reset(LOGIN_FAILURES_PER_ACCOUNT, name)
+    if verification.needs_rehash:
+        user.password_hash = await hash_password(password)
+    user.last_login_at = _now()
+    issued = _start_session(db, user, client, use_cookies=use_cookies)
+    record_audit_event(
+        db,
+        "auth.login.succeeded",
+        actor_user_id=user.id,
+        target_type="auth_session",
+        target_id=issued.session.id,
+        ip_address=client.origin.ip_address,
+        request_id=client.origin.request_id,
+        details={"platform": client.platform.value, "device_name": client.device_name},
+    )
+    await db.commit()
+    return issued
+
+
+async def refresh(
+    db: AsyncSession,
+    limiter: RateLimiter,
+    *,
+    refresh_token: str,
+    origin: RequestOrigin,
+    csrf_token: str | None = None,
+    require_csrf: bool = False,
+) -> IssuedTokens:
+    """Exchange a refresh token for new tokens (rotation with reuse detection)."""
+    await limiter.hit(REFRESH_PER_CLIENT, origin.rate_limit_subject)
+    token_hash = hash_token(refresh_token)
+    row = (
+        await db.execute(
+            select(AuthSession, User)
+            .join(User, User.id == AuthSession.user_id)
+            .where(AuthSession.refresh_token_hash == token_hash)
+            .with_for_update(of=AuthSession)
+        )
+    ).first()
+    if row is None:
+        await _handle_unknown_refresh_token(db, token_hash, origin)
+        raise InvalidRefreshTokenError
+
+    auth_session, user = row
+    now = _now()
+    if auth_session.is_revoked or auth_session.refresh_expires_at <= now or user.is_disabled:
+        raise InvalidRefreshTokenError
+    if require_csrf:
+        check_csrf(auth_session, csrf_token)
+
+    db.add(RotatedRefreshToken(session_id=auth_session.id, token_hash=token_hash))
+    await db.execute(
+        delete(RotatedRefreshToken).where(
+            RotatedRefreshToken.session_id == auth_session.id,
+            RotatedRefreshToken.created_at < now - REFRESH_TOKEN_TTL,
+        )
+    )
+    access_token, new_refresh_token, csrf = _new_tokens(
+        auth_session, with_csrf=auth_session.csrf_token_hash is not None
+    )
+    auth_session.last_seen_at = now
+    auth_session.ip_address = origin.ip_address
+    await db.commit()
+    return IssuedTokens(auth_session, user, access_token, new_refresh_token, csrf)
+
+
+async def _handle_unknown_refresh_token(
+    db: AsyncSession, token_hash: bytes, origin: RequestOrigin
+) -> None:
+    """A refresh token that is not current: detect reuse of a rotated one."""
+    rotated = await db.scalar(
+        select(RotatedRefreshToken).where(RotatedRefreshToken.token_hash == token_hash)
+    )
+    if rotated is None:
+        return
+    if _now() - rotated.created_at <= REFRESH_REUSE_GRACE:
+        raise RefreshTokenRotatedError
+    auth_session = await db.get(AuthSession, rotated.session_id, with_for_update=True)
+    if auth_session is not None and not auth_session.is_revoked:
+        _revoke(auth_session, SessionRevocationReason.REFRESH_TOKEN_REUSE)
+        record_audit_event(
+            db,
+            "auth.refresh_token.reused",
+            actor_user_id=auth_session.user_id,
+            target_type="auth_session",
+            target_id=auth_session.id,
+            ip_address=origin.ip_address,
+            request_id=origin.request_id,
+        )
+        await db.commit()
+        log.warning("refresh_token_reused", session_id=str(auth_session.id))
+    raise RefreshTokenReusedError
+
+
+def check_csrf(auth_session: AuthSession, csrf_token: str | None) -> None:
+    expected = auth_session.csrf_token_hash
+    if not csrf_token or expected is None:
+        raise CsrfError
+    if not hmac.compare_digest(hash_token(csrf_token), expected):
+        raise CsrfError
+
+
+# --- authenticated requests ----------------------------------------------------------------
+
+
+async def authenticate(
+    db: AsyncSession, access_token: str, ip_address: IPAddress | None
+) -> tuple[AuthSession, User]:
+    """The session and user of a valid access token. One indexed lookup."""
+    row = (
+        await db.execute(
+            select(AuthSession, User)
+            .join(User, User.id == AuthSession.user_id)
+            .where(AuthSession.access_token_hash == hash_token(access_token))
+        )
+    ).first()
+    if row is None:
+        raise InvalidTokenError
+    auth_session, user = row
+    if auth_session.is_revoked or user.is_disabled:
+        raise InvalidTokenError
+    now = _now()
+    if auth_session.access_expires_at <= now:
+        raise TokenExpiredError
+    if now - auth_session.last_seen_at >= LAST_SEEN_INTERVAL:
+        await db.execute(
+            update(AuthSession)
+            .where(AuthSession.id == auth_session.id)
+            .values(last_seen_at=now, ip_address=ip_address, updated_at=func.now())
+            .execution_options(synchronize_session=False)
+        )
+        await db.commit()
+        # Reflect the update without marking the object dirty.
+        set_committed_value(auth_session, "last_seen_at", now)
+        set_committed_value(auth_session, "ip_address", ip_address)
+    return auth_session, user
+
+
+async def revoke_session(
+    db: AsyncSession,
+    auth_session: AuthSession,
+    reason: SessionRevocationReason,
+    *,
+    actor_user_id: uuid.UUID,
+    client_ip: IPAddress | None,
+    request_id: str | None,
+) -> None:
+    if auth_session.is_revoked:
+        return
+    _revoke(auth_session, reason)
+    record_audit_event(
+        db,
+        "auth.session.revoked",
+        actor_user_id=actor_user_id,
+        target_type="auth_session",
+        target_id=auth_session.id,
+        ip_address=client_ip,
+        request_id=request_id,
+        details={"reason": reason.value},
+    )
+    await db.commit()
+
+
+async def get_active_session(
+    db: AsyncSession, user_id: uuid.UUID, session_id: uuid.UUID
+) -> AuthSession:
+    """An active session of ``user_id``; other users' sessions are reported as not found."""
+    auth_session = await db.scalar(
+        select(AuthSession).where(
+            AuthSession.id == session_id,
+            AuthSession.user_id == user_id,
+            AuthSession.revoked_at.is_(None),
+            AuthSession.refresh_expires_at > _now(),
+        )
+    )
+    if auth_session is None:
+        raise SessionNotFoundError
+    return auth_session
+
+
+async def list_active_sessions(
+    db: AsyncSession, user_id: uuid.UUID, *, limit: int, after: uuid.UUID | None
+) -> list[AuthSession]:
+    """Active sessions of a user ordered by id (= creation time); ``limit + 1`` rows max."""
+    statement = (
+        select(AuthSession)
+        .where(
+            AuthSession.user_id == user_id,
+            AuthSession.revoked_at.is_(None),
+            AuthSession.refresh_expires_at > _now(),
+        )
+        .order_by(AuthSession.id)
+        .limit(limit + 1)
+    )
+    if after is not None:
+        statement = statement.where(AuthSession.id > after)
+    return list((await db.scalars(statement)).all())

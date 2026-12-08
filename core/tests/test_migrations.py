@@ -20,7 +20,14 @@ from framehall.db.ids import uuid7_timestamp_ms
 from framehall.db.registry import load_models
 from tests.conftest import SettingsFactory
 
-EXPECTED_TABLES = {"server_instance", "users", "profiles", "auth_sessions", "audit_events"}
+EXPECTED_TABLES = {
+    "server_instance",
+    "users",
+    "profiles",
+    "auth_sessions",
+    "auth_rotated_refresh_tokens",
+    "audit_events",
+}
 
 
 async def _tables(connection: AsyncConnection) -> set[str]:

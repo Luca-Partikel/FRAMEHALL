@@ -13,7 +13,7 @@ from sqlalchemy import (
     UniqueConstraint,
     false,
 )
-from sqlalchemy.orm import Mapped, mapped_column
+from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from framehall.db.base import Base, Timestamps, UUIDPrimaryKey
 from framehall.users.models import User
@@ -57,3 +57,7 @@ class Profile(UUIDPrimaryKey, Timestamps, Base):
     language: Mapped[str | None] = mapped_column(String(LANGUAGE_MAX_LENGTH))
     # Argon2id hash of the PIN; NULL when the profile has no PIN.
     pin_hash: Mapped[str | None] = mapped_column(Text)
+
+    # Declared so the unit of work inserts the user before its profiles. "raise":
+    # implicit lazy loads are errors under asyncio; load explicitly when needed.
+    user: Mapped[User] = relationship(lazy="raise")

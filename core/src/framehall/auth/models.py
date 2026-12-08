@@ -8,9 +8,9 @@ from datetime import datetime
 
 from sqlalchemy import CheckConstraint, ForeignKey, LargeBinary, String, func
 from sqlalchemy.dialects.postgresql import INET
-from sqlalchemy.orm import Mapped, mapped_column
+from sqlalchemy.orm import Mapped, mapped_column, relationship
 
-from framehall.db.base import Base, IPAddress, Timestamps, UUIDPrimaryKey, text_enum
+from framehall.db.base import Base, CreatedAt, IPAddress, Timestamps, UUIDPrimaryKey, text_enum
 from framehall.profiles.models import Profile
 from framehall.users.models import User
 
@@ -45,8 +45,10 @@ class AuthSession(UUIDPrimaryKey, Timestamps, Base):
 
     Every authenticated request looks the session up by
     ``access_token_hash``, so revocation is immediate. Refreshing replaces
-    both hashes (rotation). ``profile_id`` is the active profile, if one was
-    selected; it must belong to ``user_id`` (checked by the profile service).
+    both hashes (rotation) and records the old refresh token hash in
+    ``auth_rotated_refresh_tokens``. ``profile_id`` is the active profile, if
+    one was selected; it must belong to ``user_id`` (checked by the profile
+    service).
     """
 
     __tablename__ = "auth_sessions"
@@ -66,6 +68,9 @@ class AuthSession(UUIDPrimaryKey, Timestamps, Base):
         CheckConstraint(
             "(revoked_at IS NULL) = (revoked_reason IS NULL)", name="revoked_reason_present"
         ),
+        CheckConstraint(
+            f"octet_length(csrf_token_hash) = {TOKEN_HASH_LENGTH}", name="csrf_token_hash_length"
+        ),
     )
 
     user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey(User.id, ondelete="CASCADE"), index=True)
@@ -76,6 +81,8 @@ class AuthSession(UUIDPrimaryKey, Timestamps, Base):
     access_expires_at: Mapped[datetime]
     refresh_token_hash: Mapped[bytes] = mapped_column(LargeBinary, unique=True)
     refresh_expires_at: Mapped[datetime]
+    # Set for sessions that use cookies (Studio): the CSRF header must match it.
+    csrf_token_hash: Mapped[bytes | None] = mapped_column(LargeBinary)
     device_name: Mapped[str] = mapped_column(String(DEVICE_NAME_MAX_LENGTH))
     platform: Mapped[ClientPlatform] = mapped_column(text_enum(ClientPlatform, name="platform"))
     client_version: Mapped[str | None] = mapped_column(String(50))
@@ -86,6 +93,33 @@ class AuthSession(UUIDPrimaryKey, Timestamps, Base):
         text_enum(SessionRevocationReason, name="revoked_reason")
     )
 
+    # Many-to-one links for flush ordering and explicit loading; never lazy loaded.
+    user: Mapped[User] = relationship(lazy="raise")
+    profile: Mapped[Profile | None] = relationship(lazy="raise")
+
     @property
     def is_revoked(self) -> bool:
         return self.revoked_at is not None
+
+
+class RotatedRefreshToken(UUIDPrimaryKey, CreatedAt, Base):
+    """A refresh token that was already exchanged (``created_at`` = rotation time).
+
+    Presenting one again means the token family leaked: the session is
+    revoked (ADR-0006). Rows go with their session and are pruned once older
+    than the refresh token lifetime.
+    """
+
+    __tablename__ = "auth_rotated_refresh_tokens"
+    __table_args__ = (
+        CheckConstraint(
+            f"octet_length(token_hash) = {TOKEN_HASH_LENGTH}", name="token_hash_length"
+        ),
+    )
+
+    session_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey(AuthSession.id, ondelete="CASCADE"), index=True
+    )
+    token_hash: Mapped[bytes] = mapped_column(LargeBinary, unique=True)
+
+    session: Mapped[AuthSession] = relationship(lazy="raise")

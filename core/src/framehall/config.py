@@ -20,6 +20,7 @@ from sqlalchemy.engine import make_url
 Environment = Literal["development", "test", "production"]
 LogLevel = Literal["DEBUG", "INFO", "WARNING", "ERROR"]
 LogFormat = Literal["json", "console"]
+CookieSecure = Literal["auto", "always", "never"]
 
 _FILE_BACKED = ("database_url", "redis_url")
 
@@ -42,6 +43,10 @@ class Settings(BaseSettings):
     log_level: LogLevel = "INFO"
     log_format: LogFormat = "json"
     trusted_proxies: Annotated[list[str], NoDecode] = Field(default_factory=list)
+    # "auto": mark session cookies Secure when the request arrived over HTTPS
+    # (directly or through a trusted proxy). Browsers drop Secure cookies on
+    # plain HTTP, which home networks without TLS still use.
+    cookie_secure: CookieSecure = "auto"
 
     @model_validator(mode="before")
     @classmethod

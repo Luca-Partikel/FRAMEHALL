@@ -1,0 +1,106 @@
+"""Password hashing, tokens, cursors and the rate limiter in isolation."""
+
+from __future__ import annotations
+
+import uuid
+
+import pytest
+from argon2 import PasswordHasher
+from redis.asyncio import Redis
+
+from framehall.api.errors import AppError
+from framehall.api.pagination import decode_cursor, encode_cursor
+from framehall.auth.passwords import hash_secret, verify_password, verify_secret
+from framehall.auth.rate_limit import (
+    Limit,
+    RateLimitedError,
+    RateLimiter,
+    RateLimiterUnavailableError,
+)
+from framehall.auth.tokens import ACCESS_TOKEN_PREFIX, hash_token, new_token, tokens_equal
+
+
+def test_password_hash_round_trip() -> None:
+    stored = hash_secret("a long passphrase")
+    assert stored.startswith("$argon2id$v=19$m=65536,t=3,p=4$")
+    assert verify_secret(stored, "a long passphrase").valid
+    assert not verify_secret(stored, "a long passphrasE").valid
+    assert hash_secret("a long passphrase") != stored  # salted
+
+
+def test_malformed_hash_never_verifies() -> None:
+    assert not verify_secret("not-a-hash", "anything").valid
+    assert not verify_secret("", "").valid
+
+
+def test_weaker_parameters_need_rehash() -> None:
+    weak = PasswordHasher(time_cost=1, memory_cost=8 * 1024, parallelism=1).hash("pw")
+    result = verify_secret(weak, "pw")
+    assert result.valid
+    assert result.needs_rehash
+    assert not verify_secret(hash_secret("pw"), "pw").needs_rehash
+
+
+async def test_unknown_user_verification_fails() -> None:
+    assert not (await verify_password(None, "whatever")).valid
+
+
+def test_tokens_are_random_prefixed_and_hashed() -> None:
+    tokens = {new_token(ACCESS_TOKEN_PREFIX) for _ in range(100)}
+    assert len(tokens) == 100
+    token = tokens.pop()
+    assert token.startswith("fha_")
+    assert len(token) == len("fha_") + 43  # 32 bytes, base64url without padding
+    assert len(hash_token(token)) == 32
+    assert hash_token(token) == hash_token(token)
+    assert tokens_equal(token, token)
+    assert not tokens_equal(token, token + "x")
+
+
+def test_cursor_round_trip() -> None:
+    value = uuid.uuid4()
+    assert decode_cursor(encode_cursor(value)) == value
+    assert decode_cursor(None) is None
+
+
+@pytest.mark.parametrize("cursor", ["", "!!!", "AAAA"])
+def test_malformed_cursor_is_a_client_error(cursor: str) -> None:
+    with pytest.raises(AppError) as excinfo:
+        decode_cursor(cursor)
+    assert excinfo.value.status == 400
+
+
+async def test_rate_limiter_counts_per_subject(redis_url: str) -> None:
+    redis = Redis.from_url(redis_url)
+    limiter = RateLimiter(redis)
+    limit = Limit("unit-test", attempts=3, window_seconds=60)
+    try:
+        for _ in range(3):
+            await limiter.hit(limit, "alice")
+        await limiter.hit(limit, "bob")  # separate counter
+        with pytest.raises(RateLimitedError) as excinfo:
+            await limiter.hit(limit, "alice")
+        assert 0 < excinfo.value.retry_after <= 60
+        with pytest.raises(RateLimitedError):
+            await limiter.check(limit, "alice")
+        await limiter.check(limit, "bob")
+        await limiter.reset(limit, "alice")
+        await limiter.check(limit, "alice")
+        # Subjects are hashed: no usernames or addresses in key names.
+        keys = [str(key) for key in await redis.keys("framehall:ratelimit:*")]
+        assert keys
+        assert not any("alice" in key or "bob" in key for key in keys)
+    finally:
+        await redis.aclose()
+
+
+async def test_rate_limiter_reports_an_unreachable_redis() -> None:
+    redis = Redis.from_url("redis://127.0.0.1:1/0")
+    limiter = RateLimiter(redis)
+    try:
+        with pytest.raises(RateLimiterUnavailableError):
+            await limiter.hit(Limit("unit-test", 1, 60), "alice")
+        with pytest.raises(RateLimiterUnavailableError):
+            await limiter.check(Limit("unit-test", 1, 60), "alice")
+    finally:
+        await redis.aclose()
