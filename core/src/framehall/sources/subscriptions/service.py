@@ -70,6 +70,7 @@ from framehall.sources.errors import (
     SubscriptionUrlKindError,
     TooManySubscriptionsError,
 )
+from framehall.sources.locks import CYCLE_LOCK, CYCLE_SCHEDULE_LOCK, SUBSCRIPTIONS_LOCK
 from framehall.sources.models import Availability, CollectionKind, RemoteItem, check_remote_url
 from framehall.sources.provider import Provider
 from framehall.sources.registry import ProviderRegistry
@@ -126,9 +127,6 @@ MAX_OPEN_MONITORS: Final = 4
 MAX_DOWNLOADS_PER_CYCLE: Final = 200
 MAX_OPEN_SUBSCRIPTION_DOWNLOADS: Final = 1000
 CHECK_REQUEST_INTERVAL: Final = timedelta(minutes=10)
-# pg_advisory_xact_lock keys ("FHSU", "FHSC" in ASCII).
-CYCLE_LOCK: Final = 0x46485355
-SUBSCRIPTIONS_LOCK: Final = 0x46485343
 OWNER_LOST: Final = "owner_lost"
 
 
@@ -483,7 +481,7 @@ async def schedule_cycle(db: AsyncSession, *, delay: timedelta | None = None) ->
     )
     if not active:
         return
-    await db.execute(select(func.pg_advisory_xact_lock(CYCLE_LOCK + 1)))
+    await db.execute(select(func.pg_advisory_xact_lock(CYCLE_SCHEDULE_LOCK)))
     # Only rows on the cycle's own queue count: the downloader's role may
     # write job rows on the sources queue, and a forged cycle row there
     # must not stop the real one (security note PJ-1, SUB-4).
@@ -787,6 +785,11 @@ async def _apply_listing(
         return "result_too_large"
     try:
         result = ListResult.model_validate_json(raw, strict=True)
+        if len(result.entries) > row.max_entries:
+            # More than Core asked for (security note SC-5). After a change
+            # of max_entries during a check, the next check asks again.
+            msg = "the listing is longer than asked for"
+            raise ValueError(msg)
         entries = [
             (
                 position,
@@ -970,9 +973,11 @@ async def _apply_resolve(
         )
         if refused is not None:
             # SUB-5: a destination that cannot be used is the subscription's
-            # error until its next check, not a retry every minute.
-            for waiting, _ in ordered(candidates, row.item_order):
-                if waiting.state is ItemState.WANTED:
+            # error until its next check, not a retry every minute: also for
+            # an item that was unavailable before (security note SC-2).
+            for candidate in candidates:
+                waiting, _ = candidate.value
+                if waiting.state in (ItemState.WANTED, ItemState.UNAVAILABLE):
                     waiting.retry_at = next_try
             row.last_error = refused
             log.warning(

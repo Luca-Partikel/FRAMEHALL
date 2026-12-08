@@ -628,6 +628,10 @@ def entry(identifier: str, **values: Any) -> dict[str, Any]:
         (listing(entry(video_id(1)), unknown=True), "result_invalid"),
         (listing(entry(video_id(1)), entry(video_id(2), title="x" * 201)), "result_invalid"),
         (listing(entry(video_id(1)), entry(video_id(2), position="2")), "result_invalid"),
+        (  # SC-5: more entries than max_entries (3 here)
+            listing(*[entry(video_id(n)) for n in range(1, 5)]),
+            "result_invalid",
+        ),
         (
             listing(*[entry(video_id(1), title="x" * 200)] * 9000),
             "result_too_large",
@@ -637,7 +641,7 @@ def entry(identifier: str, **values: Any) -> dict[str, Any]:
 async def test_a_listing_that_breaks_any_rule_is_refused_whole(
     cycle: Cycle, owner: User, monitors: Monitors, raw: str, code: str
 ) -> None:
-    subscription_id = await subscribe(cycle, owner)
+    subscription_id = await subscribe(cycle, owner, max_entries=3)
     await cycle.once()
     [job] = await monitors.waiting()
     await monitors.write_raw(job.id, raw)
@@ -810,17 +814,30 @@ async def test_a_destination_that_cannot_be_used_is_an_error_until_the_next_chec
     await cycle.once()  # the listing is in; the details are asked for
     async with sessions() as db:
         await db.execute(text("DELETE FROM libraries WHERE id = :id"), {"id": import_library})
+        # SC-2: one item was unavailable at an earlier check and is due again.
+        await db.execute(
+            update(SourceSubscriptionItem)
+            .where(SourceSubscriptionItem.external_id == video_id(1))
+            .values(
+                state=ItemState.UNAVAILABLE,
+                detail="unavailable",
+                unavailable_since=func.now() - timedelta(days=1),
+                retry_at=func.now() - timedelta(hours=1),
+            )
+        )
         await db.commit()
     await monitors.run()
     await cycle.once()
     subscription = await cycle.subscription(subscription_id)
     assert subscription.last_error == "destination_no_library"
     items = await cycle.items(subscription_id)
-    assert {item.state for item in items.values()} == {ItemState.WANTED}
+    assert {item.state for item in items.values()} == {ItemState.WANTED, ItemState.UNAVAILABLE}
     assert {item.retry_at for item in items.values()} == {subscription.next_check_at}
+    calls = len(cycle.channel.calls)
     for _ in range(3):  # no retry every minute
         await cycle.once()
         assert await monitors.waiting() == []
+    assert len(cycle.channel.calls) == calls
 
 
 async def test_a_cycle_creates_only_so_many_downloads(

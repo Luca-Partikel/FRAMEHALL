@@ -43,6 +43,7 @@ from framehall.jobs.service import database_now, enqueue
 from framehall.metadata.text import strip_unsafe
 from framehall.sources.capabilities import Capability
 from framehall.sources.errors import CapabilityNotSupportedError
+from framehall.sources.locks import TASK_LOCK
 from framehall.sources.models import RemoteItem
 from framehall.sources.providers.mediathekview.provider import MediathekViewProvider
 from framehall.sources.registry import ProviderRegistry
@@ -76,8 +77,6 @@ LOOKUP_MAX_AGE: Final = timedelta(hours=1)
 """Downloads are created from lookups at most this old."""
 REFRESH_INTERVAL: Final = timedelta(minutes=10)
 RESULT_MAX_BYTES: Final = 512 * 1024
-# pg_advisory_xact_lock key of starting tasks ("FHST" in ASCII).
-TASK_LOCK: Final = 0x46485354
 _ERROR_CODE: Final = re.compile(r"[a-z][a-z0-9_]{0,63}")
 UNKNOWN_FAILURE: Final = "lookup_failed"
 _ADMINISTRATORS: Final = frozenset({UserRole.ADMIN, UserRole.SUPERADMIN})

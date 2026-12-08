@@ -44,7 +44,6 @@ MONITOR_TIMEOUT: Final = timedelta(minutes=10)
 CYCLE_QUEUE: Final = "default"
 CYCLE_INTERVAL: Final = timedelta(minutes=1)
 CYCLE_TIMEOUT: Final = timedelta(minutes=5)
-CYCLE_KEY: Final = "source-subscriptions"
 
 MAX_ENTRIES: Final = 5000
 DEFAULT_MAX_ENTRIES: Final = 1000

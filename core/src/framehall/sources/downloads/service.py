@@ -62,6 +62,7 @@ from framehall.sources.errors import (
     DownloadNotFoundError,
     DownloadNotPermittedError,
 )
+from framehall.sources.locks import DISPATCH_LOCK
 from framehall.sources.models import RemoteItem
 from framehall.sources.providers.local_directory import LocalDirectoryProvider
 from framehall.sources.registry import ProviderRegistry
@@ -78,8 +79,6 @@ from framehall.users.models import User
 
 log = structlog.get_logger(__name__)
 
-# pg_advisory_xact_lock key of dispatch ("FHSD" in ASCII).
-DISPATCH_LOCK: Final = 0x46485344
 TICK_INTERVAL: Final = timedelta(seconds=60)
 MIN_TICK_DELAY: Final = timedelta(seconds=1)
 MAX_OPTIONS: Final = 8
