@@ -1,0 +1,477 @@
+"""Handlers of the download manager's jobs (queue ``sources``).
+
+Job types and their meaning: ``framehall.sources.downloads.jobtypes``.
+Workers that serve the ``sources`` queue run in the ``downloader``
+container, which mounts the destination folders read-write.
+
+One attempt (``run_attempt``):
+
+1. Lock the row; go on only if it is ``running`` with this job's id.
+2. Check the destination again: still the downloads folder or a configured
+   import root, and for an import still inside a library.
+3. Create or reuse the work directory (``workdir``). A finished file left
+   by an earlier attempt is used as it is; otherwise check the free space
+   and let the provider fetch the item, with progress written at most every
+   two seconds and the attempt guard (time limit, minimum rate; S5-3)
+   checked in the progress callback.
+4. Lock the row again; if it is still this attempt, link the file into
+   place (S5-1), record the result, ask for a library scan for an import
+   and start the next downloads, all in one transaction.
+
+Cancellation (pause, cancel, a worker stopping, the job's own timeout)
+reaches the provider as ``asyncio.CancelledError``; providers that run a
+thread set its cancel event. The row is left as the caller set it: a paused
+download keeps its partial files, a cancelled one is cleaned up by
+``sources.cleanup``, and a worker that stops returns the job to the queue.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import threading
+import uuid
+from dataclasses import dataclass
+from datetime import datetime
+from pathlib import Path, PurePosixPath
+from typing import Final
+
+import structlog
+from sqlalchemy import update
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
+from framehall.config import Settings
+from framehall.jobs.models import Job
+from framehall.jobs.service import database_now
+from framehall.jobs.types import JobContext, JobError
+from framehall.media import MediaError, MediaToolError, analyze_file
+from framehall.sources.capabilities import RightsBasis
+from framehall.sources.downloads.jobtypes import (
+    CLEANUP,
+    DOWNLOAD,
+    TICK,
+    DownloadPayload,
+    TickPayload,
+)
+from framehall.sources.downloads.model import DownloadState
+from framehall.sources.downloads.progress import AttemptGuard
+from framehall.sources.downloads.retry import DownloadFailure, classify
+from framehall.sources.downloads.service import (
+    apply,
+    check_import_root,
+    configured_roots,
+    dispatch,
+    request_scan,
+    to_download,
+)
+from framehall.sources.downloads.storage import check_space, read_storage
+from framehall.sources.downloads.workdir import (
+    check_work_directory,
+    finished_file,
+    place,
+    remove_work_directory,
+    work_directory,
+)
+from framehall.sources.errors import DestinationError, DownloadAbortedError
+from framehall.sources.provider import DownloadRequest
+from framehall.sources.providers import BUILTIN_PROVIDERS
+from framehall.sources.registry import ProviderRegistry
+from framehall.sources.settings import SourcesSettings, get_sources_settings
+from framehall.sources.store import PostgresProviderStateStore
+from framehall.sources.tables import SourceDownload
+
+log = structlog.get_logger(__name__)
+
+PROGRESS_INTERVAL: Final = 2.0
+INSUFFICIENT_SPACE: Final = DownloadFailure(
+    code="storage_full", reason="insufficient_space", retryable=True
+)
+
+type Sessions = async_sessionmaker[AsyncSession]
+
+
+async def build_registry(
+    settings: Settings, config: SourcesSettings, sessions: Sessions
+) -> ProviderRegistry:
+    """The built-in providers with their stored settings.
+
+    Built for every attempt: settings changed through the API apply at
+    once, and the network facts (own addresses, attached networks) are
+    detected again each time (review note R7).
+    """
+    registry = ProviderRegistry(
+        PostgresProviderStateStore(sessions),
+        state_directory=config.state_directory(settings),
+        protected_paths=settings.protected_dirs,
+        tools=config.tools,
+    )
+    for provider_class in BUILTIN_PROVIDERS:
+        registry.register(provider_class)
+    await registry.load()
+    return registry
+
+
+@dataclass(frozen=True, slots=True)
+class _Attempt:
+    id: uuid.UUID
+    job_id: uuid.UUID
+    provider_id: str
+    external_id: str
+    root: Path
+    library_id: uuid.UUID | None
+    stem: PurePosixPath
+    options: dict[str, str]
+    rights_basis: RightsBasis | None
+    expected_bytes: int | None
+    bytes_done: int
+    deadline_at: datetime
+
+
+class _AttemptFailedError(Exception):
+    def __init__(self, failure: DownloadFailure) -> None:
+        super().__init__(failure.code)
+        self.failure = failure
+
+
+class _Progress:
+    """Latest progress of an attempt. Providers may report from a thread.
+
+    ``stop`` makes the next report raise ``DownloadAbortedError``, which
+    stops the provider (used when the disk fills up during the download).
+    """
+
+    def __init__(self, guard: AttemptGuard) -> None:
+        self._guard = guard
+        self._lock = threading.Lock()
+        self._latest: tuple[int, int | None] | None = None
+        self._stop_reason: str | None = None
+
+    def __call__(self, bytes_done: int, bytes_total: int | None) -> None:
+        with self._lock:
+            self._latest = (bytes_done, bytes_total)
+            reason = self._stop_reason
+        if reason is not None:
+            raise DownloadAbortedError(reason)
+        self._guard.check(bytes_done)
+
+    def take(self) -> tuple[int, int | None] | None:
+        with self._lock:
+            latest, self._latest = self._latest, None
+        return latest
+
+    def stop(self, reason: str) -> None:
+        with self._lock:
+            self._stop_reason = reason
+
+
+async def _own_row(
+    db: AsyncSession, download_id: uuid.UUID, job_id: uuid.UUID
+) -> SourceDownload | None:
+    """The download's row, locked, if this job still runs its attempt."""
+    row = await db.get(SourceDownload, download_id, with_for_update=True, populate_existing=True)
+    if row is None or row.state != DownloadState.RUNNING or row.job_id != job_id:
+        return None
+    return row
+
+
+async def _claim(context: JobContext, download_id: uuid.UUID) -> _Attempt | None:
+    async with context.sessions() as db:
+        row = await _own_row(db, download_id, context.job_id)
+        if row is None or row.deadline_at is None:
+            return None
+        options = row.options or {}
+        return _Attempt(
+            id=row.id,
+            job_id=context.job_id,
+            provider_id=row.provider_id,
+            external_id=row.external_id,
+            root=Path(row.destination_root),
+            library_id=row.library_id,
+            stem=PurePosixPath(row.target_stem),
+            options={str(key): str(value) for key, value in options.items()},
+            rights_basis=row.rights_basis,
+            expected_bytes=row.expected_bytes,
+            bytes_done=row.bytes_done,
+            deadline_at=row.deadline_at,
+        )
+
+
+async def _check_destination(
+    context: JobContext, attempt: _Attempt, settings: Settings, config: SourcesSettings
+) -> None:
+    """The destination is still allowed: the downloads folder, or a configured
+    import root that passes the IR-1 checks for the same library."""
+    roots = configured_roots(settings, config)
+    if attempt.root not in roots:
+        raise DestinationError("not_configured")
+    if attempt.library_id is None:
+        if attempt.root != roots[0]:
+            raise DestinationError("no_library")
+        return
+    async with context.sessions() as db:
+        if await check_import_root(db, settings, config, attempt.root) != attempt.library_id:
+            raise DestinationError("no_library")
+
+
+def _space_left(attempt: _Attempt, config: SourcesSettings, bytes_done: int) -> bool:
+    """Whether the rest of the download fits above the reserve (IR-7)."""
+    try:
+        status = read_storage(attempt.root)
+    except OSError:
+        return True  # the fetch itself reports a missing or full volume
+    remaining = None
+    if attempt.expected_bytes is not None:
+        remaining = max(attempt.expected_bytes - bytes_done, 0)
+    return check_space(status, config.storage_policy, needed_bytes=remaining).ok
+
+
+async def _flush_progress(
+    context: JobContext, attempt: _Attempt, progress: _Progress, config: SourcesSettings
+) -> None:
+    while True:
+        await asyncio.sleep(PROGRESS_INTERVAL)
+        latest = progress.take()
+        if latest is None:
+            continue
+        bytes_done, bytes_total = latest
+        if not await asyncio.to_thread(_space_left, attempt, config, bytes_done):
+            progress.stop(INSUFFICIENT_SPACE.reason or "insufficient_space")
+        async with context.sessions() as db:
+            await db.execute(
+                update(SourceDownload)
+                .where(
+                    SourceDownload.id == attempt.id,
+                    SourceDownload.state == DownloadState.RUNNING,
+                    SourceDownload.job_id == attempt.job_id,
+                )
+                .values(bytes_done=bytes_done, bytes_total=bytes_total)
+            )
+            await db.commit()
+        await context.report_progress(bytes_done, bytes_total or None)
+
+
+async def _fetch(
+    context: JobContext,
+    attempt: _Attempt,
+    registry: ProviderRegistry,
+    settings: Settings,
+    config: SourcesSettings,
+) -> Path:
+    """Run the provider in the work directory; return the finished file."""
+    await _check_destination(context, attempt, settings, config)
+    workdir = await asyncio.to_thread(work_directory, attempt.root, str(attempt.id))
+    # Everything an earlier attempt left must still be ours (DJ-1).
+    await asyncio.to_thread(check_work_directory, attempt.root, str(attempt.id))
+    finished = await asyncio.to_thread(finished_file, workdir)
+    if finished is not None:
+        return finished  # an earlier attempt finished it but did not place it
+    if not await asyncio.to_thread(_space_left, attempt, config, attempt.bytes_done):
+        raise _AttemptFailedError(INSUFFICIENT_SPACE)
+    provider = registry.get(attempt.provider_id)
+    async with context.sessions() as db:
+        now = await database_now(db)
+    time_left = (attempt.deadline_at - now).total_seconds()
+    if time_left <= 0:
+        raise DownloadAbortedError("time_limit")
+    progress = _Progress(AttemptGuard(time_limit=time_left))
+    flusher = asyncio.create_task(_flush_progress(context, attempt, progress, config))
+    request = DownloadRequest(
+        external_id=attempt.external_id,
+        rights_basis=attempt.rights_basis,
+        options=attempt.options,
+    )
+    limit = asyncio.timeout(time_left)
+    try:
+        async with limit:
+            outcome = await provider.fetch(request, workdir, progress=progress)
+    except TimeoutError:
+        if limit.expired():
+            raise DownloadAbortedError("time_limit") from None
+        raise
+    finally:
+        flusher.cancel()
+        await asyncio.gather(flusher, return_exceptions=True)
+    finished = await asyncio.to_thread(finished_file, workdir)
+    if finished is None or finished != outcome.path:
+        raise DestinationError("unsafe_path")
+    return finished
+
+
+async def _record_failure(
+    context: JobContext, attempt: _Attempt, failure: DownloadFailure, config: SourcesSettings
+) -> None:
+    async with context.sessions() as db:
+        row = await _own_row(db, attempt.id, attempt.job_id)
+        if row is None:
+            return
+        now = await database_now(db)
+        apply(row, to_download(row).fail(failure, now=now, policy=config.retry_policy))
+        await dispatch(db, config)
+        await db.commit()
+        state = row.state
+    log.warning(
+        "source_download_attempt_failed",
+        download_id=str(attempt.id),
+        provider=attempt.provider_id,
+        code=failure.code,
+        reason=failure.reason,
+        state=state.value,
+    )
+
+
+# Container names of ``framehall.media`` and the extension an imported file gets.
+CONTAINER_EXTENSIONS: Final = {
+    "mp4": ".mp4",
+    "m4v": ".m4v",
+    "m4a": ".m4a",
+    "mov": ".mov",
+    "3gp": ".3gp",
+    "matroska": ".mkv",
+    "webm": ".webm",
+    "mpegts": ".ts",
+    "avi": ".avi",
+    "mp3": ".mp3",
+    "flac": ".flac",
+    "ogg": ".ogg",
+    "wav": ".wav",
+    "aac": ".aac",
+}
+
+
+async def probe_extension(finished: Path) -> str:
+    """The extension for the file's real container (security note IR-5).
+
+    FFprobe reads it with the media engine's protocol and format allowlists;
+    a file that is not media FRAMEHALL plays is refused, not imported.
+    """
+    try:
+        analysis = await analyze_file(finished, allowed_roots=[finished.parent])
+    except MediaToolError as error:
+        raise _AttemptFailedError(DownloadFailure("probe_failed", error.code, True)) from None
+    except MediaError as error:
+        raise _AttemptFailedError(DownloadFailure("not_media", error.code, False)) from None
+    extension = CONTAINER_EXTENSIONS.get(analysis.container)
+    if extension is None:
+        raise _AttemptFailedError(DownloadFailure("not_media", "unsupported_container", False))
+    return extension
+
+
+async def _record_success(
+    context: JobContext, attempt: _Attempt, finished: Path, config: SourcesSettings
+) -> None:
+    try:
+        extension = await probe_extension(finished)
+    except _AttemptFailedError as error:
+        await _record_failure(context, attempt, error.failure, config)
+        return
+    async with context.sessions() as db:
+        row = await _own_row(db, attempt.id, attempt.job_id)
+        if row is None:
+            return  # paused or cancelled meanwhile: the file stays in the work directory
+        try:
+            relative = await asyncio.to_thread(
+                place, attempt.root, str(attempt.id), finished, attempt.stem, extension
+            )
+        except (DestinationError, OSError) as error:
+            failure = classify(error)
+            now = await database_now(db)
+            apply(row, to_download(row).fail(failure, now=now, policy=config.retry_policy))
+            await dispatch(db, config)
+            await db.commit()
+            log.warning(
+                "source_download_place_failed",
+                download_id=str(attempt.id),
+                code=failure.code,
+                reason=failure.reason,
+            )
+            return
+        size = (await asyncio.to_thread(attempt.root.joinpath(relative).stat)).st_size
+        apply(row, to_download(row).succeed(now=await database_now(db), size_bytes=size))
+        row.relative_path = str(relative)
+        if row.library_id is not None:
+            await request_scan(db, row.library_id)
+        await dispatch(db, config)
+        await db.commit()
+    log.info(
+        "source_download_succeeded",
+        download_id=str(attempt.id),
+        provider=attempt.provider_id,
+        size_bytes=size,
+        imported=attempt.library_id is not None,
+    )
+    try:
+        await asyncio.to_thread(remove_work_directory, attempt.root, str(attempt.id))
+    except (DestinationError, OSError) as error:
+        log.warning(
+            "source_download_cleanup_failed",
+            download_id=str(attempt.id),
+            error=type(error).__name__,
+        )
+
+
+async def run_attempt(
+    download_id: uuid.UUID,
+    context: JobContext,
+    *,
+    registry: ProviderRegistry,
+    settings: Settings,
+    config: SourcesSettings,
+) -> None:
+    """Run one attempt of a download (module documentation, steps 1 to 4)."""
+    attempt = await _claim(context, download_id)
+    if attempt is None:
+        return
+    try:
+        finished = await _fetch(context, attempt, registry, settings, config)
+    except asyncio.CancelledError:
+        raise
+    except _AttemptFailedError as error:
+        await _record_failure(context, attempt, error.failure, config)
+        return
+    except Exception as error:  # every other failure is recorded on the download
+        await _record_failure(context, attempt, classify(error), config)
+        return
+    await _record_success(context, attempt, finished, config)
+
+
+@DOWNLOAD.handler
+async def run_download(payload: DownloadPayload, context: JobContext) -> None:
+    settings = context.settings
+    config = get_sources_settings()
+    registry = await build_registry(settings, config, context.sessions)
+    await run_attempt(
+        payload.download_id, context, registry=registry, settings=settings, config=config
+    )
+
+
+@TICK.handler
+async def run_tick(payload: TickPayload, context: JobContext) -> None:
+    config = get_sources_settings()
+    async with context.sessions() as db:
+        await dispatch(db, config)
+        await db.commit()
+
+
+async def clean_up(
+    download_id: uuid.UUID, context: JobContext, *, settings: Settings, config: SourcesSettings
+) -> None:
+    """Delete the work directory of a cancelled download once its attempt has stopped."""
+    async with context.sessions() as db:
+        row = await db.get(SourceDownload, download_id)
+        if row is None or row.state != DownloadState.CANCELLED:
+            return
+        if row.job_id is not None:
+            job = await db.get(Job, row.job_id)
+            if job is not None and not job.state.is_final:
+                raise JobError("The download's attempt is still stopping.", code="attempt_running")
+        root = Path(row.destination_root)
+    if root not in configured_roots(settings, config):
+        log.warning("source_download_cleanup_skipped", download_id=str(download_id))
+        return
+    await asyncio.to_thread(remove_work_directory, root, str(download_id))
+
+
+@CLEANUP.handler
+async def run_cleanup(payload: DownloadPayload, context: JobContext) -> None:
+    await clean_up(
+        payload.download_id, context, settings=context.settings, config=get_sources_settings()
+    )
