@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import structlog
 from alembic import command
 from alembic.config import Config
 from alembic.script import ScriptDirectory
@@ -15,7 +16,10 @@ from sqlalchemy import Connection, text
 from sqlalchemy.ext.asyncio import AsyncConnection
 
 from framehall.config import Settings
+from framehall.db.roles import DOWNLOADER_ROLE, enable_downloader_login
 from framehall.db.session import create_engine
+
+log = structlog.get_logger(__name__)
 
 # Arbitrary constant identifying the FRAMEHALL migration lock in pg_locks.
 MIGRATION_LOCK_KEY = 0x46524D48  # "FRMH"
@@ -84,6 +88,24 @@ async def _migrate(settings: Settings, action: str, revision: str) -> None:
 
 async def upgrade(settings: Settings, revision: str = "head") -> None:
     await _migrate(settings, "upgrade", revision)
+
+
+async def apply_role_logins(settings: Settings) -> bool:
+    """Give the restricted roles their logins, as configured; True if one was set."""
+    password = settings.downloader_db_password
+    if password is None:
+        return False
+    engine = create_engine(settings)
+    try:
+        async with engine.connect() as connection:
+            enabled = await enable_downloader_login(connection, password.get_secret_value())
+            await connection.commit()
+    finally:
+        await engine.dispose()
+    if not enabled:
+        # The migrations create it; someone dropped it since.
+        log.warning("database_role_missing", role=DOWNLOADER_ROLE)
+    return enabled
 
 
 async def downgrade(settings: Settings, revision: str = "base") -> None:

@@ -26,7 +26,7 @@ LogLevel = Literal["DEBUG", "INFO", "WARNING", "ERROR"]
 LogFormat = Literal["json", "console"]
 CookieSecure = Literal["auto", "always", "never"]
 
-_FILE_BACKED = ("database_url", "redis_url")
+_FILE_BACKED = ("database_url", "redis_url", "downloader_db_password")
 
 # Same rule as ``framehall.jobs.models.QUEUE_PATTERN``.
 _QUEUE_NAME = re.compile(r"^[a-z][a-z0-9_]{0,31}$")
@@ -91,6 +91,10 @@ class Settings(BaseSettings):
     database_url_file: Path | None = Field(default=None, repr=False)
     redis_url: SecretStr = SecretStr("redis://127.0.0.1:6379/0")
     redis_url_file: Path | None = Field(default=None, repr=False)
+    # Password of the restricted database role the downloader connects as
+    # (framehall.db.roles); `framehall migrate` sets it. Unset: the role has no login.
+    downloader_db_password: SecretStr | None = None
+    downloader_db_password_file: Path | None = Field(default=None, repr=False)
     data_dir: Path = Path("/srv/framehall")
     config_dir: Path = Path("/srv/framehall/config")
     server_name: str = Field(default="FRAMEHALL", min_length=1, max_length=100)
@@ -138,6 +142,19 @@ class Settings(BaseSettings):
                 raise ValueError(msg)
             data[name] = Path(file_value).read_text(encoding="utf-8").strip()
         return data
+
+    @field_validator("downloader_db_password")
+    @classmethod
+    def _check_role_password(cls, value: SecretStr | None) -> SecretStr | None:
+        # Sent to PostgreSQL as a SCRAM verifier (framehall.db.roles), which
+        # needs printable ASCII; the message never repeats the value.
+        if value is None:
+            return None
+        secret = value.get_secret_value()
+        if not 16 <= len(secret) <= 512 or not all(" " < char <= "~" for char in secret):
+            msg = "must be 16 to 512 printable ASCII characters without spaces"
+            raise ValueError(msg)
+        return value
 
     @field_validator("trusted_proxies", mode="before")
     @classmethod
@@ -259,7 +276,11 @@ class Settings(BaseSettings):
 
     def redacted(self) -> dict[str, Any]:
         """Settings as JSON-compatible data with credentials masked."""
-        data = self.model_dump(mode="json", exclude={"database_url_file", "redis_url_file"})
+        data = self.model_dump(
+            mode="json",
+            exclude={"database_url_file", "redis_url_file", "downloader_db_password_file"},
+        )
+        data["downloader_db_password"] = "***" if self.downloader_db_password else None
         data["database_url"] = self.database_url_redacted()
         data["redis_url"] = self.redis_url_redacted()
         data["cookie_secure"] = self.effective_cookie_secure

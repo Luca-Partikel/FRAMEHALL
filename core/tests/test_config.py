@@ -18,6 +18,8 @@ def _clean_env(monkeypatch: pytest.MonkeyPatch) -> None:
         "FRAMEHALL_DATABASE_URL_FILE",
         "FRAMEHALL_REDIS_URL",
         "FRAMEHALL_REDIS_URL_FILE",
+        "FRAMEHALL_DOWNLOADER_DB_PASSWORD",
+        "FRAMEHALL_DOWNLOADER_DB_PASSWORD_FILE",
         "FRAMEHALL_SERVER_NAME",
         "FRAMEHALL_TRUSTED_PROXIES",
         "FRAMEHALL_ENVIRONMENT",
@@ -81,6 +83,34 @@ def test_secrets_are_not_in_repr_or_redacted_output() -> None:
     assert "r3dis-pw" not in dumped
     assert "db.internal" in dumped  # host stays visible for diagnostics
     assert settings.redacted()["redis_url"] == "redis://user:***@cache:6379/0"
+
+
+def test_the_downloader_password_comes_from_a_file_and_stays_masked(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    password_file = tmp_path / "downloader_db_password"
+    password_file.write_text("d0wnl0ader-pw-0123456789\n", encoding="utf-8")
+    monkeypatch.setenv("FRAMEHALL_DATABASE_URL", DB_URL)
+    monkeypatch.setenv("FRAMEHALL_DOWNLOADER_DB_PASSWORD_FILE", str(password_file))
+    settings = Settings()
+    assert settings.downloader_db_password is not None
+    assert settings.downloader_db_password.get_secret_value() == "d0wnl0ader-pw-0123456789"
+    assert "d0wnl0ader-pw" not in repr(settings)
+    redacted = settings.redacted()
+    assert redacted["downloader_db_password"] == "***"
+    assert "downloader_db_password_file" not in redacted
+    assert "d0wnl0ader-pw" not in json.dumps(redacted)
+    monkeypatch.delenv("FRAMEHALL_DOWNLOADER_DB_PASSWORD_FILE")
+    assert Settings().redacted()["downloader_db_password"] is None
+
+
+@pytest.mark.parametrize(
+    "password", ["short-pw-123", "has a space in it 12345", "Grüße-1234567890ab"]
+)
+def test_a_downloader_password_must_be_long_printable_ascii(password: str) -> None:
+    with pytest.raises(ValidationError, match="printable ASCII") as refused:
+        Settings(database_url=DB_URL, downloader_db_password=password)
+    assert all(password not in str(error["msg"]) for error in refused.value.errors())
 
 
 @pytest.mark.parametrize(

@@ -97,8 +97,10 @@ Revisions `ae1695b47301` (WP-B1), `1bef4a907893` (WP-B2), `5c1e0a7d2f43`
 (WP-B3), `cdc9598b6147` (WP-B5, jobs), `249a384ddf87` (WP-B4),
 `c574852fce7c` (WP-B9, WP-B10, library), `9489c6ca2b51` (WP-B10, playback
 sessions and keyframes), `68ed4bc18a2d` (episodes' own age rating),
-`7079a1db8054` (watchlists) and `b3f1c2a9d0e4` (scans asked for during a
-scan). All ids are UUIDv7, all timestamps `timestamptz`.
+`7079a1db8054` (watchlists), `b3f1c2a9d0e4` (scans asked for during a
+scan) and `b19017ef7648` (the downloader's database role, see
+[Database roles](#database-roles)). All ids are UUIDv7, all timestamps
+`timestamptz`.
 
 ### `server_instance`
 
@@ -401,6 +403,48 @@ SHA-256; the Media Engine's stream router and worker serve on top of this.
 | `position_seconds`, `player_state` | double, varchar(32), null | From progress reports (`playing`, `paused`, `buffering`) |
 | `created_at`, `last_request_at`, `ended_at` | timestamptz | `last_request_at` indexed where not ended (idle sweep) |
 | `expires_at` | timestamptz | Absolute end: duration plus 4 hours, at most 24 hours; after `created_at` |
+
+## Database roles
+
+Core, the worker and the transcoder connect as the database's owner. The
+downloader runs only jobs of the `sources` queue and fetches from the
+internet, so it connects as `framehall_downloader` (Security DL-1), a role
+that can use only what those jobs need:
+
+| Table | Privileges | Why |
+| --- | --- | --- |
+| `jobs` | `SELECT`, `INSERT`, `UPDATE`, `DELETE` | Claim, lease, retry and finish jobs; enqueue; delete finished jobs after the retention time |
+| `job_events` | `SELECT`, `INSERT` | Record transitions. They are deleted with their job by the foreign key, which runs as the table owner |
+| `libraries` | `SELECT`, `UPDATE` | Find the library of an import root and ask for its scan (`scan_state`, `scan_job_id`, `scan_again`) |
+| `library_roots` | `SELECT` | Check the import root (Security IR-1) |
+
+Nothing else: no accounts, sessions, profiles, audit log or catalogue.
+`CONNECT` on the database and `USAGE` on `public` are granted with the first
+table.
+
+- **Roles belong to the cluster, grants to a database.** Migrations create
+  the role with `NOLOGIN` if it does not exist yet and grant per table with
+  `framehall.db.roles.grant_to_downloader(table, *privileges)`, naming exactly
+  the privileges the jobs need. A downgrade revokes with
+  `revoke_from_downloader(table)` and never drops the role, which other
+  databases of the cluster may use.
+- **Login.** `framehall migrate` gives the role `LOGIN` and its password
+  when `FRAMEHALL_DOWNLOADER_DB_PASSWORD_FILE` (or
+  `FRAMEHALL_DOWNLOADER_DB_PASSWORD`) is set, after the migrations ran. It
+  sends a SCRAM-SHA-256 verifier computed in Python, never the password, so
+  the password is not in the server's statement log. The password is 16 to
+  512 printable ASCII characters without spaces. Without it the role cannot
+  log in.
+- **Privileges needed to migrate.** Creating the role needs `CREATEROLE` (the
+  bundled PostgreSQL's `framehall` user is a superuser). Where the migrating
+  user may not create roles, the migration stops and says so; an
+  administrator then runs `CREATE ROLE framehall_downloader NOLOGIN` once and
+  the migration goes through (the end-to-end harness does this). Setting the
+  password always needs `CREATEROLE`.
+- A table added later that downloader jobs use gets its grant in the
+  migration that creates it. The test
+  `tests/library/test_downloader_role.py` lists the role's complete set of
+  privileges.
 
 ## Planned schema overview
 
