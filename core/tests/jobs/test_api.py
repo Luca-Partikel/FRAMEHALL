@@ -13,6 +13,7 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from framehall.db.ids import uuid7
+from framehall.db.session import load_json
 from framehall.jobs import router as jobs_router
 from framehall.jobs.registry import load_job_types
 from framehall.users.models import UserRole
@@ -578,3 +579,35 @@ async def test_only_administrators_see_and_cancel_jobs(
     assert await fetch_value(db_engine, "SELECT state FROM jobs WHERE id = :id", id=job_id) == (
         "queued"
     )
+
+
+UNDECODABLE = {
+    "long_integer": '{"n": ' + "9" * 5000 + "}",
+    "deep_nesting": '{"a": ' + "[" * 10000 + "]" * 10000 + "}",
+}
+
+
+@pytest.mark.parametrize("column", ["payload", "progress", "error", "result"])
+@pytest.mark.parametrize("value", list(UNDECODABLE.values()), ids=list(UNDECODABLE))
+async def test_json_python_refuses_does_not_break_the_jobs_view(
+    client: httpx.AsyncClient, adam: Headers, db_engine: AsyncEngine, column: str, value: str
+) -> None:
+    """PostgreSQL keeps JSON that json.loads refuses; the downloader could write it (JA-7)."""
+    job = await _insert(db_engine, "sources.download", "sources", "failed", payload={})
+    async with db_engine.begin() as connection:
+        await connection.execute(
+            text(f"UPDATE jobs SET {column} = CAST(:value AS jsonb) WHERE id = :id"),  # noqa: S608 - fixed names
+            {"value": value, "id": job},
+        )
+    listed = await client.get(JOBS, headers=adam)
+    assert listed.status_code == 200, listed.text
+    assert [item["id"] for item in listed.json()["items"]] == [str(job)]
+    one = await client.get(f"{JOBS}/{job}", headers=adam)
+    assert one.status_code == 200, one.text
+    assert one.json()["references"] == {}
+
+
+def test_json_from_the_database_is_read_as_python_reads_it() -> None:
+    assert load_json('{"a": [1, 2.5, "x", null, true]}') == {"a": [1, 2.5, "x", None, True]}
+    for value in UNDECODABLE.values():
+        assert load_json(value) is None
