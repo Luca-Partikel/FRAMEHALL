@@ -30,7 +30,7 @@ from framehall_installer.manage.restore import backup_operation, restore_operati
 from framehall_installer.manage.update import project_changes, update_operation
 from framehall_installer.plan.commands import LocalCommands
 from framehall_installer.plan.executor import DeployRunner
-from framehall_installer.plan.ownership import bundle_problems, data_root_problems
+from framehall_installer.plan.ownership import bundle_hint, bundle_problems, data_root_problems
 from framehall_installer.plan.plan import build_plan, env_problems
 from framehall_installer.plan.project import BundleError, check_bundle, compose_directory
 from framehall_installer.plan.ready import check_ready
@@ -153,12 +153,12 @@ def load_installation(
         check_bundle(bundle)
     except BundleError as exc:
         return None, str(exc)
-    unsafe = (*bundle_problems(bundle), *data_root_problems(state.settings.data_root))
+    unsafe_bundle = bundle_problems(bundle)
+    unsafe = (*unsafe_bundle, *data_root_problems(state.settings.data_root))
     if unsafe:
         details = " ".join(problem.message for problem in unsafe)
-        return None, (
-            f"another user could change what this runs as root: {details} {unsafe[0].hint}"
-        )
+        hint = bundle_hint(bundle) if unsafe_bundle else unsafe[0].hint
+        return None, f"another user could change what this runs as root: {details} {hint}"
     print("Checking this system (read-only) ...", file=sys.stderr)
     report = collect_system_report(LocalHost(), data_root=state.settings.data_root)
     return (

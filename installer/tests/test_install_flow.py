@@ -327,6 +327,8 @@ def test_a_bundle_another_user_can_change_is_refused(
     err = capsys.readouterr().err
     assert "could be changed by another user" in err
     assert "/scripts is writable by every user." in err
+    assert "pass --deploy-dir with the copy" in err
+    assert "chmod" not in err  # a write handle opened before keeps working
     assert OutcomeRunner.plans == []
 
 

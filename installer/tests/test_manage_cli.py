@@ -238,6 +238,19 @@ def test_an_unsafe_data_root_stops_maintenance(
     assert found is None
     assert problem is not None
     assert "another user could change what this runs as root" in problem
+    assert f"chown root:root {tmp_path} && chmod go-w {tmp_path}" in problem  # a directory
+
+    # Files of the bundle: only a copy helps; chmod keeps write handles opened before.
+    monkeypatch.setattr(
+        manage_cli,
+        "bundle_problems",
+        lambda bundle: (OwnershipProblem(path=f"{bundle}/compose.yaml", reason="is writable"),),
+    )
+    found, problem = manage_cli.load_installation(args, lambda: None)
+    assert problem is not None
+    assert f"cp -r {DEPLOY} ~/framehall-deploy) and pass --deploy-dir with the copy" in problem
+    assert "chmod" not in problem
+    assert "chown" not in problem
 
 
 def test_reuse_data_needs_yes(capsys: pytest.CaptureFixture[str]) -> None:
