@@ -94,8 +94,9 @@ the identity, session, server and audit tables described under
 ## Implemented schema
 
 Revisions `ae1695b47301` (WP-B1), `1bef4a907893` (WP-B2), `5c1e0a7d2f43`
-(WP-B3), `cdc9598b6147` (WP-B5, jobs) and `249a384ddf87` (WP-B4). All ids
-are UUIDv7, all timestamps `timestamptz`.
+(WP-B3), `cdc9598b6147` (WP-B5, jobs), `249a384ddf87` (WP-B4) and
+`c574852fce7c` (WP-B9, WP-B10, library). All ids are UUIDv7, all timestamps
+`timestamptz`.
 
 ### `server_instance`
 
@@ -259,6 +260,91 @@ waiting jobs; `ix_jobs_lease_expires_at` on running jobs;
 | `details` | jsonb | For example `{"error": "TimeoutError", "retry_in_seconds": 20}` or `{"reason": "lease_expired", "previous_worker": "..."}` |
 | `created_at` | timestamptz | |
 
+### `libraries`
+
+| Column | Type | Notes |
+| --- | --- | --- |
+| `id` | uuid | |
+| `name` | varchar(100) | 1–100 characters after trimming; unique ignoring case (`uq_libraries_lower_name` on `lower(name)`) |
+| `kind` | varchar(32) | `movies`, `shows`, `music`, `videos` |
+| `language` | varchar(35), null | BCP 47 tag, like profiles |
+| `scan_state` | varchar(32) | `idle`, `queued`, `running`, `failed`; `running` needs `scan_started_at` |
+| `scan_job_id` | uuid, null | FK `jobs`, `ON DELETE SET NULL`. Indexed. The last scan job |
+| `scan_started_at`, `scan_finished_at` | timestamptz, null | |
+| `scan_error` | varchar(64), null | Error code of the last failed scan |
+| `created_at`, `updated_at` | timestamptz | |
+
+### `library_roots`
+
+| Column | Type | Notes |
+| --- | --- | --- |
+| `id` | uuid | |
+| `library_id` | uuid | FK `libraries`, `ON DELETE CASCADE`. Indexed |
+| `path` | text | Resolved absolute path, unique; at most 4,096 characters. That no root lies inside another is checked by the service under a transaction-scoped advisory lock |
+| `created_at` | timestamptz | |
+
+### `media_items`
+
+Movies, shows, seasons, episodes, artists, albums, tracks and videos of a
+library.
+
+| Column | Type | Notes |
+| --- | --- | --- |
+| `id` | uuid | |
+| `library_id` | uuid | FK `libraries`, `ON DELETE CASCADE` |
+| `kind` | varchar(32) | `movie`, `show`, `season`, `episode`, `artist`, `album`, `track`, `video` |
+| `parent_id` | uuid, null | FK `media_items`, `ON DELETE CASCADE`. Indexed. Season → show, episode → season, album → artist, track → album |
+| `show_id` | uuid, null | FK `media_items`, `ON DELETE CASCADE`. Indexed. Set exactly for seasons and episodes (`ck_media_items_show_id`) |
+| `match_key` | varchar(1200) | Identity within the library across scans (`movie:<title>:<year>`, `episode:<show id>:<season>:<episode>`, ...); unique per library |
+| `title`, `sort_title`, `original_title` | varchar(500) | `sort_title`: lower case without a leading article |
+| `year` | smallint, null | 1800–2200 |
+| `release_date` | date, null | First air date of an episode |
+| `overview` | text, null | |
+| `age_rating` | smallint, null | 0–21; `NULL` is unrated (hidden from child profiles). Seasons and episodes repeat their show's, tracks their album's |
+| `genres`, `studios` | varchar[] | Empty by default |
+| `external_ids` | jsonb | Object with `tmdb`, `tvdb`, `imdb`, `musicbrainz` keys when known |
+| `metadata_state` | varchar(32) | `unmatched`, `matched`, `needs_confirmation`, `manual` (edited; scans keep it) |
+| `season_number`, `episode_number`, `episode_number_end` | integer, null | `episode_number_end` for multi-episode files |
+| `disc_number`, `track_number` | integer, null | |
+| `duration_seconds` | double, null | Longest version |
+| `created_at`, `updated_at` | timestamptz | `created_at` is the item's "added" time |
+
+Indexes: `(library_id, match_key)` unique, `(library_id, kind, sort_title)`
+for lists, `(library_id, created_at)` for recently added.
+
+### `media_versions`
+
+One file of a movie, episode, track or video.
+
+| Column | Type | Notes |
+| --- | --- | --- |
+| `id` | uuid | |
+| `item_id` | uuid | FK `media_items`, `ON DELETE CASCADE`. Indexed |
+| `library_id` | uuid | FK `libraries`, `ON DELETE CASCADE`. Indexed |
+| `root_id` | uuid | FK `library_roots`, `ON DELETE CASCADE`: removing a root removes its versions |
+| `relative_path` | text | Relative to the root, never starting with `/`; unique per root |
+| `file_name` | text | For display |
+| `edition`, `part` | varchar(200), smallint, null | Version label and part number from the file name |
+| `size_bytes`, `mtime_ns` | bigint | The file's fingerprint: a change means the file was replaced |
+| `container`, `duration_seconds`, `bitrate`, `width`, `height`, `video_codec`, `hdr` | | Copied from the analysis for lists |
+| `analysis` | jsonb, null | The Media Engine's `MediaAnalysis`; set exactly when `analysis_state` is `analyzed` |
+| `analysis_state` | varchar(32) | `pending`, `analyzed`, `failed` |
+| `analysis_error` | varchar(64), null | Media Engine error code |
+| `analyzed_at` | timestamptz, null | |
+| `external_subtitles` | jsonb | Array of sidecar subtitles: `path` (relative to the root), `language`, `forced`, `sdh`, `default`, `format`, `label` |
+| `created_at`, `updated_at` | timestamptz | |
+
+### `watch_progress`
+
+| Column | Type | Notes |
+| --- | --- | --- |
+| `profile_id`, `item_id` | uuid | Primary key. FKs `profiles` and `media_items`, both `ON DELETE CASCADE`; `item_id` indexed |
+| `position_seconds` | double | ≥ 0 |
+| `completed` | boolean | |
+| `play_count` | integer | Times the item became completed |
+| `last_played_at` | timestamptz | When the client says it played; the newest report wins. Indexed with `profile_id` |
+| `updated_at` | timestamptz | |
+
 ## Planned schema overview
 
 Mirrors [ARCHITECTURE.md](ARCHITECTURE.md) §5. Every group is documented in
@@ -269,8 +355,8 @@ detail here when its migration lands.
 | Identity | `users`, `profiles`, `auth_sessions`, `auth_rotated_refresh_tokens`, `audit_events` (implemented), `devices` | B1–B4 |
 | Server | `server_instance` (implemented), `server_settings` | B1, B7 |
 | Jobs | `jobs`, `job_events` (implemented) | B5 |
-| Library | `libraries`, `media_items`, `media_versions`, `media_streams`, `metadata`, `artwork`, `collections` | B9–B14, M6 |
-| Playback | `playback_progress`, `watchlist_entries`, `playback_sessions` | B4, M7 |
+| Library | `libraries`, `library_roots`, `media_items`, `media_versions` (implemented), `artwork`, `collections` | B9–B14, M6 |
+| Playback | `watch_progress` (implemented), `watchlist_entries`, `playback_sessions` | B10, M7 |
 | Sources | `providers`, `sources`, `subscriptions`, `source_items`, `downloads`, `automation_rules` | S2–S7 |
 
 Content queries are filtered by the active profile's age restriction in the
