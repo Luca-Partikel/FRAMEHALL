@@ -60,6 +60,18 @@ SECRET_OWNERS = {
     "config/secrets/downloader_db_password": 10001,
     "config/secrets/downloader_database_url": 10001,
     "config/secrets/downloader_redis_url": 10001,
+    "config/secrets/worker_db_password": 10001,
+    "config/secrets/worker_database_url": 10001,
+    "config/secrets/worker_redis_url": 10001,
+    "config/secrets/transcoder_db_password": 10001,
+    "config/secrets/transcoder_database_url": 10001,
+    "config/secrets/transcoder_redis_url": 10001,
+    "config/secrets/metadata_db_password": 10001,
+    "config/secrets/metadata_database_url": 10001,
+    "config/secrets/metadata_redis_url": 10001,
+    "config/secrets/subscriptions_db_password": 10001,
+    "config/secrets/subscriptions_database_url": 10001,
+    "config/secrets/subscriptions_redis_url": 10001,
     "config/secrets/tmdb_api_key": 10001,
 }
 

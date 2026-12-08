@@ -20,7 +20,7 @@ Decisions: [ADR-0003](adr/0003-service-topology.md) (service topology) and
 | Service | Role |
 | --- | --- |
 | `framehall-core` | API, WebSocket events, streaming endpoints, built Studio assets |
-| `framehall-worker` | Same image; runs persistent jobs from the `default`, `media`, `transcode`, `sources` and `metadata` queues |
+| `framehall-worker` | Same image; runs persistent jobs from the `default`, `media`, `transcode`, `copies`, `sources` and `metadata` queues |
 | `postgres` | PostgreSQL 17, system of record |
 | `valkey` | Redis-compatible server for job wake-ups, events, rate limits and caches |
 | `caddy` (optional) | TLS and reverse proxy, only when the installer manages it |
@@ -191,7 +191,8 @@ hand with an image built from source (see [Manual setup](#manual-setup)).
 | `valkey` | `valkey/valkey:8`, pinned by digest | uid 999 | Password required; no persistence, because Valkey holds no durable state (ADR-0004). Another image (`FRAMEHALL_VALKEY_IMAGE`) must be Valkey or Redis 7.2 or later: older servers do not know the `client\|setinfo` permission of the downloader's user and refuse to start |
 | `migrate` | Core image | uid 10001 | One-shot `framehall migrate`; Core starts only after it exited with 0 |
 | `core` | Core image (`FRAMEHALL_IMAGE`) | uid 10001 | `framehall serve`; media mounted read-only |
-| `worker` | Core image | uid 10001 | `framehall worker` on the `default` (2 at a time) and `media` (1) queues, for example library scans with FFprobe; media mounted read-only; health check `framehall worker --check`: the worker's last report, written to a file in its own `/tmp` after every pass of its loop, is at most 60 seconds old and says the database was reachable |
+| `worker` | Core image | uid 10001 | `framehall worker` on the `media` queue (1 at a time), for example library scans with FFprobe; media mounted read-only; health check `framehall worker --check`: the worker's last report, written to a file in its own `/tmp` after every pass of its loop, is at most 60 seconds old and says the database was reachable |
+| `subscriptions` | Core image | uid 10001 | `framehall worker` on the `default` queue (1 at a time): the subscription cycle (`sources.subscriptions`), which checks subscribed channels and queues their downloads for the downloader. It runs apart from `worker` so that the container that runs FFprobe on every file, downloaded ones included, holds no Source Manager rights (Security CONT-06). It works in the database alone: no media or other folders mounted, only on `backend`, no route out; the import root as a setting only; at most 128 processes and 512 MiB of memory without swap; health check as for `worker` |
 | `transcoder` | Core image | uid 10001 | `framehall worker` on the `transcode` queue (16 at a time) and the `copies` queue (1 at a time): every playing HLS session holds one long job on `transcode`, copy runs and transcodes alike, while offline download copies for the apps run one after another on `copies` at nice 10, so they never take a slot of live playback, and are kept in `transcode/downloads/`; Core's session limits allow at most 12 live runs (2 CPU transcodes, 10 copy runs), and the rest leaves room for runs still stopping after a seek and for the stream sweep; FFmpeg writes the segments into `transcode/`; media mounted read-only; at most 1024 processes (threads count) and 8 GiB of memory without swap (`FRAMEHALL_TRANSCODER_MEMORY_LIMIT`; the installer sets half the server's memory, from 2 to 8 GiB); the only service that will get GPU devices; health check as for `worker` |
 | `downloader` | Core image | uid 10001 | `framehall worker` on the `sources` queue (4 at a time): Source Manager downloads and film-list refreshes with yt-dlp and deno; only on internal networks, it reaches the internet through `gateway` alone; mounts `downloads/`, `sources/` and, read-write, the import root `media/Downloads`, no other media; at most 512 processes and 2 GiB of memory without swap (`FRAMEHALL_DOWNLOADER_MEMORY_LIMIT`); only the settings every process needs (database, Valkey, folders, name, log level) plus the media and import roots; health check as for `worker` |
 | `gateway` | Core image | uid 10001 | The egress gateway (`python -m framehall.sources.gateway`), the downloader's only way out: resolves every name itself and connects only to public addresses on ports 80 and 443; serves only the downloader's network; no folders, secrets, database or Valkey; at most 64 processes and 128 MiB of memory without swap; health check `--check` (`/healthz` over loopback) |
@@ -223,8 +224,8 @@ The downloader writes exactly one media folder, the import root
 `Downloads/` inside the media folder, mounted read-write at
 `/srv/framehall/media/Downloads`, the path under which Core and the workers
 see it read-only. `FRAMEHALL_SOURCES_IMPORT_ROOTS` names it in Core, in the
-downloader and in `worker`, where subscriptions create their downloads with
-Core's checks of the import root; the downloader gets `FRAMEHALL_MEDIA_ROOTS` as a setting only, to
+downloader and in `subscriptions`, where subscriptions create their downloads
+with Core's checks of the import root (a setting only, nothing mounted); the downloader gets `FRAMEHALL_MEDIA_ROOTS` as a setting only, to
 check the import root against it, without a mount of the rest. A download is
 staged in a hidden folder inside the import root, so its final rename never
 crosses a mount (two bind mounts give `EXDEV` even on one file system), and
@@ -242,7 +243,7 @@ the `net.ipv4.ip_unprivileged_port_start` sysctl instead of a capability. No
 container mounts the Docker socket. Logs use the `json-file` driver with three
 files of 10 MB per container; services restart `unless-stopped`.
 
-The worker and the transcoder are only on the `backend` network, which is
+The worker, the subscription cycle and the transcoder are only on the `backend` network, which is
 `internal` (no published ports, no route out), with PostgreSQL and Valkey.
 Core is on `backend` and `frontend`; Caddy only on `frontend`, which holds
 only the two of them and has IPv6 off. `frontend` has a fixed subnet,
@@ -459,18 +460,38 @@ not give it `seccomp=unconfined` or a profile without them.
 | `database_url` | Core (10001) | `postgresql+asyncpg://framehall:<password>@postgres:5432/framehall` |
 | `valkey.conf` | Valkey (999) | `requirepass <password>`, persistence off |
 | `redis_url` | Core (10001) | `redis://:<password>@valkey:6379/0` |
-| `downloader_db_password` | migrate (10001) | Password of the downloader's database role |
-| `downloader_database_url` | downloader (10001) | `postgresql+asyncpg://framehall_downloader:<password>@postgres:5432/framehall` |
-| `valkey_users.conf` | Valkey (999) | The downloader's Valkey user: the password's SHA-256 and what it may do |
-| `downloader_redis_url` | downloader (10001) | `redis://downloader:<password>@valkey:6379/0` |
+| `<service>_db_password` | migrate (10001) | Password of the service's database role `framehall_<service>` |
+| `<service>_database_url` | that service (10001) | `postgresql+asyncpg://framehall_<service>:<password>@postgres:5432/framehall` |
+| `<service>_redis_url` | that service (10001) | `redis://<service>:<password>@valkey:6379/0` |
+| `valkey_users.conf` | Valkey (999) | The services' Valkey users: each password's SHA-256 and what the user may do |
 | `tmdb_api_key` | Core and the metadata worker (10001) | The TMDB API key or read access token; created empty, which means no key |
 
-The downloader fetches from the internet, so it gets neither the database
-owner's URL nor Valkey's default user (Security DL-1). Compose mounts only its
-own two URLs into it. Its database role `framehall_downloader`, created by a
-migration, may use the job tables and read and mark libraries, and cannot read
-accounts, sessions, profiles or playback; `migrate` gives the role its
-password from `downloader_db_password` on every start. Its Valkey user may only
+`<service>` is `downloader`, `worker`, `subscriptions`, `transcoder` or
+`metadata`: the services that handle input from outside, and the subscription
+cycle, which holds the Source Manager rights the worker no longer has. The
+downloader fetches from the internet, the worker runs FFprobe and the
+transcoder FFmpeg on every file, downloaded ones included, and the metadata
+worker parses what the providers answer. None of them gets the database owner's URL (a superuser of the
+bundled PostgreSQL) or Valkey's default user (Security DL-1, CONT-06): Compose
+mounts only the service's own two URLs into it (and the TMDB key into the
+metadata worker), and `migrate` gives each role its password from
+`<service>_db_password` on every start. The migrations create the roles and
+grant each one only the tables its jobs use; docs/DATABASE.md, "Database
+roles", lists them. `init-data-root.sh` writes `valkey_users.conf` again on
+every run from the `<service>_redis_url` files, so the users' permissions
+come from the deployment bundle, and an update adds the users a new version
+needs (the update runs the script with FRAMEHALL stopped). No service user
+may publish on the event bus, whose messages name their audience, and none
+may read or write keys. Each may wake the job queues
+(`framehall:jobs:wake`) and publish short hints with ids on its own queues'
+channels, `framehall:hints:<queue>:<db>`: `worker` on `media`,
+`subscriptions` on `default`, `transcoder` on `transcode` and `copies`,
+`metadata` on `metadata`. Core reads the rows those ids name and builds the
+events itself.
+
+The downloader's role `framehall_downloader` may use the job tables and read
+and mark libraries, and cannot read accounts, sessions, profiles or playback.
+Its Valkey user may only
 publish and subscribe on the job wake-up channel `framehall:jobs:wake` and
 answer `PING`: no keys, no other channel (the event bus included, because its
 messages name their audience) and no administration commands. Valkey loads
@@ -480,9 +501,9 @@ Each password is 256 bits from `/dev/urandom`. The TMDB key is the only
 secret the script does not generate: it creates the file empty. Secrets never appear in `.env`,
 the Compose files, environment variables or command lines; Compose mounts the
 files under `/run/secrets/`. The script only creates what is missing, never
-changes an existing file and refuses to run when only one file of a pair
-exists, because a new password would no longer match the other half. It is
-safe to run again.
+changes an existing file (except `valkey_users.conf`, see above) and refuses
+to run when only one file of a pair exists, because a new password would no
+longer match the other half. It is safe to run again.
 
 ### Metadata providers
 
@@ -584,9 +605,10 @@ checks:
   Valkey run as their own non-root users with read-only root filesystems, no
   capabilities and `no-new-privileges`; PostgreSQL, Valkey, the worker and
   the transcoder are not published; Valkey refuses commands without its
-  password; the worker starts on the `default` and `media` queues and the
-  transcoder on `transcode`, both only on the `backend` network, running
-  FFprobe and FFmpeg; the downloader starts on `sources`, is only on
+  password; the worker starts on the `media` queue, the subscription cycle
+  on `default` and the transcoder on `transcode`, all three only on the
+  `backend` network, the worker and the transcoder running FFprobe and
+  FFmpeg; the downloader starts on `sources`, is only on
   `downloader-backend` (internal, shared only with PostgreSQL and Valkey) and
   `downloader-gateway` (internal), reaches PostgreSQL and Valkey but cannot
   resolve or connect to Core or the other workers, writes `downloads/` and
@@ -627,13 +649,28 @@ checks:
   `metadata-backend` (internal, shared only with PostgreSQL and Valkey) and
   `metadata-egress` (not internal, no other service), cannot resolve or
   connect to the downloader, Core or the other workers on any of their
-  addresses, mounts only `metadata/` and its secrets `database_url`,
-  `redis_url` and `tmdb_api_key` (empty after the installation), writes
+  addresses, mounts only `metadata/` and its secrets `metadata_database_url`,
+  `metadata_redis_url` and `tmdb_api_key` (empty after the installation), writes
   artwork that Core reads, has no proxy settings, at most 128 processes, 512
   MiB of memory without swap, a `/tmp` tmpfs and 45 seconds to stop; Core
-  and the metadata worker read the TMDB key, the worker, the transcoder and
-  the downloader do not have it; Core, the worker and the metadata worker see
-  the same metadata settings;
+  and the metadata worker read the TMDB key, the worker, the subscription
+  cycle, the transcoder and the downloader do not have it; Core, the worker
+  and the metadata worker see the same metadata settings;
+- own roles (Security CONT-06): the worker, the subscription cycle, the
+  transcoder and the metadata worker each have exactly their own two URL
+  secrets (and the metadata worker the TMDB key), are connected to
+  PostgreSQL as `framehall_<service>`, a role without superuser-like powers
+  that cannot read password hashes, session token hashes or audit details and
+  cannot run `COPY ... TO PROGRAM`; their Valkey users may publish on
+  `framehall:jobs:wake` and their own hint channels and get `NOPERM` for the
+  event bus, other queues' hint channels, keys, `CONFIG`, `FLUSHALL` and
+  `ACL`, and Valkey's ACL log holds no refusal of what they did; the
+  subscription cycle mounts only its secrets, is limited to 128 processes
+  and 512 MiB without swap, and has the import root setting, which the
+  worker no longer has; a library created over the API is scanned by the
+  worker, and the end of the scan (`library.updated`) and its finished job
+  (`jobs.changed`) reach an app's event socket, built by Core from the
+  worker's hints; no worker logged a refused hint or event;
 - the four internal networks are in gateway mode `isolated` with IPv6 off,
   and the host has no address on their bridges (the test refuses an Engine
   older than 28.0); the downloader, the worker and the transcoder have no

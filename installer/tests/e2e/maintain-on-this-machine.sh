@@ -214,7 +214,15 @@ secrets=$data_root/config/secrets
 for secret in "$(cat "$secrets/postgres_password")" \
     "$(sed -n 's/^requirepass //p' "$secrets/valkey.conf")" \
     "$(cat "$secrets/downloader_db_password")" \
-    "$(sed -n 's|^redis://downloader:\(.*\)@valkey:6379/0$|\1|p' "$secrets/downloader_redis_url")"; do
+    "$(sed -n 's|^redis://downloader:\(.*\)@valkey:6379/0$|\1|p' "$secrets/downloader_redis_url")" \
+    "$(cat "$secrets/worker_db_password")" \
+    "$(sed -n 's|^redis://worker:\(.*\)@valkey:6379/0$|\1|p' "$secrets/worker_redis_url")" \
+    "$(cat "$secrets/subscriptions_db_password")" \
+    "$(sed -n 's|^redis://subscriptions:\(.*\)@valkey:6379/0$|\1|p' "$secrets/subscriptions_redis_url")" \
+    "$(cat "$secrets/transcoder_db_password")" \
+    "$(sed -n 's|^redis://transcoder:\(.*\)@valkey:6379/0$|\1|p' "$secrets/transcoder_redis_url")" \
+    "$(cat "$secrets/metadata_db_password")" \
+    "$(sed -n 's|^redis://metadata:\(.*\)@valkey:6379/0$|\1|p' "$secrets/metadata_redis_url")"; do
     [ -n "$secret" ] || fail "a secret is empty"
     if grep -qF "$secret" "$work/report.txt"; then fail "the report holds a password"; fi
 done

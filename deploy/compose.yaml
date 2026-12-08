@@ -166,11 +166,23 @@ services:
     command: ["migrate"]
     # One-shot: applies the migrations (under a PostgreSQL advisory lock),
     # then exits. Core starts only after it succeeded. It also gives the
-    # downloader's database role framehall_downloader its password.
+    # database roles of the downloader and the workers (framehall_<service>,
+    # Security DL-1, CONT-06) their passwords.
     environment:
       <<: *core-environment
       FRAMEHALL_DOWNLOADER_DB_PASSWORD_FILE: /run/secrets/downloader_db_password
-    secrets: [database_url, redis_url, downloader_db_password]
+      FRAMEHALL_WORKER_DB_PASSWORD_FILE: /run/secrets/worker_db_password
+      FRAMEHALL_TRANSCODER_DB_PASSWORD_FILE: /run/secrets/transcoder_db_password
+      FRAMEHALL_METADATA_DB_PASSWORD_FILE: /run/secrets/metadata_db_password
+      FRAMEHALL_SUBSCRIPTIONS_DB_PASSWORD_FILE: /run/secrets/subscriptions_db_password
+    secrets:
+      - database_url
+      - redis_url
+      - downloader_db_password
+      - worker_db_password
+      - transcoder_db_password
+      - metadata_db_password
+      - subscriptions_db_password
     restart: "no"
     depends_on:
       postgres:
@@ -212,16 +224,17 @@ services:
 
   worker:
     <<: *core
-    # Background jobs (ADR-0003, ADR-0005), such as library scans, which run
-    # FFprobe here.
+    # Background jobs on the media queue (ADR-0003, ADR-0005), such as library
+    # scans, which run FFprobe here.
     command: ["worker"]
     environment:
       <<: *core-environment
-      FRAMEHALL_WORKER_QUEUES: default=2,media=1
-      # Subscriptions create their downloads here (sources.subscriptions),
-      # with Core's checks of the import root: a setting only, the worker
-      # sees it read-only in the media folder and never writes it.
-      FRAMEHALL_SOURCES_IMPORT_ROOTS: /srv/framehall/media/Downloads
+      # Its own database role and Valkey user, not the owner's (Security
+      # CONT-06): FFprobe reads every file, downloaded ones included.
+      FRAMEHALL_DATABASE_URL_FILE: /run/secrets/worker_database_url
+      FRAMEHALL_REDIS_URL_FILE: /run/secrets/worker_redis_url
+      FRAMEHALL_WORKER_QUEUES: media=1
+    secrets: [worker_database_url, worker_redis_url]
     volumes:
       - ${FRAMEHALL_MEDIA_ROOT:-${FRAMEHALL_DATA_ROOT}/media}:/srv/framehall/media:ro
       - ${FRAMEHALL_DATA_ROOT}/metadata:/srv/framehall/metadata
@@ -241,6 +254,40 @@ services:
     networks: [backend]
     restart: unless-stopped
 
+  subscriptions:
+    <<: *core
+    # The subscription cycle (sources.subscriptions, the default queue): it
+    # checks subscribed channels and queues their downloads for the
+    # downloader. It runs apart from the worker so that the container that
+    # runs FFprobe on every file holds no Source Manager rights (Security
+    # CONT-06). It works in the database alone: no media, no files, no route
+    # out.
+    command: ["worker"]
+    environment:
+      <<: *core-environment
+      FRAMEHALL_DATABASE_URL_FILE: /run/secrets/subscriptions_database_url
+      FRAMEHALL_REDIS_URL_FILE: /run/secrets/subscriptions_redis_url
+      FRAMEHALL_WORKER_QUEUES: default=1
+      # Subscriptions create their downloads here, with Core's checks of the
+      # import root: a setting only, nothing is mounted.
+      FRAMEHALL_SOURCES_IMPORT_ROOTS: /srv/framehall/media/Downloads
+    secrets: [subscriptions_database_url, subscriptions_redis_url]
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      postgres:
+        condition: service_healthy
+      valkey:
+        condition: service_healthy
+    healthcheck: *worker-healthcheck
+    stop_grace_period: 45s
+    # One cycle at a time, database queries only.
+    pids_limit: 128
+    mem_limit: 512m
+    memswap_limit: 512m
+    networks: [backend]
+    restart: unless-stopped
+
   transcoder:
     <<: *core
     # The transcode queue: FFmpeg for HLS sessions (Media Engine) runs here,
@@ -257,6 +304,11 @@ services:
       # copies for the apps have their own queue with one slot, so they
       # never take a slot of live playback; FFmpeg runs them at nice 10.
       FRAMEHALL_WORKER_QUEUES: transcode=16,copies=1
+      # Its own database role and Valkey user (Security CONT-06): FFmpeg
+      # decodes every played or copied file.
+      FRAMEHALL_DATABASE_URL_FILE: /run/secrets/transcoder_database_url
+      FRAMEHALL_REDIS_URL_FILE: /run/secrets/transcoder_redis_url
+    secrets: [transcoder_database_url, transcoder_redis_url]
     volumes:
       - ${FRAMEHALL_MEDIA_ROOT:-${FRAMEHALL_DATA_ROOT}/media}:/srv/framehall/media:ro
       - ${FRAMEHALL_DATA_ROOT}/transcode:/srv/framehall/transcode
@@ -384,9 +436,13 @@ services:
     command: ["worker"]
     environment:
       <<: *core-environment
+      # Its own database role and Valkey user (Security CONT-06): it parses
+      # what the providers answer.
+      FRAMEHALL_DATABASE_URL_FILE: /run/secrets/metadata_database_url
+      FRAMEHALL_REDIS_URL_FILE: /run/secrets/metadata_redis_url
       FRAMEHALL_TMDB_API_KEY_FILE: /run/secrets/tmdb_api_key
       FRAMEHALL_WORKER_QUEUES: metadata=1
-    secrets: [database_url, redis_url, tmdb_api_key]
+    secrets: [metadata_database_url, metadata_redis_url, tmdb_api_key]
     volumes:
       - ${FRAMEHALL_DATA_ROOT}/metadata:/srv/framehall/metadata
     depends_on:
@@ -474,6 +530,30 @@ secrets:
     file: ${FRAMEHALL_DATA_ROOT}/config/secrets/downloader_database_url
   downloader_redis_url:
     file: ${FRAMEHALL_DATA_ROOT}/config/secrets/downloader_redis_url
+  worker_db_password:
+    file: ${FRAMEHALL_DATA_ROOT}/config/secrets/worker_db_password
+  worker_database_url:
+    file: ${FRAMEHALL_DATA_ROOT}/config/secrets/worker_database_url
+  worker_redis_url:
+    file: ${FRAMEHALL_DATA_ROOT}/config/secrets/worker_redis_url
+  transcoder_db_password:
+    file: ${FRAMEHALL_DATA_ROOT}/config/secrets/transcoder_db_password
+  transcoder_database_url:
+    file: ${FRAMEHALL_DATA_ROOT}/config/secrets/transcoder_database_url
+  transcoder_redis_url:
+    file: ${FRAMEHALL_DATA_ROOT}/config/secrets/transcoder_redis_url
+  metadata_db_password:
+    file: ${FRAMEHALL_DATA_ROOT}/config/secrets/metadata_db_password
+  metadata_database_url:
+    file: ${FRAMEHALL_DATA_ROOT}/config/secrets/metadata_database_url
+  metadata_redis_url:
+    file: ${FRAMEHALL_DATA_ROOT}/config/secrets/metadata_redis_url
+  subscriptions_db_password:
+    file: ${FRAMEHALL_DATA_ROOT}/config/secrets/subscriptions_db_password
+  subscriptions_database_url:
+    file: ${FRAMEHALL_DATA_ROOT}/config/secrets/subscriptions_database_url
+  subscriptions_redis_url:
+    file: ${FRAMEHALL_DATA_ROOT}/config/secrets/subscriptions_redis_url
   # Empty when no TMDB key was given: then only TVmaze answers (shows).
   tmdb_api_key:
     file: ${FRAMEHALL_DATA_ROOT}/config/secrets/tmdb_api_key

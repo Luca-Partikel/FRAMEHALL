@@ -24,7 +24,10 @@
 #      queue, mounts only metadata/ and its own secrets, the TMDB key among
 #      them, shares no network with Core, the other workers or the downloader
 #      and cannot reach them, has its own way out, limits and the metadata
-#      settings Core has;
+#      settings Core has; the worker, the subscription cycle, the transcoder
+#      and the metadata worker connect with their own database roles and
+#      Valkey users (Security CONT-06), and a scan reaches an event socket
+#      through the worker's hints;
 #   2. data survives `docker compose down` and a new `up`;
 #   3. managed Caddy mode: Core is unpublished and ready over HTTPS with a
 #      certificate from Caddy's internal CA, by host name and by IP address;
@@ -119,10 +122,14 @@ trap 'exit 130' INT TERM
 log "preparing the data root"
 $sudo "$repo/deploy/scripts/init-data-root.sh" "$root"
 secrets_before=$($sudo sh -c "cd '$root/config/secrets' && sha256sum *")
-# The downloader's own credentials and the TMDB key: readable only by the
-# service that uses them.
-for secret in valkey_users.conf:999 downloader_db_password:10001 \
-    downloader_database_url:10001 downloader_redis_url:10001 tmdb_api_key:10001; do
+# The own credentials of the downloader and the workers, and the TMDB key:
+# readable only by the service that uses them.
+for secret in valkey_users.conf:999 tmdb_api_key:10001 \
+    downloader_db_password:10001 downloader_database_url:10001 downloader_redis_url:10001 \
+    worker_db_password:10001 worker_database_url:10001 worker_redis_url:10001 \
+    subscriptions_db_password:10001 subscriptions_database_url:10001 subscriptions_redis_url:10001 \
+    transcoder_db_password:10001 transcoder_database_url:10001 transcoder_redis_url:10001 \
+    metadata_db_password:10001 metadata_database_url:10001 metadata_redis_url:10001; do
     [ "$($sudo stat -c '%u %a' "$root/config/secrets/${secret%%:*}")" = "${secret#*:} 400" ] \
         || fail "config/secrets/${secret%%:*} is not owned by ${secret#*:} with mode 0400"
 done
@@ -317,9 +324,10 @@ check_worker() {
     [ "$networks" = "$expected" ] || fail "$service is on the networks $networks, not $expected"
 }
 
-log "checking the worker, the transcoder, the downloader and the metadata worker"
-check_worker worker '"default": 2, "media": 1' backend
+log "checking the worker, the subscription cycle, the transcoder, the downloader and the metadata worker"
+check_worker worker '"media": 1' backend
 compose exec -T worker ffprobe -hide_banner -version | sed -n 1p
+check_worker subscriptions '"default": 1' backend
 check_worker transcoder '"transcode": 16, "copies": 1' backend
 compose exec -T transcoder ffmpeg -hide_banner -version | sed -n 1p
 check_worker downloader '"sources": 4' downloader-backend downloader-gateway
@@ -327,7 +335,7 @@ check_worker metadata '"metadata": 1' metadata-backend metadata-egress
 compose exec -T downloader yt-dlp --version
 # Each worker's health check reads the report its loop writes, and fails on
 # one that is too old.
-for service in worker transcoder downloader metadata; do
+for service in worker subscriptions transcoder downloader metadata; do
     [ "$($sudo docker inspect --format '{{json .Config.Healthcheck.Test}}' "$(compose ps --quiet "$service")")" \
         = '["CMD","framehall","worker","--check"]' ] || fail "$service has another health check"
     [ "$($sudo docker inspect --format '{{.State.Health.Status}}' "$(compose ps --quiet "$service")")" = healthy ] \
@@ -523,7 +531,7 @@ if denied=$(compose exec -T core sh -c ': > /srv/framehall/media/Downloads/writt
 fi
 printf 'core: %s\n' "$denied"
 compose exec -T downloader rm /srv/framehall/media/Downloads/stack-test-import.mkv
-for service in core worker downloader; do
+for service in core subscriptions downloader; do
     roots=$(compose exec -T "$service" printenv FRAMEHALL_SOURCES_IMPORT_ROOTS)
     [ "$roots" = /srv/framehall/media/Downloads ] \
         || fail "$service has FRAMEHALL_SOURCES_IMPORT_ROOTS=$roots"
@@ -595,7 +603,7 @@ printf 'metadata to Core: %s\n' "$(printf '%s' "$reached" | tr '\n' ',')"
 case $reached in
     *open*) fail "the metadata worker reaches Core" ;;
 esac
-for name in downloader core worker transcoder; do
+for name in downloader core worker subscriptions transcoder; do
     if python_in metadata 'import socket, sys; socket.gethostbyname(sys.argv[1])' "$name" 2>/dev/null; then
         fail "the metadata worker can resolve $name"
     fi
@@ -617,7 +625,7 @@ printf 'downloader to Core: %s\n' "$(printf '%s' "$reached" | tr '\n' ',')"
 case $reached in
     *open*) fail "the downloader reaches Core" ;;
 esac
-for name in core worker transcoder metadata migrate; do
+for name in core worker subscriptions transcoder metadata migrate; do
     if python_in downloader 'import socket, sys; socket.gethostbyname(sys.argv[1])' "$name" 2>/dev/null; then
         fail "the downloader can resolve $name"
     fi
@@ -695,7 +703,7 @@ printf 'metadata to the host over metadata-egress (not internal, MW-3): %s\n' \
 kill "$host_listener" 2>/dev/null || true
 host_listener=""
 # Only internal networks, IPv6 off: no IPv6 address but the loopback's.
-for service in downloader worker transcoder; do
+for service in downloader worker subscriptions transcoder; do
     interfaces=$(compose exec -T "$service" sh -c 'cat /proc/net/if_inet6 2>/dev/null || true' \
         | awk '{ print $6 }' | sort -u | tr '\n' ' ')
     printf '%s IPv6 interfaces: %s\n' "$service" "${interfaces:-none}"
@@ -707,7 +715,7 @@ done
 echo "no internal network gives the host an address; the downloader and the workers do not reach it"
 
 log "checking that only Core mounts profiles/ (Security AV-3)"
-for service in core worker transcoder downloader metadata gateway postgres valkey; do
+for service in core worker subscriptions transcoder downloader metadata gateway postgres valkey; do
     # shellcheck disable=SC2016 # a Go template, not shell
     profiles=$($sudo docker inspect \
         --format '{{range .Mounts}}{{if eq .Source "'"$root/profiles"'"}}{{.Destination}}:{{.RW}} {{end}}{{end}}' \
@@ -724,7 +732,7 @@ compose exec -T core sh -c "printf 'x\n' > /srv/framehall/profiles/stack-test &&
 echo "only Core mounts profiles/, and it can write there"
 
 log "checking that only Core is told where Studio is"
-for service in core worker transcoder downloader metadata gateway; do
+for service in core worker subscriptions transcoder downloader metadata gateway; do
     studio=$(compose exec -T "$service" printenv FRAMEHALL_STUDIO_DIR || true)
     expected=""
     if [ "$service" = core ]; then
@@ -742,7 +750,7 @@ log "checking the metadata worker's mounts, secrets, limits and settings"
 mounts=$($sudo docker inspect --format '{{range .Mounts}}{{.Destination}}:{{.RW}} {{end}}' \
     "$(compose ps --quiet metadata)" | tr ' ' '\n' | sed '/^$/d' | sort | tr '\n' ' ')
 printf 'metadata mounts: %s\n' "$mounts"
-[ "$mounts" = "/run/secrets/database_url:false /run/secrets/redis_url:false /run/secrets/tmdb_api_key:false /srv/framehall/metadata:true " ] \
+[ "$mounts" = "/run/secrets/metadata_database_url:false /run/secrets/metadata_redis_url:false /run/secrets/tmdb_api_key:false /srv/framehall/metadata:true " ] \
     || fail "the metadata worker mounts more or other than metadata/ and its secrets"
 for service in core metadata; do
     compose exec -T "$service" test -r /run/secrets/tmdb_api_key \
@@ -750,7 +758,7 @@ for service in core metadata; do
     [ "$(compose exec -T "$service" printenv FRAMEHALL_TMDB_API_KEY_FILE)" = /run/secrets/tmdb_api_key ] \
         || fail "$service does not know where the TMDB key is"
 done
-for service in worker transcoder downloader; do
+for service in worker subscriptions transcoder downloader; do
     if compose exec -T "$service" test -e /run/secrets/tmdb_api_key; then
         fail "$service has the TMDB key"
     fi
@@ -925,7 +933,190 @@ for refused in "PUBLISH framehall:events:0 x" "PUBLISH framehall:other x" "SET s
     esac
 done
 set +f
-unset owner_password downloader_password
+unset downloader_password
+
+log "checking that the workers use their own database roles and Valkey users (Security CONT-06)"
+connected=$(psql "SELECT string_agg(DISTINCT usename, ' ' ORDER BY usename) FROM pg_stat_activity WHERE usename LIKE 'framehall\_%'")
+printf 'database roles connected: %s\n' "$connected"
+for service in worker subscriptions transcoder metadata; do
+    expected="${service}_database_url ${service}_redis_url "
+    if [ "$service" = metadata ]; then
+        expected="$expected""tmdb_api_key "
+    fi
+    mounted=$(compose exec -T "$service" ls /run/secrets | tr '\n' ' ')
+    [ "$mounted" = "$expected" ] || fail "$service has other secrets: $mounted"
+    case " $connected " in
+        *" framehall_$service "*) ;;
+        *) fail "no connection of $service's role framehall_$service" ;;
+    esac
+    # shellcheck disable=SC2016 # Python, not shell
+    role=$(compose exec -T -e SERVICE="$service" "$service" /opt/framehall/venv/bin/python -c '
+import asyncio, os, pathlib, asyncpg
+url = pathlib.Path("/run/secrets/" + os.environ["SERVICE"] + "_database_url").read_text().strip()
+async def main():
+    conn = await asyncpg.connect(url.replace("postgresql+asyncpg://", "postgresql://", 1))
+    row = await conn.fetchrow(
+        "SELECT current_user AS name, rolsuper, rolcreaterole, rolcreatedb, rolbypassrls, rolreplication"
+        " FROM pg_roles WHERE rolname = current_user")
+    print(row["name"], end=" ")
+    print("powers:" + str(any(row[k] for k in ("rolsuper", "rolcreaterole", "rolcreatedb", "rolbypassrls", "rolreplication"))), end=" ")
+    # Some roles may read a few columns of these tables (the stale-session
+    # sweep of the transcoder, the account checks of the subscription
+    # cycle, the time of its own audit entries), never password or token
+    # hashes or what the audit log records.
+    for name, query in (
+        ("passwords", "SELECT password_hash FROM users LIMIT 1"),
+        ("tokens", "SELECT refresh_token_hash FROM auth_sessions LIMIT 1"),
+        ("audit", "SELECT details FROM audit_events LIMIT 1"),
+    ):
+        try:
+            await conn.fetchval(query)
+            print(name + ":readable", end=" ")
+        except asyncpg.InsufficientPrivilegeError:
+            print(name + ":denied", end=" ")
+    try:
+        await conn.execute("COPY (SELECT 1) TO PROGRAM '"'"'true'"'"'")
+        print("program:allowed", end=" ")
+    except asyncpg.InsufficientPrivilegeError:
+        print("program:denied", end=" ")
+    await conn.close()
+asyncio.run(main())
+')
+    printf '%s database role: %s\n' "$service" "$role"
+    [ "$role" = "framehall_$service powers:False passwords:denied tokens:denied audit:denied program:denied " ] \
+        || fail "$service's database role is not limited as expected"
+
+    password=$($sudo sed -n "s|^redis://$service:\(.*\)@valkey:6379/0\$|\1|p" \
+        "$root/config/secrets/${service}_redis_url")
+    [ -n "$password" ] || fail "${service}_redis_url has an unexpected form"
+    denied=$(as_owner ACL LOG | grep -cx "$service" || true)
+    [ "$denied" = 0 ] || { as_owner ACL LOG; fail "Valkey refused something $service did"; }
+    as_service() {
+        compose exec -T -e REDISCLI_AUTH="$password" valkey valkey-cli --user "$service" "$@"
+    }
+    [ "$(as_service PING)" = PONG ] || fail "$service's Valkey user cannot connect"
+    # Its own hint channels and the wake channel only (CONT-06).
+    case $service in
+        worker) own=media other=default ;;
+        subscriptions) own=default other=media ;;
+        transcoder) own="transcode copies" other=metadata ;;
+        metadata) own=metadata other=default ;;
+    esac
+    for channel in framehall:jobs:wake $(for queue in $own; do printf 'framehall:hints:%s:0 ' "$queue"; done); do
+        reply=$(as_service PUBLISH "$channel" '{}' 2>&1 || true)
+        case $reply in
+            [0-9]*) printf '%-10s %-40s allowed\n' "$service" "PUBLISH $channel:" ;;
+            *) fail "$service's Valkey user may not publish on $channel: $reply" ;;
+        esac
+    done
+    # Not the event bus: its messages name their audience (Security DR-5).
+    set -f
+    for refused in "PUBLISH framehall:events:0 x" "PUBLISH framehall:hints:$other:0 x" "GET framehall:jobs:wake" \
+        "CONFIG GET requirepass" "FLUSHALL" "ACL LIST"; do
+        # shellcheck disable=SC2086 # the command's words
+        reply=$(as_service $refused 2>&1 || true)
+        case $reply in
+            NOPERM*) printf '%-10s %-40s %s\n' "$service" "$refused:" "${reply%% to *}" ;;
+            *) fail "$service's Valkey user may $refused: $reply" ;;
+        esac
+    done
+    set +f
+done
+
+log "checking that a scan on the media queue reaches an event socket through the hints (CONT-06)"
+# The worker may not publish events; it publishes ids on its hint channel, and
+# Core reads the rows and sends the events. The end of a scan and its job
+# finishing come only from the worker (its start may fold into the end: Core
+# collects hints for a moment and reports what the rows say then).
+# The refusals above came from this test's own probes; start the log afresh.
+as_owner ACL LOG RESET >/dev/null
+token=$($sudo cat "$root/config/core/setup-token")
+access=$(curl --silent --show-error --noproxy '*' --max-time 20 -H 'Content-Type: application/json' \
+    -d "{\"setup_token\": \"$token\", \"username\": \"stacktest\", \"password\": \"Stack-Test-Hall-Konto-2026\", \"device_name\": \"stack test\", \"platform\": \"other\"}" \
+    "http://127.0.0.1:$core_port/api/v1/setup" \
+    | python3 -c 'import json, sys; print(json.load(sys.stdin)["access_token"])') \
+    || fail "the setup did not give an access token"
+unset token
+$sudo mkdir "$root/media/stack-test-library"
+# shellcheck disable=SC2016 # Python, not shell
+events=$(compose exec -T -e FH_ACCESS="$access" core /opt/framehall/venv/bin/python -c '
+import asyncio, json, os, urllib.request
+import websockets
+access = os.environ["FH_ACCESS"]
+async def main():
+    seen = []
+    async with websockets.connect("ws://127.0.0.1:8080/api/v1/events") as socket:
+        await socket.send(json.dumps({"type": "auth", "token": access}))
+        first = json.loads(await asyncio.wait_for(socket.recv(), 10))
+        if first["type"] != "auth.ok":
+            raise SystemExit("no auth.ok: " + first["type"])
+        request = urllib.request.Request(
+            "http://127.0.0.1:8080/api/v1/libraries",
+            data=json.dumps({"name": "Stack test", "kind": "movies",
+                             "roots": ["/srv/framehall/media/stack-test-library"]}).encode(),
+            headers={"Content-Type": "application/json", "Authorization": "Bearer " + access})
+        with urllib.request.urlopen(request, timeout=20) as response:
+            library = json.load(response)["id"]
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + 120
+        finished = succeeded = False
+        while not (finished and succeeded) and loop.time() < deadline:
+            try:
+                message = json.loads(await asyncio.wait_for(socket.recv(), deadline - loop.time()))
+            except TimeoutError:
+                break
+            data = message.get("data") or {}
+            if message["type"] == "library.updated" and data.get("library_id") == library:
+                seen.append("library.updated:" + data["change"])
+                finished = finished or data["change"] == "scan_finished"
+            elif message["type"] == "jobs.changed":
+                for job in data["jobs"]:
+                    seen.append("jobs.changed:" + job["queue"] + ":" + job["state"])
+                    succeeded = succeeded or (job["queue"] == "media" and job["state"] == "succeeded")
+    print(" ".join(seen))
+asyncio.run(main())
+') || fail "the event socket check failed: $events"
+unset access
+printf 'events: %s\n' "$events"
+case " $events " in
+    *" library.updated:scan_finished "*) ;;
+    *) fail "no scan_finished from the worker reached the socket" ;;
+esac
+case " $events " in
+    *" jobs.changed:media:succeeded "*) ;;
+    *) fail "the finished media job did not reach the socket" ;;
+esac
+$sudo rmdir "$root/media/stack-test-library"
+for service in worker subscriptions transcoder metadata; do
+    if compose logs --no-color "$service" | grep -E 'hint_publishing_not_permitted|event_publishing_not_permitted'; then
+        fail "Valkey refused $service a hint or an event"
+    fi
+done
+denied=$(as_owner ACL LOG | grep -cxE 'worker|subscriptions|transcoder|metadata' || true)
+[ "$denied" = 0 ] || { as_owner ACL LOG; fail "Valkey refused a worker something during the scan"; }
+echo "the end of the scan and its finished job reached the socket; Valkey refused no worker anything"
+unset owner_password password own other
+
+log "checking that the subscription cycle mounts nothing but its secrets and is limited"
+# shellcheck disable=SC2016 # a Go template, not shell
+mounts=$($sudo docker inspect --format '{{range .Mounts}}{{.Destination}}:{{.RW}} {{end}}' \
+    "$(compose ps --quiet subscriptions)" | tr ' ' '\n' | sed '/^$/d' | sort | tr '\n' ' ')
+printf 'subscriptions mounts: %s\n' "$mounts"
+[ "$mounts" = "/run/secrets/subscriptions_database_url:false /run/secrets/subscriptions_redis_url:false " ] \
+    || fail "the subscription cycle mounts more than its secrets"
+# shellcheck disable=SC2016 # a Go template, not shell
+limits=$($sudo docker inspect \
+    --format '{{.HostConfig.PidsLimit}} {{.HostConfig.Memory}} {{.HostConfig.MemorySwap}} {{.Config.StopTimeout}} {{range $path, $_ := .HostConfig.Tmpfs}}{{$path}}{{end}}' \
+    "$(compose ps --quiet subscriptions)")
+printf 'subscriptions pids, memory, memory+swap, stop timeout, tmpfs: %s\n' "$limits"
+[ "$limits" = "128 536870912 536870912 45 /tmp" ] \
+    || fail "the subscription cycle is not limited to 128 processes, 512 MiB without swap, 45 s to stop and a /tmp tmpfs"
+[ "$(compose exec -T subscriptions printenv FRAMEHALL_SOURCES_IMPORT_ROOTS)" = /srv/framehall/media/Downloads ] \
+    || fail "the subscription cycle has another import root"
+if compose exec -T worker printenv FRAMEHALL_SOURCES_IMPORT_ROOTS >/dev/null; then
+    fail "the worker still has the import root setting"
+fi
+echo "the subscription cycle mounts only its secrets, has its limits and the import root setting; the worker has not"
 
 # --- 2. persistence --------------------------------------------------------------
 log "writing a marker row, then down and up again"
