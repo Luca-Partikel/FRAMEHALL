@@ -14,7 +14,11 @@
 #
 # The tmpfs needs exec because some tests run fake tools they write to /tmp
 # (Docker mounts a tmpfs noexec by default). Arguments after the image name
-# replace the test selection (tests/media).
+# replace the test selection (tests/media without tests/media/streaming).
+#
+# tests/media/streaming plays real sessions through the API and the transcode
+# worker, so it needs PostgreSQL and Redis; the container has no network. Those
+# tests run in the Core workflow, against the runner's FFmpeg.
 
 ARG CORE_IMAGE=framehall-core:smoke-test
 ARG UV_IMAGE=docker.io/astral/uv:0.13.13@sha256:b22461f453ec935bce4a4c3f81f6a0b108868936a28d19ba268187a561bb27af
@@ -48,4 +52,4 @@ ENV FRAMEHALL_TEST_REQUIRE_MEDIA_TOOLS=1 \
 USER 10001:10001
 HEALTHCHECK NONE
 ENTRYPOINT ["/opt/framehall-tests/venv/bin/python", "-m", "pytest", "-p", "no:cacheprovider"]
-CMD ["tests/media"]
+CMD ["tests/media", "--ignore=tests/media/streaming"]
