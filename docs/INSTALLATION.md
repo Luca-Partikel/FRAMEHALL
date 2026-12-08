@@ -104,9 +104,10 @@ it refuses to start when another user could change them:
   `sudo`, and must not be writable by others. Group write is accepted only
   for that administrator's own private group (as a checkout under umask 002
   has it), not for a group that other accounts belong to. If another user
-  could change it, copy it to a directory of your own and pass `--deploy-dir`
-  with the copy: changing its owner or mode is not enough, because a program
-  that opened a file while it was writable can keep writing to it.
+  could change it and you trust its content, copy it to a directory of your
+  own and pass `--deploy-dir` with the copy: changing its owner or mode is not
+  enough, because a program that opened a file while it was writable can keep
+  writing to it.
 
 The finding names the directory and the fix, for example
 `chown root:root /srv/framehall && chmod go-w /srv/framehall`.
