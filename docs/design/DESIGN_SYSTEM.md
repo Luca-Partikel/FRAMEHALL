@@ -335,6 +335,7 @@ axe check.
 | `Switch` | Setting that applies immediately | Keyboard (Space), selected, disabled, focus ring on the track |
 | `Checkbox` | Choice inside a form that is submitted | Selected, indeterminate, invalid, disabled |
 | `CheckboxGroup` | Any number of options under one label (who may download) | Group role named by its label, description linked; each `Checkbox` has a `value` |
+| `RadioGroup`, `Radio` | Exactly one choice under one label (role, age limit) | Radio group named by its label, description and error linked; each `Radio` can carry a one-line description that becomes part of its name; arrow keys move the choice |
 | `FormAlert`, `FormNotice` | A problem or notice above a form's fields after a submit | `FormAlert` is `role="alert"` (`danger`, or `warning` when nothing failed but something needs the user) with an optional action; `FormNotice` is a neutral `status` |
 | `Artwork` | Image frame for posters, backdrops, covers, hero backgrounds | Shimmer while loading, fade-in when loaded, titled fallback when missing or broken; images are decorative (`alt=""`) because cards name their content in text |
 | `PosterCard` | 2:3 title card that links to a title | Lifts with `shadow-artwork` on hover and focus; optional badge and watch progress (read as "62% watched") |
@@ -348,7 +349,7 @@ axe check.
 | `NavItem`, `NavSection` | Sidebar, rail and sheet navigation | Current page: amethyst-tinted background, amethyst icon, semibold label and `aria-current="page"`; compact mode shows icons with tooltips and keeps the label as accessible name |
 | `Tooltip` | Supplementary hint | Never the only name of a control |
 | `MenuTrigger`, `Menu`, `MenuItem`, `MenuSeparator` | A short list of actions (account menu) | Arrow keys move, Enter or Space runs an item, Escape closes and returns focus to the trigger; `danger` tone for actions that end something; menus hold actions, never navigation |
-| `Avatar` | A profile's initials on a toned tile (`sm`, `md`, `lg`, `xl`) | One of the five profile tones, derived from the name, so a profile keeps its colour everywhere; optional lock badge for a PIN; decorative, the name is always shown or announced next to it |
+| `Avatar` | A profile's initials on a toned tile (`sm`, `md`, `lg`, `xl`) | One of the five profile tones, derived from the name, so a profile keeps its colour everywhere; optional lock badge for a PIN; `picture` shows the profile picture instead (cached by its versioned URL) and falls back to the initials when it can't load; decorative, the name is always shown or announced next to it |
 | `Skeleton`, `PosterCardSkeleton`, `LoadingRegion` | Loading placeholders | Skeletons are hidden from assistive technology; the region announces what is loading once and sets `aria-busy` |
 | `Spinner` | Short waits | Indeterminate progress bar with a label |
 | `ErrorState` | Something failed | Left-aligned: icon beside the title, human explanation, problem `code` from Core for support, retry action (pending while `retrying`), optional `role="alert"` for errors that appear after an action |

@@ -64,6 +64,8 @@ export interface HallProfile {
   label: string;
   /** Shows a lock after the name. */
   pin: boolean;
+  /** The profile picture's address; the initial shows without one. */
+  picture?: string | null;
   /** A short state under the name. */
   note?: { text: string; tone: "accent" | "warning" };
 }
@@ -961,12 +963,21 @@ export function ProfileHall({
                       className="absolute inset-0 bg-no-repeat"
                       style={{ backgroundImage: `url("${media.still}")` }}
                     />
-                    <span
-                      aria-hidden="true"
-                      className="absolute inset-0 flex items-center justify-center font-display leading-none font-semibold text-fg"
-                    >
-                      {initialOf(profile.name)}
-                    </span>
+                    {profile.picture ? (
+                      <img
+                        src={profile.picture}
+                        alt=""
+                        draggable={false}
+                        className="absolute inset-0 size-full object-cover"
+                      />
+                    ) : (
+                      <span
+                        aria-hidden="true"
+                        className="absolute inset-0 flex items-center justify-center font-display leading-none font-semibold text-fg"
+                      >
+                        {initialOf(profile.name)}
+                      </span>
+                    )}
                     <span aria-hidden="true" className="absolute inset-0 bg-canvas opacity-0" />
                   </AriaButton>
                 </li>

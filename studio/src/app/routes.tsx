@@ -1,5 +1,9 @@
 import { type RouteObject } from "react-router";
 
+import { DevicesPage } from "../pages/accounts/DevicesPage";
+import { ProfilesPage } from "../pages/accounts/ProfilesPage";
+import { UserPage } from "../pages/accounts/UserPage";
+import { UsersPage } from "../pages/accounts/UsersPage";
 import { ChangePasswordPage } from "../pages/auth/ChangePasswordPage";
 import { ProfilePickerPage } from "../pages/auth/ProfilePickerPage";
 import { SetupPage } from "../pages/auth/SetupPage";
@@ -42,6 +46,21 @@ export const routes: RouteObject[] = [
                         await import("../pages/design-system/DesignSystemPage");
                       return { Component: DesignSystemPage };
                     },
+                  },
+                  {
+                    element: <RequirePermission permission="profiles.manage" />,
+                    children: [{ path: "account/profiles", element: <ProfilesPage /> }],
+                  },
+                  {
+                    element: <RequirePermission permission="sessions.own" />,
+                    children: [{ path: "account/devices", element: <DevicesPage /> }],
+                  },
+                  {
+                    element: <RequirePermission permission="users.read" />,
+                    children: [
+                      { path: "users", element: <UsersPage /> },
+                      { path: "users/:userId", element: <UserPage /> },
+                    ],
                   },
                   {
                     element: <RequirePermission permission="settings.manage" />,
