@@ -8,6 +8,7 @@ const KNOWN = [
   "library_root_in_use",
   "invalid_library_root",
   "item_not_matchable",
+  "not_a_library_root",
 ] as const;
 
 type KnownCode = (typeof KNOWN)[number];

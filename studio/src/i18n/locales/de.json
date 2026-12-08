@@ -641,7 +641,26 @@
     },
     "folders": {
       "title": "Ordner",
-      "help": "Um Ordner hinzuzufügen oder zu entfernen, bearbeite die Bibliothek."
+      "help": "Um Ordner hinzuzufügen oder zu entfernen, bearbeite die Bibliothek.",
+      "problems": {
+        "empty": {
+          "title": "Ordner ist leer, Einträge behalten",
+          "text_one": "FRAMEHALL behält {{count}} Eintrag aus diesem Ordner, falls er nur gerade nicht erreichbar ist, zum Beispiel eine nicht eingebundene Netzwerkfreigabe.",
+          "text_other": "FRAMEHALL behält {{count}} Einträge aus diesem Ordner, falls er nur gerade nicht erreichbar ist, zum Beispiel eine nicht eingebundene Netzwerkfreigabe."
+        },
+        "unavailable": {
+          "title": "Ordner nicht erreichbar, Einträge behalten",
+          "text_one": "{{count}} Eintrag aus diesem Ordner bleibt, bis der Ordner wieder da ist. Prüf, ob das Laufwerk oder die Freigabe verbunden ist.",
+          "text_other": "{{count}} Einträge aus diesem Ordner bleiben, bis der Ordner wieder da ist. Prüf, ob das Laufwerk oder die Freigabe verbunden ist."
+        }
+      },
+      "remove": "Einträge entfernen",
+      "removeFor": "Einträge von {{path}} entfernen",
+      "removing": "Wird entfernt",
+      "confirmTitle": "Einträge dieses Ordners entfernen?",
+      "confirmText_one": "{{count}} Eintrag verschwindet mit seinem Fortschritt und seinem Platz in Meiner Liste aus FRAMEHALL. Deine Dateien bleiben unberührt. FRAMEHALL schaut sich den Ordner vorher noch einmal an und behält alles, wenn wieder Dateien da sind.",
+      "confirmText_other": "{{count}} Einträge verschwinden mit ihrem Fortschritt und ihrem Platz in Meiner Liste aus FRAMEHALL. Deine Dateien bleiben unberührt. FRAMEHALL schaut sich den Ordner vorher noch einmal an und behält alles, wenn wieder Dateien da sind.",
+      "removeStarted": "{{name}} wird durchsucht, um die Einträge zu entfernen"
     },
     "delete": {
       "title": "Bibliothek löschen",
@@ -657,7 +676,8 @@
       "library_name_taken": "Eine andere Bibliothek hat diesen Namen.",
       "library_root_in_use": "Einer dieser Ordner gehört zu einer anderen Bibliothek oder liegt in oder um einen ihrer Ordner.",
       "invalid_library_root": "Einer dieser Ordner kann nicht genutzt werden. Er muss in den Medienordnern des Servers liegen.",
-      "item_not_matchable": "Für Musikbibliotheken gibt es keine Online-Details zum Aktualisieren."
+      "item_not_matchable": "Für Musikbibliotheken gibt es keine Online-Details zum Aktualisieren.",
+      "not_a_library_root": "Dieser Ordner gehört nicht mehr zur Bibliothek."
     }
   },
   "sources": {

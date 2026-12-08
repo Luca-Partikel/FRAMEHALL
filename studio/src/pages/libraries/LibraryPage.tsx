@@ -1,4 +1,4 @@
-import { ArrowLeft, Folder, Pencil, RefreshCw } from "lucide-react";
+import { ArrowLeft, Pencil, RefreshCw } from "lucide-react";
 import { type ReactNode, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useNavigate, useParams } from "react-router";
@@ -21,6 +21,7 @@ import { toast } from "../../design-system/toast-queue";
 import { usePasswordGate } from "../accounts/password-gate";
 import { PasswordDialog } from "../accounts/PasswordStep";
 import { PageHeader } from "../PageHeader";
+import { LibraryFolders } from "./LibraryFolders";
 import { LibraryFormDialog } from "./LibraryFormDialog";
 import { libraryProblem } from "./problems";
 import { ScanSummary } from "./ScanStatus";
@@ -220,14 +221,7 @@ function LibraryDetails({ library }: { library: Library }) {
 
       <Section id="library-folders" title={t("libraries.folders.title")}>
         <p className="text-body-sm text-fg-muted">{t("libraries.folders.help")}</p>
-        <ul className="flex flex-col gap-2">
-          {(library.roots ?? []).map((root) => (
-            <li key={root} className="flex items-center gap-3">
-              <Folder aria-hidden="true" className="size-4 shrink-0 text-fg-muted" />
-              <span className="min-w-0 truncate font-mono text-body-sm text-fg">{root}</span>
-            </li>
-          ))}
-        </ul>
+        <LibraryFolders library={library} />
       </Section>
 
       <Section id="library-delete" title={t("libraries.delete.title")}>

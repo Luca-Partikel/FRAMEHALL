@@ -9,6 +9,7 @@ export type LibraryKind = components["schemas"]["LibraryKind"];
 export type NewLibrary = components["schemas"]["LibraryCreate"];
 export type LibraryChanges = components["schemas"]["LibraryUpdate"];
 export type FolderPage = components["schemas"]["FolderPageOut"];
+export type RootProblem = components["schemas"]["RootProblem"];
 
 export const LIBRARY_KINDS: readonly LibraryKind[] = ["movies", "shows", "music", "videos"];
 /** Core's limits (core/src/framehall/library). */
@@ -144,5 +145,29 @@ export function useRefreshLibraryMetadata() {
           params: { path: { library_id: libraryId } },
         }),
       ),
+  });
+}
+
+/**
+ * Removes the entries of folders that the last scan found empty: Core marks them and scans;
+ * a marked folder that has files again, or cannot be reached, keeps everything. Needs a
+ * recent password (`reauthentication_required`).
+ */
+export function useRemoveEmptyRoots() {
+  const api = useApi();
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({ libraryId, roots }: { libraryId: string; roots: string[] }) =>
+      call(() =>
+        api.POST("/api/v1/libraries/{library_id}/remove-empty-roots", {
+          params: { path: { library_id: libraryId } },
+          body: { roots },
+        }),
+      ),
+    onSuccess: (_accepted, { libraryId }) =>
+      Promise.all([
+        queryClient.invalidateQueries({ queryKey: libraryKeys.all, exact: true }),
+        queryClient.invalidateQueries({ queryKey: libraryKeys.one(libraryId) }),
+      ]),
   });
 }

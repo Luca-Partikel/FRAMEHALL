@@ -75,6 +75,33 @@ test.describe("libraries", () => {
   });
 });
 
+test.describe("library folders", () => {
+  test("removes the entries of an empty folder", async ({ page, core }) => {
+    const library = core.media.addLibrary({
+      name: "Filme",
+      roots: ["/srv/framehall/media/Filme"],
+      itemCount: 3,
+      rootProblems: [{ path: "/srv/framehall/media/Filme", problem: "empty", items: 3 }],
+    });
+    await page.goto(`/libraries/${library.id}`);
+    const folders = page.getByRole("region", { name: "Folders" });
+    await expect(folders.getByText("Folder is empty, entries kept")).toBeVisible();
+    await expectPageFits(page);
+
+    await folders
+      .getByRole("button", { name: "Remove the entries of /srv/framehall/media/Filme" })
+      .click();
+    const confirm = page.getByRole("alertdialog", { name: "Remove the entries of this folder?" });
+    await expect(confirm.getByText(/^3 entries leave FRAMEHALL/)).toBeVisible();
+    await expectPageFits(page);
+    await confirm.getByRole("button", { name: "Remove entries" }).click();
+    await expect(page.getByText("Scanning Filme to remove the entries")).toBeVisible();
+    core.media.finishScan(library.id);
+    await expect(folders.getByText("Folder is empty, entries kept")).toHaveCount(0);
+    await expect(page.getByText("Films · 0 films")).toBeVisible();
+  });
+});
+
 test.describe("matching titles", () => {
   test("confirms a match, and searches for another title", async ({ page, core }) => {
     const library = core.media.addLibrary({ name: "Filme", roots: ["/srv/framehall/media/Filme"] });

@@ -641,7 +641,26 @@
     },
     "folders": {
       "title": "Folders",
-      "help": "To add or remove folders, edit the library."
+      "help": "To add or remove folders, edit the library.",
+      "problems": {
+        "empty": {
+          "title": "Folder is empty, entries kept",
+          "text_one": "FRAMEHALL keeps {{count}} entry from this folder in case the folder is only unreachable for now, for example a network share that isn't mounted.",
+          "text_other": "FRAMEHALL keeps {{count}} entries from this folder in case the folder is only unreachable for now, for example a network share that isn't mounted."
+        },
+        "unavailable": {
+          "title": "Folder can't be reached, entries kept",
+          "text_one": "{{count}} entry from this folder stays until the folder is back. Check that the drive or share is connected.",
+          "text_other": "{{count}} entries from this folder stay until the folder is back. Check that the drive or share is connected."
+        }
+      },
+      "remove": "Remove entries",
+      "removeFor": "Remove the entries of {{path}}",
+      "removing": "Removing",
+      "confirmTitle": "Remove the entries of this folder?",
+      "confirmText_one": "{{count}} entry leaves FRAMEHALL with its watch progress and My List entries. Your files are not touched. FRAMEHALL looks at the folder once more first and keeps everything if files are back.",
+      "confirmText_other": "{{count}} entries leave FRAMEHALL with their watch progress and My List entries. Your files are not touched. FRAMEHALL looks at the folder once more first and keeps everything if files are back.",
+      "removeStarted": "Scanning {{name}} to remove the entries"
     },
     "delete": {
       "title": "Delete library",
@@ -657,7 +676,8 @@
       "library_name_taken": "Another library has this name.",
       "library_root_in_use": "One of these folders belongs to another library, or lies inside or around one of its folders.",
       "invalid_library_root": "One of these folders can't be used. It has to be inside the server's media folders.",
-      "item_not_matchable": "Music libraries have no online details to refresh."
+      "item_not_matchable": "Music libraries have no online details to refresh.",
+      "not_a_library_root": "This folder no longer belongs to the library."
     }
   },
   "sources": {
