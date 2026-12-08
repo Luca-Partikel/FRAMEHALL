@@ -96,9 +96,9 @@ the identity, session, server and audit tables described under
 Revisions `ae1695b47301` (WP-B1), `1bef4a907893` (WP-B2), `5c1e0a7d2f43`
 (WP-B3), `cdc9598b6147` (WP-B5, jobs), `249a384ddf87` (WP-B4),
 `c574852fce7c` (WP-B9, WP-B10, library), `9489c6ca2b51` (WP-B10, playback
-sessions and keyframes), `68ed4bc18a2d` (episodes' own age rating) and
-`7079a1db8054` (watchlists). All ids are UUIDv7, all timestamps
-`timestamptz`.
+sessions and keyframes), `68ed4bc18a2d` (episodes' own age rating),
+`7079a1db8054` (watchlists) and `b3f1c2a9d0e4` (scans asked for during a
+scan). All ids are UUIDv7, all timestamps `timestamptz`.
 
 ### `server_instance`
 
@@ -274,6 +274,7 @@ waiting jobs; `ix_jobs_lease_expires_at` on running jobs;
 | `scan_job_id` | uuid, null | FK `jobs`, `ON DELETE SET NULL`. Indexed. The last scan job |
 | `scan_started_at`, `scan_finished_at` | timestamptz, null | |
 | `scan_error` | varchar(64), null | Error code of the last failed scan |
+| `scan_again` | boolean | A scan was asked for while one ran: the running scan walks the library once more when it is done |
 | `created_at`, `updated_at` | timestamptz | |
 
 ### `library_roots`

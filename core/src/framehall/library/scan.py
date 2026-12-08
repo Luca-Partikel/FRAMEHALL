@@ -86,6 +86,9 @@ WALK_TIME_LIMIT: Final = 3 * 60 * 60.0
 ANALYSIS_CONCURRENCY: Final = 4
 BATCH_SIZE: Final = 50
 EVENT_ITEM_LIMIT: Final = 100
+# Extra walks of one scan job for scans asked for while it ran; more requests
+# after that start a new job.
+MAX_EXTRA_PASSES: Final = 10
 _SIDECAR_EXTENSIONS: Final = frozenset(SUBTITLE_FORMATS) | {"nfo"}
 _FOLDER_FLAGS: Final = os.O_RDONLY | os.O_DIRECTORY | os.O_NONBLOCK
 
@@ -630,16 +633,35 @@ async def run_scan(payload: ScanPayload, context: JobContext) -> ScanResult:
         library.scan_job_id = context.job_id
         library.scan_started_at = func.now()
         library.scan_error = None
+        library.scan_again = False
         announce(db, library.id, "scan_started")
         await db.commit()
     try:
         result = await _scan(payload, context)
+        # Files added while this scan ran (an import) may lie in folders it had
+        # already walked: walk again when someone asked for a scan meanwhile.
+        for _ in range(MAX_EXTRA_PASSES):
+            if not await _take_scan_again(sessions, payload.library_id):
+                break
+            result = await _scan(payload.model_copy(update={"full": False}), context)
     except Exception as exc:
         code = exc.code if isinstance(exc, JobError) else "internal_error"
         await _finish(sessions, payload.library_id, ScanState.FAILED, code)
         raise
     await _finish(sessions, payload.library_id, ScanState.IDLE, None)
     return result
+
+
+async def _take_scan_again(
+    sessions: async_sessionmaker[AsyncSession], library_id: uuid.UUID
+) -> bool:
+    async with sessions() as db:
+        library = await db.get(Library, library_id, with_for_update=True)
+        if library is None or not library.scan_again:
+            return False
+        library.scan_again = False
+        await db.commit()
+        return True
 
 
 async def _finish(

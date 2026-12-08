@@ -116,6 +116,9 @@ class Library(UUIDPrimaryKey, Timestamps, Base):
     scan_finished_at: Mapped[datetime | None]
     # Code of the last failed scan (a ``JobError`` code), NULL after a good one.
     scan_error: Mapped[str | None] = mapped_column(String(64))
+    # A scan was asked for while one was running: the running scan walks the
+    # library once more when it is done, so nothing added meanwhile is missed.
+    scan_again: Mapped[bool] = mapped_column(default=False, server_default=false())
 
 
 class LibraryRoot(UUIDPrimaryKey, CreatedAt, Base):

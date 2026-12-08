@@ -653,7 +653,7 @@ signed-in account lists libraries; everything else needs `libraries.manage`.
 | `GET /api/v1/libraries/{library_id}` | signed in | |
 | `PATCH /api/v1/libraries/{library_id}` | `libraries.manage`; removing a root also needs the password confirmed within 10 minutes | `name`, `language`, `roots` (replaces them). Items of removed roots are removed from FRAMEHALL with their watch progress; added roots queue a scan |
 | `DELETE /api/v1/libraries/{library_id}` | `libraries.manage` and the password confirmed within 10 minutes | Removes its items, versions and watch progress; files are never touched. A queued or running scan is cancelled |
-| `POST /api/v1/libraries/{library_id}/scan?full=` | `libraries.manage` | `202 {"job_id"}`. One scan per library: while one is queued or running, the same job is returned. `full=true` analyses every file again |
+| `POST /api/v1/libraries/{library_id}/scan?full=` | `libraries.manage` | `202 {"job_id"}`. One scan per library: while one is queued or running, the same job is returned; a running one then walks the library once more when it is done, so files added meanwhile are not missed. `full=true` analyses every file again |
 | `GET /api/v1/libraries/folders?path=&cursor=` | `libraries.manage` | Folder picker: `{"path", "parent", "folders": [{"name", "path"}], "next_cursor"}`. Without `path`, the media folders themselves. Folder names only, never files, at most 1,000 per page; hidden folders, links that leave the media folders and names that are not UTF-8 are left out |
 
 Errors: `404 library_not_found`, `409 library_name_taken` (names are unique

@@ -36,7 +36,13 @@ from framehall.library.models import (
     MediaVersion,
     ScanState,
 )
-from framehall.library.roots import overlaps, resolve_library_root
+from framehall.library.roots import (
+    is_within,
+    media_roots,
+    overlaps,
+    resolve_inside_roots,
+    resolve_library_root,
+)
 from framehall.profiles.restrictions import ContentRestriction
 from framehall.server.audit import record_audit_event
 
@@ -223,7 +229,11 @@ async def check_roots(
 async def schedule_scan(
     db: AsyncSession, library: Library, *, full: bool, created_by: uuid.UUID | None
 ) -> Job:
-    """Queue a scan, or return the scan already waiting or running for the library."""
+    """Queue a scan, or return the scan already waiting or running for the library.
+
+    A running scan may have walked past a folder that changed since, so it is
+    asked to walk the library once more when it is done (``scan_again``).
+    """
     job = await enqueue(
         db,
         SCAN,
@@ -231,9 +241,38 @@ async def schedule_scan(
         idempotency_key=scan_idempotency_key(library.id),
         created_by=created_by,
     )
-    if job.state != JobState.RUNNING:
+    if job.state == JobState.RUNNING:
+        library.scan_again = True
+    else:
         library.scan_state = ScanState.QUEUED
     library.scan_job_id = job.id
+    return job
+
+
+async def library_for_path(db: AsyncSession, settings: Settings, path: Path) -> Library | None:
+    """The library whose root holds ``path`` (resolved; inside the media folders), if any.
+
+    For imports into a library folder (the Source Manager): ``None`` means no
+    library holds that folder, and the import is refused.
+    """
+    real = await asyncio.to_thread(resolve_inside_roots, path, media_roots(settings))
+    if real is None:
+        return None
+    best: tuple[int, uuid.UUID] | None = None
+    for library_id, root in await db.execute(select(LibraryRoot.library_id, LibraryRoot.path)):
+        if is_within(real, Path(root)) and (best is None or len(root) > best[0]):
+            best = (len(root), library_id)
+    return await db.get(Library, best[1]) if best is not None else None
+
+
+async def request_scan(db: AsyncSession, library: Library) -> Job:
+    """Ask for a normal scan of ``library`` after files were added to it.
+
+    Returns the scan waiting or running; a running one walks the library once
+    more when it is done. The caller commits, then calls ``wake_workers``.
+    """
+    job = await schedule_scan(db, library, full=False, created_by=None)
+    announce(db, library.id, "scan_queued")
     return job
 
 
