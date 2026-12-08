@@ -574,6 +574,71 @@
       "starting": "Wird gestartet",
       "started": "Details für {{name}} werden aktualisiert"
     },
+    "match": {
+      "sectionTitle": "Titel zum Prüfen",
+      "help": "Diese Titel konnte FRAMEHALL nicht sicher zuordnen, deshalb fehlen noch Bild und Beschreibung. Bestätige den richtigen Eintrag oder wähl einen anderen.",
+      "none": "Alle Filme und Serien sind zugeordnet.",
+      "more": "Die ersten {{count}} werden angezeigt. Prüf sie, um die übrigen zu sehen.",
+      "kinds": {
+        "movie": "Film",
+        "show": "Serie"
+      },
+      "states": {
+        "needs_confirmation": "Bitte prüfen",
+        "unmatched": "Kein Treffer"
+      },
+      "running": "Details werden geholt",
+      "check": "Treffer prüfen",
+      "checkItem": "Treffer für {{title}} prüfen",
+      "title": "Treffer für {{title}}",
+      "loading": "Gefundene Einträge werden geladen",
+      "state": {
+        "needs_confirmation": "FRAMEHALL hat passende Einträge gefunden, aber keinen sicheren. Wähl den richtigen aus.",
+        "unmatched": "FRAMEHALL hat keinen Eintrag für diesen Titel gefunden. Such danach oder füg den Link seiner Seite bei TMDB oder TVmaze ein.",
+        "matched": "Zugeordnet zu {{provider}}-Eintrag {{id}}. Wähl einen anderen Eintrag, falls dieser falsch ist.",
+        "manual": "Du hast die Details dieses Titels von Hand geändert. Ein gewählter Eintrag ersetzt sie."
+      },
+      "entries": "Einträge",
+      "titleYear": "{{title}} ({{year}})",
+      "score": "passt zu {{score}} %",
+      "originalTitle": "Originaltitel: {{title}}",
+      "other": "Anderer Eintrag",
+      "otherHelp": "Füg den Link seiner Seite ein.",
+      "link": "Link oder TMDB-ID",
+      "linkHelp": {
+        "movie": "Die Adresse der Filmseite auf themoviedb.org oder die Nummer dort.",
+        "show": "Die Adresse der Serienseite auf themoviedb.org oder tvmaze.com oder die TMDB-Nummer."
+      },
+      "linkUnreadable": "Das ist kein Link zu einer Seite bei TMDB oder TVmaze.",
+      "linkWrongKind": {
+        "movie": "Dieser Link gehört zu einer Serie. Füg den Link eines Films ein.",
+        "show": "Dieser Link gehört zu einem Film. Füg den Link einer Serie ein."
+      },
+      "use": "Diesen Eintrag verwenden",
+      "using": "Wird gestartet",
+      "started": "Details für {{title}} werden geholt",
+      "done": "{{title}} ist zugeordnet",
+      "failed": "Die Zuordnung von {{title}} hat nicht geklappt",
+      "errors": {
+        "metadata_providers_disabled": "Auf diesem Server ist kein Metadaten-Anbieter eingerichtet. Füg einen TMDB-Schlüssel hinzu, um Titel nachzuschlagen.",
+        "metadata_match_in_progress": "Für diesen Titel läuft noch eine andere Zuordnung. Versuch es erneut, wenn sie fertig ist.",
+        "metadata_provider_unsupported": "Dieser Anbieter ist auf diesem Server nicht eingerichtet oder hat keine Einträge dieser Art. TVmaze führt nur Serien.",
+        "item_not_found": "Dieser Titel ist nicht mehr in der Bibliothek.",
+        "query_blank": "Gib einen Titel zum Suchen ein.",
+        "metadata_provider_unavailable": "Die Anbieter haben nicht geantwortet. Versuch es gleich noch einmal.",
+        "item_not_matchable": "Nur Filme und Serien werden zugeordnet. Staffeln und Folgen folgen ihrer Serie."
+      },
+      "search": {
+        "title": "Bei den Anbietern suchen",
+        "query": "Titel",
+        "year": "Jahr (optional)",
+        "yearInvalid": "Gib ein Jahr von 1800 bis 2200 ein, zum Beispiel 1999.",
+        "help": "Nur Titel und Jahr gehen an die Anbieter: TMDB und, für Serien, TVmaze.",
+        "submit": "Suchen",
+        "searching": "Wird gesucht",
+        "none": "Nichts gefunden. Versuch eine andere Schreibweise, den Originaltitel oder lass das Jahr weg."
+      }
+    },
     "folders": {
       "title": "Ordner",
       "help": "Um Ordner hinzuzufügen oder zu entfernen, bearbeite die Bibliothek."

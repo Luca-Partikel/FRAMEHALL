@@ -24,6 +24,7 @@ import { PageHeader } from "../PageHeader";
 import { LibraryFormDialog } from "./LibraryFormDialog";
 import { libraryProblem } from "./problems";
 import { ScanSummary } from "./ScanStatus";
+import { TitlesToCheck } from "./TitlesToCheck";
 
 /** One library: its scan, its folders, changing and deleting it. */
 export function LibraryPage() {
@@ -208,6 +209,12 @@ function LibraryDetails({ library }: { library: Library }) {
               {t("libraries.metadata.refresh")}
             </Button>
           </div>
+        </Section>
+      )}
+
+      {(library.kind === "movies" || library.kind === "shows") && (
+        <Section id="library-titles" title={t("libraries.match.sectionTitle")}>
+          <TitlesToCheck library={library} />
         </Section>
       )}
 

@@ -1,5 +1,6 @@
 import { type Page, type TestInfo } from "@playwright/test";
 
+import { candidate } from "../src/test/fake-media";
 import { expectNoAxeViolations, expectNoHorizontalOverflow } from "./checks";
 import { expect, test } from "./fixtures";
 
@@ -175,6 +176,23 @@ test.describe("on a German device", () => {
     await expectGermanScreenFits(page);
     await page.getByRole("button", { name: "Bibliothek hinzufügen" }).click();
     await expect(page.getByRole("dialog", { name: "Bibliothek hinzufügen" })).toBeVisible();
+    await expectGermanScreenFits(page);
+    await page.keyboard.press("Escape");
+
+    // A title FRAMEHALL could not match for sure.
+    const filme = core.media.libraries.find((l) => l.name === "Filme");
+    core.media.addTitle({
+      libraryId: filme?.id ?? "",
+      title: "Das Boot",
+      year: 1981,
+      metadataState: "needs_confirmation",
+      candidates: [candidate("Das Boot", "387", { year: 1981, score: 0.71 })],
+    });
+    await page.getByRole("link", { name: /Filme.*Filme · 2 Filme/ }).click();
+    const titles = page.getByRole("region", { name: "Titel zum Prüfen" });
+    await titles.getByRole("button", { name: "Treffer für Das Boot (1981) prüfen" }).click();
+    const match = page.getByRole("dialog", { name: "Treffer für Das Boot" });
+    await expect(match.getByText("TMDB · passt zu 71 %")).toBeVisible();
     await expectGermanScreenFits(page);
     await page.keyboard.press("Escape");
 

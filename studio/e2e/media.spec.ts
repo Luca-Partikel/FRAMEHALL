@@ -1,6 +1,6 @@
 import { type Locator, type Page, type TestInfo } from "@playwright/test";
 
-import { subscriptionItem } from "../src/test/fake-media";
+import { candidate, subscriptionItem } from "../src/test/fake-media";
 import { expectNoAxeViolations, expectNoHorizontalOverflow } from "./checks";
 import { expect, test } from "./fixtures";
 
@@ -72,6 +72,53 @@ test.describe("libraries", () => {
     await page.getByRole("link", { name: "All libraries" }).click();
     await expect(page.getByRole("link", { name: /Filme.*Films · 3 films/ })).toBeVisible();
     await expectPageFits(page);
+  });
+});
+
+test.describe("matching titles", () => {
+  test("confirms a match, and searches for another title", async ({ page, core }) => {
+    const library = core.media.addLibrary({ name: "Filme", roots: ["/srv/framehall/media/Filme"] });
+    core.media.addTitle({
+      libraryId: library.id,
+      title: "Matrix",
+      year: 1999,
+      metadataState: "needs_confirmation",
+      candidates: [
+        candidate("The Matrix", "603", {
+          year: 1999,
+          score: 0.71,
+          original_title: "The Matrix",
+          overview: "A hacker learns what the world really is, and joins the fight against it.",
+        }),
+        candidate("The Matrix Reloaded", "604", { year: 2003, score: 0.52 }),
+      ],
+    });
+    core.media.addTitle({ libraryId: library.id, title: "boot.1981.dc" });
+    core.media.searchResults = [candidate("Das Boot", "387", { year: 1981, score: 0.93 })];
+    await page.goto(`/libraries/${library.id}`);
+
+    const section = page.getByRole("region", { name: "Titles to check" });
+    await expect(section.getByRole("heading", { name: "Matrix (1999)" })).toBeVisible();
+    await expectPageFits(page);
+
+    await section.getByRole("button", { name: "Check match for Matrix (1999)" }).click();
+    const dialog = page.getByRole("dialog", { name: "Match Matrix" });
+    await expect(dialog.getByRole("radio", { name: /^The Matrix \(1999\)/ })).toBeChecked();
+    await expectPageFits(page);
+    await dialog.getByRole("button", { name: "Use this entry" }).click();
+    await expect(page.getByText("Matrix is matched")).toBeVisible();
+    await expect(section.getByRole("heading", { name: "Matrix (1999)" })).toHaveCount(0);
+
+    await section.getByRole("button", { name: "Check match for boot.1981.dc" }).click();
+    const search = page.getByRole("dialog", { name: "Match boot.1981.dc" });
+    await search.getByLabel("Title", { exact: true }).fill("Das Boot");
+    await search.getByLabel("Year (optional)").fill("1981");
+    await search.getByRole("button", { name: "Search", exact: true }).click();
+    await expect(search.getByRole("radio", { name: /^Das Boot \(1981\)/ })).toBeChecked();
+    await expectPageFits(page);
+    await search.getByRole("button", { name: "Use this entry" }).click();
+    await expect(page.getByText("boot.1981.dc is matched")).toBeVisible();
+    await expect(section.getByText("Every film and series is matched.")).toBeVisible();
   });
 });
 

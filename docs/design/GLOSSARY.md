@@ -46,6 +46,8 @@ then in every client.
 | Season | Staffel | |
 | Episode | Folge | |
 | Cast, crew | Besetzung, Team | |
+| Match (metadata), match a title | Treffer, zuordnen | A provider entry for a movie or show; "Treffer prüfen" |
+| Entry (at TMDB or TVmaze) | Eintrag | |
 | Subtitles | Untertitel | |
 | Audio track | Tonspur | |
 | Skip intro | Intro überspringen | |

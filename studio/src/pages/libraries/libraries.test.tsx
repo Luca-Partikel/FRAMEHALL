@@ -5,6 +5,7 @@ import { describe, expect, it } from "vitest";
 import { routes } from "../../app/routes";
 import { expectNoAxeViolations } from "../../test/axe";
 import { installFakeCore } from "../../test/core-mock";
+import { candidate } from "../../test/fake-media";
 import { renderRoutes } from "../../test/render";
 
 describe("libraries", () => {
@@ -133,5 +134,146 @@ describe("libraries", () => {
     installFakeCore();
     renderRoutes(routes, "/libraries/00000000-0000-4000-8000-000000000000");
     expect(await screen.findByText("This library no longer exists.")).toBeVisible();
+  });
+});
+
+describe("matching titles", () => {
+  it("confirms an uncertain match and picks another entry by its link", async () => {
+    const user = userEvent.setup();
+    const core = installFakeCore();
+    const library = core.media.addLibrary({ name: "Filme", roots: ["/srv/framehall/media/Filme"] });
+    const matrix = core.media.addTitle({
+      libraryId: library.id,
+      title: "Matrix",
+      year: 1999,
+      metadataState: "needs_confirmation",
+      candidates: [
+        candidate("The Matrix", "603", {
+          year: 1999,
+          score: 0.71,
+          overview: "A hacker learns what the world really is.",
+        }),
+        candidate("The Matrix Reloaded", "604", { year: 2003, score: 0.52 }),
+      ],
+    });
+    const unknown = core.media.addTitle({ libraryId: library.id, title: "Urlaub 2019" });
+    core.media.addTitle({
+      libraryId: library.id,
+      title: "Heat",
+      metadataState: "matched",
+      provider: "tmdb",
+      providerId: "949",
+    });
+    const { container } = renderRoutes(routes, `/libraries/${library.id}`);
+
+    const section = await screen.findByRole("region", { name: "Titles to check" });
+    expect(await within(section).findByRole("heading", { name: "Matrix (1999)" })).toBeVisible();
+    expect(within(section).getByText("Needs your check")).toBeVisible();
+    expect(within(section).getByText("No match found")).toBeVisible();
+    expect(within(section).queryByRole("heading", { name: "Heat" })).toBeNull();
+    await expectNoAxeViolations(container);
+
+    // The best entry is chosen; Core applies it in a job.
+    await user.click(
+      within(section).getByRole("button", { name: "Check match for Matrix (1999)" }),
+    );
+    const dialog = await screen.findByRole("dialog", { name: "Match Matrix" });
+    const best = await within(dialog).findByRole("radio", { name: /^The Matrix \(1999\)/ });
+    expect(best).toBeChecked();
+    expect(within(dialog).getByText("TMDB · 71 % fit")).toBeVisible();
+    expect(within(dialog).getByText("A hacker learns what the world really is.")).toBeVisible();
+    await expectNoAxeViolations(container);
+    await user.click(within(dialog).getByRole("button", { name: "Use this entry" }));
+    expect(await screen.findByText("Fetching details for Matrix")).toBeVisible();
+    expect(await screen.findByText("Matrix is matched", {}, { timeout: 5000 })).toBeVisible();
+    expect(matrix).toMatchObject({ metadataState: "matched", provider: "tmdb", providerId: "603" });
+    await waitFor(() => {
+      expect(within(section).queryByRole("heading", { name: "Matrix (1999)" })).toBeNull();
+    });
+
+    // Nothing found: the administrator pastes the entry's link.
+    await user.click(within(section).getByRole("button", { name: "Check match for Urlaub 2019" }));
+    const other = await screen.findByRole("dialog", { name: "Match Urlaub 2019" });
+    expect(
+      await within(other).findByText(
+        "FRAMEHALL found no entry for this title. Search for it, or paste the link of its page at TMDB or TVmaze.",
+      ),
+    ).toBeVisible();
+    expect(within(other).getByRole("radio", { name: /^Another entry/ })).toBeChecked();
+    const link = within(other).getByLabelText("Link or TMDB ID");
+    await user.type(link, "https://www.themoviedb.org/tv/1399-game-of-thrones");
+    await user.click(within(other).getByRole("button", { name: "Use this entry" }));
+    expect(
+      await within(other).findByText("This link is for a series. Paste the link of a film."),
+    ).toBeVisible();
+    await user.clear(link);
+    await user.type(link, "https://www.themoviedb.org/movie/550-fight-club?language=de");
+    await user.click(within(other).getByRole("button", { name: "Use this entry" }));
+    expect(await screen.findByText("Urlaub 2019 is matched", {}, { timeout: 5000 })).toBeVisible();
+    expect(unknown).toMatchObject({ metadataState: "matched", providerId: "550" });
+    expect(await within(section).findByText("Every film and series is matched.")).toBeVisible();
+  }, 15_000);
+
+  it("searches the providers by title and year", async () => {
+    const user = userEvent.setup();
+    const core = installFakeCore();
+    const library = core.media.addLibrary({ name: "Filme", roots: ["/srv/framehall/media/Filme"] });
+    const boot = core.media.addTitle({ libraryId: library.id, title: "boot.1981.dc" });
+    core.media.searchResults = [
+      candidate("Das Boot", "387", { year: 1981, score: 0.93, original_title: "Das Boot" }),
+      candidate("Das Boot", "1003", { year: 1985, score: 0.4 }),
+    ];
+    const { container } = renderRoutes(routes, `/libraries/${library.id}`);
+
+    await user.click(await screen.findByRole("button", { name: "Check match for boot.1981.dc" }));
+    const dialog = await screen.findByRole("dialog", { name: "Match boot.1981.dc" });
+    const title = await within(dialog).findByLabelText("Title");
+    expect(title).toHaveValue("boot.1981.dc");
+    await user.clear(title);
+    await user.type(title, "Das Boot");
+    const year = within(dialog).getByLabelText("Year (optional)");
+    await user.type(year, "81");
+    await user.click(within(dialog).getByRole("button", { name: "Search" }));
+    expect(
+      await within(dialog).findByText("Enter a year from 1800 to 2200, like 1999."),
+    ).toBeVisible();
+    await user.clear(year);
+    await user.type(year, "1981");
+    await user.click(within(dialog).getByRole("button", { name: "Search" }));
+    const found = await within(dialog).findByRole("radio", { name: /^Das Boot \(1981\)/ });
+    expect(found).toBeChecked();
+    expect(within(dialog).queryByRole("radio", { name: /^Das Boot \(1985\)/ })).toBeNull();
+    await expectNoAxeViolations(container);
+    await user.click(within(dialog).getByRole("button", { name: "Use this entry" }));
+    expect(await screen.findByText("boot.1981.dc is matched", {}, { timeout: 5000 })).toBeVisible();
+    expect(boot).toMatchObject({ metadataState: "matched", providerId: "387", title: "Das Boot" });
+  }, 15_000);
+
+  it("says when no metadata provider is set up", async () => {
+    const user = userEvent.setup();
+    const core = installFakeCore();
+    core.media.metadataProviders = [];
+    const library = core.media.addLibrary({
+      name: "Serien",
+      kind: "shows",
+      roots: ["/srv/framehall/media/Serien"],
+    });
+    core.media.addTitle({
+      libraryId: library.id,
+      kind: "show",
+      title: "Dark",
+      metadataState: "needs_confirmation",
+      candidates: [candidate("Dark", "70523", { media_type: "show", year: 2017 })],
+    });
+    renderRoutes(routes, `/libraries/${library.id}`);
+
+    await user.click(await screen.findByRole("button", { name: "Check match for Dark" }));
+    const dialog = await screen.findByRole("dialog", { name: "Match Dark" });
+    await user.click(await within(dialog).findByRole("button", { name: "Use this entry" }));
+    expect(
+      await within(dialog).findByText(
+        "No metadata provider is set up on this server. Add a TMDB key to look titles up.",
+      ),
+    ).toBeVisible();
   });
 });
