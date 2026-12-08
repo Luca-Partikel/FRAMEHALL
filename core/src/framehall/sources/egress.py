@@ -146,6 +146,8 @@ class EgressStats:
     tunnels: int = 0
     forwarded: int = 0
     refused: int = 0
+    last_refusal: str | None = None
+    """Reason of the latest refusal: a ``UrlRejection`` value or an ``EgressRefusal`` value."""
 
 
 def _parse_head(data: bytes) -> _Request:
@@ -381,6 +383,7 @@ class EgressProxy:
 
     async def _refuse(self, writer: asyncio.StreamWriter, refused: _RefusedError) -> None:
         self.stats.refused += 1
+        self.stats.last_refusal = refused.detail or refused.refusal.value
         status, phrase = _STATUS[refused.refusal]
         log.info(
             "source_egress_refused",

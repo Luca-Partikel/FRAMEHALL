@@ -24,6 +24,7 @@ from pydantic import BaseModel, ConfigDict, SecretBytes, SecretStr
 
 from framehall.logging import is_sensitive_key
 from framehall.sources.capabilities import Capability, DownloadRules
+from framehall.sources.egress import Connector
 from framehall.sources.errors import CapabilityNotSupportedError, ProviderRegistrationError
 from framehall.sources.models import (
     CollectionPage,
@@ -93,6 +94,8 @@ class ProviderContext:
     """Where providers keep caches (each in a subdirectory named by its id)."""
     protected_paths: frozenset[Path] = frozenset()
     """Directories no local source may expose (configuration, data, database)."""
+    egress_connector: Connector | None = None
+    """How the egress proxy opens upstream connections; tests inject one."""
 
 
 @dataclass(frozen=True, slots=True)

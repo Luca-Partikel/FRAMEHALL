@@ -12,11 +12,13 @@ from framehall.sources.providers.local_directory import (
     LocalDirectoryProvider,
 )
 from framehall.sources.providers.mediathekview import MediathekViewConfig, MediathekViewProvider
+from framehall.sources.providers.youtube import YouTubeConfig, YouTubeProvider
 from framehall.sources.transfer import DownloadOutcome
 
 BUILTIN_PROVIDERS: tuple[type[Provider], ...] = (
     LocalDirectoryProvider,
     MediathekViewProvider,
+    YouTubeProvider,
     DirectUrlProvider,
 )
 
@@ -30,4 +32,6 @@ __all__ = [
     "MediathekViewConfig",
     "MediathekViewProvider",
     "Probe",
+    "YouTubeConfig",
+    "YouTubeProvider",
 ]

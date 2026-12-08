@@ -132,6 +132,21 @@ class ProviderNotReadyError(SourceError):
         self.reason = reason
 
 
+class ItemUnavailableError(SourceError):
+    """The operator does not offer the item (any more), or not to this server.
+
+    ``reason`` is a stable code such as ``private``, ``removed``,
+    ``geo_blocked``, ``age_restricted``, ``members_only`` or
+    ``sign_in_required``.
+    """
+
+    code: ClassVar[str] = "item_unavailable"
+
+    def __init__(self, reason: str) -> None:
+        super().__init__(f"The item is not available: {reason}.")
+        self.reason = reason
+
+
 class DownloadNotPermittedError(SourceError):
     code: ClassVar[str] = "download_not_permitted"
 

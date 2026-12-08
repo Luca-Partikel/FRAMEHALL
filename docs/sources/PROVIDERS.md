@@ -1,7 +1,8 @@
 # Source providers: research and download permissions
 
 Status: **research (WP-S1), 2026-12-08; owner decision on Q3 added the
-same day.** This document records what each
+same day; YouTube provider implemented (WP-S3, [YOUTUBE.md](YOUTUBE.md)).**
+This document records what each
 planned Source Manager provider can do, what its operator's terms say about
 downloading, and what FRAMEHALL will and will not offer. It is technical
 research, not legal advice. Every open legal question in section 10 needs
@@ -93,7 +94,8 @@ channel id, upload date, duration, thumbnails, chapters, licence field
 (for example "Creative Commons Attribution license (reuse allowed)"),
 available formats (resolutions up to the uploaded resolution, separate audio
 and video streams), and subtitles (uploaded and automatic captions).
-FRAMEHALL's recorded test fixtures (WP-S3) will pin the exact fields used.
+The fields FRAMEHALL maps and the test fixtures that pin them are described
+in [YOUTUBE.md](YOUTUBE.md).
 
 **Availability and geo restrictions.** Videos can be private, unlisted,
 removed, age-restricted, members-only or blocked in some countries. FRAMEHALL
@@ -113,6 +115,9 @@ browser, no proxies to change location, no age-gate bypass).
   shown in the download history.
 - Whether a Creative Commons licence on a video is sufficient is open
   (Q1, Q2).
+- Status: the provider and its download rules are implemented (WP-S3,
+  [YOUTUBE.md](YOUTUBE.md)). Recording the rights basis per source and the
+  terms summary in the Studio come with WP-S6 and WP-S9.
 
 ## 4. ARD Mediathek
 
@@ -254,7 +259,9 @@ the roots and special files (devices, sockets, FIFOs) are rejected.
   called through its Python API behind the provider interface. Because
   YouTube changes break extraction regularly, FRAMEHALL needs a documented
   update path for this one dependency (release notes and a CI job that runs
-  the recorded fixtures against the new version).
+  the fixture tests against the new version). The YouTube provider's runner
+  tests run real yt-dlp and fail when an update changes the internals that
+  FRAMEHALL's safeguards rely on ([YOUTUBE.md](YOUTUBE.md) section 6).
 - **No browser cookies, no impersonation, no proxies for location changes.**
   The provider configuration does not expose yt-dlp options that read browser
   cookies, impersonate other clients to evade blocks, or route through
