@@ -105,9 +105,9 @@ metadata, artwork, people and ratings), `3b7e41a3071a` (row-level
 security and column grants for the downloader's role) and `36e6d6cb4379`
 (the downloader's role may queue only normal scans), `05d02150bbae`
 (profile pictures), `e6f674e4b4e9` (search: folded titles and names),
-`4c1f7e2a9b35` (WP-S9, the Source Manager's tasks) and `f70518fad691`
-(the downloader's role writes only the job types of the `sources` queue).
-All ids are UUIDv7, all
+`4c1f7e2a9b35` (WP-S9, the Source Manager's tasks), `f70518fad691`
+(the downloader's role writes only the job types of the `sources` queue)
+and `eab9acf876fe` (offline downloads). All ids are UUIDv7, all
 timestamps `timestamptz`.
 
 ### `server_instance`
@@ -489,6 +489,25 @@ SHA-256; the Media Engine's stream router and worker serve on top of this.
 | `position_seconds`, `player_state` | double, varchar(32), null | From progress reports (`playing`, `paused`, `buffering`) |
 | `created_at`, `last_request_at`, `ended_at` | timestamptz | `last_request_at` indexed where not ended (idle sweep) |
 | `expires_at` | timestamptz | Absolute end: duration plus 4 hours, at most 24 hours; after `created_at` |
+
+### `offline_downloads`
+
+A download one profile keeps on its devices (`framehall.offline`). For
+`original` the row only records it: the file served is the version's
+library file.
+
+| Column | Type | Notes |
+| --- | --- | --- |
+| `id` | uuid | In the file URL |
+| `account_id`, `profile_id` | uuid | FKs `users`, `profiles`, `ON DELETE CASCADE`. Indexed together with `id` (list, newest first); `profile_id` also alone |
+| `item_id`, `version_id` | uuid | FKs `media_items`, `media_versions`, `ON DELETE CASCADE`: a version that disappears takes its downloads along. Indexed |
+| `quality` | varchar(32) | `original`, `high`, `medium`, `low`, `compatible` |
+| `state` | varchar(32) | `preparing`, `ready`, `failed`, `expired` |
+| `progress` | double, null | 0 to 1 while a copy is prepared |
+| `device_name` | varchar(100), null | 1 to 100 characters |
+| `expires_at` | timestamptz, null | When a transcoded copy nobody requested is deleted; null for `original` |
+| `last_requested_at` | timestamptz, null | Last file request, written at most once a minute |
+| `created_at`, `updated_at` | timestamptz | |
 
 ### `source_providers`
 

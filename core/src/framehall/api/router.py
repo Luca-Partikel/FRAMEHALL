@@ -13,6 +13,7 @@ from framehall.library.metadata_router import router as metadata_router
 from framehall.library.router import router as library_router
 from framehall.library.search_router import router as search_router
 from framehall.media.streaming.router import router as stream_router
+from framehall.offline.router import router as downloads_router
 from framehall.playback.router import router as playback_router
 from framehall.profiles.router import router as profiles_router
 from framehall.server.system import router as system_router
@@ -32,3 +33,4 @@ api_router.include_router(search_router)
 api_router.include_router(playback_router)
 api_router.include_router(stream_router)
 api_router.include_router(sources_router)
+api_router.include_router(downloads_router)

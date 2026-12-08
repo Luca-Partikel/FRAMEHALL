@@ -302,6 +302,7 @@ stolen access token keeps an open socket (but no API access) until then.
 | `items.changed` | Sockets whose active profile may see items of that age rating (one event per rating) | `library_id`, `item_ids` (at most 100), `change`: `added`, `updated` or `removed` |
 | `progress.updated` | The account's sockets where that profile is active, if it may still see the item | `profile_id`, `item_id`, `position_seconds`, `completed`. For a show, season, artist or album marked (un)watched, `item_id` is that item |
 | `watchlist.updated` | The account's sockets where that profile is active, if it may still see the item | `profile_id`, `item_id`, `on_watchlist` |
+| `download.updated` | The account's sockets where that profile is active, if it may still see the item | `download_id`, `state` (`preparing`, `ready`, `failed`, `expired`), `progress` (0 to 1 while `preparing`, else `null`). Sent when a download is created |
 | `playback.session.ended` | The sockets of the sign-in session that started it | `session_id`, `reason`: `profile_changed` (another profile was selected, or the profile's limit became stricter), `replaced`, `stopped` (from another device), `expired` or `idle`. Not sent when the player stopped it itself or the sign-in ended |
 
 Sessions that end inside the host command `framehall users reset-password`
@@ -1036,6 +1037,44 @@ itself is served by the Media Engine under `/api/v1/stream/`.
   again; stream requests that find nothing are limited per client address
   (30 per minute, then `429` for further misses; a valid URL is always
   served, so other devices behind the same address keep playing).
+
+### Offline downloads (WP-B10)
+
+The apps keep a file on the device, play it without the server and sync
+progress afterwards (`PUT /api/v1/items/{item_id}/progress` with
+`played_at`). A download belongs to the account and its active profile:
+only that profile, on any device signed in to the account, sees it and gets
+its file. Without an active profile these endpoints answer
+`409 profile_required`; a download id of another account or profile is
+`404 download_not_found`.
+
+| Endpoint | Notes |
+| --- | --- |
+| `POST /api/v1/downloads` | `{item_id, version_id?, quality?, capabilities?, device_name?}`. Without `version_id` the version with the largest picture (the first part of a split movie). `quality` `original` (default) is the library file itself and `ready` at once; `high`, `medium`, `low` and `compatible` answer `501 not_implemented` until the server makes download copies. The same version, quality and device name again answer `200` with the existing download; a new one answers `201`. `device_name` (at most 100 characters, no control or invisible characters, spaces collapsed) is shown in the list. `404 item_not_found` for items the profile may not see, `404 version_not_found`, `422 item_not_playable` for shows, seasons, artists and albums, `409 download_limit_reached` beyond 500 downloads per profile |
+| `GET /api/v1/downloads` | The profile's downloads, newest first, paginated (`cursor`, `limit`); items the profile may no longer see are left out |
+| `GET /api/v1/downloads/{download_id}` | One download |
+| `DELETE /api/v1/downloads/{download_id}` | `204`; the device deletes its copy itself, the server stops serving the file. Works whatever the item's rating is now |
+| `GET`/`HEAD /api/v1/downloads/{download_id}/file` | The file, with the bearer header (no token in the URL). See below |
+
+A download: `{id, item_id, version_id, quality, state, progress, size_bytes,
+etag, file_name, content_type, url, subtitles, omitted_subtitles,
+device_name, created_at, expires_at}`. `size_bytes` and `etag` describe the
+file the URL serves now; `subtitles` and `omitted_subtitles` are empty and
+`expires_at` is `null` for `original` (its subtitle tracks are inside the
+file).
+
+The file response sends `ETag`, `Last-Modified`, `Content-Length`,
+`Accept-Ranges: bytes` and `Content-Disposition: attachment` with an ASCII
+`filename` (other characters become `_`) and the exact UTF-8 `filename*`
+(RFC 6266). One `Range` per request (several ranges get the whole file),
+with `If-Range` and the `ETag` to resume: when the file changed, the whole
+new file comes with `200`. The profile's content restriction is checked
+again on every request: after an item's rating changes beyond it, the file
+answers `404`. A signed-out device gets `401`. `404 download_file_missing`
+when the file cannot be read right now (a disconnected disk), `409
+download_not_ready` for a download that is not `ready`, and `429
+download_busy` with `Retry-After: 10` beyond 4 files sent at once per
+account by one server process.
 
 ### Account recovery
 
