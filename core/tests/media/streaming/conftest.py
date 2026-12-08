@@ -17,7 +17,14 @@ from framehall.jobs.models import Job, JobState
 from framehall.library.jobs import KEYFRAMES, KeyframesPayload
 from framehall.library.models import Library, LibraryKind, LibraryRoot, MediaItem
 from framehall.media.streaming import jobs as stream_jobs
-from framehall.media.streaming.jobs import STREAM, StreamPayload, StreamResult
+from framehall.media.streaming.jobs import (
+    STREAM,
+    SUBTITLES,
+    StreamPayload,
+    StreamResult,
+    SubtitlesPayload,
+    SubtitlesResult,
+)
 from framehall.media.streaming.streams import forget_keyframes
 from framehall.playback import service as playback_service
 from framehall.playback.models import PlaybackSession
@@ -44,7 +51,8 @@ SMALLER: dict[str, Any] = {"max_height": 72}
 class Films:
     short: uuid.UUID  # 2 s, H.264 and AAC in MP4: Direct Play
     long: uuid.UUID  # 32 s, H.264 with B-frames, keyframes at 0, 3.2, 5.98, 7, 13, 25, ...
-    hevc: uuid.UUID  # 2 s, HEVC in Matroska: transcoded for the baseline player
+    hevc: uuid.UUID  # 2 s, HEVC in Matroska with SRT (3) and forced ASS (4): transcoded
+    subs: uuid.UUID  # 2 s, H.264 and AAC in M4V with mov_text (2): Direct Play
     root: Path
 
 
@@ -59,6 +67,7 @@ async def films(
     sample("h264_aac_mp4", root / "Short (2001)" / "Short (2001).mp4")
     sample("h264_bframes_gop_mp4", root / "Long (2002)" / "Long (2002).mp4")
     sample("hevc_multi_mkv", root / "Hevc (2003)" / "Hevc (2003).mkv")
+    sample("h264_mov_text_m4v", root / "Subs (2004)" / "Subs (2004).m4v")
     async with sessions() as db:
         library = Library(name="Filme", kind=LibraryKind.MOVIES)
         db.add(library)
@@ -74,7 +83,13 @@ async def films(
                 select(MediaItem).where(MediaItem.library_id == library_id)
             )
         }
-    return Films(short=items["Short"], long=items["Long"], hevc=items["Hevc"], root=root)
+    return Films(
+        short=items["Short"],
+        long=items["Long"],
+        hevc=items["Hevc"],
+        subs=items["Subs"],
+        root=root,
+    )
 
 
 @pytest.fixture(autouse=True)
@@ -131,12 +146,26 @@ async def run_stream_job(sessions: Sessions, settings: Settings, job_id: uuid.UU
     return result
 
 
+async def run_subtitles_job(
+    sessions: Sessions, settings: Settings, job_id: uuid.UUID
+) -> SubtitlesResult:
+    """Run a queued ``media.subtitles`` job as the transcode worker would."""
+    job = await job_row(sessions, job_id)
+    assert job.state == JobState.QUEUED, job.state
+    context = job_context(sessions, settings, SUBTITLES)
+    context.job_id = job_id
+    result = await SUBTITLES.call(SubtitlesPayload.model_validate(job.payload), context)
+    assert isinstance(result, SubtitlesResult)
+    return result
+
+
 __all__ = [
     "NO_DIRECT_PLAY",
     "SMALLER",
     "Films",
     "job_row",
     "run_stream_job",
+    "run_subtitles_job",
     "select_profile",
     "session_row",
     "start_session",

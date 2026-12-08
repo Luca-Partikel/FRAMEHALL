@@ -5,7 +5,8 @@ invocation that writes an HLS playlist with fMP4 segments: streams are copied
 (remux), audio is re-encoded (direct stream) or video is re-encoded
 (transcode, with deinterlacing, HDR tone mapping, scaling, frame rate limits
 and burned-in subtitles). :func:`build_subtitle_command` converts a text
-subtitle stream, or a separate subtitle file, into WebVTT, ASS or SRT.
+subtitle stream, or a separate subtitle file, into WebVTT, ASS or SRT;
+:func:`build_subtitles_command` converts several streams to WebVTT in one pass.
 
 Commands are argument lists for :func:`run_ffmpeg` or :func:`run_tool`, never
 shell strings. Inputs are validated against the library roots and opened only
@@ -841,6 +842,66 @@ def build_subtitle_command(
         file_url(target),
     ]
     return FfmpegCommand(argv=tuple(argv), source=path, output=target)
+
+
+def build_subtitles_command(
+    source: str | Path,
+    analysis: MediaAnalysis,
+    stream_indexes: Sequence[int],
+    output_dir: str | Path,
+    *,
+    allowed_roots: Sequence[Path],
+    tools: MediaTools | None = None,
+) -> FfmpegCommand:
+    """FFmpeg command that converts several text subtitle streams to WebVTT in one pass.
+
+    Reading a file for its subtitles means reading all of it, so every
+    stream is converted at once: ``output_dir/<index>.vtt`` per stream,
+    with times on the file's own timeline made to start at 0 (as the HLS
+    runs see it). ``output_dir`` must exist outside the library roots.
+    Picture subtitles raise :class:`MediaCommandError`.
+    """
+    tools = tools or MediaTools()
+    if not stream_indexes or len(set(stream_indexes)) != len(stream_indexes):
+        msg = "name each subtitle stream once"
+        raise MediaCommandError(msg)
+    for index in stream_indexes:
+        subtitle = _subtitle_stream(analysis, index)
+        if not subtitle.text_based:
+            msg = f"{subtitle.codec} subtitles are pictures and cannot be converted to text"
+            raise MediaCommandError(msg)
+
+    path = resolve_media_file(source, allowed_roots)
+    directory = output_directory(output_dir, allowed_roots)
+    argv = [
+        tools.ffmpeg,
+        "-nostdin",
+        "-hide_banner",
+        "-nostats",
+        "-loglevel",
+        "error",
+        "-y",
+        *input_options(),
+        "-i",
+        file_url(path),
+    ]
+    for index in stream_indexes:
+        argv += [
+            "-map",
+            f"0:{index}",
+            "-c:s",
+            "webvtt",
+            "-map_metadata",
+            "-1",
+            "-map_chapters",
+            "-1",
+            "-f",
+            "webvtt",
+            file_url(directory / f"{index}.vtt"),
+        ]
+    return FfmpegCommand(
+        argv=tuple(argv), source=path, output=directory / f"{stream_indexes[0]}.vtt"
+    )
 
 
 # --------------------------------------------------------------------------

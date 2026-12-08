@@ -35,6 +35,7 @@ from framehall.media.commands import (
     ProgressParser,
     build_hls_command,
     build_subtitle_command,
+    build_subtitles_command,
     hls_gop_name,
     hls_segment_name,
     output_directory,
@@ -133,6 +134,7 @@ from framehall.media.playlists import (
     HlsVariant,
     master_playlist,
     media_playlist,
+    subtitle_playlist,
 )
 from framehall.media.ranges import ByteRange, if_range_matches, parse_range
 from framehall.media.runner import STALL_SECONDS, RunResult, run_stream, stream_ffmpeg
@@ -267,6 +269,7 @@ __all__ = [
     "analyze_file",
     "build_hls_command",
     "build_subtitle_command",
+    "build_subtitles_command",
     "choose_video_encoder",
     "codec_strings",
     "container_name",
@@ -307,5 +310,6 @@ __all__ = [
     "segment_pieces",
     "stream_ffmpeg",
     "stream_headers",
+    "subtitle_playlist",
     "tool_version",
 ]
