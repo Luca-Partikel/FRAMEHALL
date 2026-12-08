@@ -1,5 +1,6 @@
 import { ChevronsUpDown, Clapperboard, LogOut, UsersRound, Volume2 } from "lucide-react";
 import { Button as AriaButton } from "react-aria-components";
+import { useTranslation } from "react-i18next";
 import { useLocation, useNavigate } from "react-router";
 
 import { useMe, useProfiles, useSignOut } from "../api/auth";
@@ -8,13 +9,7 @@ import { setStartPreference, useStartPreference } from "../brand/preferences";
 import { Avatar } from "../design-system/Avatar";
 import { cx } from "../design-system/cx";
 import { Menu, MenuItem, MenuSection, MenuSeparator, MenuTrigger } from "../design-system/Menu";
-
-const roleLabels = {
-  superadmin: "Owner",
-  admin: "Administrator",
-  user: "Member",
-  child: "Child account",
-} as const;
+import { LanguageMenuSection } from "../i18n/LanguageMenu";
 
 export interface AccountMenuProps {
   /** `full` in the sidebar, `compact` (avatar only) in the rail and the phone top bar. */
@@ -24,9 +19,10 @@ export interface AccountMenuProps {
 
 /**
  * The active profile and account, with switching profiles, what plays after sign-in on this
- * device, and signing out.
+ * device, Studio's language, and signing out.
  */
 export function AccountMenu({ variant = "full", placement = "top start" }: AccountMenuProps) {
+  const { t } = useTranslation();
   const navigate = useNavigate();
   const location = useLocation();
   const me = useMe();
@@ -43,7 +39,7 @@ export function AccountMenu({ variant = "full", placement = "top start" }: Accou
   return (
     <MenuTrigger>
       <AriaButton
-        aria-label={variant === "compact" ? `Account: ${name}` : undefined}
+        aria-label={variant === "compact" ? t("account.label", { name }) : undefined}
         className={cx(
           "flex cursor-default items-center gap-3 rounded-lg text-left outline-none",
           "transition-colors duration-(--duration-fast) ease-standard hover:bg-fill data-pressed:bg-fill-pressed",
@@ -57,7 +53,7 @@ export function AccountMenu({ variant = "full", placement = "top start" }: Accou
             <span className="flex min-w-0 flex-1 flex-col">
               <span className="truncate text-body font-medium text-fg">{name}</span>
               <span className="truncate text-caption text-fg-muted">
-                {user.username} · {roleLabels[user.role]}
+                {user.username} · {t(`account.roles.${user.role}`)}
               </span>
             </span>
             <ChevronsUpDown aria-hidden="true" className="size-4 shrink-0 text-fg-subtle" />
@@ -77,11 +73,11 @@ export function AccountMenu({ variant = "full", placement = "top start" }: Accou
         }}
       >
         <MenuItem id="switch" icon={<UsersRound aria-hidden="true" />}>
-          Switch profile
+          {t("account.switchProfile")}
         </MenuItem>
         <MenuSeparator />
         <MenuSection
-          title="After sign-in on this device"
+          title={t("account.afterSignIn")}
           selectionMode="multiple"
           selectedKeys={[...(introOn ? ["intro"] : []), ...(soundOn ? ["sound"] : [])]}
           onSelectionChange={(keys) => {
@@ -91,15 +87,17 @@ export function AccountMenu({ variant = "full", placement = "top start" }: Accou
           }}
         >
           <MenuItem id="intro" icon={<Clapperboard aria-hidden="true" />}>
-            Play the intro
+            {t("account.playIntro")}
           </MenuItem>
           <MenuItem id="sound" icon={<Volume2 aria-hidden="true" />}>
-            Play the start sound
+            {t("account.playSound")}
           </MenuItem>
         </MenuSection>
         <MenuSeparator />
+        <LanguageMenuSection />
+        <MenuSeparator />
         <MenuItem id="sign-out" tone="danger" icon={<LogOut aria-hidden="true" />}>
-          Sign out
+          {t("common.signOut")}
         </MenuItem>
       </Menu>
     </MenuTrigger>

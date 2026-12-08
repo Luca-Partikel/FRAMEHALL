@@ -6,6 +6,7 @@ import {
   UNSTABLE_ToastContent as AriaToastContent,
   UNSTABLE_ToastRegion as AriaToastRegion,
 } from "react-aria-components";
+import { useTranslation } from "react-i18next";
 
 import { cx } from "./cx";
 import { toastQueue, type ToastTone } from "./toast-queue";
@@ -28,10 +29,11 @@ const iconTones: Record<ToastTone, string> = {
  * landmark: F6 moves focus into it.
  */
 export function ToastRegion() {
+  const { t } = useTranslation();
   return (
     <AriaToastRegion
       queue={toastQueue}
-      aria-label="Notifications"
+      aria-label={t("app.notifications")}
       className="fixed inset-x-4 bottom-4 z-(--z-toast) flex flex-col-reverse items-center gap-3 rounded-lg focus-ring sm:inset-x-auto sm:right-6 sm:bottom-6 sm:items-end"
     >
       {({ toast }) => {
@@ -57,7 +59,7 @@ export function ToastRegion() {
             </AriaToastContent>
             <Button
               slot="close"
-              aria-label="Dismiss"
+              aria-label={t("common.dismiss")}
               className="-mt-1 -mr-1 grid size-8 shrink-0 place-items-center rounded-sm text-fg-muted focus-ring hover:bg-fill-hover hover:text-fg"
             >
               <X aria-hidden="true" className="size-4" />

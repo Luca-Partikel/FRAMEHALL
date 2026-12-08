@@ -1,5 +1,6 @@
 import { CircleAlert, Inbox, RotateCw } from "lucide-react";
 import { type ReactNode } from "react";
+import { useTranslation } from "react-i18next";
 
 import { Button } from "./Button";
 import { cx } from "./cx";
@@ -78,23 +79,24 @@ export interface ErrorStateProps {
 
 /** Explains that something failed and what the user can do about it. */
 export function ErrorState({
-  title = "Something went wrong",
+  title,
   description,
   code,
   onRetry,
-  retryLabel = "Try again",
+  retryLabel,
   retrying = false,
   announce = false,
   headingLevel = 2,
   className,
 }: ErrorStateProps) {
+  const { t } = useTranslation();
   return (
     <StatePanel
       tone="danger"
       icon={<CircleAlert />}
-      title={title}
+      title={title ?? t("errors.unexpected.title")}
       description={description}
-      detail={code && <>Error code: {code}</>}
+      detail={code && t("fields.errorCode", { code })}
       role={announce ? "alert" : undefined}
       headingLevel={headingLevel}
       className={className}
@@ -105,9 +107,9 @@ export function ErrorState({
             icon={<RotateCw aria-hidden="true" />}
             onPress={onRetry}
             isPending={retrying}
-            pendingLabel="Trying again"
+            pendingLabel={t("common.tryingAgain")}
           >
-            {retryLabel}
+            {retryLabel ?? t("common.tryAgain")}
           </Button>
         )
       }

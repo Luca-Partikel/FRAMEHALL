@@ -11,6 +11,7 @@ import {
 } from "react-aria-components";
 
 import { cx } from "./cx";
+import { useValidationText } from "./field-messages";
 import { fieldDescription, fieldError, fieldInput, fieldLabel } from "./field-styles";
 
 export interface TextFieldProps extends Omit<AriaTextFieldProps, "className" | "children"> {
@@ -34,6 +35,7 @@ export function TextField({
   className,
   ...props
 }: TextFieldProps) {
+  const validationText = useValidationText();
   return (
     <AriaTextField {...props} className={cx("flex flex-col gap-1.5", className)}>
       <Label className={fieldLabel}>{label}</Label>
@@ -53,7 +55,7 @@ export function TextField({
             <CircleAlert aria-hidden="true" className="size-3.5 shrink-0" />
             {typeof errorMessage === "function"
               ? errorMessage(validation)
-              : (errorMessage ?? validation.validationErrors.join(" "))}
+              : (errorMessage ?? validationText(validation))}
           </>
         )}
       </FieldError>

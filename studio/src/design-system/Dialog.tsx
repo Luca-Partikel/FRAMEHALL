@@ -7,6 +7,7 @@ import {
   ModalOverlay,
   type ModalOverlayProps,
 } from "react-aria-components";
+import { useTranslation } from "react-i18next";
 
 import { Button, IconButton } from "./Button";
 import { cx } from "./cx";
@@ -48,6 +49,7 @@ export function Dialog({
   isDismissable = true,
   ...overlayProps
 }: DialogProps) {
+  const { t } = useTranslation();
   const descriptionId = useId();
   return (
     <ModalOverlay {...overlayProps} isDismissable={isDismissable} className={overlay}>
@@ -70,7 +72,7 @@ export function Dialog({
                   )}
                 </div>
                 <IconButton
-                  aria-label="Close"
+                  aria-label={t("common.close")}
                   size="sm"
                   onPress={close}
                   className="-mt-1 -mr-2"
@@ -108,11 +110,12 @@ export function ConfirmDialog({
   title,
   children,
   confirmLabel,
-  cancelLabel = "Cancel",
+  cancelLabel,
   tone = "default",
   onConfirm,
   ...overlayProps
 }: ConfirmDialogProps) {
+  const { t } = useTranslation();
   return (
     <ModalOverlay {...overlayProps} isDismissable={false} className={overlay}>
       <Modal className={cx(panel, sizes.sm)}>
@@ -127,7 +130,7 @@ export function ConfirmDialog({
                 {/* The least destructive action takes focus (WAI-ARIA alert dialog pattern). */}
                 {/* eslint-disable-next-line jsx-a11y-x/no-autofocus */}
                 <Button variant="secondary" onPress={close} autoFocus>
-                  {cancelLabel}
+                  {cancelLabel ?? t("common.cancel")}
                 </Button>
                 <Button
                   variant={tone === "danger" ? "danger" : "primary"}

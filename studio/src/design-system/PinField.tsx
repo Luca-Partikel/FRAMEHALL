@@ -8,8 +8,10 @@ import {
   TextField as AriaTextField,
   type TextFieldProps as AriaTextFieldProps,
 } from "react-aria-components";
+import { useTranslation } from "react-i18next";
 
 import { cx } from "./cx";
+import { useValidationText } from "./field-messages";
 import { fieldDescription, fieldError, fieldLabel } from "./field-styles";
 import { Spinner } from "./Spinner";
 
@@ -38,7 +40,7 @@ export interface PinFieldProps extends Omit<
   onChange?: (value: string) => void;
   /** Called once the last digit is in, with the whole PIN: the check starts without a button. */
   onComplete?: (pin: string) => void;
-  /** Shows a spinner beside the slots and announces `pendingLabel` while the PIN is checked. */
+  /** Shows a spinner beside the slots and announces `pendingLabel` ("Checking the PIN") while the PIN is checked. */
   isPending?: boolean;
   pendingLabel?: string;
   className?: string;
@@ -67,11 +69,13 @@ export function PinField({
   onChange,
   onComplete,
   isPending = false,
-  pendingLabel = "Checking the PIN",
+  pendingLabel,
   onFocusChange,
   className,
   ...props
 }: PinFieldProps) {
+  const { t } = useTranslation();
+  const validationText = useValidationText();
   const [ownValue, setOwnValue] = useState(defaultValue ?? "");
   const [focused, setFocused] = useState(false);
   const pin = value ?? ownValue;
@@ -151,7 +155,7 @@ export function PinField({
             </span>
           </div>
           <span role="status" className="sr-only">
-            {isPending ? pendingLabel : ""}
+            {isPending ? (pendingLabel ?? t("fields.checkingPin")) : ""}
           </span>
           {description && (
             <Text slot="description" className={fieldDescription}>
@@ -162,7 +166,7 @@ export function PinField({
             {(validation) => (
               <>
                 <CircleAlert aria-hidden="true" className="size-3.5 shrink-0" />
-                {errorMessage ?? validation.validationErrors.join(" ")}
+                {errorMessage ?? validationText(validation)}
               </>
             )}
           </FieldError>

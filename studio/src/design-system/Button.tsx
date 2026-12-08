@@ -1,4 +1,5 @@
 import { type ReactNode } from "react";
+import { useTranslation } from "react-i18next";
 import {
   Button as AriaButton,
   Link as AriaLink,
@@ -20,7 +21,7 @@ interface CommonProps {
 }
 
 export interface ButtonProps extends Omit<AriaButtonProps, "className" | "children">, CommonProps {
-  /** Label announced while `isPending` is true. */
+  /** Label announced while `isPending` is true; "Working" when left out. */
   pendingLabel?: string;
 }
 
@@ -34,9 +35,10 @@ export function Button({
   icon,
   className,
   children,
-  pendingLabel = "Working",
+  pendingLabel,
   ...props
 }: ButtonProps) {
+  const { t } = useTranslation();
   return (
     <AriaButton {...props} className={buttonStyles({ variant, size, className })}>
       {({ isPending }) => (
@@ -47,7 +49,7 @@ export function Button({
           </span>
           {isPending && (
             <span className="absolute inset-0 grid place-items-center">
-              <Spinner label={pendingLabel} />
+              <Spinner label={pendingLabel ?? t("common.working")} />
             </span>
           )}
         </>

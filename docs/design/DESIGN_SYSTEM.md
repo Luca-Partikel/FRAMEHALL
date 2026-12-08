@@ -509,3 +509,20 @@ soon as its fourth digit is in, without a button (PINs are exactly 4 digits).
 Enter with fewer digits says "Enter all 4 digits."; a wrong PIN empties the
 slots and keeps focus in them. "Cancel" or Escape closes the entry and focus
 returns to the profile. After the right PIN the door opens as above. A locked profile asks for the account password in the same place.
+
+## 11. Languages
+
+Studio speaks English and German; the Apple apps use the same words
+(`docs/design/GLOSSARY.md`).
+
+- Every word on screen, announced or in a page title comes from the catalogs in
+  `studio/src/i18n/locales/`. German addresses people with "du".
+- Sentence case and the same tone in both languages. German runs about a third
+  longer: layouts wrap rather than truncate, buttons size to their label, and
+  every German screen is tested for overflow at phone, tablet and desktop size.
+- Times, dates and numbers come from `Intl` in the language's locale (20:15 and
+  62 % in German).
+- Languages are offered under their own names ("English", "Deutsch") and marked
+  with `lang`, as is the page (`<html lang>`). The choice sits in the account menu
+  and, before sign-in, in the footer of the sign-in screens.
+- German typography: „…“ quotes and the ellipsis character (…).

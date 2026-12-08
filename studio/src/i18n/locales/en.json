@@ -1,0 +1,273 @@
+{
+  "common": {
+    "back": "Back",
+    "cancel": "Cancel",
+    "close": "Close",
+    "continue": "Continue",
+    "dismiss": "Dismiss",
+    "loading": "Loading",
+    "signedInAs": "Signed in as {{username}}",
+    "signOut": "Sign out",
+    "signingOut": "Signing out",
+    "tryAgain": "Try again",
+    "tryingAgain": "Trying again",
+    "working": "Working"
+  },
+  "app": {
+    "pageTitle": "{{title}} · FRAMEHALL Studio",
+    "loading": "Loading FRAMEHALL Studio",
+    "skipToContent": "Skip to content",
+    "mainNavigation": "Main",
+    "openNavigation": "Open navigation",
+    "navigation": "Navigation",
+    "notifications": "Notifications",
+    "nav": {
+      "overview": "Overview",
+      "designSystem": "Design system"
+    }
+  },
+  "language": {
+    "label": "Language",
+    "system": "Same as this device",
+    "choose": "Language: {{language}}"
+  },
+  "fields": {
+    "required": "Fill in this field.",
+    "showPassword": "Show password",
+    "clearSearch": "Clear search",
+    "errorCode": "Error code: {{code}}",
+    "watched": "{{percent}} watched",
+    "checkingPin": "Checking the PIN",
+    "invalid": "Check this entry and try again."
+  },
+  "errors": {
+    "network": {
+      "title": "Studio cannot reach the server",
+      "description": "FRAMEHALL Core did not answer. Check that the server is running and that this device is on its network."
+    },
+    "unexpected": {
+      "title": "Something went wrong",
+      "description": "Studio ran into an unexpected problem. Reloading usually helps."
+    },
+    "httpsRequired": {
+      "title": "A secure connection is needed",
+      "description": "This server only accepts sign-ins over HTTPS. Open Studio with the server's https:// address."
+    },
+    "csrfFailed": {
+      "title": "The request was blocked",
+      "description": "The server only accepts changes made from Studio itself. Reload the page and try again."
+    },
+    "unauthorized": {
+      "title": "Please sign in again",
+      "description": "Your session has ended. Sign in to continue."
+    },
+    "forbidden": {
+      "title": "Not allowed",
+      "description": "Your account does not have permission for this."
+    },
+    "notFound": {
+      "title": "Not found",
+      "description": "Studio asked for something the server does not have."
+    },
+    "rateLimited": {
+      "title": "Too many attempts",
+      "wait": "Wait a moment, then try again.",
+      "retryIn": "Try again in {{time}}."
+    },
+    "server": {
+      "title": "The server ran into a problem",
+      "description": "Try again in a moment. If it keeps happening, the server log has the details."
+    },
+    "rejected": {
+      "title": "The server turned this down",
+      "description": "Check what you entered and try again."
+    },
+    "seconds_one": "{{count}} second",
+    "seconds_other": "{{count}} seconds",
+    "minutes_one": "{{count}} minute",
+    "minutes_other": "{{count}} minutes"
+  },
+  "notFound": {
+    "pageTitle": "Page not found",
+    "title": "This page does not exist",
+    "description": "The address may be mistyped, or the page has moved.",
+    "action": "Go to the overview"
+  },
+  "routeError": {
+    "heading": "Studio error",
+    "title": "Studio could not show this page",
+    "description": "An unexpected error occurred. Reloading usually helps; if it keeps happening, check the server logs.",
+    "reload": "Reload Studio"
+  },
+  "home": {
+    "pageTitle": "Overview",
+    "yourServer": "Your server",
+    "version": "{{product}} Core {{version}}, API {{api}}",
+    "health": "Health",
+    "plannedHeading": "Not in Studio yet",
+    "plannedText": "Each arrives when Core provides what it needs.",
+    "planned": {
+      "users": {
+        "title": "Users, profiles and sessions",
+        "text": "Invite people, manage their profiles and PINs, and sign out devices you no longer use."
+      },
+      "settings": {
+        "title": "Server settings",
+        "text": "Name your server and choose how it is reached, once Core offers its settings."
+      },
+      "dashboard": {
+        "title": "Server dashboard",
+        "text": "Streams, jobs and downloads, shown only from live server data."
+      }
+    },
+    "designSystem": "Colours, type and components are in the <gallery>design system</gallery>."
+  },
+  "server": {
+    "loading": "Loading server status",
+    "checksLabel": "Readiness checks",
+    "ready": "Ready",
+    "needsAttention": "Needs attention",
+    "unreachable": "Unreachable",
+    "lastKnown": "Last known state.",
+    "allPass_one": "Its one check passes.",
+    "allPass_other": "All {{count}} checks pass.",
+    "fail_one": "One check fails.",
+    "fail_other": "{{count}} of {{total}} checks fail.",
+    "stale": "{{problem}}. The details below are from the last successful check.",
+    "working": "Working",
+    "notWorking": "Not working",
+    "notWorkingDetail": "Not working ({{detail}})",
+    "checks": {
+      "database": "Database",
+      "redis": "Cache and events",
+      "migrations": "Database schema"
+    },
+    "state": {
+      "checking": "Checking",
+      "online": "Online",
+      "degraded": "Needs attention",
+      "unreachable": "Unreachable"
+    },
+    "notConnected": "Not connected",
+    "status": "Server {{name}}: {{state}}"
+  },
+  "account": {
+    "label": "Account: {{name}}",
+    "roles": {
+      "superadmin": "Owner",
+      "admin": "Administrator",
+      "user": "Member",
+      "child": "Child account"
+    },
+    "switchProfile": "Switch profile",
+    "afterSignIn": "After sign-in on this device",
+    "playIntro": "Play the intro",
+    "playSound": "Play the start sound"
+  },
+  "signIn": {
+    "pageTitle": "Sign in",
+    "title": "Welcome back.",
+    "description": "Sign in with your account on this server.",
+    "signOutUnfinished": "Sign-out did not finish.",
+    "signOutStillUnfinished": "Sign-out still did not finish.",
+    "signOutUnfinishedText": "Studio could not reach the server, so your session may still be active on this device. Sign out again before you leave it.",
+    "signOutAgain": "Sign out again",
+    "username": "Username",
+    "usernameMissing": "Enter your username.",
+    "password": "Password",
+    "passwordMissing": "Enter your password.",
+    "submit": "Sign in",
+    "submitting": "Signing in",
+    "forgot": "Forgot your password? An administrator of this server can set a new one for you.",
+    "invalidCredentials": "The username or password is not correct.",
+    "disabledTitle": "This account is disabled.",
+    "disabledText": "Ask an administrator of this server to enable it again.",
+    "ended": {
+      "signedOut": "You are signed out.",
+      "reused": "For your safety, this session was signed out: its sign-in was used again from somewhere else. Sign in to continue.",
+      "expired": "Your session has ended. Sign in again to continue."
+    }
+  },
+  "setup": {
+    "pageTitle": "Set up FRAMEHALL",
+    "title": "Set up your server.",
+    "alreadySetUp": "This server is already set up. Sign in with your account.",
+    "step": "First-run setup, step {{step}} of {{total}}",
+    "tokenText": "Your server created a one-time setup token when it started. Entering it proves that you run this server.",
+    "token": "Setup token",
+    "tokenHelp": "It is in the file <code>setup-token</code> in the server's configuration folder. Running <code>framehall setup-token</code> on the server prints a new one.",
+    "tokenInvalid": "This setup token is not valid. Copy it again from the server, or create a new one with framehall setup-token.",
+    "adminTitle": "Create the administrator.",
+    "adminText": "This account manages the server, its users and its libraries. You can add more accounts later.",
+    "username": "Username",
+    "usernameRule": "Use 3 to 32 letters, digits, dots, hyphens or underscores.",
+    "usernameHelp": "3 to 32 letters, digits, dots, hyphens or underscores. You sign in with it.",
+    "displayName": "Your name",
+    "displayNameHelp": "Shown on your profile. Leave it empty to use the username.",
+    "password": "Password",
+    "passwordHelp": "At least {{count}} characters. A few unrelated words work well. Avoid common passwords, your username and the server's name.",
+    "repeatPassword": "Repeat the password",
+    "submit": "Create account and sign in",
+    "submitting": "Creating the account"
+  },
+  "password": {
+    "tooShort": "Use at least {{count}} characters.",
+    "mismatch": "The passwords do not match.",
+    "weak": "Choose a stronger password."
+  },
+  "changePassword": {
+    "pageTitle": "Choose a new password",
+    "title": "Choose your own password.",
+    "description": "Someone else set the password of this account. Choose a new one that only you know to continue.",
+    "current": "Current password",
+    "currentHelp": "The temporary password you signed in with.",
+    "notCurrent": "This is not the current password.",
+    "new": "New password",
+    "newHelp": "At least {{count}} characters. A few unrelated words work well.",
+    "sameAsCurrent": "Choose a password different from the current one.",
+    "repeat": "Repeat the new password",
+    "submit": "Save and continue",
+    "submitting": "Saving the password",
+    "signOutInstead": "Sign out instead"
+  },
+  "profiles": {
+    "pageTitle": "Choose a profile",
+    "heading": "Who is watching?",
+    "tagline": "Your Personal Cinema.",
+    "loading": "Loading profiles",
+    "loadingText": "Loading profiles…",
+    "opening": "Opening your profile",
+    "openingText": "Opening your profile…",
+    "keepCurrent": "Keep the current profile",
+    "nameLocked": "{{name}}, locked",
+    "nameCurrent": "{{name}}, current profile",
+    "namePin": "{{name}}, PIN protected",
+    "locked": "Locked",
+    "current": "Current profile",
+    "pin": {
+      "title": "Enter the PIN for {{name}}",
+      "text": "This profile is protected with a <nowrap>4-digit</nowrap> PIN.",
+      "label": "PIN",
+      "tooShort": "Enter all {{count}} digits.",
+      "wrong": "That PIN is not correct. Try again.",
+      "limitedTitle": "Too many attempts",
+      "limitedText": "You can try again at {{time}}. Until then, every try would count toward locking {{name}}."
+    },
+    "unlock": {
+      "title": "{{name}} is locked",
+      "text": "Too many wrong PINs were entered for this profile. Enter your account password to unlock it.",
+      "password": "Account password",
+      "wrong": "That password is not correct.",
+      "submit": "Unlock profile",
+      "submitting": "Checking the password"
+    }
+  },
+  "intro": {
+    "label": "Intro",
+    "skip": "Skip intro"
+  },
+  "designSystem": {
+    "pageTitle": "Design system",
+    "englishOnly": "This reference for design and development is in English, like the rest of the developer documentation."
+  }
+}

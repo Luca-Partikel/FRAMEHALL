@@ -1,5 +1,7 @@
 import { useQueryClient } from "@tanstack/react-query";
+import { type TFunction } from "i18next";
 import { type SyntheticEvent, useState } from "react";
+import { useTranslation } from "react-i18next";
 import { Form } from "react-aria-components";
 import { Navigate, useLocation, useNavigate } from "react-router";
 
@@ -22,24 +24,21 @@ import { PasswordField } from "../../design-system/PasswordField";
 import { TextField } from "../../design-system/TextField";
 import { AuthLayout, FormAlert, FormNotice } from "./AuthLayout";
 
-const endedReasons: Record<string, string> = {
-  [SIGNED_OUT]: "You are signed out.",
-  refresh_token_reused:
-    "For your safety, this session was signed out: its sign-in was used again from somewhere else. Sign in to continue.",
-  invalid_refresh_token: "Your session has ended. Sign in again to continue.",
-  invalid_token: "Your session has ended. Sign in again to continue.",
+/** Why the last session ended, by the reason Studio stored, as catalog keys. */
+const endedReasons: Partial<Record<string, "signedOut" | "reused" | "expired">> = {
+  [SIGNED_OUT]: "signedOut",
+  refresh_token_reused: "reused",
+  invalid_refresh_token: "expired",
+  invalid_token: "expired",
 };
 
-function signInError(error: unknown): { title: string; description?: string } {
+function signInError(t: TFunction, error: unknown): { title: string; description?: string } {
   if (error instanceof ApiProblem) {
     if (error.code === "invalid_credentials") {
-      return { title: "The username or password is not correct." };
+      return { title: t("signIn.invalidCredentials") };
     }
     if (error.code === "account_disabled") {
-      return {
-        title: "This account is disabled.",
-        description: "Ask an administrator of this server to enable it again.",
-      };
+      return { title: t("signIn.disabledTitle"), description: t("signIn.disabledText") };
     }
   }
   const message = describeError(error);
@@ -47,7 +46,8 @@ function signInError(error: unknown): { title: string; description?: string } {
 }
 
 export function SignInPage() {
-  usePageTitle("Sign in");
+  const { t } = useTranslation();
+  usePageTitle(t("signIn.pageTitle"));
   const location = useLocation();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
@@ -60,9 +60,10 @@ export function SignInPage() {
 
   const next = safeNext(location.search);
   const endedReason = queryClient.getQueryData<string>(authKeys.signedOutReason);
+  const ended = endedReason ? endedReasons[endedReason] : undefined;
   const notice =
     (location.state as { notice?: string } | null)?.notice ??
-    (endedReason ? endedReasons[endedReason] : undefined);
+    (ended ? t(`signIn.ended.${ended}`) : undefined);
 
   if (setup.data?.setup_required) return <Navigate to="/setup" replace />;
   if (me.data && !signIn.isPending) return <Navigate to={next} replace />;
@@ -85,34 +86,35 @@ export function SignInPage() {
     );
   };
 
-  const failure = signIn.error ? signInError(signIn.error) : undefined;
+  const failure = signIn.error ? signInError(t, signIn.error) : undefined;
   const signOutFailed = endedReason === SIGN_OUT_FAILED;
 
   return (
-    <AuthLayout title="Welcome back." description="Sign in with your account on this server.">
+    <AuthLayout title={t("signIn.title")} description={t("signIn.description")}>
       <Form onSubmit={submit} className="flex flex-col gap-5">
         {signOutFailed && (
           <FormAlert
             tone="warning"
             title={
-              signOutAgain.isError ? "Sign-out still did not finish." : "Sign-out did not finish."
+              signOutAgain.isError
+                ? t("signIn.signOutStillUnfinished")
+                : t("signIn.signOutUnfinished")
             }
             action={
               <Button
                 variant="secondary"
                 size="sm"
                 isPending={signOutAgain.isPending}
-                pendingLabel="Signing out"
+                pendingLabel={t("common.signingOut")}
                 onPress={() => {
                   signOutAgain.mutate();
                 }}
               >
-                Sign out again
+                {t("signIn.signOutAgain")}
               </Button>
             }
           >
-            Studio could not reach the server, so your session may still be active on this device.
-            Sign out again before you leave it.
+            {t("signIn.signOutUnfinishedText")}
           </FormAlert>
         )}
         {failure ? (
@@ -121,37 +123,35 @@ export function SignInPage() {
           !signOutFailed && notice && <FormNotice>{notice}</FormNotice>
         )}
         <TextField
-          label="Username"
+          label={t("signIn.username")}
           name="username"
           value={username}
           onChange={setUsername}
           autoComplete="username"
           verbatim
           isRequired
-          errorMessage="Enter your username."
+          errorMessage={t("signIn.usernameMissing")}
         />
         <PasswordField
-          label="Password"
+          label={t("signIn.password")}
           name="password"
           value={password}
           onChange={setPassword}
           autoComplete="current-password"
           isRequired
-          errorMessage="Enter your password."
+          errorMessage={t("signIn.passwordMissing")}
         />
         <Button
           type="submit"
           variant="primary"
           size="lg"
           isPending={signIn.isPending}
-          pendingLabel="Signing in"
+          pendingLabel={t("signIn.submitting")}
           className="mt-2 w-full"
         >
-          Sign in
+          {t("signIn.submit")}
         </Button>
-        <p className="text-body-sm text-fg-muted">
-          Forgot your password? An administrator of this server can set a new one for you.
-        </p>
+        <p className="text-body-sm text-fg-muted">{t("signIn.forgot")}</p>
       </Form>
     </AuthLayout>
   );

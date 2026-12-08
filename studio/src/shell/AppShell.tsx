@@ -1,5 +1,6 @@
 import { Menu } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
+import { useTranslation } from "react-i18next";
 import { Outlet, useLocation } from "react-router";
 
 import { IconButton } from "../design-system/Button";
@@ -19,16 +20,17 @@ function MainNavigation({
   compact?: boolean;
   onNavigate?: () => void;
 }) {
+  const { t } = useTranslation();
   const { pathname } = useLocation();
   return (
-    <nav aria-label="Main" className="flex flex-col gap-6">
+    <nav aria-label={t("app.mainNavigation")} className="flex flex-col gap-6">
       {navigation.map((group) => (
         <NavSection key={group.label} label={group.label} compact={compact}>
           {group.items.map((entry) => (
             <li key={entry.to}>
               <NavItem
                 href={entry.to}
-                label={entry.label}
+                label={t(entry.label)}
                 icon={<entry.icon />}
                 compact={compact}
                 isCurrent={isCurrentEntry(entry, pathname)}
@@ -47,6 +49,7 @@ function MainNavigation({
  * navigation sheet on phones. Moves focus to the main region after client-side navigation.
  */
 export function AppShell() {
+  const { t } = useTranslation();
   const layout = useShellLayout();
   const { pathname } = useLocation();
   const mainRef = useRef<HTMLElement>(null);
@@ -65,13 +68,13 @@ export function AppShell() {
         href="#main"
         className="fixed top-3 left-3 z-(--z-toast) -translate-y-24 rounded-md bg-accent-solid px-4 py-2 text-body font-medium text-accent-fg focus-ring focus:translate-y-0"
       >
-        Skip to content
+        {t("app.skipToContent")}
       </a>
 
       {layout === "phone" ? (
         <header className="sticky top-0 z-(--z-shell) flex h-(--layout-topbar) items-center gap-2 border-b border-line bg-canvas px-2">
           <IconButton
-            aria-label="Open navigation"
+            aria-label={t("app.openNavigation")}
             icon={<Menu aria-hidden="true" />}
             onPress={() => {
               setMenuOpen(true);
@@ -82,7 +85,7 @@ export function AppShell() {
           <div className="ml-auto">
             <AccountMenu variant="compact" placement="bottom end" />
           </div>
-          <Sheet title="Navigation" isOpen={isMenuOpen} onOpenChange={setMenuOpen}>
+          <Sheet title={t("app.navigation")} isOpen={isMenuOpen} onOpenChange={setMenuOpen}>
             {(close) => (
               <div className="flex min-h-full flex-col justify-between gap-6 p-3">
                 <MainNavigation onNavigate={close} />

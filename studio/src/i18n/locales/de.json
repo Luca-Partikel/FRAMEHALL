@@ -1,0 +1,273 @@
+{
+  "common": {
+    "back": "Zurück",
+    "cancel": "Abbrechen",
+    "close": "Schließen",
+    "continue": "Weiter",
+    "dismiss": "Ausblenden",
+    "loading": "Wird geladen",
+    "signedInAs": "Angemeldet als {{username}}",
+    "signOut": "Abmelden",
+    "signingOut": "Wird abgemeldet",
+    "tryAgain": "Erneut versuchen",
+    "tryingAgain": "Wird erneut versucht",
+    "working": "Einen Moment"
+  },
+  "app": {
+    "pageTitle": "{{title}} · FRAMEHALL Studio",
+    "loading": "FRAMEHALL Studio wird geladen",
+    "skipToContent": "Zum Inhalt springen",
+    "mainNavigation": "Hauptnavigation",
+    "openNavigation": "Navigation öffnen",
+    "navigation": "Navigation",
+    "notifications": "Mitteilungen",
+    "nav": {
+      "overview": "Übersicht",
+      "designSystem": "Designsystem"
+    }
+  },
+  "language": {
+    "label": "Sprache",
+    "system": "Wie auf diesem Gerät",
+    "choose": "Sprache: {{language}}"
+  },
+  "fields": {
+    "required": "Füll dieses Feld aus.",
+    "showPassword": "Passwort anzeigen",
+    "clearSearch": "Suche löschen",
+    "errorCode": "Fehlercode: {{code}}",
+    "watched": "{{percent}} gesehen",
+    "checkingPin": "PIN wird geprüft",
+    "invalid": "Prüf diese Angabe und versuch es noch einmal."
+  },
+  "errors": {
+    "network": {
+      "title": "Studio erreicht den Server nicht",
+      "description": "FRAMEHALL Core antwortet nicht. Prüf, ob der Server läuft und ob dieses Gerät in seinem Netzwerk ist."
+    },
+    "unexpected": {
+      "title": "Etwas ist schiefgelaufen",
+      "description": "In Studio ist ein unerwartetes Problem aufgetreten. Neu laden hilft meistens."
+    },
+    "httpsRequired": {
+      "title": "Eine sichere Verbindung ist nötig",
+      "description": "Dieser Server nimmt Anmeldungen nur über HTTPS an. Öffne Studio mit der https://-Adresse des Servers."
+    },
+    "csrfFailed": {
+      "title": "Die Anfrage wurde blockiert",
+      "description": "Der Server nimmt Änderungen nur aus Studio selbst an. Lade die Seite neu und versuch es noch einmal."
+    },
+    "unauthorized": {
+      "title": "Bitte melde dich erneut an",
+      "description": "Deine Sitzung ist abgelaufen. Melde dich an, um weiterzumachen."
+    },
+    "forbidden": {
+      "title": "Nicht erlaubt",
+      "description": "Dein Konto hat dafür keine Berechtigung."
+    },
+    "notFound": {
+      "title": "Nicht gefunden",
+      "description": "Studio hat nach etwas gefragt, das der Server nicht hat."
+    },
+    "rateLimited": {
+      "title": "Zu viele Versuche",
+      "wait": "Warte einen Moment und versuch es dann noch einmal.",
+      "retryIn": "Versuch es in {{time}} noch einmal."
+    },
+    "server": {
+      "title": "Auf dem Server ist ein Problem aufgetreten",
+      "description": "Versuch es gleich noch einmal. Wenn es wieder passiert, steht im Server-Log, was los ist."
+    },
+    "rejected": {
+      "title": "Der Server hat das abgelehnt",
+      "description": "Prüf deine Angaben und versuch es noch einmal."
+    },
+    "seconds_one": "{{count}} Sekunde",
+    "seconds_other": "{{count}} Sekunden",
+    "minutes_one": "{{count}} Minute",
+    "minutes_other": "{{count}} Minuten"
+  },
+  "notFound": {
+    "pageTitle": "Seite nicht gefunden",
+    "title": "Diese Seite gibt es nicht",
+    "description": "Vielleicht ist die Adresse falsch geschrieben, oder die Seite ist umgezogen.",
+    "action": "Zur Übersicht"
+  },
+  "routeError": {
+    "heading": "Fehler in Studio",
+    "title": "Studio kann diese Seite nicht anzeigen",
+    "description": "Ein unerwarteter Fehler ist aufgetreten. Neu laden hilft meistens; wenn es wieder passiert, sieh in die Server-Logs.",
+    "reload": "Studio neu laden"
+  },
+  "home": {
+    "pageTitle": "Übersicht",
+    "yourServer": "Dein Server",
+    "version": "{{product}} Core {{version}}, API {{api}}",
+    "health": "Zustand",
+    "plannedHeading": "Noch nicht in Studio",
+    "plannedText": "Jedes kommt, sobald Core bietet, was es braucht.",
+    "planned": {
+      "users": {
+        "title": "Benutzer, Profile und Sitzungen",
+        "text": "Lade Leute ein, verwalte ihre Profile und PINs und melde Geräte ab, die du nicht mehr nutzt."
+      },
+      "settings": {
+        "title": "Servereinstellungen",
+        "text": "Gib deinem Server einen Namen und leg fest, wie man ihn erreicht, sobald Core diese Einstellungen anbietet."
+      },
+      "dashboard": {
+        "title": "Server-Dashboard",
+        "text": "Streams, Aufgaben und Downloads, nur aus echten Daten des Servers."
+      }
+    },
+    "designSystem": "Farben, Schrift und Komponenten stehen im <gallery>Designsystem</gallery>."
+  },
+  "server": {
+    "loading": "Serverzustand wird geladen",
+    "checksLabel": "Bereitschaftsprüfungen",
+    "ready": "Bereit",
+    "needsAttention": "Braucht Aufmerksamkeit",
+    "unreachable": "Nicht erreichbar",
+    "lastKnown": "Zuletzt bekannter Zustand.",
+    "allPass_one": "Die eine Prüfung ist bestanden.",
+    "allPass_other": "Alle {{count}} Prüfungen sind bestanden.",
+    "fail_one": "Eine Prüfung schlägt fehl.",
+    "fail_other": "{{count}} von {{total}} Prüfungen schlagen fehl.",
+    "stale": "{{problem}}. Die Angaben unten stammen von der letzten erfolgreichen Prüfung.",
+    "working": "Funktioniert",
+    "notWorking": "Funktioniert nicht",
+    "notWorkingDetail": "Funktioniert nicht ({{detail}})",
+    "checks": {
+      "database": "Datenbank",
+      "redis": "Cache und Ereignisse",
+      "migrations": "Datenbankschema"
+    },
+    "state": {
+      "checking": "Wird geprüft",
+      "online": "Online",
+      "degraded": "Braucht Aufmerksamkeit",
+      "unreachable": "Nicht erreichbar"
+    },
+    "notConnected": "Nicht verbunden",
+    "status": "Server {{name}}: {{state}}"
+  },
+  "account": {
+    "label": "Konto: {{name}}",
+    "roles": {
+      "superadmin": "Eigentümer",
+      "admin": "Administrator",
+      "user": "Mitglied",
+      "child": "Kinderkonto"
+    },
+    "switchProfile": "Profil wechseln",
+    "afterSignIn": "Nach der Anmeldung auf diesem Gerät",
+    "playIntro": "Intro abspielen",
+    "playSound": "Startklang abspielen"
+  },
+  "signIn": {
+    "pageTitle": "Anmelden",
+    "title": "Willkommen zurück.",
+    "description": "Melde dich mit deinem Konto auf diesem Server an.",
+    "signOutUnfinished": "Die Abmeldung ist nicht abgeschlossen.",
+    "signOutStillUnfinished": "Die Abmeldung ist immer noch nicht abgeschlossen.",
+    "signOutUnfinishedText": "Studio hat den Server nicht erreicht, deine Sitzung kann auf diesem Gerät also noch aktiv sein. Melde dich noch einmal ab, bevor du es verlässt.",
+    "signOutAgain": "Erneut abmelden",
+    "username": "Benutzername",
+    "usernameMissing": "Gib deinen Benutzernamen ein.",
+    "password": "Passwort",
+    "passwordMissing": "Gib dein Passwort ein.",
+    "submit": "Anmelden",
+    "submitting": "Wird angemeldet",
+    "forgot": "Passwort vergessen? Ein Administrator dieses Servers kann dir ein neues setzen.",
+    "invalidCredentials": "Benutzername oder Passwort stimmt nicht.",
+    "disabledTitle": "Dieses Konto ist deaktiviert.",
+    "disabledText": "Bitte einen Administrator dieses Servers, es wieder zu aktivieren.",
+    "ended": {
+      "signedOut": "Du bist abgemeldet.",
+      "reused": "Zu deiner Sicherheit wurde diese Sitzung abgemeldet, weil ihre Anmeldung an anderer Stelle noch einmal verwendet wurde. Melde dich an, um weiterzumachen.",
+      "expired": "Deine Sitzung ist abgelaufen. Melde dich erneut an, um weiterzumachen."
+    }
+  },
+  "setup": {
+    "pageTitle": "FRAMEHALL einrichten",
+    "title": "Richte deinen Server ein.",
+    "alreadySetUp": "Dieser Server ist schon eingerichtet. Melde dich mit deinem Konto an.",
+    "step": "Ersteinrichtung, Schritt {{step}} von {{total}}",
+    "tokenText": "Dein Server hat beim Start einen einmaligen Einrichtungscode erstellt. Damit zeigst du, dass du diesen Server betreibst.",
+    "token": "Einrichtungscode",
+    "tokenHelp": "Er steht in der Datei <code>setup-token</code> im Konfigurationsordner des Servers. <code>framehall setup-token</code> auf dem Server gibt einen neuen aus.",
+    "tokenInvalid": "Dieser Einrichtungscode ist nicht gültig. Kopier ihn noch einmal vom Server oder erstell mit framehall setup-token einen neuen.",
+    "adminTitle": "Leg den Administrator an.",
+    "adminText": "Dieses Konto verwaltet den Server, seine Benutzer und seine Bibliotheken. Weitere Konten kannst du später hinzufügen.",
+    "username": "Benutzername",
+    "usernameRule": "Nutze 3 bis 32 Buchstaben, Ziffern, Punkte, Bindestriche oder Unterstriche.",
+    "usernameHelp": "3 bis 32 Buchstaben, Ziffern, Punkte, Bindestriche oder Unterstriche. Damit meldest du dich an.",
+    "displayName": "Dein Name",
+    "displayNameHelp": "Wird in deinem Profil angezeigt. Lass es leer, um den Benutzernamen zu nehmen.",
+    "password": "Passwort",
+    "passwordHelp": "Mindestens {{count}} Zeichen. Ein paar Wörter ohne Zusammenhang funktionieren gut. Vermeide gängige Passwörter, deinen Benutzernamen und den Namen des Servers.",
+    "repeatPassword": "Passwort wiederholen",
+    "submit": "Konto erstellen und anmelden",
+    "submitting": "Konto wird erstellt"
+  },
+  "password": {
+    "tooShort": "Nutze mindestens {{count}} Zeichen.",
+    "mismatch": "Die Passwörter stimmen nicht überein.",
+    "weak": "Wähl ein stärkeres Passwort."
+  },
+  "changePassword": {
+    "pageTitle": "Neues Passwort wählen",
+    "title": "Wähl dein eigenes Passwort.",
+    "description": "Jemand anderes hat das Passwort dieses Kontos gesetzt. Wähl ein neues, das nur du kennst, um weiterzumachen.",
+    "current": "Aktuelles Passwort",
+    "currentHelp": "Das vorläufige Passwort, mit dem du dich angemeldet hast.",
+    "notCurrent": "Das ist nicht das aktuelle Passwort.",
+    "new": "Neues Passwort",
+    "newHelp": "Mindestens {{count}} Zeichen. Ein paar Wörter ohne Zusammenhang funktionieren gut.",
+    "sameAsCurrent": "Wähl ein anderes Passwort als das aktuelle.",
+    "repeat": "Neues Passwort wiederholen",
+    "submit": "Speichern und weiter",
+    "submitting": "Passwort wird gespeichert",
+    "signOutInstead": "Stattdessen abmelden"
+  },
+  "profiles": {
+    "pageTitle": "Profil wählen",
+    "heading": "Wer schaut gerade?",
+    "tagline": "Dein persönliches Kino.",
+    "loading": "Profile werden geladen",
+    "loadingText": "Profile werden geladen …",
+    "opening": "Dein Profil wird geöffnet",
+    "openingText": "Dein Profil wird geöffnet …",
+    "keepCurrent": "Aktuelles Profil behalten",
+    "nameLocked": "{{name}}, gesperrt",
+    "nameCurrent": "{{name}}, aktuelles Profil",
+    "namePin": "{{name}}, mit PIN geschützt",
+    "locked": "Gesperrt",
+    "current": "Aktuelles Profil",
+    "pin": {
+      "title": "PIN für {{name}} eingeben",
+      "text": "Dieses Profil ist mit einer <nowrap>4-stelligen</nowrap> PIN geschützt.",
+      "label": "PIN",
+      "tooShort": "Gib alle {{count}} Ziffern ein.",
+      "wrong": "Diese PIN stimmt nicht. Versuch es noch einmal.",
+      "limitedTitle": "Zu viele Versuche",
+      "limitedText": "Du kannst es um {{time}} wieder versuchen. Bis dahin würde jeder Versuch dazu zählen, {{name}} zu sperren."
+    },
+    "unlock": {
+      "title": "{{name}} ist gesperrt",
+      "text": "Für dieses Profil wurden zu oft falsche PINs eingegeben. Gib dein Kontopasswort ein, um es zu entsperren.",
+      "password": "Kontopasswort",
+      "wrong": "Dieses Passwort stimmt nicht.",
+      "submit": "Profil entsperren",
+      "submitting": "Passwort wird geprüft"
+    }
+  },
+  "intro": {
+    "label": "Intro",
+    "skip": "Intro überspringen"
+  },
+  "designSystem": {
+    "pageTitle": "Designsystem",
+    "englishOnly": "Diese Referenz für Gestaltung und Entwicklung gibt es nur auf Englisch, wie die übrige Entwicklerdokumentation."
+  }
+}

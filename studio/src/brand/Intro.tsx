@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { useTranslation } from "react-i18next";
 
 import { Button } from "../design-system/Button";
 import { cx } from "../design-system/cx";
@@ -33,6 +34,7 @@ export function Intro() {
 }
 
 function IntroOverlay() {
+  const { t } = useTranslation();
   const reducedMotion = useMediaQuery("(prefers-reduced-motion: reduce)");
   const [orientation] = useState(() =>
     typeof window.matchMedia === "function" && window.matchMedia("(orientation: portrait)").matches
@@ -104,7 +106,7 @@ function IntroOverlay() {
       ref={overlayRef}
       role="dialog"
       aria-modal="true"
-      aria-label="Intro"
+      aria-label={t("intro.label")}
       className={cx(
         "fixed inset-0 isolate z-(--z-intro) bg-canvas",
         "transition-opacity duration-(--duration-cinematic) ease-standard",
@@ -152,7 +154,7 @@ function IntroOverlay() {
           className={phase === "loading" ? "invisible" : "motion-safe:animate-intro-mark"}
         />
         <Button variant="secondary" size="sm" onPress={skip}>
-          Skip intro
+          {t("intro.skip")}
         </Button>
       </div>
     </div>

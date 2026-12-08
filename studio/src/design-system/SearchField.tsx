@@ -1,4 +1,5 @@
 import { Search, X } from "lucide-react";
+import { useTranslation } from "react-i18next";
 import {
   Button,
   Input,
@@ -26,6 +27,7 @@ export function SearchField({
   className,
   ...props
 }: SearchFieldProps) {
+  const { t } = useTranslation();
   return (
     <AriaSearchField {...props} className={cx("group flex flex-col gap-1.5", className)}>
       <Label className={showLabel ? fieldLabel : "sr-only"}>{label}</Label>
@@ -39,7 +41,7 @@ export function SearchField({
           className={cx(fieldInput, "pr-10 pl-10 [&::-webkit-search-cancel-button]:hidden")}
         />
         <Button
-          aria-label="Clear search"
+          aria-label={t("fields.clearSearch")}
           className="absolute top-1/2 right-2 grid size-7 -translate-y-1/2 place-items-center rounded-sm text-fg-muted focus-ring group-data-empty:hidden hover:bg-fill-hover hover:text-fg"
         >
           <X aria-hidden="true" className="size-4" />

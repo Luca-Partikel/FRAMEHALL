@@ -93,15 +93,16 @@ Playwright (through request interception, `e2e/fixtures.ts`).
 
 ## Layout
 
-| Path                 | Contents                                                                      |
-| -------------------- | ----------------------------------------------------------------------------- |
-| `src/app/`           | Router, route table, root layout                                              |
-| `src/api/`           | Core API client, session handling, error model, query hooks, OpenAPI snapshot |
-| `src/shell/`         | Application shell: navigation rail, top bar, mobile drawer, server status     |
-| `src/design-system/` | Tokens (`tokens.css`) and FRAMEHALL components built on React Aria Components |
-| `src/pages/`         | Route screens; `pages/auth/` for setup, sign-in, password and profile choice  |
-| `src/test/`          | Test setup and helpers (router rendering, axe, fake Core)                     |
-| `e2e/`               | Playwright end-to-end, responsive and accessibility tests                     |
+| Path                 | Contents                                                                             |
+| -------------------- | ------------------------------------------------------------------------------------ |
+| `src/app/`           | Router, route table, root layout                                                     |
+| `src/api/`           | Core API client, session handling, error model, query hooks, OpenAPI snapshot        |
+| `src/shell/`         | Application shell: navigation rail, top bar, mobile drawer, server status            |
+| `src/design-system/` | Tokens (`tokens.css`) and FRAMEHALL components built on React Aria Components        |
+| `src/i18n/`          | Languages: catalogs (`locales/en.json`, `locales/de.json`), language choice, formats |
+| `src/pages/`         | Route screens; `pages/auth/` for setup, sign-in, password and profile choice         |
+| `src/test/`          | Test setup and helpers (router rendering, axe, fake Core)                            |
+| `e2e/`               | Playwright end-to-end, responsive and accessibility tests                            |
 
 ## Rules
 
@@ -114,3 +115,9 @@ Playwright (through request interception, `e2e/fixtures.ts`).
   hiding them, and always handles `401` and `403` problem responses.
 - Nothing that is not backed by a working Core endpoint is presented as a
   feature.
+- Every word people read comes from the catalogs in `src/i18n/locales/`, in
+  English and German (German says "du"). Add a key to `en.json` and `de.json`
+  together and use it with `useTranslation()`; format times and numbers with
+  `useFormat()`. Tests fail on text written into a component, on a missing
+  German key and on lost placeholders. Terms shared with the Apple apps are in
+  `docs/design/GLOSSARY.md`.

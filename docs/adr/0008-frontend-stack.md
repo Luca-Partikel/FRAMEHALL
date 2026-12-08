@@ -81,6 +81,21 @@ layouts, looping pulses, filler copy) became section 8 of `docs/design/DESIGN_SY
 | Status | Static status dot next to its words; the online pulse removed | Nothing loops without a reason |
 | Profiles | Five muted identity tones (violet, mauve, indigo, teal, clay) instead of status colours | Status colours keep their meaning |
 
+## Languages: English and German (2026-12-08)
+
+The product owner asked for Studio in German and English, throughout. The Apple apps
+use the same terms: `docs/design/GLOSSARY.md`.
+
+| Topic | Choice | Reason |
+| --- | --- | --- |
+| Library | i18next with react-i18next; JSON catalogs in `src/i18n/locales/` (`en.json` is the source, `de.json` the translation); keys typed from `en.json` | JSON is what translation tools and contributors handle; typed keys turn a missing or misspelt key into a type error; plurals follow `Intl.PluralRules` |
+| Language | The device's language when Studio has it, else English. A choice in the account menu, or before sign-in in the footer, overrides it on this browser (`localStorage`). `<html lang>` follows | Works before sign-in, without an account setting in Core yet |
+| Formats | `Intl` with the device's own variant of the language (en-GB, de-AT), else en-US or de-DE; React Aria gets the same locale through `I18nProvider` | Times and numbers look the way the person is used to |
+| German voice | "du", chosen by the product owner | A personal home cinema, and the tone Apple's German apps use |
+| Text from Core | Core writes problem `detail` and field messages in English. Studio maps the `code`; in German, an unmapped detail becomes Studio's own sentence. The problem code stays visible | No English sentences in a German interface; support still sees the code |
+| Guards | Unit tests fail on readable text written straight into a component, on a German catalog that lacks a key, a placeholder or markup, and on formal address in German. A browser test runs setup, sign-in, the PIN and the overview in German at every size for overflow and axe | Translations stay complete as screens are added |
+| Gallery | The design-system gallery stays in English, marked `lang="en"`, with a German note | It documents tokens and code, like the rest of the developer documentation |
+
 ## Alternatives considered
 
 - Next.js: server rendering adds a Node runtime to every installation without
@@ -100,6 +115,10 @@ layouts, looping pulses, filler copy) became section 8 of `docs/design/DESIGN_SY
   types, which the baseline decision rules out.
 - Bearer tokens in `localStorage` for the browser: rejected; any script
   injection could read them. Core's cookie mode keeps them `HttpOnly`.
+- FormatJS (react-intl) and Lingui for translations: both solid. FormatJS needs
+  ICU message syntax for every string and a larger runtime; Lingui needs a
+  compiler plugin in the build. Typed TypeScript catalogs without a library
+  were also considered; they are harder for translators and tools to edit.
 
 ## Consequences
 

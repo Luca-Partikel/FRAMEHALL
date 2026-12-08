@@ -1,9 +1,10 @@
 import { type SyntheticEvent, useState } from "react";
+import { Trans, useTranslation } from "react-i18next";
 import { Form } from "react-aria-components";
 import { Navigate, useNavigate } from "react-router";
 
 import { fieldErrors, useSetup, useSetupStatus } from "../../api/auth";
-import { ApiProblem, describeError } from "../../api/problem";
+import { ApiProblem, coreText, describeError } from "../../api/problem";
 import { StartupScreen } from "../../app/StartupScreen";
 import { usePageTitle } from "../../app/use-page-title";
 import { playStart, prepareStart, startTarget } from "../../brand/start";
@@ -22,7 +23,8 @@ const ADMIN_PASSWORD_MIN = 15;
  * then they create the first administrator, who is signed in right away.
  */
 export function SetupPage() {
-  usePageTitle("Set up FRAMEHALL");
+  const { t } = useTranslation();
+  usePageTitle(t("setup.pageTitle"));
   const navigate = useNavigate();
   const status = useSetupStatus();
   const setup = useSetup();
@@ -39,7 +41,7 @@ export function SetupPage() {
   if (status.error && !status.data) {
     const message = describeError(status.error);
     return (
-      <AuthLayout title="Set up your server.">
+      <AuthLayout title={t("setup.title")}>
         <ErrorState
           title={message.title}
           description={message.description}
@@ -51,13 +53,7 @@ export function SetupPage() {
     );
   }
   if (!status.data.setup_required && !setup.isSuccess) {
-    return (
-      <Navigate
-        to="/sign-in"
-        replace
-        state={{ notice: "This server is already set up. Sign in with your account." }}
-      />
-    );
+    return <Navigate to="/sign-in" replace state={{ notice: t("setup.alreadySetUp") }} />;
   }
 
   const continueToAccount = (event: SyntheticEvent<HTMLFormElement>) => {
@@ -80,17 +76,21 @@ export function SetupPage() {
         onError: (error) => {
           if (!(error instanceof ApiProblem)) return;
           if (error.code === "invalid_setup_token") {
-            setTokenError(
-              "This setup token is not valid. Copy it again from the server, or create a new one with framehall setup-token.",
-            );
+            setTokenError(t("setup.tokenInvalid"));
             setStep(0);
             return;
           }
           if (error.code === "weak_password") {
-            setServerErrors({ password: error.detail ?? "Choose a stronger password." });
+            setServerErrors({ password: coreText(error.detail, t("password.weak")) });
             return;
           }
-          const fields = fieldErrors(error);
+          // Core words field messages in English: other languages get Studio's own sentence.
+          const fields = Object.fromEntries(
+            Object.entries(fieldErrors(error)).map(([field, message]) => [
+              field,
+              coreText(message, t("fields.invalid")),
+            ]),
+          );
           if (fields.setup_token) {
             setTokenError(fields.setup_token);
             setStep(0);
@@ -114,9 +114,9 @@ export function SetupPage() {
   if (step === 0) {
     return (
       <AuthLayout
-        context="First-run setup, step 1 of 2"
-        title="Set up your server."
-        description="Your server created a one-time setup token when it started. Entering it proves that you run this server."
+        context={t("setup.step", { step: 1, total: 2 })}
+        title={t("setup.title")}
+        description={t("setup.tokenText")}
       >
         <Form
           onSubmit={continueToAccount}
@@ -124,7 +124,7 @@ export function SetupPage() {
           className="flex flex-col gap-5"
         >
           <TextField
-            label="Setup token"
+            label={t("setup.token")}
             name="setup_token"
             value={token}
             onChange={(value) => {
@@ -135,16 +135,14 @@ export function SetupPage() {
             verbatim
             isRequired
             description={
-              <>
-                It is in the file <code className="font-mono">setup-token</code> in the
-                server&apos;s configuration folder. Running{" "}
-                <code className="font-mono">framehall setup-token</code> on the server prints a new
-                one.
-              </>
+              <Trans
+                i18nKey="setup.tokenHelp"
+                components={{ code: <code className="font-mono" /> }}
+              />
             }
           />
           <Button type="submit" variant="primary" size="lg" className="mt-2 w-full">
-            Continue
+            {t("common.continue")}
           </Button>
         </Form>
       </AuthLayout>
@@ -153,9 +151,9 @@ export function SetupPage() {
 
   return (
     <AuthLayout
-      context="First-run setup, step 2 of 2"
-      title="Create the administrator."
-      description="This account manages the server, its users and its libraries. You can add more accounts later."
+      context={t("setup.step", { step: 2, total: 2 })}
+      title={t("setup.adminTitle")}
+      description={t("setup.adminText")}
     >
       <Form
         onSubmit={createAccount}
@@ -164,31 +162,27 @@ export function SetupPage() {
       >
         {failure && <FormAlert title={failure.title}>{failure.description}</FormAlert>}
         <TextField
-          label="Username"
+          label={t("setup.username")}
           name="username"
           value={username}
           onChange={setUsername}
           autoComplete="username"
           verbatim
           isRequired
-          validate={(value) =>
-            USERNAME.test(value.trim())
-              ? null
-              : "Use 3 to 32 letters, digits, dots, hyphens or underscores."
-          }
-          description="3 to 32 letters, digits, dots, hyphens or underscores. You sign in with it."
+          validate={(value) => (USERNAME.test(value.trim()) ? null : t("setup.usernameRule"))}
+          description={t("setup.usernameHelp")}
         />
         <TextField
-          label="Your name"
+          label={t("setup.displayName")}
           name="display_name"
           value={displayName}
           onChange={setDisplayName}
           autoComplete="name"
           maxLength={50}
-          description="Shown on your profile. Leave it empty to use the username."
+          description={t("setup.displayNameHelp")}
         />
         <PasswordField
-          label="Password"
+          label={t("setup.password")}
           name="password"
           value={password}
           onChange={setPassword}
@@ -197,18 +191,18 @@ export function SetupPage() {
           validate={(value) =>
             value.length >= ADMIN_PASSWORD_MIN
               ? null
-              : `Use at least ${ADMIN_PASSWORD_MIN} characters.`
+              : t("password.tooShort", { count: ADMIN_PASSWORD_MIN })
           }
-          description="At least 15 characters. A few unrelated words work well. Avoid common passwords, your username and the server's name."
+          description={t("setup.passwordHelp", { count: ADMIN_PASSWORD_MIN })}
         />
         <PasswordField
-          label="Repeat the password"
+          label={t("setup.repeatPassword")}
           name="confirmation"
           value={confirmation}
           onChange={setConfirmation}
           autoComplete="new-password"
           isRequired
-          validate={(value) => (value === password ? null : "The passwords do not match.")}
+          validate={(value) => (value === password ? null : t("password.mismatch"))}
         />
         <div className="mt-2 flex flex-col-reverse gap-3 sm:flex-row">
           <Button
@@ -219,17 +213,17 @@ export function SetupPage() {
             }}
             isDisabled={setup.isPending}
           >
-            Back
+            {t("common.back")}
           </Button>
           <Button
             type="submit"
             variant="primary"
             size="lg"
             isPending={setup.isPending}
-            pendingLabel="Creating the account"
+            pendingLabel={t("setup.submitting")}
             className="flex-1"
           >
-            Create account and sign in
+            {t("setup.submit")}
           </Button>
         </div>
       </Form>
