@@ -21,7 +21,6 @@ _RANGE: Final = re.compile(r"([0-9]{4})\s*(?:-|\u2013|bis|to)\s*([0-9]{4})")
 _DECADE: Final = re.compile(
     r"(?:années\s+|annees\s+)?'?([0-9]{2}|[0-9]{4})(?:'?s|er(?:\s+jahre)?)?",
 )
-_TITLE_YEAR: Final = re.compile(r"^(?P<title>.+?)[\s.]*[(\[]?(?P<year>[0-9]{4})[)\]]?$")
 
 
 def _plausible(year: int) -> bool:
@@ -68,10 +67,17 @@ def split_title_year(query: str) -> tuple[str, int | None]:
     A query that is only a year stays a title: ``2012`` is a film too.
     """
     text = " ".join(query[:_MAX_QUERY].split())
-    match = _TITLE_YEAR.fullmatch(text)
-    if match is not None:
-        title = match.group("title").strip(" -.([")
-        year = int(match.group("year"))
+    # Read from the end, without a regular expression: a lazy title followed by
+    # optional separators backtracks in quadratic time on long queries.
+    end = len(text) - 1 if text.endswith((")", "]")) else len(text)
+    start = end - 4
+    digits = text[start:end] if start >= 1 else ""
+    if len(digits) == 4 and all("0" <= char <= "9" for char in digits):
+        cut = start - 1 if text[start - 1] in "([" else start
+        while cut > 0 and (text[cut - 1].isspace() or text[cut - 1] == "."):
+            cut -= 1
+        title = text[: max(cut, 1)].strip(" -.([")
+        year = int(digits)
         if title and _plausible(year):
             return title, year
     return text, None
