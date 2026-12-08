@@ -48,6 +48,7 @@ from framehall_installer.plan.settings import (
     metadata_locale,
 )
 from framehall_installer.plan.state import InstallStatus, StateError, load_state
+from framehall_installer.plan.tmdb import TmdbKeyError, read_tmdb_key_file
 from framehall_installer.unattended import run_unattended
 
 RECORDING_NOTICE = (
@@ -133,6 +134,12 @@ def build_parser() -> argparse.ArgumentParser:
         type=_metadata_language,
         metavar="LANG",
         help="language of titles and overviews, such as de or de-DE (default: from the locale)",
+    )
+    options.add_argument(
+        "--tmdb-key-file",
+        metavar="FILE",
+        help="file with the TMDB API read access token or API key to store (never shown); "
+        "also with --resume",
     )
     options.add_argument(
         "--metadata-country",
@@ -255,6 +262,15 @@ def _install(args: argparse.Namespace) -> int:
         return _fail("--reuse-data is for --yes")
     if args.show_setup_token and not unattended:
         return _fail("--show-setup-token is for --yes and --resume (the screen shows the token)")
+    if args.tmdb_key_file and not unattended:
+        return _fail("--tmdb-key-file is for --yes and --resume (the interactive installer asks)")
+    tmdb_key = None
+    if args.tmdb_key_file:
+        try:
+            tmdb_key = read_tmdb_key_file(args.tmdb_key_file)
+        except (OSError, TmdbKeyError) as exc:
+            reason = exc.strerror if isinstance(exc, OSError) and exc.strerror else exc
+            return _fail(f"--tmdb-key-file {args.tmdb_key_file}: {reason}")
     if not preview and os.geteuid() != 0:
         return _fail("installing needs root: run it with sudo, or look around with --preview")
 
@@ -336,6 +352,7 @@ def _install(args: argparse.Namespace) -> int:
             reuse_data=args.reuse_data,
             ownership=ownership,
             show_setup_token=args.show_setup_token,
+            tmdb_key=tmdb_key,
         )
 
     # Textual loads only for the interactive installer.

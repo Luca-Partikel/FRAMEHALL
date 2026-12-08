@@ -6,11 +6,15 @@
 #      curl against the CA under a host name and the IP address
 #   2. a second installation is refused
 #   3. an interrupted installation continues with --resume
-#   4. direct mode with plain HTTP and an existing media directory, and a
-#      server name with $ and # that Compose must pass on literally
-#   5. a data directory that another user owns is refused before any change
+#   4. tmdb-key stores a TMDB key, Core and the metadata worker get it, and
+#      removes it again
+#   5. direct mode with plain HTTP and an existing media directory, a
+#      server name with $ and # that Compose must pass on literally, and a
+#      TMDB key from --tmdb-key-file
+#   6. a data directory that another user owns is refused before any change
 # Every run checks the state file, the log file and that the setup token,
-# when Core creates one, reaches neither the log nor the unattended output.
+# when Core creates one, reaches neither the log nor the unattended output;
+# a TMDB key reaches neither of them either.
 #
 # Usage (as root, on a VM or a CI runner you can throw away):
 #   docker build --tag framehall-core:local core/
@@ -39,6 +43,29 @@ check_token_not_shown() {
     grep -qF "Setup token: in $token_file" "$1" || fail "the output does not name $token_file"
     echo "setup token kept in $token_file, not printed or logged"
 }
+
+key_file=$data_root/config/secrets/tmdb_api_key
+# check_tmdb_key KEY OUTPUT...: the file, Core and the metadata worker hold KEY
+# (empty: no key), and neither the log nor the OUTPUT files show it.
+check_tmdb_key() {
+    expected=$1
+    shift
+    [ "$(stat -c '%u %a' "$key_file")" = "10001 400" ] ||
+        fail "$key_file is not a file of uid 10001 with mode 0400"
+    [ "$(cat "$key_file")" = "$expected" ] || fail "$key_file does not hold the expected key"
+    for service in core metadata; do
+        [ "$(docker exec "framehall-$service-1" cat /run/secrets/tmdb_api_key)" = "$expected" ] ||
+            fail "$service does not read the expected key"
+    done
+    [ -z "$expected" ] && return 0
+    for file in "$install_log" "$@"; do
+        if grep -qF "$expected" "$file"; then fail "the TMDB key is in $file"; fi
+    done
+}
+
+# Made up, in the two forms TMDB hands out; Core checks only the form.
+tmdb_token=eyJhbGciOiJIUzI1NiJ9.eyJhdWQiOiJmcmFtZWhhbGwtZTJlIn0.ZTJlLXNpZ25hdHVyZS1vbmx5
+tmdb_api_key=0123456789abcdef0123456789abcdef
 
 log "1. unattended installation with HTTPS"
 # The metadata language and country come from the locale.
@@ -87,7 +114,7 @@ docker inspect framehall-metadata-1 --format '{{range .Config.Env}}{{println .}}
     fail "the metadata worker is not running"
 [ "$(stat -c '%u %a %s' "$data_root/config/secrets/tmdb_api_key")" = "10001 400 0" ] ||
     fail "config/secrets/tmdb_api_key is not an empty file of uid 10001 with mode 0400"
-grep -qF 'TMDB API key' "$work/install.out" || fail "the summary does not say how to add a TMDB key"
+grep -qF 'tmdb-key --yes' "$work/install.out" || fail "the summary does not say how to add a TMDB key"
 echo "metadata worker running with de-DE and DE, empty TMDB key file"
 
 log "2. a second installation is refused"
@@ -114,14 +141,45 @@ grep -q '^FRAMEHALL is installed and ready\.$' "$work/resume.out" || fail "resum
 check_state complete
 check_ready https://127.0.0.1/health/ready --cacert "$ca"
 
-log "4. direct mode with plain HTTP and an existing media directory"
+log "4. tmdb-key stores a TMDB key and removes it again"
+tmdb_key() {
+    framehall_installer tmdb-key --deploy-dir "$repo/deploy" "$@"
+}
+code=0
+tmdb_key </dev/null >"$work/tmdb-show.out" 2>&1 || code=$?
+[ "$code" = 3 ] || { cat "$work/tmdb-show.out"; fail "tmdb-key without --yes ended with $code, not 3"; }
+grep -qF 'Restart Core and the metadata worker' "$work/tmdb-show.out" ||
+    fail "tmdb-key without --yes does not say what it does"
+check_tmdb_key ""
+core_before=$(docker inspect framehall-core-1 --format '{{.Id}}')
+printf '%s\n' "$tmdb_token" | tmdb_key --yes | tee "$work/tmdb-key.out"
+check_tmdb_key "$tmdb_token" "$work/tmdb-key.out"
+[ "$(docker inspect framehall-core-1 --format '{{.Id}}')" != "$core_before" ] ||
+    fail "Core was not recreated"
+check_ready https://127.0.0.1/health/ready --cacert "$ca"
+(umask 077 && printf '%s\n' "$tmdb_api_key" >"$work/tmdb-api-key")
+tmdb_key --yes --file "$work/tmdb-api-key" | tee "$work/tmdb-key-file.out"
+check_tmdb_key "$tmdb_api_key" "$work/tmdb-key-file.out"
+if printf 'not-a-tmdb-key\n' | tmdb_key --yes >"$work/tmdb-wrong.out" 2>&1; then
+    fail "tmdb-key accepted a wrong key"
+fi
+if grep -qF 'not-a-tmdb-key' "$work/tmdb-wrong.out"; then fail "tmdb-key repeats a wrong key"; fi
+check_tmdb_key "$tmdb_api_key"
+tmdb_key --yes --remove | tee "$work/tmdb-remove.out"
+[ "$(stat -c %s "$key_file")" = 0 ] || fail "--remove did not empty $key_file"
+check_tmdb_key ""
+check_ready https://127.0.0.1/health/ready --cacert "$ca"
+echo "tmdb-key stored a token and an API key for Core and the metadata worker, refused a wrong one, removed it"
+
+log "5. direct mode with plain HTTP, an existing media directory and a TMDB key file"
 remove_installation
 mkdir -p /srv/framehall-e2e-media/movies
+(umask 077 && printf '%s\n' "$tmdb_token" >"$work/tmdb-token")
 # shellcheck disable=SC2016 # the $ is meant literally
 server_name='Kino $HOME #1'
 installer --yes --data-root "$data_root" --image "$image" --access direct --core-port 8080 \
     --allow-plain-http --media-root /srv/framehall-e2e-media --server-name "$server_name" \
-    --metadata-language fr --metadata-country fr |
+    --metadata-language fr --metadata-country fr --tmdb-key-file "$work/tmdb-token" |
     tee "$work/direct.out"
 grep -q '^FRAMEHALL is installed and ready\.$' "$work/direct.out" || fail "direct mode failed"
 check_state complete
@@ -139,8 +197,11 @@ for line in "FRAMEHALL_METADATA_LANGUAGE='fr'" "FRAMEHALL_METADATA_COUNTRY='FR'"
     grep -qx "$line" "$data_root/config/compose/.env" || fail "the .env does not have the metadata language and country from the options"
 done
 echo "metadata language and country from the options: fr, FR"
+check_tmdb_key "$tmdb_token" "$work/direct.out"
+if grep -qF 'tmdb-key --yes' "$work/direct.out"; then fail "the summary asks for a TMDB key that was given"; fi
+echo "TMDB key from --tmdb-key-file stored for Core and the metadata worker, not printed or logged"
 
-log "5. a data directory that another user owns is refused"
+log "6. a data directory that another user owns is refused"
 remove_installation
 mkdir "$data_root"
 chown 65534:65534 "$data_root"
@@ -152,4 +213,4 @@ grep -q "Not safe for the installer, which runs as root: $data_root belongs to u
 [ -z "$(ls -A "$data_root")" ] || fail "the installer changed $data_root before refusing"
 echo "refused: $data_root belongs to uid 65534"
 
-log "PASS: installed, refused a second installation, resumed, direct mode, refused a foreign data directory"
+log "PASS: installed, refused a second installation, resumed, TMDB key stored and removed, direct mode with a key file, refused a foreign data directory"

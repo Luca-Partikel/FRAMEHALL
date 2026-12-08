@@ -9,11 +9,12 @@
   │ Access           HTTPS on port 443, HTTP 80 redirects                                      │
   │ Addresses        1d007dee16b5, 172.17.0.2                                                  │
   │ Certificates     FRAMEHALL's own certificate authority                                     │
+  │ Details          en, age ratings US, no TMDB key (shows only, from TVmaze)                 │
   │ Core image       framehall-core:local                                                      │
   ╰────────────────────────────────────────────────────────────────────────────────────────────╯
 
-  Findings
-  ! The installer runs inside a container (docker).                                             ▄▄
+  Findings                                                                                      ▅▅
+  ! The installer runs inside a container (docker).
     Install FRAMEHALL on the host or in a virtual machine.
   i Certificates come from FRAMEHALL's own certificate authority.
     Each device trusts its root certificate once; the installer shows where to find it.
@@ -26,7 +27,6 @@
      - Generate the database and Valkey passwords (256 bits each) into config/secrets, readable
        only by the service that uses them and never shown or logged
      - Nothing that already exists is changed
-  2. Write the Compose project to /srv/framehall/config/compose
 
                                                                 ▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔  ▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
                                                                       Back          Run preview

@@ -65,11 +65,10 @@ from framehall_installer.plan.state import (
     StateError,
     save_state,
 )
+from framehall_installer.plan.tmdb import CORE_UID, has_tmdb_key, write_tmdb_key
 
 # Written by Core while no administrator exists (a path, not a secret).
 SETUP_TOKEN_FILE = "config/core/setup-token"  # noqa: S105
-# Created empty by init-data-root.sh; empty means no key (only TVmaze answers).
-TMDB_KEY_FILE = "config/secrets/tmdb_api_key"
 START_WAIT_SECONDS = 300
 READY_RETRY_SECONDS = 2.0
 
@@ -108,6 +107,7 @@ class DeployRunner:
         system_root: str = "/",
         data_root_check: OwnershipCheck = data_root_problems,
         bundle_check: OwnershipCheck = bundle_problems,
+        secret_owner: int = CORE_UID,
     ) -> None:
         self._report = report
         self._bundle_path = bundle
@@ -124,6 +124,8 @@ class DeployRunner:
         self._system_root = system_root
         self._data_root_check = data_root_check
         self._bundle_check = bundle_check
+        # Owner of the TMDB key file (tests run without root).
+        self._secret_owner = secret_owner
 
     # -- running -----------------------------------------------------------
 
@@ -252,6 +254,9 @@ class DeployRunner:
         # With the media directory, the script also creates its import root.
         argv = ["sh", str(script), plan.settings.data_root, *([media] if media else [])]
         self._commands.run(argv, on_line=log, timeout=120)
+        if plan.tmdb_key:
+            path = write_tmdb_key(plan.settings.data_root, plan.tmdb_key, owner=self._secret_owner)
+            log(f"stored   {path} (the TMDB key)")
 
     def _write_project(self, plan: Plan, log: Log, directory: str | None = None) -> None:
         for written in write_project(plan, self._bundle(), directory):
@@ -380,11 +385,11 @@ class DeployRunner:
                 )
         if plan.settings.access is AccessMode.DIRECT and plan.settings.allow_plain_http:
             notes.append("Plain HTTP is allowed: passwords cross the network unencrypted.")
-        if not _has_tmdb_key(f"{root}/{TMDB_KEY_FILE}"):
+        if not has_tmdb_key(root):
             notes.append(
-                "Movies get details and covers only with a TMDB API key (free at "
-                "themoviedb.org); shows get them from TVmaze without one. To add a key, see "
-                '"Metadata providers" in docs/DEPLOYMENT.md.'
+                "Movies get details and covers only with a TMDB key (free at "
+                "themoviedb.org); shows get them from TVmaze without one. To add a key "
+                "later: sudo framehall-installer tmdb-key --yes"
             )
         return Outcome(
             access_urls=plan.access_urls,
@@ -408,11 +413,3 @@ class DeployRunner:
             ),
             self._state_path,
         )
-
-
-def _has_tmdb_key(path: str) -> bool:
-    """Whether the TMDB key file holds anything; never says what."""
-    try:
-        return bool(Path(path).read_text(encoding="utf-8").strip())
-    except (OSError, UnicodeDecodeError):
-        return False

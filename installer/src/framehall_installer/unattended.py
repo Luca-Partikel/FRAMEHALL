@@ -90,6 +90,7 @@ def run_unattended(
     reuse_data: bool = False,
     ownership: Ownership | None = None,
     show_setup_token: bool = False,
+    tmdb_key: str | None = None,
     out: TextIO | None = None,
 ) -> int:
     stream = out or sys.stdout
@@ -104,7 +105,7 @@ def run_unattended(
     say("Findings:")
     for line in format_findings(findings):
         say(line)
-    plan = build_plan(settings, report)
+    plan = build_plan(settings, report, tmdb_key=tmdb_key)
     say()
     say("Plan:")
     for line in format_plan(plan):

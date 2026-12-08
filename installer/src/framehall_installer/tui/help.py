@@ -78,6 +78,24 @@ proxy you already run (enter its address), or allow plain HTTP. Plain HTTP
 sends passwords unencrypted: anyone on the same network can read them.
 """
 
+METADATA = """
+# Movie and show details
+
+FRAMEHALL looks up titles, descriptions, cast and covers for your movies and
+shows. **TVmaze** answers for shows without a key. **TMDB** answers for movies
+and shows and needs a key, free with an account at themoviedb.org: under
+Settings, API, copy the **API read access token** (a long text that starts
+with `eyJ`). The 32-character API key works too.
+
+The key is stored in `config/secrets/tmdb_api_key`, readable only by Core and
+the metadata worker. It is never shown, logged or saved with the settings.
+Leave it empty to add it later with `sudo framehall-installer tmdb-key --yes`.
+
+**Language** of titles and descriptions, such as `de` or `de-DE`, and the
+**country** whose age ratings apply, such as `DE` for FSK ratings. They start
+from this system's locale.
+"""
+
 REVIEW = """
 # Review the plan
 

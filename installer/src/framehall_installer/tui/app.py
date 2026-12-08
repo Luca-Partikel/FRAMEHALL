@@ -37,6 +37,7 @@ from framehall_installer.tui.screens import (
     ConfirmScreen,
     HelpScreen,
     InstallerScreen,
+    MetadataScreen,
     NetworkScreen,
     ProgressScreen,
     ReviewScreen,
@@ -69,6 +70,9 @@ class InstallerApp(App[None]):
     ) -> None:
         super().__init__()
         self.locale = locale
+        # A TMDB key typed on the metadata screen: only for this run's plan,
+        # never saved with the settings.
+        self.tmdb_key: str | None = None
         self.report = report
         self.measure = measure
         self.ownership = ownership
@@ -108,7 +112,7 @@ class InstallerApp(App[None]):
         if self.settings.mode is InstallMode.ADVANCED:
             self.push_screen(StorageScreen())
         else:
-            self.push_screen(ReviewScreen())
+            self.push_screen(MetadataScreen())
 
     # --- state ------------------------------------------------------------------
     def settings_findings(self, topic: Topic | None = None) -> tuple[Finding, ...]:
@@ -125,7 +129,7 @@ class InstallerApp(App[None]):
         return (*self.system_findings, *self.settings_findings())
 
     def plan(self) -> Plan:
-        return build_plan(self.settings, self.report)
+        return build_plan(self.settings, self.report, tmdb_key=self.tmdb_key)
 
     # --- actions ------------------------------------------------------------------
     def action_help(self) -> None:
@@ -157,6 +161,7 @@ class InstallerApp(App[None]):
 
 __all__ = [
     "InstallerApp",
+    "MetadataScreen",
     "NetworkScreen",
     "ProgressScreen",
     "ReviewScreen",

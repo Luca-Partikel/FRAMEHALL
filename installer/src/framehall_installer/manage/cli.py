@@ -1,16 +1,17 @@
 """Command line of the maintenance operations.
 
-backup, backups, restore, update, rollback, repair and uninstall act on the
-installation recorded in the installer's state file, with its saved
-settings, and print and log the same way as ``install --yes``. Commands that
-stop FRAMEHALL or replace data show what they will do and need ``--yes``.
-diagnose only reads.
+backup, backups, restore, update, rollback, repair, tmdb-key and uninstall
+act on the installation recorded in the installer's state file, with its
+saved settings, and print and log the same way as ``install --yes``.
+Commands that stop FRAMEHALL or replace data show what they will do and need
+``--yes``. diagnose only reads.
 """
 
 from __future__ import annotations
 
 import argparse
 import dataclasses
+import getpass
 import os
 import sys
 from collections.abc import Callable, Sequence
@@ -25,10 +26,11 @@ from framehall_installer.manage.maintenance import (
     repair_operation,
     uninstall_operation,
 )
+from framehall_installer.manage.metadata import compose_services, tmdb_key_operation
 from framehall_installer.manage.operation import Operation, run_operation
 from framehall_installer.manage.restore import backup_operation, restore_operation
 from framehall_installer.manage.update import project_changes, update_operation
-from framehall_installer.plan.commands import LocalCommands
+from framehall_installer.plan.commands import CommandFailedError, LocalCommands
 from framehall_installer.plan.executor import DeployRunner
 from framehall_installer.plan.ownership import bundle_hint, bundle_problems, data_root_problems
 from framehall_installer.plan.plan import build_plan, env_problems
@@ -37,6 +39,12 @@ from framehall_installer.plan.ready import check_ready
 from framehall_installer.plan.runlog import LOG_PATH
 from framehall_installer.plan.runner import RunEvent
 from framehall_installer.plan.state import InstallStatus, StateError, load_state
+from framehall_installer.plan.tmdb import (
+    MAX_KEY_FILE_BYTES,
+    TmdbKeyError,
+    check_tmdb_key,
+    read_tmdb_key_file,
+)
 from framehall_installer.unattended import EXIT_BLOCKED, EXIT_FAILED, EXIT_OK, event_printer
 
 DefaultBundle = Callable[[], str | None]
@@ -93,6 +101,20 @@ def add_parsers(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> Non
     )
     repair.add_argument("--yes", action="store_true", help="repair without asking")
     _deploy_dir(repair)
+
+    tmdb = sub.add_parser(
+        "tmdb-key",
+        help="store the TMDB key for movie details and covers (restarts Core and the "
+        "metadata worker)",
+    )
+    tmdb.add_argument(
+        "--file", metavar="FILE", help="read the key from FILE (default: ask, or standard input)"
+    )
+    tmdb.add_argument(
+        "--remove", action="store_true", help="remove the key: only TVmaze answers (shows)"
+    )
+    tmdb.add_argument("--yes", action="store_true", help="store it without asking")
+    _deploy_dir(tmdb)
 
     diagnostics = sub.add_parser("diagnose", help="check the installation (read-only)")
     diagnostics.add_argument(
@@ -345,6 +367,56 @@ def repair_command(args: argparse.Namespace, default_bundle: DefaultBundle) -> i
     return confirm_or_show(repair_operation(installation), args, notes)
 
 
+KEY_PROMPT = "TMDB API read access token (starts with eyJ) or API key: "
+
+
+def read_key(stream: TextIO, ask: Callable[[str], str]) -> str:
+    """The key typed at a terminal (not shown), else the first line of ``stream``."""
+    if stream.isatty():
+        return ask(KEY_PROMPT)
+    return stream.readline(MAX_KEY_FILE_BYTES + 1)
+
+
+def tmdb_key_command(
+    args: argparse.Namespace,
+    default_bundle: DefaultBundle,
+    *,
+    stream: TextIO | None = None,
+    ask: Callable[[str], str] | None = None,
+) -> int:
+    if args.remove and args.file:
+        return _fail("--remove takes no --file")
+    installation, problem = load_installation(args, default_bundle)
+    if installation is None:
+        return _fail(problem or "no installation")
+    try:
+        services = compose_services(installation)
+    except CommandFailedError as exc:
+        return _fail(f"cannot read the Compose project in {installation.compose_dir}: {exc}")
+    if "metadata" not in services:
+        return _fail(
+            "this installation has no metadata worker yet: run 'update' with this installer "
+            "first, then this again"
+        )
+    if not args.yes:
+        # What it would do; the key is asked for only with --yes.
+        print_tasks(tmdb_key_operation(installation, None if args.remove else "-"), print)
+        print("Core and the metadata worker restart: Core does not answer for a few seconds.")
+        print("Run again with --yes to go ahead.")
+        return EXIT_BLOCKED
+    key = None
+    if not args.remove:
+        try:
+            if args.file:
+                key = read_tmdb_key_file(args.file)
+            else:
+                key = check_tmdb_key(read_key(stream or sys.stdin, ask or getpass.getpass))
+        except (OSError, TmdbKeyError) as exc:
+            reason = exc.strerror if isinstance(exc, OSError) and exc.strerror else exc
+            return _fail(f"the TMDB key{f' in {args.file}' if args.file else ''}: {reason}")
+    return run_printed(tmdb_key_operation(installation, key))
+
+
 def diagnose_command(args: argparse.Namespace, default_bundle: DefaultBundle) -> int:
     if os.geteuid() != 0:
         return _fail("this needs root: run it with sudo")
@@ -408,6 +480,7 @@ COMMANDS = {
     "repair": repair_command,
     "restore": restore_command,
     "rollback": rollback_command,
+    "tmdb-key": tmdb_key_command,
     "uninstall": uninstall_command,
     "update": update_command,
 }

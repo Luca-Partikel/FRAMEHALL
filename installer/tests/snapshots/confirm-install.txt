@@ -9,24 +9,24 @@
   │ Access           HTTPS on port 443, HTTP 80 redirects                                      │
   │ Addresses        1d007dee16b5, 172.17.0.2                                                  │
   │ Certificates  █▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀█             │
-  │ Core image    █                                                              █             │
-  ╰───────────────█  Install FRAMEHALL now?                                      █─────────────╯
-                  █                                                              █
-  Findings        █  The installer creates what is missing in /srv/framehall,    █
-  ! The installer █  starts FRAMEHALL's containers on ports 80, 443. The log is  █              ▄▄
-    Install FRAMEH█  /var/log/framehall-installer.log; an interrupted run can    █
-  i Certificates c█  continue later.                                             █
-    Each device tr█                                                              █d it.
-                  █                          ▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔  ▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔  █
-  Steps           █                               Cancel           Install       █
-  1. Prepare /srv/█                          ▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁  ▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁  █
-     - Create the █                                                              █a, transcode,
-       cache, sour█▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄█
+  │ Details       █                                                              █             │
+  │ Core image    █  Install FRAMEHALL now?                                      █             │
+  ╰───────────────█                                                              █─────────────╯
+                  █  The installer creates what is missing in /srv/framehall,    █
+  Findings        █  starts FRAMEHALL's containers on ports 80, 443. The log is  █              ▅▅
+  ! The installer █  /var/log/framehall-installer.log; an interrupted run can    █
+    Install FRAMEH█  continue later.                                             █
+  i Certificates c█                                                              █
+    Each device tr█                          ▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔  ▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔  █d it.
+                  █                               Cancel           Install       █
+  Steps           █                          ▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁  ▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁  █
+  1. Prepare /srv/█                                                              █
+     - Create the █▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄█a, transcode,
+       cache, sources, backups, logs), each owned by the service that uses it
      - Media directory: /srv/framehall/media
      - Generate the database and Valkey passwords (256 bits each) into config/secrets, readable
        only by the service that uses them and never shown or logged
      - Nothing that already exists is changed
-  2. Write the Compose project to /srv/framehall/config/compose
 
                                                                 ▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔  ▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
                                                                       Back            Install

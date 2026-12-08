@@ -21,13 +21,18 @@ async def _system_data_root(pilot: Pilot[None]) -> None:
     field.value = "/etc/framehall"
 
 
+async def _wrong_key(pilot: Pilot[None]) -> None:
+    field = pilot.app.screen.query_one("#tmdb-key", Input)
+    field.value = "not-a-key"
+
+
 SCREENS: dict[str, list[Step]] = {
     "welcome": [],
     "system-check": ["#check"],
     "system-in-flow": ["#standard"],
-    "review-standard": ["#standard", "#continue"],
-    "review-standard-end": ["#standard", "#continue", "key:end"],
-    "progress-finished": ["#standard", "#continue", "#install"],
+    "review-standard": ["#standard", "#continue", "#continue"],
+    "review-standard-end": ["#standard", "#continue", "#continue", "key:end"],
+    "progress-finished": ["#standard", "#continue", "#continue", "#install"],
     "storage": ["#advanced", "#continue"],
     "storage-system-directory": ["#advanced", "#continue", _system_data_root],
     "network-https": ["#advanced", "#continue", "#continue"],
@@ -43,7 +48,10 @@ SCREENS: dict[str, list[Step]] = {
         "#continue",
         _direct_with_plain_http,
         "#continue",
+        "#continue",
     ],
+    "metadata": ["#standard", "#continue"],
+    "metadata-wrong-key": ["#standard", "#continue", _wrong_key],
     "help-network": ["#advanced", "#continue", "#continue", "key:f1"],
     "quit-confirmation": ["key:ctrl+q"],
 }
@@ -70,4 +78,6 @@ def test_screen_existing_installation() -> None:
 
 def test_screen_blocked_review() -> None:
     app = make_app(system="ubuntu-24.04-minimal.json", change={"running_as_root": False})
-    assert_snapshot("review-blocked-not-root", run_app(app, ["#standard", "#continue"]))
+    assert_snapshot(
+        "review-blocked-not-root", run_app(app, ["#standard", "#continue", "#continue"])
+    )

@@ -66,6 +66,16 @@ installation**.
   reverse proxy or with plain HTTP as an explicit opt-in).
 - **Check this system** only shows what the installer found.
 
+Both kinds of installation then ask about movie and show details: the
+optional TMDB key, the language of titles and descriptions and the country
+whose age ratings apply. Language and country are proposed from the locale
+the installer runs in (`de_DE.UTF-8` gives `de-DE` and `DE`). TVmaze covers
+shows without a key; TMDB, for movies, needs one, free with an account at
+themoviedb.org under Settings, API. Paste the **API read access token** (the
+long one that starts with `eyJ`; the 32-character API key works too). The
+field hides what you type; leave it empty to add the key later with
+[`tmdb-key`](#maintaining-an-installation).
+
 The review lists every finding: errors (with the fix) block the
 installation, warnings need attention. `F1` opens help for the current
 screen, `Escape` goes back and `Ctrl+Q` quits.
@@ -83,7 +93,9 @@ the complete plan and asks once more before it changes anything. Then it:
    `Downloads/` on the share for that uid first. Group or others may not
    write to it: mount an SMB share with `uid=10001,dir_mode=0750`. An existing `Downloads/`
    that belongs to someone else stops the installation: rename it if it
-   holds your own files,
+   holds your own files. A TMDB key goes to `config/secrets/tmdb_api_key`
+   (owner uid 10001, mode 0400: only Core and the metadata worker read it;
+   it is never shown or logged),
 3. writes the Compose project to `<data>/config/compose` (the files from
    `deploy/` and a `.env` from the settings),
 4. downloads the missing images (pinned by digest),
@@ -161,6 +173,8 @@ sudo env PYTHONPATH=src python3 -m framehall_installer install --yes \
     --site-address framehall.local --site-address 192.168.1.20
 sudo .venv/bin/framehall-installer install --yes --access direct --core-port 8080 \
     --trusted-proxy 192.168.1.5/32          # behind your own reverse proxy
+sudo .venv/bin/framehall-installer install --yes --tmdb-key-file /root/tmdb-token \
+    --metadata-language de --metadata-country AT
 sudo .venv/bin/framehall-installer install --help   # every option
 ```
 
@@ -171,6 +185,10 @@ The output of unattended runs often ends up in logs (cloud-init,
 configuration management, CI), so it names the file with the setup token
 (`Setup token: in <data>/config/core/setup-token (root only)`) instead of
 printing the token. `--show-setup-token` prints the token itself.
+
+`--tmdb-key-file FILE` reads the TMDB key from a file (one line), so it stays
+out of the command line and the shell history; the installer checks it
+before it changes anything and never prints it. Delete the file afterwards.
 
 ### Previewing
 
@@ -201,6 +219,7 @@ means "shown, not run").
 | `rollback [BACKUP]` | Goes back to the version and data of a before-update backup (the latest by default) |
 | `repair` | Runs the installation again with the saved settings; keeps the data and the version |
 | `diagnose [--output FILE]` | Checks the installation and says what is wrong and what to do (read-only) |
+| `tmdb-key [--file FILE \| --remove]` | Stores a new TMDB key, asked for without showing it (or from a file or standard input), or removes it; restarts Core and the metadata worker, which read it only when they start |
 | `uninstall` | Removes the containers and forgets the installation; `--remove-data` also deletes the data except media, downloads and backups |
 
 ```sh
@@ -208,7 +227,11 @@ sudo .venv/bin/framehall-installer backup
 sudo .venv/bin/framehall-installer backups
 sudo .venv/bin/framehall-installer update --image ghcr.io/example/framehall-core:1.1.0 --yes
 sudo .venv/bin/framehall-installer diagnose --output /root/framehall-report.txt
+sudo .venv/bin/framehall-installer tmdb-key --yes
 ```
+
+`tmdb-key` needs an installation with the metadata worker; after an
+installation from before it, run `update` with this installer first.
 
 ### Backups and restores
 

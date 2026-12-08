@@ -13,7 +13,7 @@
 
   Settings file config/compose/.env
   ╭────────────────────────────────────────────────────────────────────────────────────────────╮
-  │ # Written by the FRAMEHALL installer. Secrets are files in config/secrets/.                │▄▄
+  │ # Written by the FRAMEHALL installer. Secrets are files in config/secrets/.                │▃▃
   │ COMPOSE_FILE='compose.yaml:compose.caddy.yaml'                                             │
   │ FRAMEHALL_DATA_ROOT='/srv/framehall'                                                       │
   │ FRAMEHALL_IMAGE='framehall-core:local'                                                     │

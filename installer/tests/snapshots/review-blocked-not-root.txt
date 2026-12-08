@@ -9,9 +9,10 @@
   │ Access           HTTPS on port 443, HTTP 80 redirects                                      │
   │ Addresses        1834ad7c0b67, 172.17.0.2                                                  │
   │ Certificates     FRAMEHALL's own certificate authority                                     │
+  │ Details          en, age ratings US, no TMDB key (shows only, from TVmaze)                 │
   │ Core image       framehall-core:local                                                      │
-  ╰────────────────────────────────────────────────────────────────────────────────────────────╯
-                                                                                                ▄▄
+  ╰────────────────────────────────────────────────────────────────────────────────────────────╯▆▆
+
   Findings
   ✗ The installer is not running as root.
     Start it with sudo; it needs root to create directories and run Docker.
@@ -26,7 +27,6 @@
 
   Steps
   1. Install Docker Engine and the Compose plugin
-     - Add Docker's APT repository for noble with its signing key
 
                                                                 ▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔  ▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
                                                                       Back          Run preview
