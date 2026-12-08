@@ -228,6 +228,22 @@ def test_metadata_settings_are_checked(values: dict[str, str]) -> None:
     assert all("not-a-key" not in str(error["msg"]) for error in raised.value.errors())
 
 
+def test_an_empty_tmdb_key_file_means_no_key(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    key_file = tmp_path / "tmdb_api_key"
+    key_file.write_text("\n", encoding="utf-8")
+    monkeypatch.setenv("FRAMEHALL_DATABASE_URL", DB_URL)
+    monkeypatch.setenv("FRAMEHALL_TMDB_API_KEY_FILE", str(key_file))
+    settings = Settings()
+    assert settings.tmdb_api_key is None
+    assert settings.active_metadata_providers == ["tvmaze"]
+    assert settings.redacted()["tmdb_api_key"] is None
+    monkeypatch.delenv("FRAMEHALL_TMDB_API_KEY_FILE")
+    monkeypatch.setenv("FRAMEHALL_TMDB_API_KEY", "  ")
+    assert Settings().tmdb_api_key is None
+
+
 def test_a_tmdb_read_access_token_is_accepted() -> None:
     token = "eyJhbGciOiJIUzI1NiJ9.eyJhdWQiOiIwMTIzNDU2Nzg5In0.c2lnbmF0dXJlLXNpZ25hdHVyZQ"
     settings = Settings(database_url=DB_URL, tmdb_api_key=token)

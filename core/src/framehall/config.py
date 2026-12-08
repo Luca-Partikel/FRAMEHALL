@@ -189,8 +189,12 @@ class Settings(BaseSettings):
     @field_validator("tmdb_api_key")
     @classmethod
     def _check_tmdb_key(cls, value: SecretStr | None) -> SecretStr | None:
+        # An empty value or file means no key (the installer creates the
+        # secret file empty when the administrator gives none).
+        if value is None or not value.get_secret_value().strip():
+            return None
         # The message never repeats the value.
-        if value is not None and not _TMDB_KEY.fullmatch(value.get_secret_value().strip()):
+        if not _TMDB_KEY.fullmatch(value.get_secret_value().strip()):
             msg = "must be a TMDB API key (32 hex characters) or a read access token"
             raise ValueError(msg)
         return value

@@ -123,7 +123,7 @@ PostgreSQL advisory lock so concurrent starts do not race.
 | `FRAMEHALL_EVENTS_REVALIDATE_SECONDS` | `60` | How often an open event socket reads its session, role and profile again, also without an event (up to 3600) |
 | `FRAMEHALL_MEDIA_ROOTS` | `/srv/framehall/media` | Comma-separated absolute folders that libraries may use (at most 64). Library roots must lie inside one of them after resolving symbolic links. A folder that contains or lies inside FRAMEHALL's own data folders is ignored with a warning. Mount them read-only |
 | `FRAMEHALL_METADATA_PROVIDERS` | `tmdb,tvmaze` | Metadata providers asked for titles, artwork and people, in this order (comma-separated: `tmdb`, `tvmaze`); empty turns matching off. TMDB is used only with a key; TVmaze has shows only and needs none. Only the worker running the `metadata` queue contacts them |
-| `FRAMEHALL_TMDB_API_KEY_FILE` | – | File with a TMDB API key (32 hex characters) or API read access token; never logged or shown. Or `FRAMEHALL_TMDB_API_KEY` |
+| `FRAMEHALL_TMDB_API_KEY_FILE` | – | File with a TMDB API key (32 hex characters) or API read access token; never logged or shown. An empty file means no key. Or `FRAMEHALL_TMDB_API_KEY` |
 | `FRAMEHALL_METADATA_LANGUAGE` | `en` | Language of titles, overviews and posters (`de` or `de-DE`) |
 | `FRAMEHALL_METADATA_COUNTRY` | `US` | Country whose certification becomes the age rating (`DE`: FSK) |
 
