@@ -203,10 +203,26 @@ async def test_removing_a_root_removes_its_items_but_never_files(
         "item_count"
     ] == 2
 
-    response = await client.patch(
-        f"/api/v1/libraries/{library_id}", json={"roots": [str(media_dir / "a")]}, headers=admin
+    # Removing a root deletes like a library delete: it needs a recent password (LIB-4).
+    await execute(
+        db_engine, "UPDATE auth_sessions SET password_verified_at = now() - interval '11 minutes'"
     )
-    assert response.status_code == 200
+    path = f"/api/v1/libraries/{library_id}"
+    response = await client.patch(path, json={"roots": [str(media_dir / "a")]}, headers=admin)
+    assert (response.status_code, response.json()["code"]) == (403, "reauthentication_required")
+    # Adding a root and renaming need none.
+    (media_dir / "c").mkdir()
+    roots = [str(media_dir / name) for name in ("a", "b", "c")]
+    response = await client.patch(path, json={"roots": roots, "name": "Kino"}, headers=admin)
+    assert response.status_code == 200, response.text
+    assert await fetch_value(db_engine, "SELECT count(*) FROM media_items") == 2
+
+    response = await client.post(
+        "/api/v1/auth/reauthenticate", json={"password": PASSWORD}, headers=admin
+    )
+    assert response.status_code == 204
+    response = await client.patch(path, json={"roots": [str(media_dir / "a")]}, headers=admin)
+    assert response.status_code == 200, response.text
     assert response.json()["item_count"] == 1
     titles = await fetch_value(db_engine, "SELECT string_agg(title, ',') FROM media_items")
     assert titles == "Alpha"

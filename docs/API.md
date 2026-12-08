@@ -647,14 +647,14 @@ signed-in account lists libraries; everything else needs `libraries.manage`.
 | `GET /api/v1/libraries` | signed in | Every library, sorted by name; one page |
 | `POST /api/v1/libraries` | `libraries.manage` | `{name, kind, language?, roots: [path]}` → `201` and a first scan |
 | `GET /api/v1/libraries/{library_id}` | signed in | |
-| `PATCH /api/v1/libraries/{library_id}` | `libraries.manage` | `name`, `language`, `roots` (replaces them). Items of removed roots are removed from FRAMEHALL; added roots queue a scan |
+| `PATCH /api/v1/libraries/{library_id}` | `libraries.manage`; removing a root also needs the password confirmed within 10 minutes | `name`, `language`, `roots` (replaces them). Items of removed roots are removed from FRAMEHALL with their watch progress; added roots queue a scan |
 | `DELETE /api/v1/libraries/{library_id}` | `libraries.manage` and the password confirmed within 10 minutes | Removes its items, versions and watch progress; files are never touched. A queued or running scan is cancelled |
 | `POST /api/v1/libraries/{library_id}/scan?full=` | `libraries.manage` | `202 {"job_id"}`. One scan per library: while one is queued or running, the same job is returned. `full=true` analyses every file again |
 | `GET /api/v1/libraries/folders?path=&cursor=` | `libraries.manage` | Folder picker: `{"path", "parent", "folders": [{"name", "path"}], "next_cursor"}`. Without `path`, the media folders themselves. Folder names only, never files, at most 1,000 per page; hidden folders, links that leave the media folders and names that are not UTF-8 are left out |
 
 Errors: `404 library_not_found`, `409 library_name_taken` (names are unique
 ignoring case), `409 library_root_in_use`, `422 invalid_library_root`,
-`403 reauthentication_required` (delete).
+`403 reauthentication_required` (delete, or a change that removes a root).
 
 **Scanning.** A scan (job type `library.scan`, queue `media`) walks every
 root, analyses new and changed files with the Media Engine and reads file
