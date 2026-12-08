@@ -27,7 +27,7 @@ class MarkerSource(StrEnum):
 class Marker(BaseModel):
     """One range. Times are seconds from the start of the file."""
 
-    model_config = ConfigDict(frozen=True, extra="forbid")
+    model_config = ConfigDict(frozen=True, extra="forbid", allow_inf_nan=False)
 
     kind: MarkerKind
     start_seconds: float = Field(ge=0)

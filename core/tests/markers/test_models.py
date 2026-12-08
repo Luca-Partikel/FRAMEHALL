@@ -28,7 +28,16 @@ def test_marker_fields_and_duration() -> None:
 
 @pytest.mark.parametrize(
     ("start", "end", "confidence"),
-    [(10, 10, 1), (10, 5, 1), (-1, 5, 1), (0, 5, 1.5), (0, 5, -0.1)],
+    [
+        (10, 10, 1),
+        (10, 5, 1),
+        (-1, 5, 1),
+        (0, 5, 1.5),
+        (0, 5, -0.1),
+        (0, float("inf"), 1),
+        (0, float("nan"), 1),
+        (0, 5, float("nan")),
+    ],
 )
 def test_invalid_markers(start: float, end: float, confidence: float) -> None:
     with pytest.raises(ValidationError):
