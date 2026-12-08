@@ -38,8 +38,8 @@ _ROMAN: Final = {
     "x": "10",
 }  # fmt: skip
 _NON_WORD: Final = re.compile(r"[^\w]+")
-_COUNTRY_SUFFIX: Final = re.compile(r"\s*\((?:us|uk|gb|de|au|ca|nz|fr|jp)\)\s*$", re.IGNORECASE)
-_YEAR_SUFFIX: Final = re.compile(r"\s*\((?:18|19|20)\d\d\)\s*$")
+_COUNTRY_CODES: Final = frozenset({"us", "uk", "gb", "de", "au", "ca", "nz", "fr", "jp"})
+_CENTURIES: Final = frozenset({"18", "19", "20"})
 
 
 class MatchState(StrEnum):
@@ -73,6 +73,32 @@ class MatchResult:
     ranked: tuple[ScoredCandidate, ...]
 
 
+def _without_suffixes(text: str) -> str:
+    """``text`` without a trailing country code like ``(US)``, then a year like ``(1999)``.
+
+    Read from the end with string checks: a regular expression that allows white
+    space before the suffix starts again at every character of a long run of white
+    space and takes quadratic time.
+    """
+    trimmed = text.rstrip()
+    if (
+        len(trimmed) >= 4
+        and trimmed[-4] == "("
+        and trimmed[-1] == ")"
+        and trimmed[-3:-1].casefold() in _COUNTRY_CODES
+    ):
+        text = trimmed = trimmed[:-4].rstrip()
+    if (
+        len(trimmed) >= 6
+        and trimmed[-6] == "("
+        and trimmed[-1] == ")"
+        and trimmed[-5:-3] in _CENTURIES
+        and trimmed[-3:-1].isdecimal()
+    ):
+        text = trimmed[:-6].rstrip()
+    return text
+
+
 def normalize_title(text: str) -> str:
     """Comparable form of a title: no accents, case, punctuation or leading article.
 
@@ -80,7 +106,7 @@ def normalize_title(text: str) -> str:
     The Two Towers"`` both become ``"lord of the rings the two towers"``;
     Roman numerals from II to X become digits.
     """
-    text = _YEAR_SUFFIX.sub("", _COUNTRY_SUFFIX.sub("", text))
+    text = _without_suffixes(text)
     decomposed = unicodedata.normalize("NFKD", text)
     stripped = "".join(char for char in decomposed if not unicodedata.combining(char))
     lowered = stripped.casefold().replace("&", " and ").replace("'", "").replace("\u2019", "")

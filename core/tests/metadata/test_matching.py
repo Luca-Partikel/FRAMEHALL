@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import time
+
 import pytest
 
 from framehall.metadata import (
@@ -50,6 +52,10 @@ def query(title: str, year: int | None = None, **ids: str) -> MatchQuery:
         ("Ocean\u2019s Eleven", "oceans eleven"),
         ("The Office (US)", "office"),
         ("Dune (2021)", "dune"),
+        ("Doctor Who (2005) (UK)", "doctor who"),
+        ("Shameless  (us)\n", "shameless"),
+        ("Dune (US) (2021)", "dune us"),
+        ("Dune (1799)", "dune 1799"),
         ("Die Hard", "hard"),
         ("The", "the"),
         ("Léon: The Professional", "leon the professional"),
@@ -58,6 +64,20 @@ def query(title: str, year: int | None = None, **ids: str) -> MatchQuery:
 )
 def test_normalize_title(title: str, expected: str) -> None:
     assert normalize_title(title) == expected
+
+
+@pytest.mark.parametrize(
+    "title",
+    [
+        "a" + " " * 100_000 + "x",
+        "a" + " " * 100_000 + "(US)x",
+        "a" + "\t" * 100_000 + "(1999)x",
+    ],
+)
+def test_long_white_space_is_fast(title: str) -> None:
+    started = time.perf_counter()
+    normalize_title(title)
+    assert time.perf_counter() - started < 1.0  # searching for the suffix took 17 s
 
 
 def test_title_similarity() -> None:
