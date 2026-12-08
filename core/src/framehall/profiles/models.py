@@ -69,7 +69,7 @@ class Profile(UUIDPrimaryKey, Timestamps, Base):
     # Set after 10 wrong PINs within 24 hours; cleared when the account
     # password is entered again (AUTH_REQUIREMENTS RL-4).
     pin_locked_at: Mapped[datetime | None]
-    # The profile picture in <data>/metadata/avatars/; the version is part of
+    # The profile picture in <data>/profiles/avatars/; the version is part of
     # its URL and rises with every new picture, so clients may cache by URL.
     avatar_file: Mapped[str | None] = mapped_column(String(64), unique=True)
     avatar_version: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
