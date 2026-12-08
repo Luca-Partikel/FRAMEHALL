@@ -339,16 +339,28 @@ that segment, and segments from both runs must fit together.
 
 - The worker calls `create_run(piece)` and starts FFmpeg with
   `run.hls_options(...)` in `run_directory(run)`; every run has its own
-  directory, so runs never touch each other's files. The API lists the runs
-  with `runs()`; no database row follows them.
+  directory, so runs never touch each other's files. A stream keeps at most
+  `MAX_RUNS` (8) runs: the worker removes one with `remove_run(run)` before
+  it starts another. The API lists the runs with `runs()`; no database row
+  follows them.
 - A piece exists only when it is complete (FFmpeg writes `.tmp` and renames).
-  `find_piece(runs, piece)` takes it from the oldest run allowed to serve it;
-  `wait_for_pieces(...)` waits for a segment's pieces and gives up after a
-  time limit or when nothing is running (`SegmentNotReadyError`).
+  `find_piece(runs, piece)` names the oldest run allowed to serve it;
+  `open_pieces(pieces)` opens a segment's pieces across the runs, and
+  `wait_for_pieces(pieces, ...)` waits until it can and gives up after a
+  time limit or when nothing is running (`SegmentNotReadyError`). The caller
+  owns the open files.
 - `segment_pieces(plan, segment, keyframes)` names the pieces of a planned
   segment; `JoinedFilesResponse` (`serving.py`) sends them joined.
-- `publish_init(run)` copies the first complete, parseable init segment to
-  `<stream>/init.mp4` once; later runs never replace it.
+- `publish_init(run)` (worker side) copies the first complete, parseable
+  init segment of at most 1 MiB to `<stream>/init.mp4` once; later runs
+  never replace it. The API opens it with `open_init()`.
+- FFmpeg, which parses hostile media, writes the stream directory, so no
+  lookup follows a link: the stream directory, each run directory and each
+  file are opened relative to the directory above them (`O_NOFOLLOW`,
+  `dir_fd`). Pass `root=` (the transcode cache) to cover the directories
+  between it and the stream too. A file opened before its run is replaced
+  keeps its contents. Only the newest `MAX_RUNS` run directories are read,
+  and a run record must hold whole numbers that match its directory.
 
 Copied video: the first piece of a run that starts after a seek lacks the
 audio packets stored before its keyframe. `RunStart.for_piece` therefore
@@ -363,6 +375,13 @@ without an error.
 Encoded video has a forced keyframe at every segment start: a run starts at
 the segment itself and all of its segments are valid. Its timestamps agree
 with another run's within about one frame.
+
+`run_stream(layout, piece, ...)` (`runner.py`, transcode worker) creates the
+run, starts FFmpeg with progress output and publishes the init segment as
+soon as the first piece exists. `stream_ffmpeg()` stops FFmpeg when it
+reports no progress for `STALL_SECONDS` (120 s), when the job is cancelled,
+or when it prints anything but progress lines; a failure carries FFmpeg's
+cleaned standard error.
 
 ## Serving files
 
@@ -419,8 +438,9 @@ HTML, script or image type.
 files one after another as one body (a segment made of keyframe pieces, see
 "Restarting after a seek"), with the summed `Content-Length`, under the same
 limiter, and closes every file. Pieces never change once written, so it
-answers `200` without ranges. `open_piece(path)` opens a transcode cache
-file without following links.
+answers `200` without ranges. `open_piece(path)` opens a single file
+without following a link in its last component; stream files are opened
+through `StreamLayout`, which checks every directory as well.
 
 ## Safety
 

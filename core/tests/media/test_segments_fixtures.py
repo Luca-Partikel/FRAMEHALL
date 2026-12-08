@@ -7,7 +7,9 @@ promised. Each test runs the M4 command on a fixture and compares.
 
 from __future__ import annotations
 
+import contextlib
 import json
+import os
 from collections.abc import Callable
 from pathlib import Path
 
@@ -303,12 +305,13 @@ async def test_copy_run_writes_one_piece_per_keyframe(
     served.mkdir()
     (served / HLS_INIT_SEGMENT).write_bytes(layout.init_path.read_bytes())
     for segment in range(plan.count):
-        pieces = layout.segment_pieces(plan, segment, index.times)
-        paths = [layout.find_piece([run], piece) for piece in pieces]
-        assert all(path is not None for path in paths)
-        (served / hls_segment_name(segment)).write_bytes(
-            b"".join(path.read_bytes() for path in paths if path is not None)
-        )
+        files = layout.open_pieces(layout.segment_pieces(plan, segment, index.times))
+        assert not isinstance(files, int)
+        with contextlib.ExitStack() as stack:
+            for file in files:
+                stack.enter_context(file)
+            data = b"".join(os.pread(file.fd, file.size, 0) for file in files)
+        (served / hls_segment_name(segment)).write_bytes(data)
     (served / "vod.m3u8").write_text(media_playlist(plan), encoding="utf-8")
     ours = await _read_through(media_tools, served / "vod.m3u8")
     theirs = await _read_through(media_tools, layout.run_directory(run) / HLS_PLAYLIST)
@@ -374,12 +377,11 @@ async def test_restarted_copy_run_matches_the_first_run(
     alone = await _packets(media_tools, layout.init_path, *complete)
     for path in complete[restart.valid_from :]:
         path.unlink()
-    served = [layout.find_piece(layout.runs(), piece) for piece in range(count)]
-    assert served[: restart.valid_from] == complete[: restart.valid_from]
-    assert served[restart.valid_from :] == [
-        layout.piece_path(restart, piece) for piece in range(restart.valid_from, count)
-    ]
-    paths = [path for path in served if path is not None]
+    runs = layout.runs()
+    served = [layout.find_piece(runs, piece) for piece in range(count)]
+    split = restart.valid_from
+    assert served == [first] * split + [restart] * (count - split)
+    paths = [layout.piece_path(run, piece) for piece, run in enumerate(served) if run is not None]
     _assert_same_packets(alone, await _packets(media_tools, layout.init_path, *paths), tolerance)
     joined = tmp_path / "served.mp4"
     joined.write_bytes(b"".join(path.read_bytes() for path in (layout.init_path, *paths)))
