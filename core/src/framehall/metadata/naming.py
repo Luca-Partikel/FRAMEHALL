@@ -449,7 +449,9 @@ def _find_episode(stem: str) -> _Episode | None:
     return None
 
 
-def _season_from_dir(name: str) -> int | None:
+def season_folder_number(name: str) -> int | None:
+    """The season a folder name stands for (``Season 01``, ``Staffel 2``,
+    ``S03``; ``Specials`` is 0), or ``None`` for any other folder."""
     if name.lower() in _SPECIALS_DIRS:
         return 0
     match = _SEASON_DIR.match(name)
@@ -476,7 +478,7 @@ def _parse_episode(dirs: list[str], stem: str) -> ParsedMedia:
     season_index: int | None = None
     season_from_folder: int | None = None
     for index in range(len(dirs) - 1, -1, -1):
-        season = _season_from_dir(dirs[index])
+        season = season_folder_number(dirs[index])
         if season is not None:
             season_index, season_from_folder = index, season
             break

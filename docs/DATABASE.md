@@ -332,7 +332,8 @@ for lists, `(library_id, created_at)` for recently added.
 
 ### `item_artwork`
 
-Images of an item, downloaded by the metadata job into
+Images of an item, downloaded by the metadata job or copied by a scan from
+an image next to the media files, into
 `<data>/metadata/artwork/<first two characters>/<file_name>` and served by
 Core (`GET /items/{id}/artwork/{kind}`); clients never load provider URLs.
 
@@ -340,7 +341,7 @@ Core (`GET /items/{id}/artwork/{kind}`); clients never load provider URLs.
 | --- | --- | --- |
 | `item_id`, `kind` | uuid, varchar(16) | Primary key. FK `media_items`, `ON DELETE CASCADE`. `poster`, `backdrop`, `logo`, `thumb` (episode still) |
 | `version` | integer | ≥ 1; raised with every new image, part of the URL (`?v=`) so clients may cache for good |
-| `source`, `source_url` | varchar(20), text | Provider and the (sized) URL, at most 4096 characters; an unchanged URL is not downloaded again |
+| `source`, `source_url` | varchar(20), text | Provider and the (sized) URL, at most 4096 characters; an unchanged URL is not downloaded again. An image next to the files: `local` and `local:<root id>:<size>:<mtime ns>:<relative path>`; an unchanged file is not copied again, and the metadata job leaves such rows alone |
 | `file_name` | varchar(64) | Unique; random hex name with `.jpg`/`.png`/`.webp` (`ck_item_artwork_file_name_format`) |
 | `content_type` | varchar(20) | `image/jpeg`, `image/png` or `image/webp`, from the file's first bytes |
 | `size_bytes` | integer | > 0 |

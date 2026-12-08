@@ -48,6 +48,7 @@ from framehall.metadata.naming import (
     ParsedKind,
     ParsedMedia,
     parse_media_path,
+    season_folder_number,
 )
 from framehall.metadata.nfo import MAX_NFO_BYTES, NfoData, NfoKind, NfoPerson, read_nfo
 from framehall.metadata.ratings import age_from_certification
@@ -123,6 +124,7 @@ __all__ = [
     "role_of_job",
     "score_candidate",
     "score_similarity",
+    "season_folder_number",
     "split_title_year",
     "suggest",
     "title_similarity",
