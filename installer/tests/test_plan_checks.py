@@ -6,7 +6,7 @@ import pytest
 
 from framehall_installer.detect.docker import DockerState
 from framehall_installer.detect.host import DiskUsage
-from framehall_installer.detect.installation import ExistingInstallation
+from framehall_installer.detect.installation import ContainerSummary, ExistingInstallation
 from framehall_installer.detect.osinfo import SupportLevel
 from framehall_installer.detect.ports import Listener, PortsInfo
 from framehall_installer.detect.report import SectionError, SystemReport
@@ -139,6 +139,27 @@ def test_existing_installation_blocks_a_new_one(report: SystemReport) -> None:
     )
     findings = check_system(replace(report, existing_installation=existing))
     assert any("already installed" in m for m in _messages(findings, Severity.ERROR))
+    errors = [finding for finding in findings if finding.severity is Severity.ERROR]
+    assert any("--reuse-data" in finding.hint for finding in errors)
+
+
+def test_kept_data_can_be_reused_once_the_containers_are_gone(report: SystemReport) -> None:
+    existing = ExistingInstallation(
+        data_root="/srv/framehall",
+        data_root_exists=True,
+        directories=("database", "config", "backups"),
+        containers=(),
+        volumes=(),
+    )
+    findings = check_system(replace(report, existing_installation=existing), reuse_data=True)
+    assert _messages(findings, Severity.ERROR) == []
+    assert "Continuing with the data in /srv/framehall." in _messages(findings, Severity.NOTE)
+    running = replace(
+        existing,
+        containers=(ContainerSummary(name="framehall-core-1", image="x", state="running"),),
+    )
+    findings = check_system(replace(report, existing_installation=running), reuse_data=True)
+    assert any("containers still exist" in m for m in _messages(findings, Severity.ERROR))
 
 
 def test_unreadable_sections_are_warnings(report: SystemReport) -> None:

@@ -87,6 +87,7 @@ def run_unattended(
     measure: Measure,
     runner: Runner,
     resuming: bool = False,
+    reuse_data: bool = False,
     ownership: Ownership | None = None,
     show_setup_token: bool = False,
     out: TextIO | None = None,
@@ -97,7 +98,7 @@ def run_unattended(
         print(line, file=stream, flush=True)
 
     findings = (
-        *check_system(report, resuming=resuming),
+        *check_system(report, resuming=resuming, reuse_data=reuse_data),
         *check_settings(settings, report, measure, resuming=resuming, ownership=ownership),
     )
     say("Findings:")
@@ -114,7 +115,7 @@ def run_unattended(
         return EXIT_BLOCKED
 
     result: list[RunEvent] = []
-    emit: Callable[[RunEvent], None] = _printer(say, result)
+    emit: Callable[[RunEvent], None] = event_printer(say, result)
     runner.run(plan, emit, lambda: False)
     final = result[-1] if result else None
     if final is None or final.kind is not EventKind.FINISHED:
@@ -126,7 +127,7 @@ def run_unattended(
     return EXIT_OK
 
 
-def _printer(say: Callable[[str], None], result: list[RunEvent]) -> Callable[[RunEvent], None]:
+def event_printer(say: Callable[[str], None], result: list[RunEvent]) -> Callable[[RunEvent], None]:
     def emit(event: RunEvent) -> None:
         if event.kind is EventKind.STEP_STARTED and event.step is not None:
             say(f"==> {event.step + 1}. {event.message}")

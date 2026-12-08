@@ -22,8 +22,8 @@
   ▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁
     Show what the installer found. Changes nothing.
 
-  Update, repair, backup, restore and uninstall follow in a later version.
-
+  Update, backup, restore, rollback, repair, diagnose and uninstall run on the command line: sudo
+  framehall-installer --help
 
 
 

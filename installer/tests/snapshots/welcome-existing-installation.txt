@@ -7,7 +7,8 @@
   Preview version: it checks this server and shows the complete installation plan, but changes
   nothing.
 
-  FRAMEHALL is already installed in /srv/framehall. A new installation never overwrites it.
+  FRAMEHALL is already installed in /srv/framehall. A new installation never overwrites it: change
+  it with update, repair or uninstall.
 
   ▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
          Install FRAMEHALL
@@ -24,9 +25,8 @@
   ▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁
     Show what the installer found. Changes nothing.
 
-  Update, repair, backup, restore and uninstall follow in a later version.
-
-
+  Update, backup, restore, rollback, repair, diagnose and uninstall run on the command line: sudo
+  framehall-installer --help
 
 
 

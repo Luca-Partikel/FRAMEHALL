@@ -95,11 +95,15 @@ def _size(value: int) -> str:
     return f"{value / GIB:.1f} GiB"
 
 
-def check_system(report: SystemReport, *, resuming: bool = False) -> tuple[Finding, ...]:
+def check_system(
+    report: SystemReport, *, resuming: bool = False, reuse_data: bool = False
+) -> tuple[Finding, ...]:
     """Findings about the machine itself, independent of the settings.
 
     ``resuming``: the installer continues its own interrupted installation,
     so the traces of that installation are expected.
+    ``reuse_data``: the data root holds what an uninstall kept, and the new
+    installation continues with it (its containers must be gone).
     """
     found: list[Finding] = []
 
@@ -163,13 +167,29 @@ def check_system(report: SystemReport, *, resuming: bool = False) -> tuple[Findi
             f"Continuing the interrupted installation in {existing.data_root}.",
             "Steps that already finished find nothing left to do.",
         )
+    elif existing is not None and existing.found and reuse_data and not existing.containers:
+        add(
+            Severity.NOTE,
+            Topic.SYSTEM,
+            f"Continuing with the data in {existing.data_root}.",
+            "The database, secrets and settings there stay; an older database schema is "
+            "migrated when FRAMEHALL starts.",
+        )
+    elif existing is not None and existing.found and reuse_data:
+        add(
+            Severity.ERROR,
+            Topic.SYSTEM,
+            f"FRAMEHALL's containers still exist ({existing.data_root}).",
+            "Remove them first: framehall-installer uninstall (keeps the data).",
+        )
     elif existing is not None and existing.found:
         add(
             Severity.ERROR,
             Topic.SYSTEM,
             f"FRAMEHALL is already installed or was not removed completely ({existing.data_root}).",
-            "A new installation never overwrites it. Update, repair and uninstall follow "
-            "in a later version.",
+            "A new installation never overwrites it. An installed FRAMEHALL is changed with "
+            "update, repair or uninstall; to install again on the data an uninstall kept, "
+            "add --reuse-data.",
         )
     found.extend(
         Finding(

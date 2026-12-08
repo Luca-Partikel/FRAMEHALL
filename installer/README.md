@@ -12,7 +12,7 @@ Debian 12).
 | System detection library and `framehall-installer detect` | WP-I4 | implemented, tested on recorded systems |
 | Interactive installer (Textual): checks, settings, plan review, live log | WP-I5 | implemented, tested with screen snapshots |
 | Deployment executor: Docker, data root, project, images, start, readiness, setup token; unattended and resumable | WP-I6 | implemented, unit tests plus real installations in CI and on disposable machines |
-| Update, repair, backup, restore, uninstall | WP-I7 | planned |
+| Maintenance: backup, restore, update with automatic rollback, rollback, repair, diagnose, uninstall (command line) | WP-I7 | implemented, unit tests plus a real run of every command in CI and on disposable machines |
 
 No release yet: the installer installs an image built from source
 ([INSTALLATION.md](../docs/INSTALLATION.md#installing-from-source)).
@@ -58,6 +58,34 @@ administrator using sudo) can change the data directory or the deployment
 bundle. Tests replace the commands with
 fakes (`tests/test_executor.py`); `tests/e2e/install-on-this-machine.sh`
 installs for real on a disposable machine.
+
+## Maintenance
+
+```sh
+sudo framehall-installer backup                 # database, config/, metadata/
+sudo framehall-installer backups                # list them
+sudo framehall-installer restore BACKUP --yes   # data back, version stays
+sudo framehall-installer update --image IMAGE --yes   # backs up, rolls back on failure
+sudo framehall-installer rollback --yes         # version and data before the last update
+sudo framehall-installer repair --yes           # run the installation again, keep data
+sudo framehall-installer diagnose               # read-only report
+sudo framehall-installer uninstall --yes        # keeps the data; --remove-data deletes it
+```
+
+What each command does and keeps:
+[INSTALLATION.md](../docs/INSTALLATION.md#maintaining-an-installation).
+
+Code layout: `manage/` holds the operations. Each is a list of tasks
+(`manage/operation.py`) that reports the same events and log lines as an
+installation and, when a task fails, a `recover` step that puts back what
+it can (an update rolls back). `manage/backup.py` makes, checks and lists
+backups and unpacks archives without following links or writing outside
+their directory; `manage/restore.py` restores and rolls back;
+`manage/update.py` updates; `manage/maintenance.py` repairs and uninstalls;
+`manage/diagnose.py` reports. They reuse the executor's steps
+(`DeployRunner.run_step`). Tests run them against fake commands and steps
+(`tests/test_manage_*.py`); `tests/e2e/maintain-on-this-machine.sh` runs
+every command against a real installation on a disposable machine.
 
 ## System detection
 
