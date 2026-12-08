@@ -1,0 +1,473 @@
+# FRAMEHALL threat model
+
+- Work package: WP-SEC1 ([TASKS.md](../TASKS.md) §4.6)
+- Owner: Security workstream
+- Version: 1, 2026-12-08
+- Scope: the target architecture in [ARCHITECTURE.md](../ARCHITECTURE.md) and
+  the ADRs, plus a review of the code on `main` at the time of writing (the
+  Core skeleton: settings, logging, errors, health, system info, database
+  layer, CLI, CI workflows).
+
+Most components described here do not exist yet. This is a design-time model:
+it states what can go wrong, how bad it would be, which control prevents it
+and which work package owns that control. The authentication, session and
+authorisation controls are specified in detail in
+[AUTH_REQUIREMENTS.md](AUTH_REQUIREMENTS.md).
+
+## 1. Method
+
+- **STRIDE per component.** Each component in §5 is analysed for Spoofing,
+  Tampering, Repudiation, Information disclosure, Denial of service and
+  Elevation of privilege. Only threats that are plausible for FRAMEHALL are
+  listed.
+- **Rating.** Likelihood (L, M, H) and impact (L, M, H) give the risk:
+
+  | Likelihood \ Impact | Low | Medium | High |
+  | --- | --- | --- | --- |
+  | **High** | Medium | High | Critical |
+  | **Medium** | Low | Medium | High |
+  | **Low** | Low | Low | Medium |
+
+  Ratings are **inherent**: they describe the risk if the listed mitigation
+  were missing, because most mitigations are not implemented yet. The Status
+  column says what exists today.
+- **Status values:** `planned` (mitigation assigned, not built), `partial`
+  (some of it exists), `implemented` (exists and is tested), `accepted`
+  (risk accepted, reason given), `open` (needs a decision, see §7).
+- **Owner.** Work package ids from [TASKS.md](../TASKS.md) (`B2`, `M4`,
+  `SEC3`, ...) or proposed in §9. Ranges in TASKS.md are numbered in the
+  order of their description: B9 libraries and storage roots, B10 scan and
+  import, B11 metadata providers, B12 artwork cache, B13 collections and
+  search, B14 duplicates; M6 analysis in import, M7 streaming endpoints, M8
+  transcode sessions, M9 subtitle extraction; A1 is the first Apple work
+  package. **Every High and Critical risk names at least one owner work
+  package.** `core/tests/security/test_threat_model.py` checks this, the risk
+  arithmetic, the id format and the summary register in §8.
+
+## 2. System, objectives and assumptions
+
+### 2.1 Deployment assumptions
+
+- One household or small group runs one server: Debian, Docker Compose,
+  `framehall-core`, `framehall-worker`, PostgreSQL, Valkey and optionally
+  Caddy ([ADR-0003](../adr/0003-service-topology.md),
+  [ADR-0014](../adr/0014-deployment.md)).
+- Servers are often reachable from the internet (port forwarding, own
+  domain, tunnels) so that phones and TVs work away from home. FRAMEHALL is
+  designed for that case; a LAN-only installation is the easier case.
+- Plain HTTP on the LAN is supported by the deployment ADR; HTTPS is
+  optional. This conflicts with parts of the session design (AUTH-06, §7 D-1).
+- The host operating system, the Docker daemon and everyone with host root or
+  membership of the `docker` group are trusted and out of FRAMEHALL's control.
+
+### 2.2 Security objectives
+
+| Id | Objective |
+| --- | --- |
+| O1 | Only authenticated users reach anything except the documented public endpoints. |
+| O2 | Users see and change only what their role and active profile allow; child restrictions hold on the server for every way content is reached. |
+| O3 | A FRAMEHALL administrator cannot gain code execution on the host or in a container through the web interface or API. Installing a plugin is the single, explicit exception. |
+| O4 | Untrusted input (media files, subtitles, URLs, provider responses, metadata, uploads) cannot read or write outside its intended directories, reach internal services or execute code. |
+| O5 | Original media files are never modified or deleted without explicit user authorisation. |
+| O6 | Secrets (passwords, PINs, tokens, provider credentials, database credentials) are never stored or transmitted in clear where avoidable, and never appear in logs, URLs, API responses or backups in clear. |
+| O7 | FRAMEHALL works without contacting a central service; data leaves the server only through providers an administrator enabled. |
+| O8 | Released images, installers and plugins are traceable to reviewed source. |
+
+### 2.3 Assets
+
+| Id | Asset | Main concern |
+| --- | --- | --- |
+| AS1 | Account credentials: password hashes, PIN hashes | Confidentiality |
+| AS2 | Session secrets: access, refresh, CSRF, setup and playback tokens | Confidentiality, integrity |
+| AS3 | Original media files, including personal videos | Integrity, availability, confidentiality |
+| AS4 | Personal data: viewing history, watchlists, profiles (including children), devices, IP addresses | Confidentiality |
+| AS5 | Server configuration and secrets: database and Valkey credentials, provider API keys and cookies | Confidentiality |
+| AS6 | The host and containers: compute, filesystem, position inside the home network | Integrity |
+| AS7 | Derived data: metadata, artwork cache, transcodes, extracted subtitles | Integrity, availability |
+| AS8 | Audit log | Integrity |
+| AS9 | Backups | Confidentiality, integrity |
+| AS10 | Source repository, CI and release artefacts | Integrity |
+| AS11 | Service availability: streaming, jobs, downloads | Availability |
+
+### 2.4 Threat actors
+
+| Id | Actor | Typical goal |
+| --- | --- | --- |
+| TA1 | Anonymous internet attacker, including automated scanners and credential stuffing | Account takeover, host foothold, data theft |
+| TA2 | Attacker on the local network (guest Wi-Fi, compromised IoT device) | Sniffing, access to internal services |
+| TA3 | Authenticated household member with a lower role, including a child | Reach content or settings above their role or age rating |
+| TA4 | Holder of a lost or stolen client device | Use the stored session, read offline media |
+| TA5 | Author of malicious content: media files, subtitles, playlists, remote pages, provider responses, metadata | Code execution, file disclosure, SSRF, XSS |
+| TA6 | Malicious or compromised plugin author | Code execution inside Core |
+| TA7 | Supply-chain attacker: dependency, base image, CI action, build or release channel | Code execution on every installation |
+| TA8 | FRAMEHALL administrator going beyond the role | Host access (O3), other users' private data |
+
+Out of scope: attackers with host root or `docker` group access, physical
+attacks on the server, compromise of the operator's own workstation, and the
+legal question of which downloads are permitted (handled by the Source
+Manager research, [ADR-0010](../adr/0010-source-manager.md)).
+
+## 3. Trust boundaries and data flows
+
+```mermaid
+flowchart LR
+  subgraph TB1[TB1 Internet and LAN - untrusted]
+    Browser[Studio in a browser]
+    Apple[iOS, iPadOS, tvOS apps]
+  end
+  subgraph Host[Server host - operator trusted]
+    subgraph TB2[TB2 Web tier]
+      Caddy[Caddy, optional]
+      Core[framehall-core\nREST, WebSocket, streaming]
+    end
+    subgraph TB3[TB3 Worker and untrusted-input processing]
+      Worker[framehall-worker]
+      Tools[FFmpeg, FFprobe, yt-dlp]
+      Plugins[Plugins, Phase 9]
+    end
+    subgraph TB4[TB4 Data services - internal network only]
+      PG[(PostgreSQL)]
+      VK[(Valkey)]
+    end
+    subgraph TB5[TB5 Filesystem]
+      Media[(Media roots, read-only)]
+      Data[(config, downloads, transcode,\nmetadata, backups, logs)]
+    end
+  end
+  Ext[TB6 External providers\nmetadata, YouTube, broadcasters, URLs]
+  Installer[TB7 Installer, runs as root]
+  Supply[TB8 Supply chain\nPyPI, npm, images, CI actions]
+
+  Browser & Apple -->|HTTPS or LAN HTTP\ncookies or bearer tokens| Caddy --> Core
+  Core --> PG & VK & Media & Data
+  Worker --> PG & VK & Media & Data
+  Worker -->|argument lists, timeouts| Tools
+  Tools -->|reads untrusted files| Media
+  Worker -.->|outbound HTTP| Ext
+  Core -.->|outbound HTTP| Ext
+  Plugins -.-> Core
+  Installer -->|writes Compose, secrets, config| Host
+  Supply -.->|packages, images, releases| Host
+```
+
+| Boundary | What crosses it | Controls at the boundary |
+| --- | --- | --- |
+| TB1 Clients to web tier | Credentials, tokens, API requests, uploads, WebSocket messages, range and HLS requests | TLS (when configured), authentication on every request, CSRF for cookies, rate limits, input validation, request size limits |
+| TB2 Web tier internals | Authenticated requests to services | Permission dependencies, object-level checks, content restriction helper |
+| TB3 Worker to subprocesses | Paths and URLs from the library and users, media bytes | Argument lists, protocol and format allowlists, timeouts, resource limits, non-root, minimal mounts (SEC6) |
+| TB4 Core/worker to data services | SQL, cache keys, pub/sub messages | Internal Docker network only, credentials, bound parameters, no authority stored in Valkey |
+| TB5 Processes to filesystem | Reads of media, writes of derived data | Path containment in configured roots, read-only media mounts, sanitised file names |
+| TB6 Server to external providers | Outbound requests, responses, downloaded files | URL policy against SSRF, HTTPS verification, response validation, size limits |
+| TB7 Installer to host | Root operations, generated secrets, firewall and proxy changes | Signed releases, plan review, no silent overwrite, 0600 secrets |
+| TB8 Supply chain to repository and releases | Dependencies, actions, base images, release artefacts | Lock files with hashes, pinned action SHAs, audits, signing (SEC2, SEC8) |
+| TB9 Plugins to Core | Plugin code and its calls | Isolation and permission model (SEC7) |
+
+## 4. Cross-cutting controls
+
+These controls apply to every component; the tables in §5 refer to them.
+
+1. **Deny by default.** `/api/v1` requires authentication except an explicit
+   list of public endpoints; every endpoint declares a permission
+   ([AUTH_REQUIREMENTS.md](AUTH_REQUIREMENTS.md) AZ-1, AZ-2).
+2. **Server-side authorisation only.** Role, active profile and content
+   restrictions are evaluated in Core for every request, never in clients.
+3. **One path helper.** All filesystem access derived from data (library
+   scans, streaming, artwork, subtitles, downloads, restores) goes through one
+   shared helper that resolves the real path and enforces containment in a
+   configured root. One implementation, owned by Backend, reviewed by
+   Security; the CTO decides its module location.
+4. **One outbound URL policy.** All server-initiated HTTP (metadata, artwork,
+   sources) goes through one client that enforces the SSRF policy in SRC-01;
+   tools that open their own connections (yt-dlp, FFmpeg) are covered by the
+   egress controls of SEC6.
+5. **Subprocesses** are started with argument lists, never a shell, with
+   timeouts and resource limits ([ADR-0009](../adr/0009-media-engine.md)).
+6. **Secrets** come from files (`*_FILE`) or generated files with mode 0600,
+   are redacted from logs, never returned by the API after being set, and
+   never placed in URLs.
+7. **Errors** are RFC 9457 problem details without internal details
+   ([ADR-0007](../adr/0007-api-conventions.md)).
+8. **Audit events** for authentication, administration and security
+   settings ([AUTH_REQUIREMENTS.md](AUTH_REQUIREMENTS.md) AU-1).
+9. **Least privilege for containers**: non-root, no Docker socket, dropped
+   capabilities, read-only root filesystem where possible, media mounted
+   read-only ([ADR-0014](../adr/0014-deployment.md)).
+
+## 5. STRIDE analysis per component
+
+### 5.1 REST API (`framehall-core`, `/api/v1`)
+
+| ID | STRIDE | Threat | L/I | Risk | Mitigation | Owner | Status |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| API-01 | E | An endpoint is added without an authorisation dependency and is reachable anonymously or by any role (broken access control). | M/H | High | Router-level authentication for all of `/api/v1` with an explicit public list; every route declares a permission; a route inventory test fails on any route that is neither public-listed nor permission-checked. | B3, SEC3 | planned |
+| API-02 | T | Mass assignment: request models accept fields the caller may not set (`role`, owner ids, `is_child`, `max_age_rating`, `disabled`). | M/H | High | Separate input and output models per operation with `extra="forbid"`; privileged fields only on dedicated admin endpoints; tests that send forbidden fields. | B3, B4, SEC3 | planned |
+| API-03 | I | Insecure direct object references: ids of sessions, profiles, progress entries, downloads or playback sessions belonging to other users are accepted. UUIDv7 ids are time-ordered and appear in URLs, so they are not secrets. | M/H | High | Every service query is scoped to the caller (owner or visibility rule); other users' objects answer 404; IDOR tests per resource type. | B3, B4, SEC3 | planned |
+| API-04 | D | Unbounded request bodies, page sizes, expensive filters or slow clients exhaust memory and workers. | M/M | Medium | Request size limits (small default for JSON, explicit limits for uploads), `limit` capped at 200 (ADR-0007), server timeouts, rate limits on expensive endpoints. | SEC4 | planned |
+| API-05 | I | Error responses leak stack traces, SQL, file paths or exception messages. | L/M | Low | Problem-details handlers return generic messages; unexpected errors are logged with the request id only. | Foundation | implemented |
+| API-06 | S | Spoofed `X-Forwarded-For` bypasses per-IP rate limits and falsifies audit records when forwarded headers are trusted too broadly (finding F-04). | M/M | Medium | Forwarded headers trusted only from configured proxies; the setting is validated as addresses or networks and `*` is refused in production; one client-IP function used by Uvicorn, rate limiting and audit. | B2, SEC4 | partial |
+| API-07 | I | Another web origin reads the API with the user's cookies through a permissive CORS configuration. | L/H | Medium | Studio is same-origin; no CORS headers by default; additional origins only as an explicit list, never a reflected origin with credentials; tests. | SEC4 | planned |
+| API-08 | I | Fingerprinting: `/api/v1/system/info`, `/health/ready` and the OpenAPI document reveal version and dependency state without authentication. | H/L | Medium | Needed for client discovery and orchestration; keep installations updated; API docs off by default in production (F-01). | B7, B8 | accepted |
+
+### 5.2 Authentication and sessions
+
+| ID | STRIDE | Threat | L/I | Risk | Mitigation | Owner | Status |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| AUTH-01 | S | Credential stuffing and password guessing against an internet-exposed login. | H/H | Critical | Per-account progressive delays and per-IP limits, generic errors, Argon2id, minimum length and a common-password blocklist, audit of failure bursts (AUTH_REQUIREMENTS PW, RL). | B2, SEC3 | planned |
+| AUTH-02 | E | Server takeover before setup: whoever reaches a fresh server first creates the SUPERADMIN. | M/H | High | One-time 256-bit setup token from `<config>/setup-token` (0600), consumed atomically, limited validity, rate-limited; setup endpoints disabled once a SUPERADMIN exists; no default credentials (AUTH_REQUIREMENTS SU). | B2, SEC3 | planned |
+| AUTH-03 | I | The setup token leaks through container logs or log shipping before the owner completes setup. | M/H | High | Log the token file path and the setup URL, not the token (installer reads the file); token invalid after use and after 24 hours. Changes ADR-0006, see D-3. | B2, I6 | open |
+| AUTH-04 | S | A stolen access or refresh token (XSS, device theft, logs, proxy logs, URLs) is used to impersonate the user. | M/H | High | Opaque tokens stored as hashes, 15-minute access tokens, refresh rotation with reuse detection that revokes the session family, tokens never in URLs, `HttpOnly` cookies, session list with revoke, revocation on password change (AUTH_REQUIREMENTS SE). | B2, B6, SEC3 | planned |
+| AUTH-05 | T | Cross-site request forgery against cookie-authenticated Studio requests. | M/H | High | `SameSite=Strict`, per-session CSRF token in a request header on unsafe methods, `Origin` and `Sec-Fetch-Site` checks; bearer-authenticated requests ignore cookies (AUTH_REQUIREMENTS BR-2, BR-3). | B2, F3, SEC3 | planned |
+| AUTH-06 | I | Plain HTTP on the LAN: passwords and tokens cross the network in clear, and browsers do not store `Secure` cookies for `http://<lan address>`, so the ADR-0006 cookie design cannot work there. | M/H | High | HTTPS by default, including an installer-managed certificate for LAN use; any plain-HTTP mode is an explicit, warned opt-in. Decision D-1. | B2, I6, SEC4 | open |
+| AUTH-07 | I | Account enumeration through login, setup or user-name responses and timing. | M/L | Low | Identical responses for unknown user and wrong password, dummy hash verification for unknown users. | B2 | planned |
+| AUTH-08 | D | Parallel logins with Argon2id (64 MiB each) exhaust memory or CPU on small servers. | M/M | Medium | Rate limits before hashing, hashing in a bounded thread pool, password length cap (AUTH_REQUIREMENTS PW-2, PW-3). | B2 | planned |
+| AUTH-09 | E | Brute force of a 4–8 digit profile PIN lets a child select an adult profile. | M/M | Medium | PIN attempt limits with lockout per profile, peppered hashes, child accounts can never select non-child profiles (AUTH_REQUIREMENTS PIN, RL-4). | B4, SEC3 | planned |
+| AUTH-10 | R | Security-relevant actions cannot be traced afterwards. | M/M | Medium | `audit_events` for authentication, administration and security settings, with actor, session and client IP (AUTH_REQUIREMENTS AU-1). | B1, B7 | planned |
+| AUTH-11 | D | The only SUPERADMIN forgets the password and operators resort to editing the database by hand. | M/M | Medium | Host-side recovery command that requires a shell on the server, audited (AUTH_REQUIREMENTS PW-8). | B3 | planned |
+
+### 5.3 Authorisation, roles, profiles and child restrictions
+
+| ID | STRIDE | Threat | L/I | Risk | Mitigation | Owner | Status |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| AUTHZ-01 | E | Vertical privilege escalation: a USER or ADMIN performs SUPERADMIN-only actions, or an ADMIN grants itself or others a higher role. | M/H | High | Fixed permission set per role, checked by dependencies; nobody grants a role above their own; last-SUPERADMIN protection; endpoint × role matrix test. | B3, SEC3 | planned |
+| AUTHZ-02 | E | Child restriction bypass: content above `max_age_rating` is reachable through search, collections, artwork, details, streaming URLs, events, continue watching or offline downloads. | M/H | High | One content-visibility helper used by every content query, streaming endpoint and event audience filter; unrated content hidden from child profiles by default; tests per surface. | B4, B13, M7, B6, SEC3 | planned |
+| AUTHZ-03 | E | The active profile is taken from the request instead of the session, so a client switches to a PIN-protected profile without the PIN. | M/H | High | Active profile stored on the session; profile ids in requests are never used for authorisation; tests. | B4, SEC3 | planned |
+| AUTHZ-04 | I | Household privacy: users or admins see other users' watch history, profiles or sessions beyond what account management needs. | M/M | Medium | Per-user scoping; admin views limited to account management; admin capabilities documented. Decision D-6. | B3, B4 | open |
+| AUTHZ-05 | E | Disabled or demoted users keep access through existing sessions or open WebSockets. | M/M | Medium | Role and disabled flag read per request with the session; disabling revokes sessions; `session.revoked` closes sockets. | B3, B6 | planned |
+
+### 5.4 WebSocket events (`/api/v1/events`)
+
+| ID | STRIDE | Threat | L/I | Risk | Mitigation | Owner | Status |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| WS-01 | S | Cross-site WebSocket hijacking, or a weak workaround because Studio cannot read its `HttpOnly` access token to send it as the first message (ADR-0007). | M/M | Medium | One-time, short-lived socket ticket obtained over an authenticated REST call and sent as the first message; `Origin` check for browser connections. Decision D-2. | B6, SEC3 | open |
+| WS-02 | I | Events reach the wrong audience: other users' progress, admin events, or titles a child profile may not see. | M/M | Medium | Audience computed on the server per event from user, role and profile restrictions; tests. | B6, SEC3 | planned |
+| WS-03 | D | Connection floods, unauthenticated idle sockets or slow consumers exhaust memory. | M/M | Medium | Authentication deadline for the first message, per-user connection cap, bounded send queues, message size limit. | B6 | planned |
+
+### 5.5 Streaming and playback
+
+| ID | STRIDE | Threat | L/I | Risk | Mitigation | Owner | Status |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| STR-01 | I | Direct Play reads a file outside the library roots through a manipulated identifier or a stale database path. | L/H | Medium | Stream by media version id only; the stored path is re-validated against the current roots; read-only open; clients never send paths. | M7, SEC3 | planned |
+| STR-02 | I | Playback URLs carry long-lived credentials because native players and `<video>` cannot always send headers; the URLs leak through logs, history or sharing. | M/H | High | Separate playback tokens bound to session and media version with a short lifetime, never the access or refresh token; query strings redacted from access logs (AUTH_REQUIREMENTS SE-8). | M7, B2, SEC3 | planned |
+| STR-03 | E | Another user's transcode session, playlist or segments are fetched by guessing identifiers. | M/M | Medium | Random session identifiers bound to the auth session; authorisation on every playlist and segment request. | M8 | planned |
+| STR-04 | D | Many concurrent or abandoned transcodes exhaust CPU, GPU and the transcode volume. | H/M | High | Per-user and per-server transcode limits, idle timeouts and cleanup, free-space checks for the transcode cache, queue priorities. | M8 | planned |
+| STR-05 | D | Requests with many overlapping byte ranges waste bandwidth and CPU. | L/M | Low | Single range per request or a small cap on ranges. | M7 | planned |
+
+### 5.6 File access, libraries and uploads
+
+| ID | STRIDE | Threat | L/I | Risk | Mitigation | Owner | Status |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| FILE-01 | I | Path traversal and symlink escapes (`..`, absolute paths, symlinks inside media roots) make scans, streaming, artwork or subtitle extraction read outside the configured roots. | M/H | High | Shared path helper (§4.3): resolve the real path, require containment in a configured root, explicit symlink policy, `O_NOFOLLOW` where possible; traversal and symlink fixtures in tests. | B9, S4, SEC3 | planned |
+| FILE-02 | E | An administrator sets a storage root to `/`, the FRAMEHALL `config` directory or the database directory and reads secrets or system files through the library (O3). | M/H | High | Refuse FRAMEHALL data directories and system paths as roots; containers mount only media directories; roots validated on the server. | B9, I3 | planned |
+| FILE-03 | T | Original media is modified or deleted by a feature (delete, rename, tag writing) or a failed import (O5). | L/H | Medium | Media mounted read-only by default; destructive operations only through an explicit authorisation flow; derived files in separate directories. | B10, I3 | planned |
+| FILE-04 | T | Download and import paths built from remote metadata (titles, channel names) escape the target directory or overwrite files. | M/H | High | Sanitised file name templates (no separators, no `..`, length and reserved-name limits), final containment check, exclusive create. | S5, SEC3 | planned |
+| FILE-05 | D | Downloads, transcodes, artwork or logs fill the disk and stop PostgreSQL and the server. | M/H | High | Free-space checks before downloads and transcodes, per-directory limits, log rotation, database on its own volume where possible, alerts. | S5, M8, I3 | planned |
+| FILE-06 | T | Uploaded files (avatars, subtitles, backups to restore) are oversized, decompression bombs or polyglots. | M/M | Medium | Size and type limits, content sniffing, re-encoded images, `X-Content-Type-Options: nosniff`, served from non-executable locations. | B4, SEC4 | planned |
+
+### 5.7 FFmpeg, FFprobe and worker jobs
+
+| ID | STRIDE | Threat | L/I | Risk | Mitigation | Owner | Status |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| MEDIA-01 | E | A crafted media or subtitle file exploits a demuxer or decoder bug in FFmpeg or FFprobe and runs code in the worker. | M/H | High | Patched FFmpeg (pinned build, regular image rebuilds); processing only in the worker container, non-root, no Docker socket, media read-only, `no-new-privileges`, resource limits; stronger isolation evaluated in SEC6. | M4, I2, SEC6 | planned |
+| MEDIA-02 | I | Protocol abuse: a library file that is really an HLS or concat playlist makes FFmpeg read local files (for example under `config/`) or fetch internal URLs and embeds the result in a transcode. | M/H | High | `-protocol_whitelist` limited to local files for library input, demuxer allowlist that refuses playlist formats for library files, `file:` prefixed absolute paths, malicious playlist fixtures in tests. | M2, M4, SEC6 | planned |
+| MEDIA-03 | E | Argument or filter injection: file names starting with `-` are parsed as options; paths inside filter graphs (`subtitles=`) break out of the filter syntax. | M/H | High | Argument lists only (ADR-0009), every path passed as `file:<absolute path>`, filter arguments escaped or subtitles passed as separate inputs, hostile file name fixtures. | M4, SEC6 | planned |
+| MEDIA-04 | D | Pathological inputs (huge dimensions, endless streams, deep nesting) hang FFprobe or FFmpeg or exhaust memory. | M/M | Medium | Timeouts, `-probesize` and `-analyzeduration` limits, memory and CPU limits, kill the process group on timeout. | M2, M4 | planned |
+| MEDIA-05 | T | A job payload carries an arbitrary path or URL and the worker trusts it because jobs come from Core. | L/H | Medium | Jobs created only by service functions after authorisation; workers re-validate paths and URLs; typed payloads. | B5 | planned |
+| MEDIA-06 | E | GPU device nodes in a container widen the kernel and driver attack surface. | L/M | Low | Devices mapped only to the transcode worker and only when hardware acceleration is enabled. | M5, I3 | planned |
+| MEDIA-07 | E | Server settings with free-form executable paths or extra FFmpeg arguments turn administration into command execution (O3). | M/H | High | No executable paths or raw argument strings in settings; executables fixed in the image; options as typed enumerations. | M5, B7 | planned |
+
+### 5.8 Source Manager, providers and yt-dlp
+
+| ID | STRIDE | Threat | L/I | Risk | Mitigation | Owner | Status |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| SRC-01 | I | Server-side request forgery: user-supplied URLs, redirects or DNS rebinding make the worker reach internal services (PostgreSQL, Valkey, router administration, cloud metadata addresses, local admin interfaces). yt-dlp extractors open further connections on their own. | H/H | Critical | URL policy: `http` and `https` only; resolve and refuse loopback, private, link-local, multicast and reserved ranges for IPv4, IPv6 and IPv4-mapped addresses; check again on every redirect and connect to the checked address; explicit admin allowlist for LAN sources; egress control for the sources queue because yt-dlp cannot be routed through one client (SEC6). | S2, S3, SEC6 | planned |
+| SRC-02 | E | Option or template injection into yt-dlp (`exec`, `load-info-json`, config files, output templates, post-processors, external downloaders) leads to command execution or arbitrary file writes. | M/H | High | Python API with an options dictionary built in code; no user-supplied option names; output templates from a fixed internal set; no configuration files loaded; tests. | S3, SEC3 | planned |
+| SRC-03 | T | yt-dlp updates itself or loads plugins at runtime and runs unreviewed code. | L/H | Medium | Version pinned in the lock file, self-update never invoked, plugin directories not loaded, updates through FRAMEHALL releases. | S3 | planned |
+| SRC-04 | I | Provider credentials and cookies leak through logs, API responses or backups. | M/H | High | Write-only in the API, redacted in logs, encrypted at rest with a key stored outside the database so a database dump alone does not reveal them. | S2, B7, SEC3 | planned |
+| SRC-05 | D | Huge playlists, endless pagination or very large files exhaust disk, bandwidth or job capacity. | M/M | Medium | Limits per subscription, size caps, free-space checks, bandwidth limits, per-provider rate limits. | S5, S6 | planned |
+| SRC-06 | T | Malicious remote metadata (titles, descriptions, thumbnails) carries script payloads or path components. | H/M | High | Treated as untrusted text everywhere: escaped output in Studio and apps, sanitised file names (FILE-04), re-encoded images. | S3, F6, SEC4 | planned |
+
+### 5.9 Metadata and artwork providers
+
+| ID | STRIDE | Threat | L/I | Risk | Mitigation | Owner | Status |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| META-01 | I | Server-side request forgery through artwork URLs taken from provider responses. | M/M | Medium | Same outbound URL policy as SRC-01; artwork fetched and cached by the server, never hot-linked by clients. | B12 | planned |
+| META-02 | E | Image parser bugs and decompression bombs in artwork processing. | M/M | Medium | Size limits before decoding, pixel limits, decoding in the worker, patched libraries. | B12 | planned |
+| META-03 | I | Metadata lookups disclose library contents (titles, hashes) to third parties (O7). | H/L | Medium | Providers are opt-in and document what they receive; no telemetry. | B11 | planned |
+| META-04 | S | Spoofed or tampered provider responses. | L/M | Low | HTTPS with certificate verification only; response schema validation. | B11 | planned |
+
+### 5.10 Installer and bootstrap
+
+| ID | STRIDE | Threat | L/I | Risk | Mitigation | Owner | Status |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| INST-01 | T | The `curl \| bash` bootstrap or the installer download is tampered with (compromised web host, DNS, mirror) and runs as root. | M/H | High | Bootstrap only after signed releases exist; signature verification against a key embedded in the bootstrap plus checksums; HTTPS only; inspect-before-run path always documented (ADR-0011). | I1, SEC8 | planned |
+| INST-02 | T | The installer weakens existing host configuration (firewall, Docker daemon, proxy, SSH) or exposes ports; ports published by Docker bypass host firewall rules such as `ufw`. | M/H | High | Never overwrite without confirmation; PostgreSQL and Valkey never published on host ports; Core bound to the chosen interface; the plan lists every port and its exposure. | I3, I6 | planned |
+| INST-03 | I | Secrets are generated or stored insecurely (weak randomness, world-readable env files, secrets in the installer log). | M/H | High | `secrets` module, files 0600 owned by the service user, `*_FILE` settings or Docker secrets, installer log redaction. | I6 | planned |
+| INST-04 | E | The installer keeps root for steps that do not need it, including scripts from the release archive. | L/H | Medium | Root only for the steps that need it, listed in the plan. | I6 | planned |
+| INST-05 | T | Restoring a tampered backup writes outside the data directory or restores configuration that grants access. | L/H | Medium | Archive paths validated (no absolute paths, `..` or escaping links), format version and checksums verified, restore summary shown; restore runs on the host only. | I7 | planned |
+| INST-06 | T | Updates pull unpinned or unsigned images. | M/H | High | Images referenced by digest (ADR-0014), signature and provenance verified before switching, rollback path. | I7, SEC8 | planned |
+
+### 5.11 Containers and deployment
+
+| ID | STRIDE | Threat | L/I | Risk | Mitigation | Owner | Status |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| CONT-01 | E | A web-tier compromise becomes host compromise through the Docker socket, privileged mode or root inside the container. | L/H | Medium | No Docker socket, non-root user, `no-new-privileges`, dropped capabilities, read-only root filesystem, no privileged containers; Docker management only through a separate restricted component (ADR-0014). | I2, I3, SEC4 | planned |
+| CONT-02 | I | PostgreSQL or Valkey is reachable from the LAN or internet, or Valkey runs without authentication on the shared network. | M/H | High | No published ports for data services; generated strong passwords; Valkey authentication; internal network only. | I3 | planned |
+| CONT-03 | I | Secrets in environment variables are visible through `docker inspect`, `/proc` or support bundles. | M/M | Medium | `*_FILE` settings with Docker secrets or 0600 files; diagnostics bundles redact secrets. | I3, B7 | planned |
+| CONT-04 | T | Released images contain vulnerable base image or OS packages. | H/M | High | Slim Debian base, scheduled rebuilds, image scanning in the security workflow once images exist, digest pinning. | I2, SEC2 | planned |
+| CONT-05 | E | GPU devices are mapped into the web container. | L/M | Low | Devices only for the transcode worker (ADR-0003). | I3 | planned |
+
+### 5.12 Plugins (Phase 9)
+
+| ID | STRIDE | Threat | L/I | Risk | Mitigation | Owner | Status |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| PLUG-01 | E | Plugins loaded into the Core or worker process have full access to the database, secrets, files and network; a declared permission model is only a convention there. | H/H | Critical | Decide the isolation model in an ADR before any plugin loading exists (out-of-process plugins behind an API with enforced permissions, or trusted-only plugins with an explicit code-execution warning); no third-party plugin loading until then. | SEC7 | planned |
+| PLUG-02 | T | Plugin packages are tampered with or typosquatted, or update silently. | M/H | High | Signed packages, pinned versions with checksums, admin-only installation, no automatic installation from arbitrary URLs. | SEC7 | planned |
+
+### 5.13 Studio web client
+
+| ID | STRIDE | Threat | L/I | Risk | Mitigation | Owner | Status |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| WEB-01 | E | Stored cross-site scripting from untrusted text (titles, file names, provider metadata, user names, subtitles) runs in an administrator's browser with their session. | M/H | High | React escaping, no raw HTML insertion (lint rule), strict Content Security Policy without inline scripts, subtitles rendered as text, a sanitiser for the few rich-text fields. | F6, SEC4 | planned |
+| WEB-02 | E | Third-party scripts run in the FRAMEHALL origin: today the API documentation page loads Swagger UI from a public CDN (finding F-01); later fonts, analytics or embeds could do the same. | M/H | High | No third-party script origins; self-hosted assets; `script-src 'self'`; API documentation disabled by default in production. | B8, SEC4 | open |
+| WEB-03 | T | Clickjacking of administrative actions. | L/M | Low | `frame-ancestors 'none'`. | SEC4 | planned |
+| WEB-04 | S | Open redirect after login used for phishing. | L/M | Low | Redirect targets limited to relative same-origin paths. | F5 | planned |
+| WEB-05 | I | Browsers or caches keep sensitive API responses. | L/M | Low | `Cache-Control: no-store` on authentication and personal endpoints. | B2, SEC4 | planned |
+
+### 5.14 Apple applications
+
+| ID | STRIDE | Threat | L/I | Risk | Mitigation | Owner | Status |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| APPLE-01 | I | Tokens stored outside the Keychain or with a broad accessibility class are read from backups or by other processes. | L/H | Medium | Keychain with a this-device-only accessibility class (after first unlock for background downloads); no tokens in preferences or logs. | A1 | planned |
+| APPLE-02 | I | Offline downloads are readable on a lost device or by another profile on a shared iPad; restrictions are not applied to offline content. | M/M | Medium | File protection classes, per-profile offline storage, restrictions checked when a download is authorised, remote session revocation documented as stopping sync, not already downloaded files. | A1 | planned |
+| APPLE-03 | S | Self-signed certificates or plain HTTP on the LAN lead to blanket transport security exceptions or "accept any certificate" options, enabling interception. | M/H | High | Valid TLS preferred; for self-signed servers trust-on-first-use pinning with explicit confirmation; no global transport security exception; clear warnings for HTTP. | A1, I6 | planned |
+| APPLE-04 | S | Typing passwords with a TV remote pushes users towards short passwords. | M/M | Medium | Device authorisation flow: the TV shows a short code that a signed-in device approves (AUTH_REQUIREMENTS SE-9). | A1, B2 | planned |
+
+### 5.15 Data stores, secrets, logging and backups
+
+| ID | STRIDE | Threat | L/I | Risk | Mitigation | Owner | Status |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| DATA-01 | I | A database dump or backup exposes password and PIN hashes, provider credentials and viewing history. | M/H | High | Backups 0600 with optional passphrase encryption; provider secrets encrypted with a key outside the database; PIN pepper outside the database; token hashes useless without the tokens. | I7, S2, B4 | planned |
+| DATA-02 | I | Secrets or personal data reach logs: tokens in URLs or headers, bound SQL parameters in exception messages (finding F-02), request bodies. | M/H | High | Key-based log redaction (exists); `hide_parameters=True` on the engine; query strings of playback URLs never logged; no request body logging; tests. | B1, B2, SEC3 | partial |
+| DATA-03 | T | SQL injection through raw SQL or dynamic sorting and filtering parameters. | L/H | Medium | SQLAlchemy bound parameters; sort fields mapped from an allowlist; lint rule `S608`; CodeQL. | B3, SEC2 | partial |
+| DATA-04 | T | Anything on the internal network poisons Valkey data (rate-limit counters, cached values, pub/sub events). | L/M | Low | Valkey holds no authority (ADR-0005, ADR-0006); Valkey authentication; cached values short-lived. | I3, B6 | planned |
+| DATA-05 | R | An administrator edits or deletes audit events to hide actions. | L/M | Low | Audit log append-only through the API; host-level tampering is out of scope. | B7 | planned |
+
+### 5.16 Build, CI and supply chain
+
+| ID | STRIDE | Threat | L/I | Risk | Mitigation | Owner | Status |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| SUP-01 | T | A compromised, malicious or typosquatted dependency (PyPI, npm) enters the lock files. | M/H | High | Locked and hashed dependencies, a reason for every new dependency in the pull request, `pip-audit` and `npm audit`, licence check, standard library preferred. | SEC2 | partial |
+| SUP-02 | T | A third-party CI action is replaced through a moved tag (as in the March 2026 `aquasecurity/trivy-action` compromise, CVE-2026-33634) and steals tokens or tampers with artefacts. | M/H | High | Actions pinned to full commit SHAs (checked by a test), read-only default permissions, `persist-credentials: false`, no secrets in pull request workflows. | SEC2 | partial |
+| SUP-03 | E | Script injection in workflows from pull request titles, branch names or commit messages. | M/H | High | Untrusted event data only through environment variables (as `repo-policy.yml` does); no `pull_request_target`; CodeQL analysis of workflows; workflow test. | SEC2 | partial |
+| SUP-04 | I | Secrets are committed to the repository. | M/H | High | Pre-commit secret check (exists), full-history secret scanning in CI, GitHub secret scanning with push protection (owner setting). | SEC2 | partial |
+| SUP-05 | T | Released images or installers do not match reviewed source (compromised build or registry). | L/H | Medium | Builds only in CI from tags, provenance attestations, image signing, SBOM, digest pinning. | SEC8, I2 | planned |
+| SUP-06 | T | Unreviewed code reaches `main` through direct pushes or skipped checks. | M/H | High | Repository ruleset on `main`: pull requests only, required status checks including the security workflow (owner setting, documented in `docs/security/SECURITY_CI.md`). | SEC2 | open |
+
+## 6. Review of the current code
+
+Reviewed: the Core skeleton and CI workflows on `main` at the time of
+writing. Severity uses the same scale as §1.
+
+| ID | Severity | Location | Finding | Recommendation | Owner |
+| --- | --- | --- | --- | --- | --- |
+| F-01 | Medium | `core/src/framehall/app.py` (FastAPI defaults) | `/api/docs` serves Swagger UI whose script and stylesheet load from `cdn.jsdelivr.net` with a floating major version (`swagger-ui-dist@5`) and no subresource integrity (FastAPI 0.165.2, `fastapi/openapi/docs.py`). A CDN compromise would run script in the origin that will serve Studio and its session cookies; opening the page also contacts a third party (O7). The default OAuth redirect helper is mounted at `/docs/oauth2-redirect`, outside `/api`, where it can shadow a future Studio route. | Disable the interactive documentation by default in production (setting, for example `FRAMEHALL_API_DOCS`), or serve pinned Swagger assets from Core; set `swagger_ui_oauth2_redirect_url` under `/api/docs` or disable it. | B8 |
+| F-02 | Medium | `core/src/framehall/db/session.py` | The engine is created without `hide_parameters=True`. SQLAlchemy then includes bound parameter values in exception messages, and the unhandled-error handler logs the exception. Verified on 2026-12-08: a unique violation on a text column produced `[parameters: ('fhrt_SECRET-TOKEN-VALUE',)]` in `str(exc)`; with `hide_parameters=True` the message reads `[SQL parameters hidden due to hide_parameters=True]`. Once auth tables exist this puts token hashes, user names and other values into logs. | Create the engine with `hide_parameters=True` (optionally off behind an explicit debug setting in development) and add a test. | B1 |
+| F-03 | Low | `core/src/framehall/cli.py` | `framehall serve` binds to `0.0.0.0` by default. The documented developer setup runs Core from source, so a development server is reachable from the whole LAN. | Default to `127.0.0.1`; the container image passes `--host 0.0.0.0` explicitly. | B7, I2 |
+| F-04 | Low | `core/src/framehall/config.py`, `cli.py` | `FRAMEHALL_TRUSTED_PROXIES` accepts any string and is passed to Uvicorn's `forwarded_allow_ips`, which treats `*` as "trust every client". A careless value makes `X-Forwarded-For` spoofable once rate limiting and audit use the client IP (API-06). | Validate entries as IP addresses or networks, refuse `*` outside development, log the effective value at startup. | B2 |
+| F-05 | Info | `core/src/framehall/health/router.py` | `/health/ready` reports the state of each dependency without authentication. | Accepted for orchestration and installer checks; the detail strings are already generic. | – |
+
+Positive observations: problem-details errors hide internals; the request id
+header is validated against a strict pattern before it reaches logs; log
+redaction masks sensitive keys and settings keep credentials in `SecretStr`;
+the `Server` header is disabled; forwarded headers are only honoured when
+proxies are configured; Ruff's `S` rules are enabled; workflows pin actions to
+commit SHAs, use read-only permissions and `persist-credentials: false`, and
+pass pull request text through environment variables.
+
+## 7. Open security decisions
+
+| ID | Question | Recommendation | Decides |
+| --- | --- | --- | --- |
+| D-1 | How does Studio authenticate over plain HTTP on a LAN, where browsers refuse `Secure` cookies (AUTH-06)? | HTTPS by default, including LAN installations (installer-managed certificate, or an internal CA trusted once per device); a plain-HTTP mode only as an explicit opt-in with a permanent warning in Studio and the apps (AUTH_REQUIREMENTS BR-4). | Owner, CTO, Backend, Installer/DevOps |
+| D-2 | How does Studio authenticate the WebSocket when its access token is an `HttpOnly` cookie (WS-01)? | One-time socket ticket over REST, sent as the first message (AUTH_REQUIREMENTS BR-6); amend ADR-0007. | Backend, CTO |
+| D-3 | Is the setup token written to the log (ADR-0006) or only to the file (AUTH-03)? | File only; the log shows the file path and setup URL; the installer reads the file. | Backend, Installer/DevOps |
+| D-4 | Plugin isolation model (PLUG-01). | ADR before Phase 9 implementation (SEC7). | CTO, Security |
+| D-5 | Egress control for the sources queue, because yt-dlp opens its own connections (SRC-01). | Evaluate in SEC6: a policy-enforcing egress proxy for the sources worker versus a separate network for it. | Security, Source Manager, Installer/DevOps |
+| D-6 | What may administrators see of other users' activity (AUTHZ-04)? | Account and session management only; no viewing history of other accounts by default. | Owner |
+
+## 8. High and critical risk register
+
+Every High and Critical risk from §5 with its owner work packages. The test
+checks that this table and §5 agree.
+
+| ID | Risk | Summary | Owner |
+| --- | --- | --- | --- |
+| API-01 | High | Endpoint without authorisation | B3, SEC3 |
+| API-02 | High | Mass assignment | B3, B4, SEC3 |
+| API-03 | High | Insecure direct object references | B3, B4, SEC3 |
+| AUTH-01 | Critical | Credential stuffing and password guessing | B2, SEC3 |
+| AUTH-02 | High | Server takeover before setup | B2, SEC3 |
+| AUTH-03 | High | Setup token in logs | B2, I6 |
+| AUTH-04 | High | Stolen token reuse | B2, B6, SEC3 |
+| AUTH-05 | High | Cross-site request forgery | B2, F3, SEC3 |
+| AUTH-06 | High | Plain HTTP on the LAN | B2, I6, SEC4 |
+| AUTHZ-01 | High | Vertical privilege escalation | B3, SEC3 |
+| AUTHZ-02 | High | Child restriction bypass | B4, B13, M7, B6, SEC3 |
+| AUTHZ-03 | High | Profile switch without PIN | B4, SEC3 |
+| STR-02 | High | Credentials in playback URLs | M7, B2, SEC3 |
+| STR-04 | High | Transcode exhaustion | M8 |
+| FILE-01 | High | Path traversal and symlink escapes | B9, S4, SEC3 |
+| FILE-02 | High | Storage root pointing at secrets | B9, I3 |
+| FILE-04 | High | Download paths from remote metadata | S5, SEC3 |
+| FILE-05 | High | Disk exhaustion | S5, M8, I3 |
+| MEDIA-01 | High | FFmpeg memory corruption | M4, I2, SEC6 |
+| MEDIA-02 | High | FFmpeg playlist and protocol abuse | M2, M4, SEC6 |
+| MEDIA-03 | High | FFmpeg argument and filter injection | M4, SEC6 |
+| MEDIA-07 | High | Executable paths or raw arguments in settings | M5, B7 |
+| SRC-01 | Critical | Server-side request forgery | S2, S3, SEC6 |
+| SRC-02 | High | yt-dlp option and template injection | S3, SEC3 |
+| SRC-04 | High | Provider credential leaks | S2, B7, SEC3 |
+| SRC-06 | High | Malicious remote metadata | S3, F6, SEC4 |
+| INST-01 | High | Tampered bootstrap or installer | I1, SEC8 |
+| INST-02 | High | Weakened host configuration and exposed ports | I3, I6 |
+| INST-03 | High | Insecurely generated or stored secrets | I6 |
+| INST-06 | High | Unpinned or unsigned updates | I7, SEC8 |
+| CONT-02 | High | Data services reachable | I3 |
+| CONT-04 | High | Vulnerable images | I2, SEC2 |
+| PLUG-01 | Critical | In-process plugins | SEC7 |
+| PLUG-02 | High | Tampered plugin packages | SEC7 |
+| WEB-01 | High | Stored cross-site scripting | F6, SEC4 |
+| WEB-02 | High | Third-party scripts in the origin | B8, SEC4 |
+| APPLE-03 | High | Interception through certificate exceptions | A1, I6 |
+| DATA-01 | High | Database dump or backup disclosure | I7, S2, B4 |
+| DATA-02 | High | Secrets in logs | B1, B2, SEC3 |
+| SUP-01 | High | Malicious dependency | SEC2 |
+| SUP-02 | High | Moved CI action tags | SEC2 |
+| SUP-03 | High | Workflow script injection | SEC2 |
+| SUP-04 | High | Committed secrets | SEC2 |
+| SUP-06 | High | Unreviewed code on `main` | SEC2 |
+
+## 9. Proposed work packages
+
+Risks that no existing work package covers completely. The CTO decides
+whether to add them to [TASKS.md](../TASKS.md); until then they are tracked
+here.
+
+| WP | Work package | Covers | Proposed owner | Depends on |
+| --- | --- | --- | --- | --- |
+| SEC6 | Isolation of untrusted-input processing: FFmpeg and FFprobe protocol and demuxer allowlists, hostile-input fixtures, process and container limits, egress control for the sources queue (D-5), with Media Engine and Source Manager | MEDIA-01, MEDIA-02, MEDIA-03, SRC-01 | Security | M2, M4, S2, I2 |
+| SEC7 | Plugin security model ADR: isolation, permissions, signing and update policy, before any plugin loading is implemented | PLUG-01, PLUG-02 | Security with Backend | – |
+| SEC8 | Release integrity: SBOM, image signing and provenance, verification in the bootstrap, installer and updates, with Installer/DevOps | INST-01, INST-06, SUP-05 | Security | I1, I2 |
+
+## 10. Maintenance
+
+- Update this document in the same pull request when a change adds a
+  component, a trust boundary, an external service or dependency class, or
+  changes authentication, authorisation, file handling or deployment.
+- Security reviews of workstream pull requests check them against the
+  relevant section and add or re-rate risks.
+- Full review before every release (Phase 10).
+
+| Version | Date | Change |
+| --- | --- | --- |
+| 1 | 2026-12-08 | First version (WP-SEC1). |
