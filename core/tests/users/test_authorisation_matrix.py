@@ -57,6 +57,7 @@ BACKEND_PREFIXES = (
     "/api/v1/items",
     "/api/v1/home",
     "/api/v1/playback",
+    "/api/v1/watchlist",
 )
 
 # Endpoints that take no access token by design.
@@ -176,6 +177,9 @@ MATRIX = (
     ),
     Case("DELETE", "/api/v1/playback/sessions/{session_id}", SIGNED_IN_NOT_FOUND),
     Case("GET", "/api/v1/home", CONTENT),
+    Case("GET", "/api/v1/watchlist", CONTENT),
+    Case("PUT", "/api/v1/watchlist/{item_id}", PROGRESS),
+    Case("DELETE", "/api/v1/watchlist/{item_id}", PROGRESS),
 )
 
 CALLERS = {

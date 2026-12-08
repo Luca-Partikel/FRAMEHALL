@@ -20,7 +20,10 @@ from framehall.auth.permissions import LibrariesManager, Permission, has_permiss
 from framehall.auth.service import RequestOrigin
 from framehall.db.session import get_session
 from framehall.library import items as service
+from framehall.library import watchlist
+from framehall.library.featured import featured
 from framehall.library.item_schemas import (
+    FeaturedItem,
     HomeOut,
     ItemDetail,
     ItemPage,
@@ -197,7 +200,8 @@ async def post_watched(item_id: uuid.UUID, principal: CurrentPrincipal, db: DbSe
 @router.get(
     "/home",
     summary="Home rows of the active profile",
-    description="Continue watching and next up need an active profile (empty without one).",
+    description="Continue watching and next up need an active profile (empty without one); "
+    "`featured` then comes from new items and picks only.",
     responses=_problems(401, 409),
 )
 async def get_home(principal: CurrentPrincipal, db: DbSession) -> HomeOut:
@@ -207,7 +211,22 @@ async def get_home(principal: CurrentPrincipal, db: DbSession) -> HomeOut:
     continuing, next_up, recent = await service.home(
         db, restriction, profile_id, [library.id for library in libraries]
     )
+    chosen = await featured(
+        db, restriction, profile_id, continue_watching=continuing, next_up=next_up
+    )
+    featured_summaries = await service.summaries(
+        db, restriction, profile_id, [item for item, _ in chosen]
+    )
     return HomeOut(
+        featured=[
+            FeaturedItem(
+                **summary.model_dump(),
+                overview=item.overview,
+                genres=list(item.genres)[:3],
+                reason=reason,
+            )
+            for summary, (item, reason) in zip(featured_summaries, chosen, strict=True)
+        ],
         continue_watching=await service.summaries(db, restriction, profile_id, continuing),
         next_up=await service.summaries(db, restriction, profile_id, next_up),
         recently_added={
@@ -215,3 +234,59 @@ async def get_home(principal: CurrentPrincipal, db: DbSession) -> HomeOut:
             for library_id, rows in recent.items()
         },
     )
+
+
+@router.get(
+    "/watchlist",
+    summary="The active profile's watchlist",
+    description="Newest first; only what the profile may see. Empty without an active profile.",
+    responses=_problems(400, 401, 409),
+)
+async def list_watchlist(
+    principal: CurrentPrincipal,
+    db: DbSession,
+    limit: Annotated[int, Query(ge=1, le=MAX_LIMIT)] = DEFAULT_LIMIT,
+    cursor: Annotated[str | None, Query(max_length=64)] = None,
+) -> ItemPage:
+    restriction = await restriction_for(db, principal)
+    profile_id = principal.session.profile_id
+    offset = service.decode_offset(cursor)
+    if profile_id is None:
+        return ItemPage(items=[], next_cursor=None)
+    items, next_offset = await watchlist.page(
+        db, restriction, profile_id, limit=limit, offset=offset
+    )
+    return ItemPage(
+        items=await service.summaries(db, restriction, profile_id, items),
+        next_cursor=service.encode_offset(next_offset) if next_offset is not None else None,
+    )
+
+
+@router.put(
+    "/watchlist/{item_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    summary="Put an item on the watchlist",
+    description="Movies, shows and videos. Adding it again keeps its place.",
+    responses=_problems(401, 404, 409, 422),
+)
+async def put_watchlist_item(
+    item_id: uuid.UUID, principal: CurrentPrincipal, db: DbSession
+) -> Response:
+    restriction = await restriction_for(db, principal)
+    await watchlist.add(db, principal, restriction, item_id)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.delete(
+    "/watchlist/{item_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    summary="Take an item off the watchlist",
+    description="Also `204` when it was not on it.",
+    responses=_problems(401, 404, 409, 422),
+)
+async def delete_watchlist_item(
+    item_id: uuid.UUID, principal: CurrentPrincipal, db: DbSession
+) -> Response:
+    restriction = await restriction_for(db, principal)
+    await watchlist.remove(db, principal, restriction, item_id)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
