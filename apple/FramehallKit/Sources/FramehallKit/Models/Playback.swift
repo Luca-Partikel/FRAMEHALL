@@ -186,8 +186,9 @@ public struct ClientCapabilities: Codable, Sendable, Equatable {
     /// AVPlayer on iPhone, iPad and Apple TV. `dynamicRanges` and `av1` come from the
     /// device at run time (screen and hardware decoder). Subtitles always arrive as separate
     /// WebVTT, because the app draws them itself at the profile's position (top or bottom).
-    /// The apps change the audio track with a new session (`replaces`), so they don't claim
-    /// to switch tracks inside a file: the server then plays exactly the track chosen.
+    /// The system player switches between the audio tracks of a file it plays directly, so
+    /// such a file keeps all its tracks. A stream the server remuxes or transcodes carries one
+    /// track; the apps change it with a new session (`replaces`).
     public static func apple(
         dynamicRanges: Set<DynamicRange> = [.sdr], av1: Bool = false, maxHeight: Int = 2160, maxBitrate: Int? = nil
     ) -> ClientCapabilities {
@@ -223,7 +224,7 @@ public struct ClientCapabilities: Codable, Sendable, Equatable {
             subtitleFormats: ["webvtt"],
             embeddedSubtitleCodecs: [],
             hls: true,
-            audioTrackSelection: false,
+            audioTrackSelection: true,
             maxBitrate: maxBitrate)
     }
 }

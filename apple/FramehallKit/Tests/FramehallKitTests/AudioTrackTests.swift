@@ -31,9 +31,12 @@ struct AudioTrackContractTests {
         #expect(capabilities["audio_track_selection"] != nil)
     }
 
-    @Test func theAppsLetTheServerPickTheTrack() {
-        // A track other than the file's default then arrives as the stream's only track.
-        #expect(ClientCapabilities.apple().audioTrackSelection == false)
+    @Test func aDirectlyPlayedFileKeepsAllItsTracks() {
+        // The system player's own audio menu then offers every track of the file.
+        #expect(ClientCapabilities.apple().audioTrackSelection == true)
+        let body = try? JSONCoding.encoder().encode(ClientCapabilities.apple())
+        let text = body.flatMap { String(data: $0, encoding: .utf8) } ?? ""
+        #expect(text.contains("\"audio_track_selection\":true"))
     }
 
     @Test func theDecisionDecodes() throws {
@@ -258,5 +261,30 @@ actor RefusingReplacement: HTTPTransport {
             return (problem, HTTPURLResponse(url: url, statusCode: 409, httpVersion: "HTTP/1.1", headerFields: ["Content-Type": "application/problem+json"])!)
         }
         return try await inner.send(request)
+    }
+}
+
+struct AudioLanguageMatchingTests {
+    @Test func theSystemPlayersTagsMatchTheServersCodes() {
+        #expect(PlaybackTracks.sameLanguage("de", "deu"))
+        #expect(PlaybackTracks.sameLanguage("de-DE", "deu"))
+        #expect(PlaybackTracks.sameLanguage("en", "eng"))
+        #expect(!PlaybackTracks.sameLanguage("en", "deu"))
+        #expect(!PlaybackTracks.sameLanguage("und", "und"))
+        #expect(!PlaybackTracks.sameLanguage(nil, "deu"))
+    }
+
+    @Test func aChoiceInTheSystemMenuIsRememberedInTheFilesLanguage() {
+        let tracks = PlaybackTracks(version: PlaybackTracksTests.version)
+        #expect(tracks.audioLanguage(matching: "en") == "eng")
+        #expect(tracks.audioLanguage(matching: "de-DE") == "deu")
+        #expect(tracks.audioLanguage(matching: "fr") == nil)
+        #expect(tracks.audioLanguage(matching: nil) == nil)
+    }
+
+    @Test func aTagOutsideTheFileBecomesTheServersCode() {
+        #expect(PlaybackTracks.serverLanguage("fr") == "fra")
+        #expect(PlaybackTracks.serverLanguage("de-DE") == "deu")
+        #expect(PlaybackTracks.serverLanguage("und") == nil)
     }
 }

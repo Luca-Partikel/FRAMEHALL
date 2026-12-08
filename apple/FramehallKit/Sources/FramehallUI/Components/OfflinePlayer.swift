@@ -93,9 +93,10 @@
         }
     }
 
-    /// Plays a downloaded file with the system player. Subtitles come from the downloaded
-    /// WebVTT files. `onPosition` receives the playhead every 15 seconds and on close, for
-    /// "continue watching" and the later sync with the server.
+    /// Plays a downloaded file with the system player: its own close button, audio menu and
+    /// picture in picture. Subtitles come from the downloaded WebVTT files. `onPosition`
+    /// receives the playhead every 15 seconds and on close, for "continue watching" and the
+    /// later sync with the server.
     public struct OfflinePlayerView: View {
         let media: URL
         let title: String
@@ -131,23 +132,10 @@
                 case .some(true):
                     PlayerController(
                         media: media, title: title, startAt: startAt, subtitles: subtitles,
-                        initialSubtitle: initialSubtitle, position: position, onPosition: onPosition
+                        initialSubtitle: initialSubtitle, position: position, onPosition: onPosition,
+                        onClose: onClose
                     )
                     .ignoresSafeArea()
-                    #if os(iOS)
-                        // The embedded system player has no Done button of its own.
-                        .overlay(alignment: .topLeading) {
-                            Button(action: onClose) {
-                                Image(systemName: "xmark")
-                                    .font(.system(size: 17, weight: .semibold))
-                                    .foregroundStyle(Color.white)
-                                    .frame(width: 44, height: 44)
-                                    .background(Color.black.opacity(0.55), in: Circle())
-                            }
-                            .accessibilityLabel(Text("Close"))
-                            .padding(Space.s4)
-                        }
-                    #endif
                 case .some(false):
                     VStack(alignment: .leading, spacing: Space.s6) {
                         StatePanel(
@@ -174,21 +162,28 @@
         let initialSubtitle: OfflineSubtitleChoice?
         let position: SubtitlePosition
         let onPosition: (Double) -> Void
+        let onClose: () -> Void
+
+        #if os(iOS)
+            typealias Host = PlayerPresenter
+        #else
+            typealias Host = AVPlayerViewController
+        #endif
 
         func makeCoordinator() -> Coordinator {
             Coordinator(position: position, onPosition: onPosition)
         }
 
-        func makeUIViewController(context: Context) -> AVPlayerViewController {
+        func makeUIViewController(context: Context) -> Host {
             let coordinator = context.coordinator
             let item = AVPlayerItem(url: media)
             item.externalMetadata = [Self.titleMetadata(title)]
             let player = AVPlayer(playerItem: item)
             let controller = AVPlayerViewController()
             controller.player = player
-            #if os(iOS)
-                controller.allowsPictureInPicturePlayback = true
-            #endif
+            coordinator.onClose = onClose
+            coordinator.opens(controller)
+            coordinator.prepareAudio(for: item)
 
             let layer = UIHostingController(rootView: SubtitleLayer(state: coordinator.subtitles))
             layer.view.backgroundColor = .clear
@@ -208,15 +203,19 @@
                 player.seek(to: CMTime(seconds: startAt, preferredTimescale: 600))
             }
             player.play()
-            return controller
+            #if os(iOS)
+                return PlayerPresenter(player: controller, coordinator: coordinator)
+            #else
+                return controller
+            #endif
         }
 
-        func updateUIViewController(_ controller: AVPlayerViewController, context: Context) {
+        func updateUIViewController(_ host: Host, context: Context) {
             context.coordinator.subtitles.position = position
         }
 
-        static func dismantleUIViewController(_ controller: AVPlayerViewController, coordinator: Coordinator) {
-            coordinator.finish()
+        static func dismantleUIViewController(_ host: Host, coordinator: Coordinator) {
+            coordinator.screenGone()
         }
 
         static func titleMetadata(_ title: String) -> AVMetadataItem {
@@ -228,7 +227,7 @@
         }
 
         @MainActor
-        final class Coordinator: NSObject {
+        final class Coordinator: SystemPlayerCoordinator {
             let subtitles: SubtitleLayerState
             let onPosition: (Double) -> Void
             var layer: UIHostingController<SubtitleLayer>?
@@ -259,7 +258,7 @@
                 }
             }
 
-            func finish() {
+            override func endPlayback() {
                 guard let player else { return }
                 let seconds = player.currentTime().seconds
                 if seconds.isFinite { onPosition(seconds) }
