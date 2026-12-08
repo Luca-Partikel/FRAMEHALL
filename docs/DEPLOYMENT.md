@@ -188,7 +188,7 @@ hand with an image built from source (see [Manual setup](#manual-setup)).
 | `core` | Core image (`FRAMEHALL_IMAGE`) | uid 10001 | `framehall serve`; media mounted read-only |
 | `worker` | Core image | uid 10001 | `framehall worker` on the `default` (2 at a time) and `media` (1) queues, for example library scans with FFprobe; media mounted read-only; its health check only says the process is up, because it serves no HTTP |
 | `transcoder` | Core image | uid 10001 | `framehall worker` on the `transcode` queue (2 at a time): FFmpeg for HLS sessions writes segments into `transcode/`; media mounted read-only; the only service that will get GPU devices; health check as for `worker` |
-| `downloader` | Core image | uid 10001 | `framehall worker` on the `sources` queue (4 at a time): Source Manager downloads and film-list refreshes with yt-dlp and deno; the only worker with internet access; mounts `downloads/` and `sources/`, no media; health check as for `worker` |
+| `downloader` | Core image | uid 10001 | `framehall worker` on the `sources` queue (4 at a time): Source Manager downloads and film-list refreshes with yt-dlp and deno; the only worker with internet access; mounts `downloads/` and `sources/`, no media; at most 512 processes and 2 GiB of memory (`FRAMEHALL_DOWNLOADER_MEMORY_LIMIT`); only the settings every process needs (database, Valkey, folders, name, log level); health check as for `worker` |
 | `caddy` | `caddy:2`, pinned by digest | uid 10002 | Only in the managed HTTPS mode |
 
 Core, the worker and the transcoder see the media folder
@@ -378,7 +378,8 @@ checks:
   transcoder on `transcode`, both only on the `backend` network, running
   FFprobe and FFmpeg; the downloader starts on `sources`, is on `backend`
   and the non-internal `egress` network, which no other service joins,
-  writes `downloads/` and `sources/`, and has no media folder; a file the transcoder writes into `transcode/` reads
+  writes `downloads/` and `sources/`, has no media folder, is limited to 512
+  processes and 2 GiB of memory, and has no media, proxy or cookie settings; a file the transcoder writes into `transcode/` reads
   back in Core, which cannot write there; Core, the worker and the
   transcoder read the same file in the media folder at
   `/srv/framehall/media` and cannot write there;
