@@ -340,6 +340,31 @@ export interface paths {
     patch: operations["update_profile"];
     trace?: never;
   };
+  "/api/v1/profiles/{profile_id}/avatar": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * The picture of a profile
+     * @description For the profile's own account and administrators who may manage it. URLs come from `avatar` in profile responses.
+     */
+    get: operations["get_avatar"];
+    /**
+     * Set the picture of a profile
+     * @description The body is the image itself (`Content-Type` `image/jpeg`, `image/png` or `image/webp`, at most 10 MiB and 40 megapixels). It is cut to a square and stored as a new 512 x 512 JPEG without the upload's metadata. 30 uploads per account and hour.
+     */
+    put: operations["set_avatar"];
+    post?: never;
+    /** Remove the picture of a profile */
+    delete: operations["remove_avatar"];
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/v1/profiles/{profile_id}/pin": {
     parameters: {
       query?: never;
@@ -825,6 +850,46 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/v1/search": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Search titles, people, years and genres
+     * @description Sections for titles, people, a year or decade and a genre. With fewer than 3 titles, `suggestions`: with `suggest=true` (send it when the user submits or pauses, not per keystroke) the server may look the query up at its metadata provider and suggest similar titles of the library; otherwise titles spelled alike. The query is never logged.
+     */
+    get: operations["search"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/people/{person_id}": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * A person and their items
+     * @description Every movie, show and video the active profile may see that the person is credited in (a show also for its episodes), newest first, with the roles. 404 when the profile may see none.
+     */
+    get: operations["get_person"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/v1/playback/sessions": {
     parameters: {
       query?: never;
@@ -880,6 +945,345 @@ export interface paths {
      * @description Ends a playback session of the account, from any of its devices; its conversion stops. Stopping an ended session succeeds.
      */
     delete: operations["stop_playback_session"];
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/sources/providers": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Providers
+     * @description Every provider with its settings, capabilities and download rules.
+     */
+    get: operations["list_providers"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/sources/providers/{provider_id}": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** One provider */
+    get: operations["get_provider"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/sources/providers/{provider_id}/config": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    /**
+     * Change a provider's settings
+     * @description Replaces the settings after checking them against the provider's schema; unknown settings are refused. The private-copy confirmation is kept while `server_country` stays the same. SUPERADMIN only, with the password confirmed within the last 10 minutes.
+     */
+    put: operations["configure_provider"];
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/sources/providers/{provider_id}/enable": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Enable a provider
+     * @description SUPERADMIN only, with the password confirmed within the last 10 minutes.
+     */
+    post: operations["enable_provider"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/sources/providers/{provider_id}/disable": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Disable a provider
+     * @description Downloads from it fail at their next attempt. SUPERADMIN only.
+     */
+    post: operations["disable_provider"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/sources/providers/{provider_id}/private-copy": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Confirm private copies
+     * @description Records that copies from this provider are made for private use only, with your user name and the time; needs `server_country` in the settings. Only for providers with private copies (MediathekView). SUPERADMIN only, with the password confirmed within the last 10 minutes.
+     */
+    post: operations["confirm_private_copy"];
+    /**
+     * Withdraw the private-copy confirmation
+     * @description Downloads that rely on it are refused from their next attempt. SUPERADMIN only, with the password confirmed within the last 10 minutes.
+     */
+    delete: operations["withdraw_private_copy"];
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/sources/providers/{provider_id}/test": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Test a provider
+     * @description Runs the provider's self-test in the downloader, also for a disabled provider; poll the task.
+     */
+    post: operations["test_provider"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/sources/providers/{provider_id}/refresh": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Refresh a provider's index
+     * @description Imports the MediathekView film list now (film list backend); at most once every 10 minutes. Poll the task.
+     */
+    post: operations["refresh_provider"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/sources/lookups": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Look up a URL or search a provider
+     * @description The URL is checked at once (`url_rejected`, `no_provider_for_url`); the lookup itself runs in the downloader. Poll `GET /sources/tasks/{task_id}`. At most 5 unfinished lookups per user and 20 in all (429 `too_many_lookups`).
+     */
+    post: operations["create_lookup"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/sources/tasks/{task_id}": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * A lookup, self-test or refresh
+     * @description Found items carry `download`: whether they may be downloaded without a rights basis. A failed task carries only an error code.
+     */
+    get: operations["get_task"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/sources/destinations": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Download destinations
+     * @description The downloads folder and the import roots of libraries (`FRAMEHALL_SOURCES_IMPORT_ROOTS`), with whether each can be used now.
+     */
+    get: operations["list_destinations"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/sources/downloads": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Downloads
+     * @description Newest first. Administrators see every download, anyone else their own. Poll while downloads run: progress is not sent as events.
+     */
+    get: operations["list_downloads"];
+    put?: never;
+    /**
+     * Download an item
+     * @description Downloads an item found by one of your lookups (at most one hour old). The download permission is decided again here and before every attempt; a rights basis is recorded with your user name and the time. `destination` is the `path` of a destination (`GET /sources/destinations`).
+     */
+    post: operations["create_download"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/sources/downloads/{download_id}": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** One download */
+    get: operations["get_download"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/sources/downloads/{download_id}/pause": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Pause a download
+     * @description A running download stops at once; its partial files are kept.
+     */
+    post: operations["pause_download"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/sources/downloads/{download_id}/resume": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Resume a paused download */
+    post: operations["resume_download"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/sources/downloads/{download_id}/cancel": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Cancel a download
+     * @description Stops it for good; its partial files are deleted.
+     */
+    post: operations["cancel_download"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/sources/downloads/{download_id}/retry": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Retry a download
+     * @description Tries a failed or cancelled download again, or a scheduled retry now.
+     */
+    post: operations["retry_download"];
+    delete?: never;
     options?: never;
     head?: never;
     patch?: never;
@@ -1048,6 +1452,25 @@ export interface components {
      * @enum {string}
      */
     Delivery: "file" | "hls";
+    /**
+     * DownloadReason
+     * @description Why a download is or is not permitted. Part of the API contract.
+     * @enum {string}
+     */
+    DownloadReason:
+      | "own_storage"
+      | "open_license"
+      | "rights_basis"
+      | "private_copy"
+      | "provider_offers_no_download"
+      | "drm_protected"
+      | "unavailable"
+      | "geo_blocked"
+      | "not_yet_available"
+      | "expired"
+      | "rights_basis_required"
+      | "private_copy_not_confirmed"
+      | "not_permitted_by_operator";
     /** EventTicket */
     EventTicket: {
       /** Ticket */
@@ -1178,6 +1601,19 @@ export interface components {
       numerator: number;
       /** Denominator */
       denominator: number;
+    };
+    /** GenreResult */
+    GenreResult: {
+      /**
+       * Name
+       * @description The genre as the library spells it.
+       */
+      name: string;
+      /**
+       * Items
+       * @description Newest first.
+       */
+      items: components["schemas"]["ItemSummary"][];
     };
     /** HTTPValidationError */
     HTTPValidationError: {
@@ -1535,6 +1971,23 @@ export interface components {
       /** Password */
       password: string;
     };
+    /** LookedUp */
+    LookedUp: {
+      /**
+       * Title
+       * @description Plain text, from the provider.
+       */
+      title: string;
+      /** Year */
+      year: number | null;
+      /**
+       * Kind
+       * @enum {string}
+       */
+      kind: "movie" | "show";
+      /** Provider */
+      provider: string;
+    };
     /** MatchCandidateOut */
     MatchCandidateOut: {
       /** Provider */
@@ -1619,6 +2072,13 @@ export interface components {
       /** Next Cursor */
       next_cursor: string | null;
     };
+    /** Page[SourceDownloadOut] */
+    Page_SourceDownloadOut_: {
+      /** Items */
+      items: components["schemas"]["SourceDownloadOut"][];
+      /** Next Cursor */
+      next_cursor: string | null;
+    };
     /** Page[UserOut] */
     Page_UserOut_: {
       /** Items */
@@ -1657,6 +2117,68 @@ export interface components {
        */
       image: string | null;
     };
+    /** PersonItem */
+    PersonItem: {
+      item: components["schemas"]["ItemSummary"];
+      /** Roles */
+      roles: components["schemas"]["PersonRole"][];
+      /**
+       * Character
+       * @description Cast only. Plain text.
+       */
+      character: string | null;
+    };
+    /** PersonPage */
+    PersonPage: {
+      /**
+       * Id
+       * Format: uuid
+       */
+      id: string;
+      /**
+       * Name
+       * @description Plain text.
+       */
+      name: string;
+      /** Image */
+      image: string | null;
+      known_for: components["schemas"]["PersonRole"];
+      /**
+       * Items
+       * @description Every item the profile may see, newest first.
+       */
+      items: components["schemas"]["PersonItem"][];
+    };
+    /** PersonResult */
+    PersonResult: {
+      /**
+       * Id
+       * Format: uuid
+       */
+      id: string;
+      /**
+       * Name
+       * @description Plain text.
+       */
+      name: string;
+      /**
+       * Image
+       * @description Photo URL on this server, or null.
+       */
+      image: string | null;
+      /** @description The role with the most items in the library. */
+      known_for: components["schemas"]["PersonRole"];
+      /**
+       * Item Count
+       * @description Movies, shows and videos the profile may see.
+       */
+      item_count: number;
+      /**
+       * Items
+       * @description Up to 12 of them, newest first.
+       */
+      items: components["schemas"]["ItemSummary"][];
+    };
     /**
      * PersonRole
      * @enum {string}
@@ -1688,7 +2210,7 @@ export interface components {
        * Reasons
        * @default []
        */
-      reasons: components["schemas"]["Reason"][];
+      reasons: components["schemas"]["framehall__media__decision__Reason"][];
     };
     /**
      * PlaybackMode
@@ -1796,7 +2318,7 @@ export interface components {
       /** Start Seconds */
       start_seconds: number;
       /** Reasons */
-      reasons: components["schemas"]["Reason"][];
+      reasons: components["schemas"]["framehall__media__decision__Reason"][];
       decision: components["schemas"]["PlaybackDecision"];
       /**
        * Expires At
@@ -1887,6 +2409,11 @@ export interface components {
        */
       active: boolean;
       /**
+       * Avatar
+       * @description URL of the profile picture on this server (JPEG, 512 x 512), or null. Its `v` changes with the picture: cache by URL.
+       */
+      avatar: string | null;
+      /**
        * Created At
        * Format: date-time
        */
@@ -1973,14 +2500,6 @@ export interface components {
         [key: string]: components["schemas"]["CheckResult"];
       };
     };
-    /** Reason */
-    Reason: {
-      code: components["schemas"]["ReasonCode"];
-      /** Stream Index */
-      stream_index?: number | null;
-      /** Message */
-      message: string;
-    };
     /**
      * ReasonCode
      * @description Why a cheaper playback mode was not possible.
@@ -2026,6 +2545,31 @@ export interface components {
        */
       refresh_token?: string | null;
     };
+    /**
+     * RemoteAvailability
+     * @description Whether the item can be played from the server's location right now.
+     * @enum {string}
+     */
+    RemoteAvailability: "available" | "geo_blocked" | "unavailable";
+    /**
+     * RemoteItemKind
+     * @enum {string}
+     */
+    RemoteItemKind: "video" | "audio";
+    /**
+     * RemoteSearchOrder
+     * @enum {string}
+     */
+    RemoteSearchOrder: "newest" | "oldest";
+    /**
+     * RightsBasis
+     * @description Why the administrator may store copies from a source.
+     *
+     *     Recorded by an administrator, with the time and the user who recorded
+     *     it: per download (``source_downloads``), per source with WP-S6.
+     * @enum {string}
+     */
+    RightsBasis: "rights_holder" | "written_permission";
     /** ScanAccepted */
     ScanAccepted: {
       /**
@@ -2054,6 +2598,24 @@ export interface components {
      * @enum {string}
      */
     ScanState: "idle" | "queued" | "running" | "failed";
+    /** SearchResults */
+    SearchResults: {
+      /** Q */
+      q: string;
+      /**
+       * Items
+       * @description Movies, shows and videos by title, best first; episodes whose title matches exactly follow their show.
+       */
+      items: components["schemas"]["ItemSummary"][];
+      /** People */
+      people: components["schemas"]["PersonResult"][];
+      /** @description When the query is a year or a decade. */
+      year: components["schemas"]["YearResult"] | null;
+      /** @description When the query names a genre. */
+      genre: components["schemas"]["GenreResult"] | null;
+      /** @description When fewer than 3 items match, else null. */
+      suggestions: components["schemas"]["Suggestions"] | null;
+    };
     /** SelectBody */
     SelectBody: {
       /**
@@ -2141,6 +2703,394 @@ export interface components {
       /** Setup Required */
       setup_required: boolean;
     };
+    /** SourceDestinationOut */
+    SourceDestinationOut: {
+      /** Path */
+      path: string;
+      /**
+       * Kind
+       * @enum {string}
+       */
+      kind: "downloads" | "library";
+      /** Library Id */
+      library_id: string | null;
+      /** Library Name */
+      library_name: string | null;
+      /** Usable */
+      usable: boolean;
+      /**
+       * Problem
+       * @description Why an import root cannot be used now (an `invalid_destination` reason).
+       */
+      problem: string | null;
+    };
+    /**
+     * SourceDownloadCheckOut
+     * @description Whether the item may be downloaded without a rights basis, and why (not).
+     */
+    SourceDownloadCheckOut: {
+      /** Permitted */
+      permitted: boolean;
+      reason: components["schemas"]["DownloadReason"];
+    };
+    /** SourceDownloadIn */
+    SourceDownloadIn: {
+      /**
+       * Task Id
+       * Format: uuid
+       * @description A finished URL lookup or search of the caller, at most one hour old.
+       */
+      task_id: string;
+      /** External Id */
+      external_id: string;
+      /**
+       * Destination
+       * @description `path` of a destination; the downloads folder when left out.
+       */
+      destination?: string | null;
+      /**
+       * Priority
+       * @default normal
+       * @enum {string}
+       */
+      priority: "low" | "normal" | "high";
+      /** @description Why a copy may be stored, recorded with your user name and the time. */
+      rights_basis?: components["schemas"]["RightsBasis"] | null;
+      /** Options */
+      options?: {
+        [key: string]: string;
+      };
+      /**
+       * Filename Template
+       * @default {title} [{id}]
+       */
+      filename_template: string;
+    };
+    /** SourceDownloadOut */
+    SourceDownloadOut: {
+      /**
+       * Id
+       * Format: uuid
+       */
+      id: string;
+      /** Provider Id */
+      provider_id: string;
+      /** External Id */
+      external_id: string;
+      /** Title */
+      title: string;
+      state: components["schemas"]["SourceDownloadState"];
+      /**
+       * Priority
+       * @enum {string}
+       */
+      priority: "low" | "normal" | "high";
+      /** Destination */
+      destination: string;
+      /** Library Id */
+      library_id: string | null;
+      /** Relative Path */
+      relative_path: string | null;
+      /** Bytes Done */
+      bytes_done: number;
+      /** Bytes Total */
+      bytes_total: number | null;
+      /** Expected Bytes */
+      expected_bytes: number | null;
+      /** Attempts */
+      attempts: number;
+      /** Failures */
+      failures: number;
+      failure: components["schemas"]["SourceFailureOut"] | null;
+      rights_basis: components["schemas"]["RightsBasis"] | null;
+      /** Rights Recorded By */
+      rights_recorded_by: string | null;
+      /** Rights Recorded At */
+      rights_recorded_at: string | null;
+      /** Options */
+      options: {
+        [key: string]: string;
+      };
+      /**
+       * Created At
+       * Format: date-time
+       */
+      created_at: string;
+      /** Created By */
+      created_by: string | null;
+      /** Started At */
+      started_at: string | null;
+      /** Next Attempt At */
+      next_attempt_at: string | null;
+      /** Finished At */
+      finished_at: string | null;
+    };
+    /**
+     * SourceDownloadRulesOut
+     * @description When the provider's items may be downloaded at all.
+     */
+    SourceDownloadRulesOut: {
+      /** Own Storage */
+      own_storage: boolean;
+      /** Open Licenses */
+      open_licenses: string[];
+      /** Rights Bases */
+      rights_bases: components["schemas"]["RightsBasis"][];
+      /** Private Copy */
+      private_copy: boolean;
+    };
+    /**
+     * SourceDownloadState
+     * @enum {string}
+     */
+    SourceDownloadState:
+      "queued" | "running" | "paused" | "retry_scheduled" | "succeeded" | "failed" | "cancelled";
+    /** SourceFailureOut */
+    SourceFailureOut: {
+      /** Code */
+      code: string;
+      /** Reason */
+      reason: string | null;
+      /** Retryable */
+      retryable: boolean;
+    };
+    /** SourceItemOut */
+    SourceItemOut: {
+      /** External Id */
+      external_id: string;
+      kind: components["schemas"]["RemoteItemKind"];
+      /** Title */
+      title: string;
+      /** Description */
+      description: string | null;
+      /** Duration Seconds */
+      duration_seconds: number | null;
+      /** Size Bytes */
+      size_bytes: number | null;
+      /** Published At */
+      published_at: string | null;
+      /** Available From */
+      available_from: string | null;
+      /** Available Until */
+      available_until: string | null;
+      availability: components["schemas"]["RemoteAvailability"];
+      /** Drm Protected */
+      drm_protected: boolean;
+      license: components["schemas"]["SourceLicenseOut"] | null;
+      /** Channel */
+      channel: string | null;
+      /** Series */
+      series: string | null;
+      /** Private Copy Eligible */
+      private_copy_eligible: boolean;
+      download: components["schemas"]["SourceDownloadCheckOut"];
+    };
+    /** SourceLicenseOut */
+    SourceLicenseOut: {
+      /** Name */
+      name: string;
+      /** Spdx Id */
+      spdx_id: string | null;
+      /** Attribution */
+      attribution: string | null;
+    };
+    /** SourcePrivateCopyIn */
+    SourcePrivateCopyIn: {
+      /**
+       * Private Use
+       * @description The administrator confirms that copies are made for private use only.
+       * @constant
+       */
+      private_use: true;
+    };
+    /**
+     * SourcePrivateCopyOut
+     * @description The administrator's confirmation that copies are for private use.
+     */
+    SourcePrivateCopyOut: {
+      /** Confirmed */
+      confirmed: boolean;
+      /** Confirmed By */
+      confirmed_by: string | null;
+      /** Confirmed At */
+      confirmed_at: string | null;
+      /** Server Country */
+      server_country: string | null;
+    };
+    /** SourceProviderOut */
+    SourceProviderOut: {
+      /** Id */
+      id: string;
+      /** Name */
+      name: string;
+      /** Description */
+      description: string;
+      /** Capabilities */
+      capabilities: string[];
+      /** Enabled */
+      enabled: boolean;
+      /** Configured */
+      configured: boolean;
+      /**
+       * Config
+       * @description Current settings; secret settings are masked. The private-copy confirmation is shown in `private_copy` and changed only there.
+       */
+      config: {
+        [key: string]: unknown;
+      } | null;
+      /**
+       * Config Schema
+       * @description JSON Schema of the settings.
+       */
+      config_schema: {
+        [key: string]: unknown;
+      };
+      /** Terms Url */
+      terms_url: string | null;
+      /** Limitations */
+      limitations: string[];
+      /** Attribution */
+      attribution: string | null;
+      downloads: components["schemas"]["SourceDownloadRulesOut"];
+      /** @description Only for providers with private copies. */
+      private_copy: components["schemas"]["SourcePrivateCopyOut"] | null;
+    };
+    /** SourceRefreshResult */
+    SourceRefreshResult: {
+      /** Updated */
+      updated: boolean;
+      /** Entries */
+      entries?: number | null;
+      /**
+       * Skipped Entries
+       * @default 0
+       */
+      skipped_entries: number;
+    };
+    /** SourceSearchLookupIn */
+    SourceSearchLookupIn: {
+      /**
+       * @description discriminator enum property added by openapi-typescript
+       * @enum {string}
+       */
+      kind: "search";
+      /** Provider Id */
+      provider_id: string;
+      query: components["schemas"]["SourceSearchTerms"];
+      /**
+       * Cursor
+       * @description `next_cursor` of the previous page.
+       */
+      cursor?: string | null;
+    };
+    /**
+     * SourceSearchTerms
+     * @description A ``SearchQuery`` as JSON.
+     */
+    SourceSearchTerms: {
+      /**
+       * Text
+       * @default
+       */
+      text: string;
+      /** Channel */
+      channel?: string | null;
+      /** Series */
+      series?: string | null;
+      /** Min Duration Seconds */
+      min_duration_seconds?: number | null;
+      /** Max Duration Seconds */
+      max_duration_seconds?: number | null;
+      /**
+       * Include Future
+       * @default false
+       */
+      include_future: boolean;
+      /** @default newest */
+      order: components["schemas"]["RemoteSearchOrder"];
+    };
+    /** SourceSelfTestCheck */
+    SourceSelfTestCheck: {
+      /** Name */
+      name: string;
+      /** Passed */
+      passed: boolean;
+      /**
+       * Detail
+       * @default
+       */
+      detail: string;
+    };
+    /** SourceSelfTestResult */
+    SourceSelfTestResult: {
+      /** Passed */
+      passed: boolean;
+      /** Checks */
+      checks: components["schemas"]["SourceSelfTestCheck"][];
+    };
+    /** SourceTaskErrorOut */
+    SourceTaskErrorOut: {
+      /** Code */
+      code: string;
+    };
+    /**
+     * SourceTaskKind
+     * @enum {string}
+     */
+    SourceTaskKind: "url" | "search" | "test" | "refresh";
+    /**
+     * SourceTaskOut
+     * @description A lookup, self-test or index refresh. Poll until `state` is `succeeded`
+     *     or `failed`.
+     */
+    SourceTaskOut: {
+      /**
+       * Id
+       * Format: uuid
+       */
+      id: string;
+      kind: components["schemas"]["SourceTaskKind"];
+      /** Provider Id */
+      provider_id: string;
+      state: components["schemas"]["SourceTaskState"];
+      /**
+       * Created At
+       * Format: date-time
+       */
+      created_at: string;
+      /**
+       * Created By
+       * Format: uuid
+       */
+      created_by: string;
+      error?: components["schemas"]["SourceTaskErrorOut"] | null;
+      /**
+       * Items
+       * @description URL lookups and searches, once succeeded.
+       */
+      items?: components["schemas"]["SourceItemOut"][] | null;
+      /** Next Cursor */
+      next_cursor?: string | null;
+      /** Total */
+      total?: number | null;
+      self_test?: components["schemas"]["SourceSelfTestResult"] | null;
+      refresh?: components["schemas"]["SourceRefreshResult"] | null;
+    };
+    /**
+     * SourceTaskState
+     * @enum {string}
+     */
+    SourceTaskState: "queued" | "running" | "succeeded" | "failed";
+    /** SourceUrlLookupIn */
+    SourceUrlLookupIn: {
+      /**
+       * @description discriminator enum property added by openapi-typescript
+       * @enum {string}
+       */
+      kind: "url";
+      /** Url */
+      url: string;
+    };
     /**
      * StreamAction
      * @enum {string}
@@ -2161,6 +3111,22 @@ export interface components {
        * @description Codec inside the file, or the format of the separate file
        */
       format: string;
+    };
+    /** Suggestion */
+    Suggestion: {
+      item: components["schemas"]["ItemSummary"];
+      /**
+       * Because
+       * @description At most two, strongest first.
+       */
+      because: components["schemas"]["framehall__library__search_schemas__Reason"][];
+    };
+    /** Suggestions */
+    Suggestions: {
+      /** @description The title the provider found for the query; null when suggestions are by spelling. */
+      looked_up: components["schemas"]["LookedUp"] | null;
+      /** Items */
+      items: components["schemas"]["Suggestion"][];
     };
     /** SystemInfo */
     SystemInfo: {
@@ -2441,6 +3407,18 @@ export interface components {
        */
       deinterlace: boolean;
     };
+    /** YearResult */
+    YearResult: {
+      /** From */
+      from: number;
+      /** To */
+      to: number;
+      /**
+       * Items
+       * @description Newest first.
+       */
+      items: components["schemas"]["ItemSummary"][];
+    };
     /** SubtitleOut */
     framehall__library__item_schemas__SubtitleOut: {
       /**
@@ -2465,6 +3443,30 @@ export interface components {
       text: boolean;
       /** External */
       external: boolean;
+    };
+    /** Reason */
+    framehall__library__search_schemas__Reason: {
+      /**
+       * Kind
+       * @description Clients ignore kinds they do not know.
+       * @enum {string}
+       */
+      kind: "same_title" | "person" | "genre" | "keyword" | "year" | "spelling";
+      /** @description For `person`. */
+      role?: components["schemas"]["PersonRole"] | null;
+      /**
+       * Name
+       * @description For `person` (the name), `genre` (in the server's metadata language) and `keyword`. Plain text.
+       */
+      name?: string | null;
+    };
+    /** Reason */
+    framehall__media__decision__Reason: {
+      code: components["schemas"]["ReasonCode"];
+      /** Stream Index */
+      stream_index?: number | null;
+      /** Message */
+      message: string;
     };
     /** SubtitleOut */
     framehall__playback__schemas__SubtitleOut: {
@@ -3860,6 +4862,219 @@ export interface operations {
       };
     };
   };
+  get_avatar: {
+    parameters: {
+      query?: {
+        /** @description The picture's version, from its URL. */
+        v?: number | null;
+      };
+      header?: never;
+      path: {
+        profile_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The picture; cache it by URL. */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "image/jpeg": unknown;
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": unknown;
+          "application/json": components["schemas"]["ProblemDetails"];
+        };
+      };
+      /** @description Not Found */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": unknown;
+          "application/json": components["schemas"]["ProblemDetails"];
+        };
+      };
+      /** @description Unprocessable Content */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": unknown;
+          "application/json": components["schemas"]["ProblemDetails"];
+        };
+      };
+    };
+  };
+  set_avatar: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        profile_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "image/jpeg": string;
+        "image/png": string;
+        "image/webp": string;
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ProfileOut"];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": unknown;
+          "application/json": components["schemas"]["ProblemDetails"];
+        };
+      };
+      /** @description Forbidden */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": unknown;
+          "application/json": components["schemas"]["ProblemDetails"];
+        };
+      };
+      /** @description Not Found */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": unknown;
+          "application/json": components["schemas"]["ProblemDetails"];
+        };
+      };
+      /** @description Content Too Large */
+      413: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": unknown;
+          "application/json": components["schemas"]["ProblemDetails"];
+        };
+      };
+      /** @description Unsupported Media Type */
+      415: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": unknown;
+          "application/json": components["schemas"]["ProblemDetails"];
+        };
+      };
+      /** @description Unprocessable Content */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": unknown;
+          "application/json": components["schemas"]["ProblemDetails"];
+        };
+      };
+      /** @description Too Many Requests */
+      429: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": unknown;
+          "application/json": components["schemas"]["ProblemDetails"];
+        };
+      };
+    };
+  };
+  remove_avatar: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        profile_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      204: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description Unauthorized */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": unknown;
+          "application/json": components["schemas"]["ProblemDetails"];
+        };
+      };
+      /** @description Forbidden */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": unknown;
+          "application/json": components["schemas"]["ProblemDetails"];
+        };
+      };
+      /** @description Not Found */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": unknown;
+          "application/json": components["schemas"]["ProblemDetails"];
+        };
+      };
+      /** @description Unprocessable Content */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": unknown;
+          "application/json": components["schemas"]["ProblemDetails"];
+        };
+      };
+    };
+  };
   set_pin: {
     parameters: {
       query?: never;
@@ -4706,6 +5921,14 @@ export interface operations {
         parent_id?: string | null;
         genre?: string | null;
         year?: number | null;
+        /** @description Released in or after this year. */
+        year_from?: number | null;
+        /** @description Released in or before this year. */
+        year_to?: number | null;
+        /** @description Items the person is credited in; a show also for its episodes. */
+        person_id?: string | null;
+        /** @description With `person_id`: only credits in this role. */
+        role?: components["schemas"]["PersonRole"] | null;
         unwatched?: boolean;
         /** @description Title search. */
         q?: string | null;
@@ -5815,6 +7038,135 @@ export interface operations {
       };
     };
   };
+  search: {
+    parameters: {
+      query: {
+        /** @description What the user typed (1 to 100 characters). */
+        q: string;
+        /** @description Items per section (people: up to 5). */
+        limit?: number;
+        /** @description Allow a lookup at the metadata provider for suggestions. */
+        suggest?: boolean;
+      };
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["SearchResults"];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": unknown;
+          "application/json": components["schemas"]["ProblemDetails"];
+        };
+      };
+      /** @description Conflict */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": unknown;
+          "application/json": components["schemas"]["ProblemDetails"];
+        };
+      };
+      /** @description Unprocessable Content */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": unknown;
+          "application/json": components["schemas"]["ProblemDetails"];
+        };
+      };
+      /** @description Service Unavailable */
+      503: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": unknown;
+          "application/json": components["schemas"]["ProblemDetails"];
+        };
+      };
+    };
+  };
+  get_person: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        person_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["PersonPage"];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": unknown;
+          "application/json": components["schemas"]["ProblemDetails"];
+        };
+      };
+      /** @description Not Found */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": unknown;
+          "application/json": components["schemas"]["ProblemDetails"];
+        };
+      };
+      /** @description Conflict */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": unknown;
+          "application/json": components["schemas"]["ProblemDetails"];
+        };
+      };
+      /** @description Unprocessable Content */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": unknown;
+          "application/json": components["schemas"]["ProblemDetails"];
+        };
+      };
+    };
+  };
   start_playback_session: {
     parameters: {
       query?: never;
@@ -6018,6 +7370,1296 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  list_providers: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["SourceProviderOut"][];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": unknown;
+          "application/json": components["schemas"]["ProblemDetails"];
+        };
+      };
+      /** @description Forbidden */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": unknown;
+          "application/json": components["schemas"]["ProblemDetails"];
+        };
+      };
+    };
+  };
+  get_provider: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        provider_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["SourceProviderOut"];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": unknown;
+          "application/json": components["schemas"]["ProblemDetails"];
+        };
+      };
+      /** @description Forbidden */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": unknown;
+          "application/json": components["schemas"]["ProblemDetails"];
+        };
+      };
+      /** @description Not Found */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": unknown;
+          "application/json": components["schemas"]["ProblemDetails"];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  configure_provider: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        provider_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": {
+          [key: string]: unknown;
+        };
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["SourceProviderOut"];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": unknown;
+          "application/json": components["schemas"]["ProblemDetails"];
+        };
+      };
+      /** @description Forbidden */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": unknown;
+          "application/json": components["schemas"]["ProblemDetails"];
+        };
+      };
+      /** @description Not Found */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": unknown;
+          "application/json": components["schemas"]["ProblemDetails"];
+        };
+      };
+      /** @description Conflict */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": unknown;
+          "application/json": components["schemas"]["ProblemDetails"];
+        };
+      };
+      /** @description Unprocessable Content */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": unknown;
+          "application/json": components["schemas"]["ProblemDetails"];
+        };
+      };
+    };
+  };
+  enable_provider: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        provider_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["SourceProviderOut"];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": unknown;
+          "application/json": components["schemas"]["ProblemDetails"];
+        };
+      };
+      /** @description Forbidden */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": unknown;
+          "application/json": components["schemas"]["ProblemDetails"];
+        };
+      };
+      /** @description Not Found */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": unknown;
+          "application/json": components["schemas"]["ProblemDetails"];
+        };
+      };
+      /** @description Conflict */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": unknown;
+          "application/json": components["schemas"]["ProblemDetails"];
+        };
+      };
+      /** @description Unprocessable Content */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": unknown;
+          "application/json": components["schemas"]["ProblemDetails"];
+        };
+      };
+    };
+  };
+  disable_provider: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        provider_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["SourceProviderOut"];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": unknown;
+          "application/json": components["schemas"]["ProblemDetails"];
+        };
+      };
+      /** @description Forbidden */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": unknown;
+          "application/json": components["schemas"]["ProblemDetails"];
+        };
+      };
+      /** @description Not Found */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": unknown;
+          "application/json": components["schemas"]["ProblemDetails"];
+        };
+      };
+      /** @description Conflict */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": unknown;
+          "application/json": components["schemas"]["ProblemDetails"];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  confirm_private_copy: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        provider_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["SourcePrivateCopyIn"];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["SourceProviderOut"];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": unknown;
+          "application/json": components["schemas"]["ProblemDetails"];
+        };
+      };
+      /** @description Forbidden */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": unknown;
+          "application/json": components["schemas"]["ProblemDetails"];
+        };
+      };
+      /** @description Not Found */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": unknown;
+          "application/json": components["schemas"]["ProblemDetails"];
+        };
+      };
+      /** @description Conflict */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": unknown;
+          "application/json": components["schemas"]["ProblemDetails"];
+        };
+      };
+      /** @description Unprocessable Content */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": unknown;
+          "application/json": components["schemas"]["ProblemDetails"];
+        };
+      };
+    };
+  };
+  withdraw_private_copy: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        provider_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["SourceProviderOut"];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": unknown;
+          "application/json": components["schemas"]["ProblemDetails"];
+        };
+      };
+      /** @description Forbidden */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": unknown;
+          "application/json": components["schemas"]["ProblemDetails"];
+        };
+      };
+      /** @description Not Found */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": unknown;
+          "application/json": components["schemas"]["ProblemDetails"];
+        };
+      };
+      /** @description Conflict */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": unknown;
+          "application/json": components["schemas"]["ProblemDetails"];
+        };
+      };
+      /** @description Unprocessable Content */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": unknown;
+          "application/json": components["schemas"]["ProblemDetails"];
+        };
+      };
+    };
+  };
+  test_provider: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        provider_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      202: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["SourceTaskOut"];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": unknown;
+          "application/json": components["schemas"]["ProblemDetails"];
+        };
+      };
+      /** @description Forbidden */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": unknown;
+          "application/json": components["schemas"]["ProblemDetails"];
+        };
+      };
+      /** @description Not Found */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": unknown;
+          "application/json": components["schemas"]["ProblemDetails"];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+      /** @description Too Many Requests */
+      429: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": unknown;
+          "application/json": components["schemas"]["ProblemDetails"];
+        };
+      };
+    };
+  };
+  refresh_provider: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        provider_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      202: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["SourceTaskOut"];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": unknown;
+          "application/json": components["schemas"]["ProblemDetails"];
+        };
+      };
+      /** @description Forbidden */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": unknown;
+          "application/json": components["schemas"]["ProblemDetails"];
+        };
+      };
+      /** @description Not Found */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": unknown;
+          "application/json": components["schemas"]["ProblemDetails"];
+        };
+      };
+      /** @description Conflict */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": unknown;
+          "application/json": components["schemas"]["ProblemDetails"];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  create_lookup: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json":
+          | components["schemas"]["SourceUrlLookupIn"]
+          | components["schemas"]["SourceSearchLookupIn"];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      202: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["SourceTaskOut"];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": unknown;
+          "application/json": components["schemas"]["ProblemDetails"];
+        };
+      };
+      /** @description Forbidden */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": unknown;
+          "application/json": components["schemas"]["ProblemDetails"];
+        };
+      };
+      /** @description Not Found */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": unknown;
+          "application/json": components["schemas"]["ProblemDetails"];
+        };
+      };
+      /** @description Conflict */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": unknown;
+          "application/json": components["schemas"]["ProblemDetails"];
+        };
+      };
+      /** @description Unprocessable Content */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": unknown;
+          "application/json": components["schemas"]["ProblemDetails"];
+        };
+      };
+      /** @description Too Many Requests */
+      429: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": unknown;
+          "application/json": components["schemas"]["ProblemDetails"];
+        };
+      };
+    };
+  };
+  get_task: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        task_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["SourceTaskOut"];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": unknown;
+          "application/json": components["schemas"]["ProblemDetails"];
+        };
+      };
+      /** @description Forbidden */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": unknown;
+          "application/json": components["schemas"]["ProblemDetails"];
+        };
+      };
+      /** @description Not Found */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": unknown;
+          "application/json": components["schemas"]["ProblemDetails"];
+        };
+      };
+      /** @description Unprocessable Content */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": unknown;
+          "application/json": components["schemas"]["ProblemDetails"];
+        };
+      };
+    };
+  };
+  list_destinations: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["SourceDestinationOut"][];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": unknown;
+          "application/json": components["schemas"]["ProblemDetails"];
+        };
+      };
+      /** @description Forbidden */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": unknown;
+          "application/json": components["schemas"]["ProblemDetails"];
+        };
+      };
+    };
+  };
+  list_downloads: {
+    parameters: {
+      query?: {
+        state?: components["schemas"]["SourceDownloadState"][] | null;
+        /** @description The `next_cursor` of the previous page. */
+        cursor?: string | null;
+        /** @description Page size (default 50). */
+        limit?: number;
+      };
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["Page_SourceDownloadOut_"];
+        };
+      };
+      /** @description Bad Request */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": unknown;
+          "application/json": components["schemas"]["ProblemDetails"];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": unknown;
+          "application/json": components["schemas"]["ProblemDetails"];
+        };
+      };
+      /** @description Forbidden */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": unknown;
+          "application/json": components["schemas"]["ProblemDetails"];
+        };
+      };
+      /** @description Unprocessable Content */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": unknown;
+          "application/json": components["schemas"]["ProblemDetails"];
+        };
+      };
+    };
+  };
+  create_download: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["SourceDownloadIn"];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      201: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["SourceDownloadOut"];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": unknown;
+          "application/json": components["schemas"]["ProblemDetails"];
+        };
+      };
+      /** @description Forbidden */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": unknown;
+          "application/json": components["schemas"]["ProblemDetails"];
+        };
+      };
+      /** @description Not Found */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": unknown;
+          "application/json": components["schemas"]["ProblemDetails"];
+        };
+      };
+      /** @description Conflict */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": unknown;
+          "application/json": components["schemas"]["ProblemDetails"];
+        };
+      };
+      /** @description Unprocessable Content */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": unknown;
+          "application/json": components["schemas"]["ProblemDetails"];
+        };
+      };
+    };
+  };
+  get_download: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        download_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["SourceDownloadOut"];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": unknown;
+          "application/json": components["schemas"]["ProblemDetails"];
+        };
+      };
+      /** @description Forbidden */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": unknown;
+          "application/json": components["schemas"]["ProblemDetails"];
+        };
+      };
+      /** @description Not Found */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": unknown;
+          "application/json": components["schemas"]["ProblemDetails"];
+        };
+      };
+      /** @description Unprocessable Content */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": unknown;
+          "application/json": components["schemas"]["ProblemDetails"];
+        };
+      };
+    };
+  };
+  pause_download: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        download_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["SourceDownloadOut"];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": unknown;
+          "application/json": components["schemas"]["ProblemDetails"];
+        };
+      };
+      /** @description Forbidden */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": unknown;
+          "application/json": components["schemas"]["ProblemDetails"];
+        };
+      };
+      /** @description Not Found */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": unknown;
+          "application/json": components["schemas"]["ProblemDetails"];
+        };
+      };
+      /** @description Conflict */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": unknown;
+          "application/json": components["schemas"]["ProblemDetails"];
+        };
+      };
+      /** @description Unprocessable Content */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": unknown;
+          "application/json": components["schemas"]["ProblemDetails"];
+        };
+      };
+    };
+  };
+  resume_download: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        download_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["SourceDownloadOut"];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": unknown;
+          "application/json": components["schemas"]["ProblemDetails"];
+        };
+      };
+      /** @description Forbidden */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": unknown;
+          "application/json": components["schemas"]["ProblemDetails"];
+        };
+      };
+      /** @description Not Found */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": unknown;
+          "application/json": components["schemas"]["ProblemDetails"];
+        };
+      };
+      /** @description Conflict */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": unknown;
+          "application/json": components["schemas"]["ProblemDetails"];
+        };
+      };
+      /** @description Unprocessable Content */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": unknown;
+          "application/json": components["schemas"]["ProblemDetails"];
+        };
+      };
+    };
+  };
+  cancel_download: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        download_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["SourceDownloadOut"];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": unknown;
+          "application/json": components["schemas"]["ProblemDetails"];
+        };
+      };
+      /** @description Forbidden */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": unknown;
+          "application/json": components["schemas"]["ProblemDetails"];
+        };
+      };
+      /** @description Not Found */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": unknown;
+          "application/json": components["schemas"]["ProblemDetails"];
+        };
+      };
+      /** @description Conflict */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": unknown;
+          "application/json": components["schemas"]["ProblemDetails"];
+        };
+      };
+      /** @description Unprocessable Content */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": unknown;
+          "application/json": components["schemas"]["ProblemDetails"];
+        };
+      };
+    };
+  };
+  retry_download: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        download_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["SourceDownloadOut"];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": unknown;
+          "application/json": components["schemas"]["ProblemDetails"];
+        };
+      };
+      /** @description Forbidden */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": unknown;
+          "application/json": components["schemas"]["ProblemDetails"];
+        };
+      };
+      /** @description Not Found */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": unknown;
+          "application/json": components["schemas"]["ProblemDetails"];
+        };
+      };
+      /** @description Conflict */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": unknown;
+          "application/json": components["schemas"]["ProblemDetails"];
+        };
+      };
+      /** @description Unprocessable Content */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": unknown;
+          "application/json": components["schemas"]["ProblemDetails"];
         };
       };
     };
