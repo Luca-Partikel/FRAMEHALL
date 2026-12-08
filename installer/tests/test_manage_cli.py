@@ -249,6 +249,7 @@ def test_an_unsafe_data_root_stops_maintenance(
     )
     found, problem = manage_cli.load_installation(args, lambda: None)
     assert problem is not None
+    assert "If you trust its content, copy it to a directory of your own" in problem
     assert f"cp -r {DEPLOY} ~/framehall-deploy) and pass --deploy-dir with the copy" in problem
     assert "chmod" not in problem
     assert "chown" not in problem

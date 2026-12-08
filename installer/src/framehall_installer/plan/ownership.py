@@ -212,8 +212,9 @@ def bundle_hint(bundle: str) -> str:
     opened while they were writable keeps working.
     """
     return (
-        f"Copy it to a directory of your own (cp -r {bundle} ~/framehall-deploy) and pass "
-        "--deploy-dir with the copy; changing its owner or mode is not enough."
+        "If you trust its content, copy it to a directory of your own "
+        f"(cp -r {bundle} ~/framehall-deploy) and pass --deploy-dir with the copy; "
+        "changing its owner or mode is not enough."
     )
 
 
