@@ -115,12 +115,25 @@ def write_file(path: str, content: bytes, mode: int) -> WrittenFile:
     return WrittenFile(path, Change.UPDATED if current is not None else Change.CREATED, previous)
 
 
-def write_project(plan: Plan, bundle: Path) -> list[WrittenFile]:
-    """Copy the bundle files the settings need and write the .env."""
-    target = compose_directory(plan.settings.data_root)
-    written = []
-    for name, source in project_files(plan).items():
-        content = plan.env_file.encode() if source is None else (bundle / source).read_bytes()
-        mode = PUBLIC_FILE if name in PUBLIC_PROJECT_FILES else PRIVATE_FILE
-        written.append(write_file(f"{target}/{name}", content, mode))
-    return written
+def project_content(plan: Plan, bundle: Path) -> dict[str, bytes]:
+    """The files of the Compose project for ``plan``, by name."""
+    return {
+        name: plan.env_file.encode() if source is None else (bundle / source).read_bytes()
+        for name, source in project_files(plan).items()
+    }
+
+
+def write_project(plan: Plan, bundle: Path, directory: str | None = None) -> list[WrittenFile]:
+    """Copy the bundle files the settings need and write the .env.
+
+    ``directory``: where to (default: the data root's ``config/compose``).
+    """
+    target = directory or compose_directory(plan.settings.data_root)
+    return [
+        write_file(
+            f"{target}/{name}",
+            content,
+            PUBLIC_FILE if name in PUBLIC_PROJECT_FILES else PRIVATE_FILE,
+        )
+        for name, content in project_content(plan, bundle).items()
+    ]

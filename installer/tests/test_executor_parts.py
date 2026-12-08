@@ -8,6 +8,7 @@ import http.server
 import json
 import shutil
 import ssl
+import stat
 import subprocess
 import sys
 import threading
@@ -202,6 +203,54 @@ def test_a_command_that_runs_too_long_is_stopped() -> None:
 def test_a_missing_program_cannot_start() -> None:
     with pytest.raises(CommandFailedError, match="cannot start"):
         LocalCommands().output(["/nonexistent/program"])
+
+
+def test_a_command_reads_its_input_from_a_file(tmp_path: Path) -> None:
+    source = tmp_path / "input.sql"
+    source.write_bytes(b"line one\nline two\n")
+    lines: list[str] = []
+    LocalCommands().run(
+        [sys.executable, "-c", "import sys; print(sys.stdin.read().upper(), end='')"],
+        on_line=lines.append,
+        stdin_path=str(source),
+    )
+    assert lines == ["LINE ONE", "LINE TWO"]
+    with pytest.raises(CommandFailedError, match="cannot start"):
+        LocalCommands().run(["/nonexistent/program"], on_line=print, stdin_path=str(source))
+    with pytest.raises(CommandFailedError, match="cannot start"):
+        LocalCommands().run(["true"], on_line=print, stdin_path=str(tmp_path / "missing"))
+
+
+def test_binary_output_goes_to_a_new_root_only_file(tmp_path: Path) -> None:
+    target = tmp_path / "dump"
+    LocalCommands().to_file(
+        [sys.executable, "-c", "import sys; sys.stdout.buffer.write(bytes(range(256)))"],
+        str(target),
+    )
+    assert target.read_bytes() == bytes(range(256))
+    assert stat.S_IMODE(target.stat().st_mode) == 0o600
+    with pytest.raises(FileExistsError):
+        LocalCommands().to_file([sys.executable, "-c", "pass"], str(target))
+    (tmp_path / "link").symlink_to(tmp_path / "elsewhere")
+    with pytest.raises(FileExistsError):
+        LocalCommands().to_file([sys.executable, "-c", "pass"], str(tmp_path / "link"))
+    assert not (tmp_path / "elsewhere").exists()
+
+
+def test_to_file_reports_the_last_error_line_and_timeouts(tmp_path: Path) -> None:
+    script = (
+        "import sys; print('first', file=sys.stderr); print('last', file=sys.stderr); sys.exit(2)"
+    )
+    with pytest.raises(CommandFailedError, match="last"):
+        LocalCommands().to_file([sys.executable, "-c", script], str(tmp_path / "a"))
+    with pytest.raises(CommandFailedError, match="exit 2"):
+        LocalCommands().to_file([sys.executable, "-c", "raise SystemExit(2)"], str(tmp_path / "b"))
+    with pytest.raises(CommandFailedError, match="stopped after"):
+        LocalCommands().to_file(
+            [sys.executable, "-c", "import time; time.sleep(30)"], str(tmp_path / "c"), timeout=0.5
+        )
+    with pytest.raises(CommandFailedError, match="cannot start"):
+        LocalCommands().to_file(["/nonexistent/program"], str(tmp_path / "d"))
 
 
 def test_commands_get_a_clean_environment(monkeypatch: pytest.MonkeyPatch) -> None:
