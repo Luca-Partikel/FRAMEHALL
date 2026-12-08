@@ -10,6 +10,7 @@ import io
 import os
 from collections.abc import Callable
 from dataclasses import replace
+from pathlib import Path
 from typing import ClassVar
 
 import pytest
@@ -38,6 +39,8 @@ from tests.helpers import system_recording
 from tests.tui_support import assert_snapshot, fixture_report, make_app, run_app, stable_text
 
 TOKEN = "0123456789abcdef-setup"  # noqa: S105 - a fixed test value
+# Made up, in the form of a TMDB API read access token.
+TMDB_TOKEN = "eyJhbGciOiJIUzI1NiJ9.eyJhdWQiOiJmcmFtZWhhbGwtdGVzdCJ9.c2lnbmF0dXJlLWZvci10ZXN0cw"  # noqa: S105 - made up
 
 
 class OutcomeRunner:
@@ -412,6 +415,66 @@ def test_metadata_options_refuse_what_core_would_refuse(
     assert message in capsys.readouterr().err
 
 
+def test_a_tmdb_key_file_puts_the_key_into_the_plan_and_nowhere_else(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    key_file = tmp_path / "tmdb"
+    key_file.write_text(f"{TMDB_TOKEN}\n")
+    monkeypatch.setattr(os, "geteuid", lambda: 0)
+    monkeypatch.setattr(cli, "load_state", lambda: None)
+    monkeypatch.setattr(cli, "LocalHost", _replay_host)
+    monkeypatch.setattr(cli, "DeployRunner", OutcomeRunner)
+    OutcomeRunner.plans.clear()
+    code = cli.main(["install", "--yes", "--tmdb-key-file", str(key_file)])
+    captured = capsys.readouterr()
+    assert code == 0, captured.out
+    (plan,) = OutcomeRunner.plans
+    assert plan.tmdb_key == TMDB_TOKEN
+    assert TMDB_TOKEN not in plan.env_file
+    assert "Store the TMDB key in config/secrets/tmdb_api_key" in captured.out
+    assert TMDB_TOKEN not in captured.out + captured.err
+    assert TMDB_TOKEN[:12] not in captured.out + captured.err
+
+
+def test_a_tmdb_key_file_is_only_for_unattended_runs(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    key_file = tmp_path / "tmdb"
+    key_file.write_text(TMDB_TOKEN)
+    assert cli.main(["install", "--tmdb-key-file", str(key_file)]) == 1
+    assert "--tmdb-key-file is for --yes and --resume" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(
+    ("content", "message"),
+    [
+        (None, "No such file or directory"),
+        ("my-tmdb-password\n", "neither a TMDB API read access token"),
+        ("\n", "it is empty"),
+    ],
+)
+def test_a_wrong_tmdb_key_file_stops_before_anything_happens(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    content: str | None,
+    message: str,
+) -> None:
+    key_file = tmp_path / "tmdb"
+    if content is not None:
+        key_file.write_text(content)
+    monkeypatch.setattr(os, "geteuid", lambda: 0)
+    monkeypatch.setattr(cli, "load_state", lambda: None)
+    monkeypatch.setattr(cli, "DeployRunner", OutcomeRunner)
+    OutcomeRunner.plans.clear()
+    assert cli.main(["install", "--yes", "--tmdb-key-file", str(key_file)]) == 1
+    err = capsys.readouterr().err
+    assert f"--tmdb-key-file {key_file}: " in err
+    assert message in err
+    assert "my-tmdb-password" not in err
+    assert not OutcomeRunner.plans
+
+
 def test_resume_from_the_command_line_uses_the_saved_settings(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -480,7 +543,7 @@ def test_a_real_installation_asks_first_and_shows_the_setup_token() -> None:
 
     app = make_app(runner=OutcomeRunner())
     assert app.sub_title == ""
-    text = run_app(app, ["#standard", "#continue", "#install", confirm], check)
+    text = run_app(app, ["#standard", "#continue", "#continue", "#install", confirm], check)
     assert_snapshot("install-finished", text)
 
 
@@ -491,7 +554,9 @@ def test_cancelling_the_confirmation_installs_nothing() -> None:
         assert isinstance(pilot.app.screen, ReviewScreen)
 
     run_app(
-        make_app(runner=OutcomeRunner()), ["#standard", "#continue", "#install", "#cancel"], check
+        make_app(runner=OutcomeRunner()),
+        ["#standard", "#continue", "#continue", "#install", "#cancel"],
+        check,
     )
     assert OutcomeRunner.plans == []
 

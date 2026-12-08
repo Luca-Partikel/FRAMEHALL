@@ -28,6 +28,8 @@ from framehall_installer.plan.settings import (
     InstallSettings,
     TlsIssuer,
     is_ip_address,
+    metadata_country,
+    metadata_language,
 )
 
 GIB = 1024**3
@@ -74,6 +76,7 @@ class Topic(StrEnum):
     DOCKER = "docker"
     STORAGE = "storage"
     NETWORK = "network"
+    METADATA = "metadata"
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -283,7 +286,28 @@ def check_settings(
         *_check_storage(settings, measure, ownership),
         *_check_media(settings, measure),
         *_check_network(settings, report, own_ports=own_ports),
+        *_check_metadata(settings),
     )
+
+
+def _check_metadata(settings: InstallSettings) -> list[Finding]:
+    findings = []
+    for label, value, check, hint in (
+        ("language", settings.metadata_language, metadata_language, "For example de or de-DE."),
+        ("country", settings.metadata_country, metadata_country, "For example DE."),
+    ):
+        try:
+            check(value)
+        except ValueError as exc:
+            findings.append(
+                Finding(
+                    severity=Severity.ERROR,
+                    topic=Topic.METADATA,
+                    message=f"The metadata {label}: {exc}.",
+                    hint=hint,
+                )
+            )
+    return findings
 
 
 def _check_path(label: str, path: str) -> Finding | None:

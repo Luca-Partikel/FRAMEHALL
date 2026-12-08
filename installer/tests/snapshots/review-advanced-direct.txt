@@ -8,13 +8,14 @@
   │ Media directory  /srv/framehall/media                                                      │
   │ Access           direct port 0.0.0.0:8080, plain HTTP allowed                              │
   │ Proxy addresses  (none)                                                                    │
+  │ Details          en, age ratings US, no TMDB key (shows only, from TVmaze)                 │
   │ Core image       framehall-core:local                                                      │
   ╰────────────────────────────────────────────────────────────────────────────────────────────╯
 
   Findings
-  ! The installer runs inside a container (docker).
+  ! The installer runs inside a container (docker).                                             ▁▁
     Install FRAMEHALL on the host or in a virtual machine.
-  ! Plain HTTP: passwords and sessions cross the network unencrypted.                           ▇▇
+  ! Plain HTTP: passwords and sessions cross the network unencrypted.
     Anyone on the same network can read them. Use HTTPS unless you accept this risk.
 
   Steps
@@ -26,7 +27,6 @@
        only by the service that uses them and never shown or logged
      - Nothing that already exists is changed
   2. Write the Compose project to /srv/framehall/config/compose
-     - Files: compose.yaml, compose.direct.yaml, .env
 
                                                                 ▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔  ▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
                                                                       Back          Run preview

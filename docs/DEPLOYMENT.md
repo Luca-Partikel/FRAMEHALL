@@ -419,10 +419,16 @@ and `DE`), or from `--metadata-language` and `--metadata-country` with
 an installation from before these settings uses English and US ratings until
 the two lines are added there.
 
-To add a TMDB key, write it into the existing file, which keeps its owner and
-mode, and recreate the two services that read it: they read the key only when
-they start, and a plain `docker compose up` leaves them running because their
-configuration did not change. As root, with the data root at
+The installer asks for the key, or takes it with `--tmdb-key-file`. To add or
+change it later, run `sudo framehall-installer tmdb-key --yes`: it asks for
+the key without showing it, replaces `config/secrets/tmdb_api_key` (owner
+uid 10001, mode 0400) and restarts Core and the metadata worker; `--remove`
+empties the file.
+
+Without the installer, write the key into the existing file, which keeps its
+owner and mode, and recreate the two services that read it: they read the key
+only when they start, and a plain `docker compose up` leaves them running
+because their configuration did not change. As root, with the data root at
 `/srv/framehall` (the key is not shown and stays out of the shell history):
 
 ```sh

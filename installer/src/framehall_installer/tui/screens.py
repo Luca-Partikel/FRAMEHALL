@@ -3,6 +3,7 @@ every decision about the system lives in ``framehall_installer.plan``."""
 
 from __future__ import annotations
 
+import contextlib
 import threading
 from dataclasses import replace
 from typing import TYPE_CHECKING, ClassVar, cast
@@ -30,10 +31,17 @@ from textual.widgets import (
 )
 
 from framehall_installer.detect.report import format_report
-from framehall_installer.plan.checks import Finding, Topic, has_errors
+from framehall_installer.plan.checks import Finding, Severity, Topic, has_errors
 from framehall_installer.plan.plan import Plan, StepKind
 from framehall_installer.plan.runner import EventKind, RunEvent
-from framehall_installer.plan.settings import AccessMode, InstallMode, InstallSettings, TlsIssuer
+from framehall_installer.plan.settings import (
+    AccessMode,
+    InstallMode,
+    InstallSettings,
+    TlsIssuer,
+    metadata_country,
+)
+from framehall_installer.plan.tmdb import TmdbKeyError, check_tmdb_key
 from framehall_installer.tui import help as help_texts
 from framehall_installer.tui.widgets import FindingsView, space_line, system_line
 
@@ -378,10 +386,95 @@ class NetworkScreen(InstallerScreen):
 
     @on(Button.Pressed, "#continue")
     def proceed(self) -> None:
+        self.app.push_screen(MetadataScreen())
+
+
+class MetadataScreen(InstallerScreen):
+    """The optional TMDB key, and the language and country of the details."""
+
+    HELP = help_texts.METADATA
+
+    def compose(self) -> ComposeResult:
+        app = self.installer
+        settings = app.settings
+        yield Header()
+        with VerticalScroll(classes="body"):
+            yield Static("Movie and show details", classes="title")
+            yield Static(
+                "Titles, descriptions, cast and covers come from TVmaze (shows, no key "
+                "needed) and TMDB (movies and shows). TMDB needs a key, free with an account "
+                "at themoviedb.org under Settings, API.",
+                classes="field-help",
+            )
+            yield Label("TMDB API read access token (optional, starts with eyJ)")
+            yield Input(
+                compact=True,
+                password=True,
+                value=app.tmdb_key or "",
+                placeholder="leave empty to add it later",
+                id="tmdb-key",
+            )
+            with Horizontal(classes="ports"):
+                yield Label("Language")
+                yield Input(compact=True, value=settings.metadata_language, id="language")
+                yield Label("Country for age ratings")
+                yield Input(compact=True, value=settings.metadata_country, id="country")
+            yield Static("Findings", classes="subtitle")
+            yield FindingsView(id="findings")
+        with Horizontal(classes="buttons"):
+            yield Button("Back", id="back")
+            yield Button("Continue", id="continue", variant="primary")
+        yield Footer()
+
+    def on_mount(self) -> None:
+        self.refresh_findings()
+
+    @on(Input.Changed)
+    def changed(self) -> None:
+        app = self.installer
+        country = self.query_one("#country", Input).value.strip()
+        # A wrong value stays as typed: the findings say what is wrong with it.
+        with contextlib.suppress(ValueError):
+            country = metadata_country(country)
+        app.settings = replace(
+            app.settings,
+            metadata_language=self.query_one("#language", Input).value.strip(),
+            metadata_country=country,
+        )
+        app.tmdb_key = self.query_one("#tmdb-key", Input).value.strip() or None
+        self.refresh_findings()
+
+    def refresh_findings(self) -> None:
+        app = self.installer
+        findings = app.settings_findings(Topic.METADATA)
+        if app.tmdb_key is not None:
+            try:
+                check_tmdb_key(app.tmdb_key)
+            except TmdbKeyError as exc:
+                findings = (
+                    Finding(
+                        severity=Severity.ERROR,
+                        topic=Topic.METADATA,
+                        message=f"The TMDB key: {exc}.",
+                        hint="Copy it again from themoviedb.org, or leave the field empty.",
+                    ),
+                    *findings,
+                )
+        self.query_one("#findings", FindingsView).show(
+            findings, empty="TMDB: " + ("key given." if app.tmdb_key else "no key, shows only.")
+        )
+        self.query_one("#continue", Button).disabled = has_errors(findings)
+
+    @on(Button.Pressed, "#back")
+    def back(self) -> None:
+        self.action_back()
+
+    @on(Button.Pressed, "#continue")
+    def proceed(self) -> None:
         self.app.push_screen(ReviewScreen())
 
 
-def settings_summary(settings: InstallSettings) -> Text:
+def settings_summary(settings: InstallSettings, *, tmdb_key: bool = False) -> Text:
     rows: list[tuple[str, str]] = [
         ("Installation", settings.mode.value),
         ("Data directory", settings.data_root),
@@ -404,6 +497,13 @@ def settings_summary(settings: InstallSettings) -> Text:
             ("Access", f"direct port {settings.core_bind}:{settings.core_port}, {transport}"),
             ("Proxy addresses", ", ".join(settings.trusted_proxies) or "(none)"),
         ]
+    rows.append(
+        (
+            "Details",
+            f"{settings.metadata_language}, age ratings {settings.metadata_country}, "
+            + ("TMDB key given" if tmdb_key else "no TMDB key (shows only, from TVmaze)"),
+        )
+    )
     rows.append(("Core image", settings.core_image))
     width = max(len(label) for label, _ in rows)
     text = Text()
@@ -461,7 +561,11 @@ class ReviewScreen(InstallerScreen):
         yield Header()
         with VerticalScroll(classes="body"):
             yield Static("Review the plan", classes="title")
-            yield Static(settings_summary(app.settings), id="summary", classes="panel")
+            yield Static(
+                settings_summary(app.settings, tmdb_key=app.tmdb_key is not None),
+                id="summary",
+                classes="panel",
+            )
             yield Static("Findings", classes="subtitle")
             view = FindingsView(id="findings")
             view.show(findings)

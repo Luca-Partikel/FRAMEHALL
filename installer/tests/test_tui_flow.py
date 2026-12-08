@@ -17,6 +17,7 @@ from framehall_installer.tui.app import InstallerApp
 from framehall_installer.tui.screens import (
     ConfirmScreen,
     HelpScreen,
+    MetadataScreen,
     NetworkScreen,
     ProgressScreen,
     ReviewScreen,
@@ -24,9 +25,12 @@ from framehall_installer.tui.screens import (
     SystemScreen,
     WelcomeScreen,
 )
-from tests.tui_support import make_app, run_app, settle
+from tests.tui_support import make_app, run_app, screen_text, settle
 
 Check = Callable[[InstallerApp, Pilot[None]], object]
+
+# Made up, in the form of a TMDB API read access token.
+TMDB_TOKEN = "eyJhbGciOiJIUzI1NiJ9.eyJhdWQiOiJmcmFtZWhhbGwtdGVzdCJ9.c2lnbmF0dXJlLWZvci10ZXN0cw"  # noqa: S105 - made up
 
 
 def _button(app: InstallerApp, selector: str) -> Button:
@@ -45,7 +49,7 @@ def test_standard_flow_previews_the_plan_and_exits_cleanly() -> None:
         await pilot.click("#close")
         await settle(pilot)
 
-    run_app(app, ["#standard", "#continue", "#install"], check)
+    run_app(app, ["#standard", "#continue", "#continue", "#install"], check)
     assert app.settings.mode is InstallMode.STANDARD
     assert app.return_code == 0
 
@@ -55,12 +59,15 @@ def test_escape_goes_back_one_step() -> None:
         assert isinstance(app.screen, ReviewScreen)
         await pilot.press("escape")
         await settle(pilot)
+        assert isinstance(app.screen, MetadataScreen)
+        await pilot.press("escape")
+        await settle(pilot)
         assert isinstance(app.screen, SystemScreen)
         await pilot.press("escape")
         await settle(pilot)
         assert isinstance(app.screen, WelcomeScreen)
 
-    run_app(make_app(), ["#standard", "#continue"], check)
+    run_app(make_app(), ["#standard", "#continue", "#continue"], check)
 
 
 def test_check_mode_only_shows_the_system() -> None:
@@ -76,7 +83,9 @@ def test_errors_disable_the_install_button() -> None:
         assert isinstance(app.screen, ReviewScreen)
         assert _button(app, "#install").disabled
 
-    run_app(make_app(change={"running_as_root": False}), ["#standard", "#continue"], check)
+    run_app(
+        make_app(change={"running_as_root": False}), ["#standard", "#continue", "#continue"], check
+    )
 
 
 def test_existing_installation_disables_new_installations() -> None:
@@ -163,6 +172,83 @@ def test_public_certificate_for_an_ip_address_is_refused() -> None:
     run_app(make_app(), ["#advanced", "#continue", "#continue"], check)
 
 
+def test_the_tmdb_key_goes_into_the_plan_but_never_onto_the_screen() -> None:
+    async def check(app: InstallerApp, pilot: Pilot[None]) -> None:
+        screen = app.screen
+        assert isinstance(screen, MetadataScreen)
+        assert app.tmdb_key is None
+        assert "TMDB: no key, shows only." in screen_text(app)
+
+        screen.query_one("#tmdb-key", Input).value = f"  {TMDB_TOKEN}  "
+        screen.query_one("#language", Input).value = "de-DE"
+        screen.query_one("#country", Input).value = "de"
+        await settle(pilot)
+        assert app.tmdb_key == TMDB_TOKEN
+        assert app.settings.metadata_language == "de-DE"
+        assert app.settings.metadata_country == "DE"
+        assert not _button(app, "#continue").disabled
+        text = screen_text(app)
+        assert "TMDB: key given." in text
+        assert TMDB_TOKEN[:12] not in text
+
+        plan = app.plan()
+        assert plan.tmdb_key == TMDB_TOKEN
+        assert "FRAMEHALL_METADATA_LANGUAGE='de-DE'" in plan.env_file
+        assert "FRAMEHALL_METADATA_COUNTRY='DE'" in plan.env_file
+        assert TMDB_TOKEN not in plan.env_file
+        assert TMDB_TOKEN not in repr(plan)
+
+        await pilot.click("#continue")
+        await settle(pilot)
+        assert isinstance(app.screen, ReviewScreen)
+        text = screen_text(app)
+        assert "TMDB key given" in text
+        assert TMDB_TOKEN[:12] not in text
+
+        # Back on the screen, the key is still there, hidden.
+        await pilot.press("escape")
+        await settle(pilot)
+        assert isinstance(app.screen, MetadataScreen)
+        assert app.screen.query_one("#tmdb-key", Input).value.strip() == TMDB_TOKEN
+        assert TMDB_TOKEN[:12] not in screen_text(app)
+
+    run_app(make_app(), ["#standard", "#continue"], check)
+
+
+def test_wrong_metadata_values_block_the_next_step() -> None:
+    async def check(app: InstallerApp, pilot: Pilot[None]) -> None:
+        screen = app.screen
+        assert isinstance(screen, MetadataScreen)
+        key = screen.query_one("#tmdb-key", Input)
+        key.value = "my-tmdb-password"
+        await settle(pilot)
+        assert _button(app, "#continue").disabled
+        text = screen_text(app)
+        assert "The TMDB key:" in text
+        assert "my-tmdb-password" not in text
+
+        key.value = ""
+        await settle(pilot)
+        assert app.tmdb_key is None
+        assert not _button(app, "#continue").disabled
+
+        language = screen.query_one("#language", Input)
+        language.value = "German"
+        await settle(pilot)
+        assert _button(app, "#continue").disabled
+        assert "The metadata language" in screen_text(app)
+        language.value = "de"
+        await settle(pilot)
+        assert not _button(app, "#continue").disabled
+
+        screen.query_one("#country", Input).value = "Germany"
+        await settle(pilot)
+        assert app.settings.metadata_country == "Germany"
+        assert _button(app, "#continue").disabled
+
+    run_app(make_app(), ["#standard", "#continue"], check)
+
+
 def test_help_shows_the_text_of_the_current_screen() -> None:
     async def check(app: InstallerApp, pilot: Pilot[None]) -> None:
         assert isinstance(app.screen, HelpScreen)
@@ -238,7 +324,7 @@ def test_abort_stops_before_the_next_step() -> None:
         await settle(pilot)
 
     app = make_app(runner=runner)
-    run_app(app, ["#standard", "#continue", start_and_abort], check)
+    run_app(app, ["#standard", "#continue", "#continue", start_and_abort], check)
     assert app.return_code == 1
 
 
@@ -262,4 +348,4 @@ def test_runner_errors_are_shown() -> None:
     app = make_app(runner=FailingRunner())
     assert app.sub_title == ""
     # A real run asks for confirmation first.
-    run_app(app, ["#standard", "#continue", "#install", "#confirm"], check)
+    run_app(app, ["#standard", "#continue", "#continue", "#install", "#confirm"], check)

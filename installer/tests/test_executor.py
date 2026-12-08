@@ -8,6 +8,8 @@ docs/INSTALLATION.md ("Testing the installer"); CI runs one on its runner.
 from __future__ import annotations
 
 import json
+import os
+import stat
 from collections.abc import Sequence
 from dataclasses import dataclass, field, replace
 from pathlib import Path
@@ -77,8 +79,8 @@ class Setup:
     def log_path(self) -> Path:
         return self.tmp / "installer.log"
 
-    def run(self, abort_after: int | None = None) -> None:
-        plan = build_plan(self.settings, self.report)
+    def run(self, abort_after: int | None = None, *, tmdb_key: str | None = None) -> None:
+        plan = build_plan(self.settings, self.report, tmdb_key=tmdb_key)
         finished = 0
 
         def emit(event: RunEvent) -> None:
@@ -143,6 +145,8 @@ def make_setup(
         # ownership, and the tests below that the executor applies the checks.
         data_root_check=data_root_check or no_problems,
         bundle_check=bundle_check or no_problems,
+        # Core's user is 10001; only root may hand a file to it.
+        secret_owner=os.getuid(),
     )
     setup = Setup(
         runner=runner, commands=fake, settings=settings, report=report, tmp=tmp_path, checks=checks
@@ -272,9 +276,32 @@ def test_the_outcome_says_how_to_add_a_tmdb_key_when_there_is_none(
     setup.run()
     outcome = setup.events[-1].outcome
     assert outcome is not None
-    notes = [note for note in outcome.notes if "TMDB API key" in note]
+    notes = [note for note in outcome.notes if "TMDB key" in note]
     assert bool(notes) is noted
     assert all(KEY not in note for note in outcome.notes)
+
+
+def test_a_tmdb_key_from_the_plan_is_stored_but_never_logged(tmp_path: Path) -> None:
+    setup = make_setup(tmp_path)
+    # The fake run does not start init-data-root.sh, which creates the empty file.
+    secrets = setup.data_root / "config/secrets"
+    secrets.mkdir(parents=True)
+    (secrets / "tmdb_api_key").write_text("")
+
+    setup.run(tmdb_key=KEY)
+
+    key_file = secrets / "tmdb_api_key"
+    assert key_file.read_text() == f"{KEY}\n"
+    assert stat.S_IMODE(key_file.stat().st_mode) == stat.S_IRUSR
+    assert key_file.stat().st_uid == os.getuid()
+    log = setup.log_path.read_text()
+    assert f"stored   {key_file} (the TMDB key)" in log
+    assert KEY not in log
+    assert all(KEY not in event.message for event in setup.events)
+    assert KEY not in Path(setup.state_path).read_text()
+    outcome = setup.events[-1].outcome
+    assert outcome is not None
+    assert not [note for note in outcome.notes if "TMDB key" in note]
 
 
 def test_direct_mode_writes_the_direct_file_and_checks_plain_http(tmp_path: Path) -> None:

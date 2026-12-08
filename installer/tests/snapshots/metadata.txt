@@ -1,0 +1,34 @@
+ ⭘                        FRAMEHALL Installer — Preview: changes nothing
+
+  Movie and show details
+
+  Titles, descriptions, cast and covers come from TVmaze (shows, no key needed) and TMDB (movies
+  and shows). TMDB needs a key, free with an account at themoviedb.org under Settings, API.
+
+  TMDB API read access token (optional, starts with eyJ)
+  leave empty to add it later
+
+  Language en           Country for age ratings US
+
+  Findings
+  ✓ TMDB: no key, shows only.
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+                                                                ▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔  ▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
+                                                                      Back            Continue
+                                                                ▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁  ▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁
+ esc Back  ^q Quit  f1 Help

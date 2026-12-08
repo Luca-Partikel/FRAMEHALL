@@ -7,7 +7,7 @@ The plan describes the deployment from ``deploy/`` (docs/DEPLOYMENT.md,
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from enum import StrEnum
 
 from framehall_installer.detect.docker import DockerState
@@ -49,6 +49,8 @@ class Plan:
     access_urls: tuple[str, ...]
     # Root certificate of the internal CA, for the devices to trust.
     certificate_path: str | None
+    # A TMDB key to store while preparing the data root; never shown or saved.
+    tmdb_key: str | None = field(default=None, repr=False)
 
 
 def access_file(settings: InstallSettings) -> str:
@@ -179,7 +181,9 @@ def access_urls(settings: InstallSettings, report: SystemReport) -> tuple[str, .
     return tuple(_url("http", address, settings.core_port, 80) for address in addresses)
 
 
-def build_plan(settings: InstallSettings, report: SystemReport) -> Plan:
+def build_plan(
+    settings: InstallSettings, report: SystemReport, *, tmdb_key: str | None = None
+) -> Plan:
     root = settings.data_root.rstrip("/") or "/"
     https = settings.access is AccessMode.HTTPS
     steps: list[Step] = []
@@ -215,7 +219,16 @@ def build_plan(settings: InstallSettings, report: SystemReport) -> Plan:
                 "Generate the database and Valkey passwords (256 bits each) into "
                 "config/secrets, readable only by the service that uses them and never "
                 "shown or logged",
-                "Nothing that already exists is changed",
+                *(
+                    (
+                        "Store the TMDB key in config/secrets/tmdb_api_key, readable only by "
+                        "Core and the metadata worker and never shown or logged",
+                    )
+                    if tmdb_key
+                    else ()
+                ),
+                "Nothing that already exists is changed"
+                + (", except the TMDB key" if tmdb_key else ""),
             ),
         )
     )
@@ -285,4 +298,5 @@ def build_plan(settings: InstallSettings, report: SystemReport) -> Plan:
         env_file=render_env(settings, report),
         access_urls=urls,
         certificate_path=certificate,
+        tmdb_key=tmdb_key or None,
     )
