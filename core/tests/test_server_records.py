@@ -84,7 +84,7 @@ async def test_audit_event_is_written_with_masked_details(db_session: AsyncSessi
         details={
             "username": "anna",
             "new_password": "hunter2",
-            "nested": {"refresh_token": "abc", "count": 2},
+            "nested": {"refresh_token": "refresh-token-value", "count": 2},
             "changed_at": when,
             "session_id": target_id,
         },
@@ -112,7 +112,7 @@ async def test_audit_event_is_written_with_masked_details(db_session: AsyncSessi
     )
     assert raw is not None
     assert "hunter2" not in raw
-    assert "abc" not in raw
+    assert "refresh-token-value" not in raw
 
 
 async def test_audit_event_details_default_to_an_empty_object(db_session: AsyncSession) -> None:
