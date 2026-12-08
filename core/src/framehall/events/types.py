@@ -21,3 +21,15 @@ USERS_CHANGED = "users.changed"
 # Events after which a socket re-reads its session, role and profile before
 # delivering them, so that the event and later ones meet the new state.
 REFRESHING = frozenset({ACCOUNT_UPDATED, PROFILE_SELECTED, PROFILES_CHANGED})
+
+# Library and content events (WP-B9, WP-B10). Their data carries ids and
+# codes only, never titles or file names.
+# A library was created, changed or deleted, or its scan started or ended
+# (to every signed-in socket); ``data``: ``library_id``, ``change``.
+LIBRARY_UPDATED = "library.updated"
+# Items were added, changed or removed (to sockets whose profile may see
+# them); ``data``: ``library_id``, ``item_ids`` (at most 100), ``change``.
+ITEMS_CHANGED = "items.changed"
+# A profile's watch progress changed (to the account); ``data``:
+# ``profile_id``, ``item_id``, ``position_seconds``, ``completed``.
+PROGRESS_UPDATED = "progress.updated"

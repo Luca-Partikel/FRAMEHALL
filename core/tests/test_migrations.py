@@ -30,6 +30,11 @@ EXPECTED_TABLES = {
     "audit_events",
     "jobs",
     "job_events",
+    "libraries",
+    "library_roots",
+    "media_items",
+    "media_versions",
+    "watch_progress",
 }
 
 
