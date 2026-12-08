@@ -24,6 +24,11 @@ Apple TV app with its own ten-foot interface. Both share the `FramehallKit` pack
 - Intro: the hall film with the FRAMEHALL mark and the start jingle. It can be skipped
   with a tap or any remote button, respects Reduce Motion, and the sound can be turned
   off in Settings. The jingle uses the ambient audio session, so the silent switch mutes it.
+- English and German. The apps follow the device's language, or the language chosen for
+  FRAMEHALL in the system Settings; German addresses people with "du" and uses the same
+  words as Studio ("Bibliothek", "Meine Liste", "Folge"). Dates, lengths ("1 Std. 54 Min."), ratings
+  and sizes are written the way the device's region writes them. Messages that Core
+  writes itself, in English, are replaced by the app's own text in German.
 
 ## Waiting for Core
 
@@ -53,13 +58,21 @@ apple/
   FramehallApp/             iPhone and iPad app
   FramehallTV/              Apple TV app
   FramehallTopShelf/        Apple TV Top Shelf extension (continue watching, next up, My List)
-  Shared/                   assets and media used by both apps
+  Shared/                   assets, media and the string catalogs used by both apps
   FramehallAppUITests/      XCUITest: connect, sign in, PIN, sign out
   FramehallTVUITests/       XCUITest driven with the Siri Remote
 ```
 
 The project uses folder references that Xcode keeps in sync: new files in these folders
 join their target without editing the project.
+
+Every text the apps show is in `Shared/Localizable.xcstrings`, English as the key and
+German beside it; the Top Shelf extension has its own three in
+`FramehallTopShelf/Localizable.xcstrings`, and the local-network prompt is in
+`Shared/InfoPlist.xcstrings`. SwiftUI looks up literal texts in the app's catalog, also
+from `FramehallUI`; text built in code uses `String(localized:)`, and `FramehallKit`, which
+also builds on Linux, uses `Words.text`. New texts get a German entry in the same change.
+UI tests pin English with `-AppleLanguages (en)`; `GermanTests` runs the app in German.
 
 ## Build and test
 

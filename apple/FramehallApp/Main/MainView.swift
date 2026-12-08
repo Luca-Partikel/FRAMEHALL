@@ -19,11 +19,11 @@ struct MainView: View {
 
         var title: String {
             switch self {
-            case .home: "Home"
-            case .library: "Library"
-            case .list: "My List"
-            case .downloads: "Downloads"
-            case .search: "Search"
+            case .home: String(localized: "Home")
+            case .library: String(localized: "Library")
+            case .list: String(localized: "My List")
+            case .downloads: String(localized: "Downloads")
+            case .search: String(localized: "Search")
             }
         }
 
@@ -269,17 +269,19 @@ struct HomeView: View {
     private func content(width: CGFloat, regular: Bool, gutter: CGFloat) -> some View {
         switch feed.load {
         case .loading:
-            LoadingLabel("Loading your home").padding(.horizontal, gutter)
+            LoadingLabel(String(localized: "Loading your home")).padding(.horizontal, gutter)
         case .failed(let message):
-            StatePanel(systemImage: "wifi.exclamationmark", tone: .warning, title: "Home didn't load", message: message) {
+            StatePanel(systemImage: "wifi.exclamationmark", tone: .warning, title: String(localized: "Home didn't load"), message: message) {
                 Button("Try again") { Task { await feed.refresh() } }.fhButton(.secondary)
             }
             .frame(maxWidth: 720)
             .padding(.horizontal, gutter)
         case .loaded where feed.rows.isEmpty:
             StatePanel(
-                systemImage: "film.stack", title: "Nothing to watch yet",
-                message: "\(model.server?.name ?? "This server") has no films or series for this profile yet. Once a library is added and scanned in Studio, they appear here."
+                systemImage: "film.stack", title: String(localized: "Nothing to watch yet"),
+                message: model.server.map {
+                    String(localized: "\($0.name) has no films or series for this profile yet. Once a library is added and scanned in Studio, they appear here.")
+                } ?? String(localized: "This server has no films or series for this profile yet. Once a library is added and scanned in Studio, they appear here.")
             )
             .frame(maxWidth: 720)
             .padding(.horizontal, gutter)

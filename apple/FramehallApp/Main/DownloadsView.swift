@@ -49,10 +49,13 @@ struct DownloadsView: View {
             ScrollView {
                 StatePanel(
                     systemImage: "arrow.down.circle",
-                    title: "No downloads yet",
+                    title: String(localized: "No downloads yet"),
                     message: online
-                        ? "Download a film or an episode from its page to watch it without a connection. Downloads stay on this \(deviceWord) and belong to this profile."
-                        : "This profile has no finished downloads on this \(deviceWord).")
+                        ? String(
+                            localized:
+                                "Download a film or an episode from its page to watch it without a connection. Downloads stay on this \(deviceWord) and belong to this profile."
+                        )
+                        : String(localized: "This profile has no finished downloads on this \(deviceWord)."))
                     .padding(Space.s6)
             }
             .background(Color.fh.canvas)
@@ -264,8 +267,8 @@ struct DownloadDetailView: View {
     }
 
     private var playLabel: String {
-        if let position = item.positionSeconds, position > 5 { return "Continue at \(DownloadText.position(position))" }
-        return "Play"
+        if let position = item.positionSeconds, position > 5 { return String(localized: "Continue at \(DownloadText.position(position))") }
+        return String(localized: "Play")
     }
 
     private var subtitlePicker: some View {
@@ -296,7 +299,7 @@ struct DownloadDetailView: View {
         }
     }
 
-    private func fact(_ label: String, _ value: String) -> some View {
+    private func fact(_ label: LocalizedStringKey, _ value: String) -> some View {
         GridRow {
             Text(label).textStyle(.bodySmall).foregroundStyle(Color.fh.fgMuted)
             Text(value).textStyle(.bodySmall, weight: 500).foregroundStyle(Color.fh.fg)

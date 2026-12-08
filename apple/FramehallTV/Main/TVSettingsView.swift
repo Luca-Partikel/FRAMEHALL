@@ -147,7 +147,8 @@ struct TVSettingsView: View {
             }
         }
         .confirmationDialog(
-            "Sign out of \(model.server?.name ?? "this server")?", isPresented: $confirmsSignOut, titleVisibility: .visible
+            model.server.map { Text("Sign out of \($0.name)?") } ?? Text("Sign out of this server?"),
+            isPresented: $confirmsSignOut, titleVisibility: .visible
         ) {
             Button("Sign out", role: .destructive) { Task { await model.signOut() } }
             Button("Cancel", role: .cancel) {}
@@ -181,15 +182,18 @@ struct TVSettingsView: View {
 
     private func profileDetail(_ profile: Profile) -> String {
         var parts: [String] = []
-        if profile.isChild { parts.append(profile.maxAgeRating.map { "Child profile, up to \($0)" } ?? "Child profile") }
+        if profile.isChild {
+            parts.append(profile.maxAgeRating.map { String(localized: "Child profile, up to \($0)") } ?? String(localized: "Child profile"))
+        }
         if profile.hasPin { parts.append("PIN") }
         if let language = profile.language { parts.append(Locale.current.localizedString(forIdentifier: language) ?? language) }
-        return parts.isEmpty ? "Profile" : parts.joined(separator: " · ")
+        return parts.isEmpty ? String(localized: "Profile") : parts.joined(separator: " · ")
     }
 
     private func connectionText(_ server: ServerRecord) -> String {
-        if !server.address.isEncrypted { return "Not encrypted (local network)" }
-        return server.trustedCertificate == nil ? "Encrypted" : "Encrypted, certificate confirmed by you"
+        if !server.address.isEncrypted { return String(localized: "Not encrypted (local network)") }
+        return server.trustedCertificate == nil
+            ? String(localized: "Encrypted") : String(localized: "Encrypted, certificate confirmed by you")
     }
 }
 
@@ -210,8 +214,8 @@ struct TVSubtitlePositionPicker: View {
 }
 
 struct TVSectionTitle: View {
-    let text: String
-    init(_ text: String) { self.text = text }
+    let text: LocalizedStringKey
+    init(_ text: LocalizedStringKey) { self.text = text }
 
     var body: some View {
         Text(text)
@@ -223,7 +227,7 @@ struct TVSectionTitle: View {
 
 /// A read-only row. Focusable, so the list scrolls through it with the remote.
 struct TVRow: View {
-    let label: String
+    let label: LocalizedStringKey
     let value: String
 
     var body: some View {
@@ -274,8 +278,12 @@ struct TVAboutView: View {
     var body: some View {
         List {
             Section {
-                TVParagraph("FRAMEHALL is free and open-source software under the GNU Affero General Public License 3.0. It runs on your own server; this app talks only to the servers you add.")
-                TVParagraph("Source code: github.com/Luca-Partikel/FRAMEHALL")
+                TVParagraph(
+                    String(
+                        localized:
+                            "FRAMEHALL is free and open-source software under the GNU Affero General Public License 3.0. It runs on your own server; this app talks only to the servers you add."
+                    ))
+                TVParagraph(String(localized: "Source code: github.com/Luca-Partikel/FRAMEHALL"))
             } header: {
                 TVSectionTitle("FRAMEHALL")
             }
@@ -284,13 +292,13 @@ struct TVAboutView: View {
                     ForEach(credits.items, id: \.self) { credit in
                         TVParagraph(Self.text(credit))
                     }
-                    TVParagraph("Your server fetches this information; this app never contacts these services.")
+                    TVParagraph(String(localized: "Your server fetches this information; this app never contacts these services."))
                 } header: {
                     TVSectionTitle("Film and series information")
                 }
             }
             Section {
-                TVParagraph("Mona Sans, copyright 2022 The Mona Sans Project Authors, under the SIL Open Font License 1.1.")
+                TVParagraph(String(localized: "Mona Sans, copyright 2022 The Mona Sans Project Authors, under the SIL Open Font License 1.1."))
                 ForEach(Array(paragraphs.enumerated()), id: \.offset) { _, paragraph in
                     TVParagraph(paragraph, monospaced: true)
                 }
@@ -306,7 +314,7 @@ struct TVAboutView: View {
     /// "TMDB: This product uses … Licence: … www.themoviedb.org", as one paragraph.
     private static func text(_ credit: Attribution) -> String {
         var parts = ["\(Attributions.name(credit)): \(credit.text)"]
-        if let license = credit.license, !license.isEmpty { parts.append("Licence: \(license).") }
+        if let license = credit.license, !license.isEmpty { parts.append(String(localized: "Licence: \(license).")) }
         if let url = Attributions.link(credit) { parts.append(url.host() ?? url.absoluteString) }
         return parts.joined(separator: " ")
     }

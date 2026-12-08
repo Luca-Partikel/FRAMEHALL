@@ -101,9 +101,9 @@ public struct TopShelfSnapshot: Codable, Sendable, Hashable {
         /// Why the item is on the shelf, above its title.
         public var context: String {
             switch reason {
-            case .resume: "Continue watching"
-            case .nextUp: "Next up"
-            case .watchlist: "My List"
+            case .resume: Words.text("Continue watching")
+            case .nextUp: Words.text("Next up")
+            case .watchlist: Words.text("My List")
             }
         }
 
@@ -138,8 +138,8 @@ public struct TopShelfSnapshot: Codable, Sendable, Hashable {
         var lines: [String] = []
         if item.kind == .episode {
             var code: [String] = []
-            if let season = item.seasonNumber { code.append("S\(season)") }
-            if let episode = item.episodeNumber { code.append("E\(episode)") }
+            if let season = item.seasonNumber { code.append(Words.text("S%@", String(season))) }
+            if let episode = item.episodeNumber { code.append(Words.text("E%@", String(episode))) }
             code.append(item.title)
             lines.append(code.joined(separator: " · "))
         }

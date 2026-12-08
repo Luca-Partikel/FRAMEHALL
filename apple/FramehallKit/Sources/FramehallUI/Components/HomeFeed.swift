@@ -120,11 +120,11 @@
         /// The rows under the hero, in the order of a streaming service's home.
         public var rows: [Row] {
             var rows: [Row] = []
-            if !watchlist.isEmpty { rows.append(Row(id: "list", title: "My List", items: watchlist, content: .posters)) }
+            if !watchlist.isEmpty { rows.append(Row(id: "list", title: String(localized: "My List"), items: watchlist, content: .posters)) }
             if !home.continueWatching.isEmpty {
-                rows.append(Row(id: "continue", title: "Continue watching", items: home.continueWatching, content: .wide))
+                rows.append(Row(id: "continue", title: String(localized: "Continue watching"), items: home.continueWatching, content: .wide))
             }
-            if !home.nextUp.isEmpty { rows.append(Row(id: "next", title: "Next up", items: home.nextUp, content: .wide)) }
+            if !home.nextUp.isEmpty { rows.append(Row(id: "next", title: String(localized: "Next up"), items: home.nextUp, content: .wide)) }
             for library in libraries {
                 let recent = home.recentlyAdded[library.id] ?? []
                 // New episodes appear as their series, once.
@@ -135,7 +135,7 @@
                     return shown
                 }
                 if !items.isEmpty {
-                    rows.append(Row(id: "new-\(library.id)", title: "New in \(library.name)", items: items, content: .posters))
+                    rows.append(Row(id: "new-\(library.id)", title: String(localized: "New in \(library.name)"), items: items, content: .posters))
                 }
             }
             return rows

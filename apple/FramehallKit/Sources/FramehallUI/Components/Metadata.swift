@@ -13,21 +13,21 @@
         /// "Directed by Greta Gerwig", "Created by …" for a series; nil without either.
         public static func credits(_ detail: MediaItemDetail) -> String? {
             let directors = detail.people.filter { $0.role == .director }.prefix(2).map(\.name)
-            if !directors.isEmpty { return "Directed by " + list(directors) }
+            if !directors.isEmpty { return String(localized: "Directed by \(list(directors))") }
             let creators = detail.people.filter { $0.role == .creator }.prefix(2).map(\.name)
-            if !creators.isEmpty { return "Created by " + list(creators) }
+            if !creators.isEmpty { return String(localized: "Created by \(list(creators))") }
             return nil
         }
 
         /// "TMDB 7.4 · IMDb 8.1", nil without ratings.
         public static func ratings(_ ratings: [Rating]) -> String? {
             guard !ratings.isEmpty else { return nil }
-            return ratings.prefix(3).map { "\($0.sourceName) \($0.valueText)" }.joined(separator: " · ")
+            return ratings.prefix(3).map { "\($0.sourceName) \(value($0))" }.joined(separator: " · ")
         }
 
         /// The same for VoiceOver: "Rated 7.4 out of 10 on TMDB".
         public static func ratingsLabel(_ ratings: [Rating]) -> String {
-            ratings.prefix(3).map { "Rated \($0.valueText) out of 10 on \($0.sourceName)" }.joined(separator: ", ")
+            ratings.prefix(3).map { String(localized: "Rated \(value($0)) out of 10 on \($0.sourceName)") }.formatted(.list(type: .and))
         }
 
         /// The provider's certification ("FSK 12", "PG-13") where there is one, else the age.
@@ -44,9 +44,9 @@
         public static func part(_ credit: Credit) -> String? {
             switch credit.role {
             case .cast: credit.character.flatMap { $0.isEmpty ? nil : $0 }
-            case .director: "Director"
-            case .writer: "Writer"
-            case .creator: "Creator"
+            case .director: String(localized: "Director")
+            case .writer: String(localized: "Writer")
+            case .creator: String(localized: "Creator")
             case .unknown: nil
             }
         }
@@ -59,7 +59,12 @@
         }
 
         static func list(_ names: [String]) -> String {
-            names.count == 2 ? "\(names[0]) and \(names[1])" : names.joined(separator: ", ")
+            names.formatted(.list(type: .and))
+        }
+
+        /// "7.4", or "7,4" where the region writes a decimal comma.
+        static func value(_ rating: Rating) -> String {
+            min(10, max(0, rating.value)).formatted(.number.precision(.fractionLength(1)))
         }
     }
 

@@ -218,7 +218,10 @@ struct SettingsList: View {
                 RepairSheet(model: model, address: server.address.description, reconnects: false) { pairsAgain = false }
             }
         }
-        .confirmationDialog("Sign out of \(model.server?.name ?? "this server")?", isPresented: $confirmsSignOut, titleVisibility: .visible) {
+        .confirmationDialog(
+            model.server.map { Text("Sign out of \($0.name)?") } ?? Text("Sign out of this server?"),
+            isPresented: $confirmsSignOut, titleVisibility: .visible
+        ) {
             Button("Sign out", role: .destructive) { signOut() }
         } message: {
             Text("This account's downloads are removed from this device. Profiles and history stay on the server.")
@@ -236,15 +239,18 @@ struct SettingsList: View {
 
     static func profileDetail(_ profile: Profile) -> String {
         var parts: [String] = []
-        if profile.isChild { parts.append(profile.maxAgeRating.map { "Child profile, up to \($0)" } ?? "Child profile") }
+        if profile.isChild {
+            parts.append(profile.maxAgeRating.map { String(localized: "Child profile, up to \($0)") } ?? String(localized: "Child profile"))
+        }
         if profile.hasPin { parts.append("PIN") }
         if let language = profile.language { parts.append(Locale.current.localizedString(forIdentifier: language) ?? language) }
-        return parts.isEmpty ? "Profile" : parts.joined(separator: " · ")
+        return parts.isEmpty ? String(localized: "Profile") : parts.joined(separator: " · ")
     }
 
     static func connectionText(_ server: ServerRecord) -> String {
-        if !server.address.isEncrypted { return "Not encrypted (local network)" }
-        return server.trustedCertificate == nil ? "Encrypted" : "Encrypted, certificate confirmed by you"
+        if !server.address.isEncrypted { return String(localized: "Not encrypted (local network)") }
+        return server.trustedCertificate == nil
+            ? String(localized: "Encrypted") : String(localized: "Encrypted, certificate confirmed by you")
     }
 }
 
@@ -268,8 +274,8 @@ struct SubtitlePositionPicker: View {
 }
 
 struct SectionTitle: View {
-    let text: String
-    init(_ text: String) { self.text = text }
+    let text: LocalizedStringKey
+    init(_ text: LocalizedStringKey) { self.text = text }
 
     var body: some View {
         Text(text)
@@ -280,7 +286,7 @@ struct SectionTitle: View {
 }
 
 struct Row: View {
-    let label: String
+    let label: LocalizedStringKey
     let value: String
 
     var body: some View {

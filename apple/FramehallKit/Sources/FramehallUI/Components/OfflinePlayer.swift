@@ -137,8 +137,8 @@
                 case .some(false):
                     VStack(alignment: .leading, spacing: Space.s6) {
                         StatePanel(
-                            systemImage: "film", tone: .warning, title: "This file doesn't play here",
-                            message: "The download is in a format Apple devices can't play, such as MKV. Remove it and download it again in High, Medium or Low quality.")
+                            systemImage: "film", tone: .warning, title: String(localized: "This file doesn't play here"),
+                            message: String(localized: "The download is in a format Apple devices can't play, such as MKV. Remove it and download it again in High, Medium or Low quality."))
                         Button("Close", action: onClose).fhButton(.secondary)
                     }
                     .padding(Space.s8)
@@ -256,7 +256,7 @@
 
             #if os(tvOS)
                 func subtitleMenu(_ choices: [OfflineSubtitleChoice], selected: OfflineSubtitleChoice?) -> UIMenu {
-                    let off = UIAction(title: "Off", state: selected == nil ? .on : .off) { [weak self] _ in
+                    let off = UIAction(title: String(localized: "Off"), state: selected == nil ? .on : .off) { [weak self] _ in
                         MainActor.assumeIsolated { self?.subtitles.load(nil) }
                     }
                     let options = choices.map { choice in
@@ -265,7 +265,7 @@
                         }
                     }
                     return UIMenu(
-                        title: "Subtitles", image: UIImage(systemName: "captions.bubble"),
+                        title: String(localized: "Subtitles"), image: UIImage(systemName: "captions.bubble"),
                         options: [.singleSelection], children: [off] + options)
                 }
             #endif

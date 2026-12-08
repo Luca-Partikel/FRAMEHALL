@@ -55,7 +55,7 @@ struct RootView: View {
     @ViewBuilder private var screen: some View {
         switch model.phase {
         case .launching:
-            LoadingLabel("Opening FRAMEHALL")
+            LoadingLabel(String(localized: "Opening FRAMEHALL"))
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         case .connect:
             ConnectView(model: model)

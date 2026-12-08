@@ -73,7 +73,7 @@ struct SearchView: View {
             if let failure = search.browseFailure, search.browse.isEmpty {
                 Notice(.danger, message: Messages.text(for: failure))
             } else if search.browse.isEmpty {
-                LoadingLabel("Loading films and series")
+                LoadingLabel(String(localized: "Loading films and series"))
             }
             CoverGrid(model: model, items: search.browse, width: width, regular: regular, onOpen: { opened = $0 }) {
                 Task { await search.loadMoreBrowse() }
@@ -114,7 +114,7 @@ struct SearchView: View {
                 }
             }
         } else {
-            LoadingLabel("Searching")
+            LoadingLabel(String(localized: "Searching"))
         }
     }
 }

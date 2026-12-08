@@ -18,15 +18,19 @@ struct CertificateChangedView: View {
             footer: model.server?.footerText
         ) {
             VStack(alignment: .leading, spacing: Space.s6) {
-                Notice(.danger, title: "Connection stopped", message: "Nothing was sent to \(model.server?.address.description ?? "the server"). Your sign-in stays on this device.")
+                Notice(
+                    .danger, title: String(localized: "Connection stopped"),
+                    message: model.server.map {
+                        String(localized: "Nothing was sent to \($0.address.description). Your sign-in stays on this device.")
+                    } ?? String(localized: "Nothing was sent to the server. Your sign-in stays on this device."))
                 // The fingerprint stays hidden here: pairing again asks for its first
                 // characters from the server's own tools before showing it (AP-1).
                 VStack(alignment: .leading, spacing: Space.s1) {
                     Text("Presented certificate").textStyle(.bodySmall, weight: 600).foregroundStyle(Color.fh.fg)
-                    Text(presented.subject.isEmpty ? "Unnamed certificate" : presented.subject)
+                    Text(presented.subject.isEmpty ? String(localized: "Unnamed certificate") : presented.subject)
                         .textStyle(.body).foregroundStyle(Color.fh.fgMuted)
                 }
-                PendingButton("Try again", variant: .secondary, fullWidth: true, isPending: pending, pendingLabel: "Connecting") {
+                PendingButton(String(localized: "Try again"), variant: .secondary, fullWidth: true, isPending: pending, pendingLabel: String(localized: "Connecting")) {
                     pending = true
                     Task {
                         await model.resumeSession()
@@ -85,15 +89,15 @@ struct RepairForm: View {
                     .fixedSize(horizontal: false, vertical: true)
                 switch flow.state {
                 case .checking:
-                    LoadingLabel("Fetching the server's certificate")
+                    LoadingLabel(String(localized: "Fetching the server's certificate"))
                 case .unchanged:
-                    Notice(.success, title: "Nothing to change", message: CertificateText.repairUnchanged)
+                    Notice(.success, title: String(localized: "Nothing to change"), message: CertificateText.repairUnchanged)
                     Button("Done", action: onDone).fhButton(.secondary, fullWidth: true)
                 case .failed(let failure):
                     Notice(.danger, message: Messages.text(for: failure))
                     Button("Try again") { Task { await flow.check() } }.fhButton(.secondary, fullWidth: true)
                 case .paired:
-                    Notice(.success, title: "Paired", message: CertificateText.repairDone)
+                    Notice(.success, title: String(localized: "Paired"), message: CertificateText.repairDone)
                     Button("Done", action: onDone).fhButton(.primary, fullWidth: true)
                 case .awaitingCode:
                     FormField(
@@ -105,7 +109,7 @@ struct RepairForm: View {
                         .fhButton(.primary, fullWidth: true)
                         .disabled(!flow.canVerify)
                 case .offered(let offered):
-                    Notice(.success, title: "The characters match", message: CertificateText.codeMatched)
+                    Notice(.success, title: String(localized: "The characters match"), message: CertificateText.codeMatched)
                     VStack(alignment: .leading, spacing: Space.s2) {
                         Text("New fingerprint").textStyle(.bodySmall, weight: 600).foregroundStyle(Color.fh.fg)
                         Text(Fingerprint.short(offered.sha256))
@@ -120,7 +124,7 @@ struct RepairForm: View {
                     .accessibilityElement(children: .ignore)
                     .accessibilityLabel(Text("New fingerprint: \(Fingerprint.spoken(offered.sha256))"))
                     PendingButton(
-                        "Pair again", variant: .danger, fullWidth: true, isPending: flow.isPairing, pendingLabel: "Pairing"
+                        String(localized: "Pair again"), variant: .danger, fullWidth: true, isPending: flow.isPairing, pendingLabel: String(localized: "Pairing")
                     ) {
                         Task { await flow.confirm() }
                     }

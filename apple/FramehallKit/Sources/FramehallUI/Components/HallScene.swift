@@ -152,7 +152,8 @@
             }
             .sheet(isPresented: $showsManage) { ManageProfilesSheet(model: model) { showsManage = false } }
             .confirmationDialog(
-                "Sign out of \(model.server?.name ?? "this server")?", isPresented: $confirmsSignOut, titleVisibility: .visible
+                model.server.map { Text("Sign out of \($0.name)?") } ?? Text("Sign out of this server?"),
+                isPresented: $confirmsSignOut, titleVisibility: .visible
             ) {
                 Button("Sign out", role: .destructive) { signOut() }
                 Button("Cancel", role: .cancel) {}
@@ -569,7 +570,7 @@
             state.selection = index
             state.selectedAt = now
             JinglePlayer.shared.fadeOut(after: .zero)
-            UIAccessibility.post(notification: .announcement, argument: "\(profiles[index].displayName) selected")
+            UIAccessibility.post(notification: .announcement, argument: String(localized: "\(profiles[index].displayName) selected"))
             Task {
                 let wait = StageTimeline.openedAt(now) - now + (reduceMotion ? 0 : StageTimeline.selectFade * 0.5)
                 try? await Task.sleep(for: .milliseconds(reduceMotion ? 0 : Int(wait)))
@@ -595,8 +596,8 @@
         }
 
         static func label(for profile: Profile) -> String {
-            if profile.pinLocked { return "\(profile.displayName), locked" }
-            return profile.hasPin ? "\(profile.displayName), PIN protected" : profile.displayName
+            if profile.pinLocked { return String(localized: "\(profile.displayName), locked") }
+            return profile.hasPin ? String(localized: "\(profile.displayName), PIN protected") : profile.displayName
         }
     }
 
@@ -724,9 +725,12 @@
 
         static var `where`: String {
             #if os(tvOS)
-                "Profiles are added, renamed and given PINs in Studio, in a browser on any computer."
+                String(localized: "Profiles are added, renamed and given PINs in Studio, in a browser on any computer.")
             #else
-                "Profiles are added, renamed and given PINs in Studio, in a browser on any computer. A profile's picture can also be chosen here, in Settings."
+                String(
+                    localized:
+                        "Profiles are added, renamed and given PINs in Studio, in a browser on any computer. A profile's picture can also be chosen here, in Settings."
+                )
             #endif
         }
 

@@ -20,9 +20,9 @@ struct DevicesView: View {
             }
             switch state {
             case .loading where devices.isEmpty:
-                LoadingLabel("Loading devices").listRowBackground(Color.clear)
+                LoadingLabel(String(localized: "Loading devices")).listRowBackground(Color.clear)
             case .failed(let message) where devices.isEmpty:
-                StatePanel(systemImage: "exclamationmark.triangle", tone: .danger, title: "Devices couldn't be loaded", message: message) {
+                StatePanel(systemImage: "exclamationmark.triangle", tone: .danger, title: String(localized: "Devices couldn't be loaded"), message: message) {
                     Button("Try again") { Task { await load() } }.fhButton(.secondary)
                 }
                 .listRowBackground(Color.clear)
@@ -54,7 +54,7 @@ struct DevicesView: View {
         .refreshable { await load() }
         .task { await load() }
         .confirmationDialog(
-            revoking.map { "Sign out \($0.deviceName)?" } ?? "",
+            revoking.map { Text("Sign out \($0.deviceName)?") } ?? Text(verbatim: ""),
             isPresented: Binding(get: { revoking != nil }, set: { if !$0 { revoking = nil } }),
             titleVisibility: .visible
         ) {
@@ -107,7 +107,7 @@ private struct DeviceRow: View {
             VStack(alignment: .leading, spacing: Space.s1) {
                 HStack(spacing: Space.s2) {
                     Text(device.deviceName).textStyle(.body, weight: 600).foregroundStyle(Color.fh.fg)
-                    if device.current { Badge("This device", tone: .accent) }
+                    if device.current { Badge(String(localized: "This device"), tone: .accent) }
                 }
                 Text(details).textStyle(.bodySmall).foregroundStyle(Color.fh.fgMuted)
                 Text("Signed in \(device.createdAt.formatted(date: .abbreviated, time: .omitted))\(device.ipAddress.map { " · \($0)" } ?? "")")
@@ -121,7 +121,10 @@ private struct DeviceRow: View {
     private var details: String {
         let platform = Messages.platformName(device.platform)
         let version = device.clientVersion.map { " \($0)" } ?? ""
-        let seen = device.current ? "active now" : "last active \(device.lastSeenAt.formatted(.relative(presentation: .named)))"
+        let seen =
+            device.current
+            ? String(localized: "active now")
+            : String(localized: "last active \(device.lastSeenAt.formatted(.relative(presentation: .named)))")
         return "\(platform)\(version) · \(seen)"
     }
 

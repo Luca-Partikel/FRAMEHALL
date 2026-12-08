@@ -288,14 +288,14 @@ public struct Suggestion: Codable, Sendable, Equatable, Identifiable {
             case .person:
                 guard let name else { return nil }
                 switch role {
-                case .director: return "Same director: \(name)"
-                case .writer: return "Same writer: \(name)"
-                case .creator: return "Same creator: \(name)"
-                default: return "With \(name)"
+                case .director: return Words.text("Same director: %@", name)
+                case .writer: return Words.text("Same writer: %@", name)
+                case .creator: return Words.text("Same creator: %@", name)
+                default: return Words.text("With %@", name)
                 }
-            case .genre: return name.map { "Also \($0)" }
-            case .year: return (name ?? year.map(String.init)).map { "Also from \($0)" }
-            case .keyword: return name.map { "Also about \($0)" }
+            case .genre: return name.map { Words.text("Also %@", $0) }
+            case .year: return (name ?? year.map(String.init)).map { Words.text("Also from %@", $0) }
+            case .keyword: return name.map { Words.text("Also about %@", $0) }
             case .sameTitle, .spelling, .unknown: return nil
             }
         }
@@ -356,14 +356,16 @@ extension SearchResults {
     public var sections: [SearchSection] {
         var sections: [SearchSection] = []
         if let year, !year.items.isEmpty {
-            let title = year.from == year.to ? "From \(year.from)" : "From the \(year.from)s"
+            let title =
+                year.from == year.to
+                ? Words.text("From %@", String(year.from)) : Words.text("From the %@s", String(year.from))
             sections.append(SearchSection(id: .year, title: title, items: year.items))
         }
         if let genre, !genre.items.isEmpty {
             sections.append(SearchSection(id: .genre, title: genre.name, items: genre.items))
         }
         if !items.isEmpty {
-            let title = sections.isEmpty ? "Films and series" : "Titles with \u{201C}\(q)\u{201D}"
+            let title = sections.isEmpty ? Words.text("Films and series") : Words.text("Titles with \u{201C}%@\u{201D}", q)
             sections.insert(SearchSection(id: .items, title: title, items: items), at: 0)
         }
         if let suggestions, !suggestions.items.isEmpty {
@@ -378,20 +380,20 @@ extension SearchResults {
             if let lookedUp = suggestions.lookedUp {
                 let year = lookedUp.year.map { " (\($0))" } ?? ""
                 if let here = same.first {
-                    let title = same.count == 1 ? "On this server as \(here.item.title)" : "On this server"
+                    let title = same.count == 1 ? Words.text("On this server as %@", here.item.title) : Words.text("On this server")
                     sections.insert(SearchSection(
-                        id: .sameTitle, title: title, detail: "\(lookedUp.title)\(year) has another title here.",
+                        id: .sameTitle, title: title, detail: Words.text("%@%@ has another title here.", lookedUp.title, year),
                         items: same.map(\.item)), at: 0)
                 }
                 if !close.isEmpty {
                     sections.append(SearchSection(
-                        id: .suggestions, title: "Like \(lookedUp.title)",
-                        detail: same.isEmpty ? "\(lookedUp.title)\(year) isn't on this server. These are close." : nil,
+                        id: .suggestions, title: Words.text("Like %@", lookedUp.title),
+                        detail: same.isEmpty ? Words.text("%@%@ isn't on this server. These are close.", lookedUp.title, year) : nil,
                         items: close.map(\.item), captions: captions))
                 }
             } else {
                 sections.append(SearchSection(
-                    id: .suggestions, title: "Did you mean", items: suggestions.items.map(\.item), captions: captions))
+                    id: .suggestions, title: Words.text("Did you mean"), items: suggestions.items.map(\.item), captions: captions))
             }
         }
         return sections

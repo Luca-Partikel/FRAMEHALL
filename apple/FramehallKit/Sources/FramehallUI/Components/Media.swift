@@ -12,18 +12,32 @@
         public static func duration(_ seconds: Double?) -> String? {
             guard let seconds, seconds > 0 else { return nil }
             let minutes = Int((seconds / 60).rounded())
-            if minutes < 60 { return "\(minutes) min" }
-            return minutes % 60 == 0 ? "\(minutes / 60) h" : "\(minutes / 60) h \(minutes % 60) min"
+            if minutes < 60 { return String(localized: "\(minutes) min") }
+            return minutes % 60 == 0
+                ? String(localized: "\(minutes / 60) h") : String(localized: "\(minutes / 60) h \(minutes % 60) min")
         }
 
         public static func episodeCode(_ item: MediaItem) -> String? {
             guard let season = item.seasonNumber, let episode = item.episodeNumber else { return nil }
-            if let end = item.episodeNumberEnd, end > episode { return "S\(season) · E\(episode)–\(end)" }
-            return "S\(season) · E\(episode)"
+            if let end = item.episodeNumberEnd, end > episode { return String(localized: "S\(season) · E\(episode)–\(end)") }
+            return String(localized: "S\(season) · E\(episode)")
         }
 
         public static func rating(_ age: Int?) -> String? {
-            age.map { $0 == 0 ? "All ages" : "\($0)+" }
+            age.map { $0 == 0 ? String(localized: "All ages") : String(localized: "\($0)+") }
+        }
+
+        /// "May 12, 2023" or "12. Mai 2023" for a provider's release date ("2023-05-12");
+        /// anything else as it came.
+        public static func date(_ text: String) -> String {
+            let utc = TimeZone(identifier: "UTC") ?? .gmt
+            guard let date = try? Date.ISO8601FormatStyle(timeZone: utc).year().month().day().parse(text) else { return text }
+            return date.formatted(Date.FormatStyle(date: .abbreviated, time: .omitted, timeZone: utc))
+        }
+
+        /// "1 season", "3 seasons".
+        public static func seasons(_ count: Int) -> String {
+            String(localized: "\(count) seasons")
         }
 
         /// The line under a title in lists.
@@ -35,14 +49,14 @@
                 if let left = remaining(item) { parts.append(left) } else if let length = duration(item.durationSeconds) { parts.append(length) }
             case .show:
                 if let year = item.year { parts.append(String(year)) }
-                if let seasons = item.childCount { parts.append(seasons == 1 ? "1 season" : "\(seasons) seasons") }
+                if let seasons = item.childCount { parts.append(Self.seasons(seasons)) }
             case .season:
-                if let episodes = item.childCount { parts.append(episodes == 1 ? "1 episode" : "\(episodes) episodes") }
+                if let episodes = item.childCount { parts.append(String(localized: "\(episodes) episodes")) }
             default:
                 if let year = item.year { parts.append(String(year)) }
                 if let left = remaining(item) { parts.append(left) } else if let length = duration(item.durationSeconds) { parts.append(length) }
             }
-            if item.isWatched { parts.append("Watched") }
+            if item.isWatched { parts.append(String(localized: "Watched")) }
             return parts.joined(separator: " · ")
         }
 
@@ -65,7 +79,7 @@
 
         public static func remaining(_ item: MediaItem) -> String? {
             guard let resume = item.resumeSeconds, let duration = item.durationSeconds, duration > resume else { return nil }
-            return "\(MediaText.duration(duration - resume) ?? "") left"
+            return MediaText.duration(duration - resume).map { String(localized: "\($0) left") }
         }
     }
 

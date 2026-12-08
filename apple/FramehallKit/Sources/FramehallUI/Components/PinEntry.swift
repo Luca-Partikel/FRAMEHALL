@@ -80,10 +80,10 @@
 
         private var explanation: String {
             if entry.locked {
-                return "Too many wrong PINs. Confirm the account password to unlock this profile, then enter its PIN."
+                return String(localized: "Too many wrong PINs. Confirm the account password to unlock this profile, then enter its PIN.")
             }
-            if entry.unlocked { return "Unlocked. Enter the profile's PIN." }
-            return "Enter the \(Profile.pinLength)-digit PIN."
+            if entry.unlocked { return String(localized: "Unlocked. Enter the profile's PIN.") }
+            return String(localized: "Enter the \(Profile.pinLength)-digit PIN.")
         }
 
         // MARK: PIN
@@ -103,7 +103,7 @@
                     GridRow {
                         Color.clear.frame(width: keyWidth, height: keyHeight).accessibilityHidden(true)
                         key("0") { add("0") }
-                        key("delete", label: "Delete", systemImage: "delete.left") { delete() }
+                        key("delete", label: String(localized: "Delete"), systemImage: "delete.left") { delete() }
                             .disabled(entry.digits.isEmpty || entry.pending)
                     }
                 }
@@ -201,7 +201,7 @@
                     if error.code == "profile_locked" {
                         entry.locked = true
                     } else if error.code == "invalid_pin" {
-                        entry.error = "That PIN isn't right. Try again."
+                        entry.error = String(localized: "That PIN isn't right. Try again.")
                     } else {
                         entry.error = Messages.text(for: error)
                     }
@@ -213,12 +213,12 @@
 
         private var unlock: some View {
             VStack(alignment: .leading, spacing: keySpacing * 1.5) {
-                FormField("Account password", text: Bindable(entry).password, kind: .password(new: false))
+                FormField(String(localized: "Account password"), text: Bindable(entry).password, kind: .password(new: false))
                     .onSubmit(confirmPassword)
                 HStack(spacing: keySpacing) {
                     PendingButton(
-                        "Unlock", size: layout.device == .tv ? .large : .medium, isPending: entry.pending,
-                        pendingLabel: "Checking password", action: confirmPassword)
+                        String(localized: "Unlock"), size: layout.device == .tv ? .large : .medium, isPending: entry.pending,
+                        pendingLabel: String(localized: "Checking password"), action: confirmPassword)
                     Button("Back to profiles", action: onCancel)
                         .fhButton(.secondary, size: layout.device == .tv ? .large : .medium)
                 }

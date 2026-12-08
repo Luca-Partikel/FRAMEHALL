@@ -92,7 +92,7 @@ struct TVRootView: View {
     @ViewBuilder private var screen: some View {
         switch model.phase {
         case .launching:
-            LoadingLabel("Opening FRAMEHALL").frame(maxWidth: .infinity, maxHeight: .infinity)
+            LoadingLabel(String(localized: "Opening FRAMEHALL")).frame(maxWidth: .infinity, maxHeight: .infinity)
         case .connect:
             TVConnectView(model: model)
         case .signIn:

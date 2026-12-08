@@ -20,8 +20,11 @@ struct ConnectView: View {
 
     var body: some View {
         PreShell(
-            title: "Connect to your server",
-            lead: "FRAMEHALL plays from your own server. Enter the address the installer showed at the end of the setup, or the one you open Studio with."
+            title: String(localized: "Connect to your server"),
+            lead: String(
+                localized:
+                    "FRAMEHALL plays from your own server. Enter the address the installer showed at the end of the setup, or the one you open Studio with."
+            )
         ) {
             VStack(alignment: .leading, spacing: Space.s6) {
                 if let failure {
@@ -29,13 +32,13 @@ struct ConnectView: View {
                 }
                 if let setupAddress {
                     Notice(
-                        .warning, title: "This server isn't set up yet",
-                        message: "Open \(setupAddress.url.absoluteString) in a browser to create the first account in Studio, then come back here."
+                        .warning, title: String(localized: "This server isn't set up yet"),
+                        message: String(localized: "Open \(setupAddress.url.absoluteString) in a browser to create the first account in Studio, then come back here.")
                     )
                 }
                 FormField(
-                    "Server address", text: $address, kind: .url, prompt: "media.example.com",
-                    description: "For example media.example.com, or 192.168.1.20:8443 on your home network.",
+                    String(localized: "Server address"), text: $address, kind: .url, prompt: "media.example.com",
+                    description: String(localized: "For example media.example.com, or 192.168.1.20:8443 on your home network."),
                     error: fieldError
                 )
                 .onSubmit(connect)
@@ -43,13 +46,13 @@ struct ConnectView: View {
 
                 if isPlainHTTP {
                     Notice(
-                        .warning, title: "Unencrypted connection",
-                        message: "Plain HTTP works only on your local network, and anyone on that network can read what this app sends, including your password. Use HTTPS when your server offers it."
+                        .warning, title: String(localized: "Unencrypted connection"),
+                        message: String(localized: "Plain HTTP works only on your local network, and anyone on that network can read what this app sends, including your password. Use HTTPS when your server offers it.")
                     )
                 }
 
                 PendingButton(
-                    "Continue", fullWidth: true, isPending: pending, pendingLabel: "Checking the server",
+                    String(localized: "Continue"), fullWidth: true, isPending: pending, pendingLabel: String(localized: "Checking the server"),
                     action: connect)
 
                 if !model.knownServers.isEmpty {
@@ -207,7 +210,7 @@ private struct ChangedCertificateSheet: View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: Space.s6) {
-                    Notice(.danger, title: "Connection stopped", message: CertificateText.changedExplanation)
+                    Notice(.danger, title: String(localized: "Connection stopped"), message: CertificateText.changedExplanation)
                     VStack(alignment: .leading, spacing: Space.s1) {
                         Text("Presented certificate").textStyle(.bodySmall, weight: 600).foregroundStyle(Color.fh.fg)
                         Text(Fingerprint.short(check.certificate.sha256))

@@ -13,6 +13,8 @@ struct LibraryView: View {
     @State private var cursor: String?
     @State private var loading = false
     @State private var failure: String?
+    /// True once the newest load finished, so the empty text never shows before the first answer.
+    @State private var loaded = false
 
     private var libraries: [Library] { feed.libraries.filter { $0.kind == .movies || $0.kind == .shows || $0.kind == .videos } }
 
@@ -32,13 +34,13 @@ struct LibraryView: View {
                     .scrollIndicators(.hidden)
                 }
                 if let failure { Notice(.danger, message: failure) }
-                if !loading, items.isEmpty, failure == nil {
+                if loaded, !loading, items.isEmpty, failure == nil {
                     Text("Nothing in this library for this profile yet.")
                         .textStyle(.body).foregroundStyle(Color.fh.fgMuted)
                 }
             }
         }
-        .navigationTitle(libraries.first { $0.id == library }?.name ?? "Library")
+        .navigationTitle(libraries.first { $0.id == library }?.name ?? String(localized: "Library"))
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
                 Menu {
@@ -63,6 +65,7 @@ struct LibraryView: View {
 
     private func reload() async {
         guard let library else { return }
+        loaded = false
         loading = true
         defer { loading = false }
         do throws(FramehallError) {
@@ -70,8 +73,12 @@ struct LibraryView: View {
             items = page.items
             cursor = page.nextCursor
             failure = nil
+            loaded = true
         } catch {
+            // A newer load took over (another library or order) and shows its own result.
+            guard error != .cancelled else { return }
             failure = Messages.text(for: error)
+            loaded = true
         }
     }
 

@@ -13,37 +13,37 @@
 
         public static func role(_ person: PersonMatch) -> String {
             switch person.knownFor {
-            case .director: "Director"
-            case .writer: "Writer"
-            case .creator: "Creator"
-            case .cast: "Actor"
-            case .unknown, nil: "Person"
+            case .director: String(localized: "Director")
+            case .writer: String(localized: "Writer")
+            case .creator: String(localized: "Creator")
+            case .cast: String(localized: "Actor")
+            case .unknown, nil: String(localized: "Person")
             }
         }
 
         /// A section of a person's page: what they did on its titles.
         public static func sectionTitle(_ role: CreditRole?) -> String {
             switch role {
-            case .director: "Directed"
-            case .creator: "Created"
-            case .writer: "Written"
-            case .cast: "Acting"
-            case .unknown, nil: "On this server"
+            case .director: String(localized: "Directed")
+            case .creator: String(localized: "Created")
+            case .writer: String(localized: "Written")
+            case .cast: String(localized: "Acting")
+            case .unknown, nil: String(localized: "On this server")
             }
         }
 
         /// "as Elias Brandt" under each cover whose character the page names.
         public static func characters(_ person: PersonMatch, _ items: [MediaItem]) -> [String: String] {
             Dictionary(
-                items.compactMap { item in person.character(on: item.id).map { (item.id, "as \($0)") } },
+                items.compactMap { item in person.character(on: item.id).map { (item.id, String(localized: "as \($0)")) } },
                 uniquingKeysWith: { first, _ in first })
         }
 
         /// "Director · 3 films and series on this server".
         public static func summary(_ person: PersonMatch) -> String {
             let count = person.itemCount ?? person.items.count
-            let titles = count == 1 ? "1 film or series" : "\(count) films and series"
-            return "\(role(person)) · \(titles) on this server"
+            let titles = String(localized: "\(count) films and series on this server")
+            return "\(role(person)) · \(titles)"
         }
     }
 #endif

@@ -75,14 +75,14 @@
                     message {
                         LoadingLabel(
                             code == "transcode_capacity"
-                                ? "The server is busy with other films. Trying again in \(seconds) seconds."
-                                : "The server is preparing this file for this device.")
+                                ? String(localized: "The server is busy with other films. Trying again in \(seconds) seconds.")
+                                : String(localized: "The server is preparing this file for this device."))
                     }
                 case .ended:
                     message {
                         StatePanel(
-                            systemImage: "stop.circle", title: "Playback ended",
-                            message: "The server ended this playback, for example because the account signed out elsewhere or another device started more films than the server allows."
+                            systemImage: "stop.circle", title: String(localized: "Playback ended"),
+                            message: String(localized: "The server ended this playback, for example because the account signed out elsewhere or another device started more films than the server allows.")
                         ) {
                             Button("Close", action: onClose).fhButton(.secondary)
                         }
@@ -90,14 +90,14 @@
                 case .failed(let error):
                     message {
                         StatePanel(
-                            systemImage: "exclamationmark.triangle", tone: .warning, title: "This doesn't play right now",
+                            systemImage: "exclamationmark.triangle", tone: .warning, title: String(localized: "This doesn't play right now"),
                             message: Messages.text(for: error), code: error.code
                         ) {
                             Button("Close", action: onClose).fhButton(.secondary)
                         }
                     }
                 case .starting, .none:
-                    message { LoadingLabel("Starting \(title)") }
+                    message { LoadingLabel(String(localized: "Starting \(title)")) }
                 }
             }
             #if os(iOS)
@@ -283,7 +283,7 @@
 
             #if os(tvOS)
                 func subtitleMenu(_ choices: [PlaybackSubtitle], selected: PlaybackSubtitle?) -> UIMenu {
-                    let off = UIAction(title: "Off", state: selected == nil ? .on : .off) { [weak self] _ in
+                    let off = UIAction(title: String(localized: "Off"), state: selected == nil ? .on : .off) { [weak self] _ in
                         MainActor.assumeIsolated { self?.select(nil) }
                     }
                     let options = choices.map { choice in
@@ -292,7 +292,7 @@
                         }
                     }
                     return UIMenu(
-                        title: "Subtitles", image: UIImage(systemName: "captions.bubble"),
+                        title: String(localized: "Subtitles"), image: UIImage(systemName: "captions.bubble"),
                         options: [.singleSelection], children: [off] + options)
                 }
             #else
@@ -307,7 +307,7 @@
                     configuration.background.backgroundColor = UIColor.black.withAlphaComponent(0.55)
                     configuration.background.cornerRadius = 22
                     button.configuration = configuration
-                    button.accessibilityLabel = "Subtitles"
+                    button.accessibilityLabel = String(localized: "Subtitles")
                     button.showsMenuAsPrimaryAction = true
                     button.translatesAutoresizingMaskIntoConstraints = false
                     overlay.addSubview(button)
@@ -322,7 +322,7 @@
                 }
 
                 private func rebuildMenu(_ choices: [PlaybackSubtitle]) {
-                    let off = UIAction(title: "Off", state: selected == nil ? .on : .off) { [weak self] _ in
+                    let off = UIAction(title: String(localized: "Off"), state: selected == nil ? .on : .off) { [weak self] _ in
                         MainActor.assumeIsolated {
                             self?.select(nil)
                             self?.rebuildMenu(choices)
@@ -336,7 +336,7 @@
                             }
                         }
                     }
-                    subtitleButton?.menu = UIMenu(title: "Subtitles", options: [.singleSelection], children: [off] + options)
+                    subtitleButton?.menu = UIMenu(title: String(localized: "Subtitles"), options: [.singleSelection], children: [off] + options)
                 }
             #endif
         }

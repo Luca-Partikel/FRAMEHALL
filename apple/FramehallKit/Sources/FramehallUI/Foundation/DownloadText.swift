@@ -10,11 +10,11 @@
 
         public static func quality(_ quality: DownloadQuality) -> String {
             switch quality {
-            case .original: "Original"
-            case .high: "High"
-            case .medium: "Medium"
-            case .low: "Low"
-            case .compatible: "Compatible"
+            case .original: String(localized: "Original")
+            case .high: String(localized: "High")
+            case .medium: String(localized: "Medium")
+            case .low: String(localized: "Low")
+            case .compatible: String(localized: "Compatible")
             case .other(let value): value.capitalized
             }
         }
@@ -23,42 +23,42 @@
         public static func status(_ item: OfflineItem) -> String {
             switch item.state {
             case .preparing(let progress):
-                if let progress { return "Server prepares the copy, \(percent(progress))" }
-                return "Server prepares the copy"
+                if let progress { return String(localized: "Server prepares the copy, \(percent(progress))") }
+                return String(localized: "Server prepares the copy")
             case .queued:
-                return "Waiting · \(bytes(item.sizeBytes))"
+                return String(localized: "Waiting · \(bytes(item.sizeBytes))")
             case .downloading:
-                return "\(bytes(item.bytesReceived)) of \(bytes(item.sizeBytes)) · \(percent(item.fraction))"
+                return String(localized: "\(bytes(item.bytesReceived)) of \(bytes(item.sizeBytes)) · \(percent(item.fraction))")
             case .paused(let reason):
                 switch reason {
-                case .user: return "Paused · \(percent(item.fraction))"
-                case .network: return "Waiting for the server · \(percent(item.fraction))"
-                case .storage: return "Waiting for free space · \(bytes(item.sizeBytes)) needed"
-                case .signedOut: return "Continues when this profile is signed in"
+                case .user: return String(localized: "Paused · \(percent(item.fraction))")
+                case .network: return String(localized: "Waiting for the server · \(percent(item.fraction))")
+                case .storage: return String(localized: "Waiting for free space · \(bytes(item.sizeBytes)) needed")
+                case .signedOut: return String(localized: "Continues when this profile is signed in")
                 }
             case .failed(let code):
                 return failure(code)
             case .completed:
                 return "\(quality(item.quality)) · \(bytes(item.sizeBytes))"
             case .removedBySystem:
-                return "Removed by the system to free space"
+                return String(localized: "Removed by the system to free space")
             }
         }
 
         public static func failure(_ code: String) -> String {
             switch code {
-            case "download_not_found": "The server no longer has this download"
-            case "download_preparation_failed": "The server couldn't prepare this copy"
-            case "download_bad_response", "download_failed": "Download failed"
-            case "download_write_failed": "Couldn't save on this device"
-            case "not_authenticated": "Sign in again to continue"
-            default: "Download failed (\(code))"
+            case "download_not_found": String(localized: "The server no longer has this download")
+            case "download_preparation_failed": String(localized: "The server couldn't prepare this copy")
+            case "download_bad_response", "download_failed": String(localized: "Download failed")
+            case "download_write_failed": String(localized: "Couldn't save on this device")
+            case "not_authenticated": String(localized: "Sign in again to continue")
+            default: String(localized: "Download failed (\(code))")
             }
         }
 
         public static func language(_ code: String?, forced: Bool) -> String {
-            let name = code.flatMap { Locale.current.localizedString(forLanguageCode: $0) } ?? code ?? "Unknown language"
-            return forced ? "\(name) (forced)" : name
+            let name = code.flatMap { Locale.current.localizedString(forLanguageCode: $0) } ?? code ?? String(localized: "Unknown language")
+            return forced ? String(localized: "\(name) (forced)") : name
         }
 
         static func percent(_ fraction: Double) -> String {
