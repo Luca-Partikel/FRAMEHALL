@@ -10,11 +10,12 @@ from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
 import pytest
-from sqlalchemy import func, select, text, update
+from sqlalchemy import Select, func, select, text, update
 from sqlalchemy.exc import ProgrammingError
 from sqlalchemy.ext.asyncio import create_async_engine
 
 from framehall.config import Settings
+from framehall.db.roles import DOWNLOADER_ROLE, SUBSCRIPTIONS_ROLE
 from framehall.jobs.models import WAITING_STATES, Job, JobState
 from framehall.jobs.types import JOB_TYPES, JobContext
 from framehall.jobs.worker import Worker, WorkerConfig
@@ -22,6 +23,7 @@ from framehall.server.models import AuditEvent
 from framehall.sources import jobs as jobs_module
 from framehall.sources.capabilities import RightsBasis
 from framehall.sources.downloads.model import DownloadState
+from framehall.sources.downloads.service import dispatch, request_dispatch
 from framehall.sources.models import ItemKind, RemoteItem
 from framehall.sources.settings import SourcesSettings
 from framehall.sources.subscriptions import service
@@ -47,6 +49,7 @@ from framehall.users.models import User, UserRole
 from tests.accounts import UserFactory
 from tests.accounts import clean_state as clean_state
 from tests.accounts import create_user as create_user
+from tests.job_roles import as_role
 from tests.sources.api_support import Sessions
 from tests.sources.api_support import import_library as import_library
 from tests.sources.api_support import media_dir as media_dir
@@ -159,6 +162,119 @@ async def test_a_playlist_is_checked_and_its_items_downloaded_in_order(
             .where(AuditEvent.action == "source.download.created")
         )
     assert audited == 3
+
+
+async def test_new_downloads_go_to_the_downloader_while_another_is_stuck(
+    cycle: Cycle, owner: User, sessions: Sessions, channel: Channel
+) -> None:
+    """Security WR-5: recovering lost attempts, expiring overdue ones and
+    cancelling their jobs is the downloader's work. The cycle never dispatches:
+    it creates its downloads all the same and queues a tick that runs now."""
+    subscription_id = await subscribe(cycle, owner)
+    await cycle.settle()
+    first = await downloads(sessions)
+    assert {row.state for row in first} == {DownloadState.QUEUED}
+    async with sessions() as db:
+        assert await db.scalar(_due_ticks()) == 1
+        await dispatch(db, cycle.config)  # the downloader's tick
+        await db.commit()
+    lost, overdue, _ = await downloads(sessions)
+    assert lost.job_id is not None
+    assert overdue.job_id is not None
+    async with sessions() as db:
+        await db.execute(  # the lost attempt's job ended without a result
+            update(Job)
+            .where(Job.id == lost.job_id)
+            .values(state=JobState.FAILED, finished_at=func.now())
+        )
+        await db.execute(  # the overdue attempt is still running
+            update(Job)
+            .where(Job.id == overdue.job_id)
+            .values(
+                state=JobState.RUNNING,
+                lease_owner="test-worker",
+                lease_expires_at=func.now() + timedelta(minutes=1),
+                attempts=1,
+            )
+        )
+        await db.execute(
+            update(SourceDownload)
+            .where(SourceDownload.id == overdue.id)
+            .values(
+                started_at=SourceDownload.started_at - timedelta(hours=7),
+                deadline_at=SourceDownload.deadline_at - timedelta(hours=7),
+            )
+        )
+        await db.execute(text("DELETE FROM jobs WHERE type = 'sources.tick'"))
+        await db.commit()
+
+    channel.add(4, 5)
+    await cycle.check_due(subscription_id)
+    await cycle.settle()
+    after = {row.id: row for row in await downloads(sessions)}
+    assert [after[row.id].state for row in (lost, overdue)] == [DownloadState.RUNNING] * 2
+    new = [row for row in after.values() if row.id not in {row.id for row in first}]
+    assert [(row.external_id, row.state) for row in new] == [
+        (video_id(4), DownloadState.QUEUED),
+        (video_id(5), DownloadState.QUEUED),
+    ]
+    async with sessions() as db:
+        assert await db.scalar(_due_ticks()) == 1
+
+    downloader = as_role(sessions, DOWNLOADER_ROLE)
+    async with downloader() as db:
+        await dispatch(db, cycle.config)
+        await db.commit()
+    after = {row.id: row for row in await downloads(sessions)}
+    assert after[lost.id].failure_code == "download_interrupted"
+    assert after[overdue.id].state == DownloadState.FAILED
+    # The new downloads wait for a free slot (two per provider), and a tick
+    # stays scheduled for them.
+    assert {after[row.id].state for row in new} == {DownloadState.QUEUED}
+    async with sessions() as db:
+        assert await db.scalar(
+            select(func.count())
+            .select_from(Job)
+            .where(Job.type == "sources.tick", Job.state.in_(WAITING_STATES))
+        )
+
+
+async def test_the_cycle_asks_for_one_tick_at_a_time(sessions: Sessions) -> None:
+    async with sessions() as db:
+        await db.execute(text("DELETE FROM jobs WHERE type = 'sources.tick'"))
+        await db.commit()
+    cycle = as_role(sessions, SUBSCRIPTIONS_ROLE)
+    for _ in range(2):
+        async with cycle() as db:
+            await request_dispatch(db)
+            await db.commit()
+    async with sessions() as db:
+        assert await db.scalar(_due_ticks()) == 1
+        await db.execute(  # the downloader's tick for later does not count
+            update(Job)
+            .where(Job.type == "sources.tick")
+            .values(run_after=func.now() + timedelta(minutes=5))
+        )
+        await db.commit()
+    async with cycle() as db:
+        await request_dispatch(db)
+        await db.commit()
+    async with sessions() as db:
+        assert await db.scalar(_due_ticks()) == 1
+        assert (
+            await db.scalar(select(func.count()).select_from(Job).where(Job.type == "sources.tick"))
+            == 2
+        )
+
+
+def _due_ticks() -> Select[int]:
+    return (
+        select(func.count())
+        .select_from(Job)
+        .where(
+            Job.type == "sources.tick", Job.state == JobState.QUEUED, Job.run_after <= func.now()
+        )
+    )
 
 
 async def test_the_monitoring_cycle_survives_a_restart(

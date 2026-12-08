@@ -71,7 +71,11 @@ uv run framehall openapi --output openapi.json   # after any API change
 The tests create throwaway databases (the role in
 `FRAMEHALL_TEST_DATABASE_URL` needs `CREATEDB`): one migrated database per test
 session, rolled back after each test that uses `db_session`, and an empty one
-for each migration test. They use Redis database 15.
+for each migration test. They use Redis database 15. Jobs in the tests run
+as their queue's restricted database role (`SET ROLE`), and some tests give
+those roles a login: the test role must be a superuser, as the `framehall`
+user of `compose.dev.yaml` is. Since PostgreSQL 16 a role with only
+`CREATEROLE` may not `SET ROLE` to the roles it created.
 
 | Variable | Default |
 | --- | --- |

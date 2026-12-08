@@ -180,7 +180,6 @@ EXPECTED_COLUMNS = {
         "job_action",
         "updated_at",
     )
-    | _columns("source_downloads", U, "state", "attempts", "job_id", "started_at", "deadline_at")
     | _columns("users", S, "id", "role", "disabled_at")
     | _columns("audit_events", S, "created_at"),
 }

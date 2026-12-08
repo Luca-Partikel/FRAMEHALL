@@ -747,7 +747,7 @@ foreign key, which runs as the table owner.
 | `libraries`, `library_roots`, `source_providers`, `source_import_roots` | `SELECT` | Check a subscription's target and provider |
 | `source_subscriptions` | `SELECT`; `UPDATE` of `title`, `enabled`, `paused_reason`, `checks`, `failures`, `next_check_at`, `last_checked_at`, `last_error`, `job_id`, `job_action`, `updated_at` | Schedule checks, pause failing subscriptions. Never a subscription's owner, provider or target |
 | `source_subscription_items` | `SELECT`, `INSERT`, `UPDATE`, `DELETE` | What a check found |
-| `source_downloads` | `SELECT`; `INSERT` (row-level security); `UPDATE` of `state`, `attempts`, `job_id`, `started_at`, `deadline_at` | Queue new episodes and hand them to the downloader |
+| `source_downloads` | `SELECT`; `INSERT` (row-level security) | Queue new episodes. The downloader starts them: the cycle queues a `sources.tick` that runs at once instead of dispatching itself (Security WR-5), because dispatching also recovers lost attempts, expires overdue ones and cancels their jobs |
 | `users` | `SELECT` of `id`, `role`, `disabled_at` only | Whether a subscription's owner may still download (SUB-1) |
 | `audit_events` | `INSERT` (row-level security); `SELECT` of `created_at` | Record a pause and the downloads it creates; inserting returns `created_at` |
 
@@ -806,7 +806,8 @@ subscription cycle:
 | Table | Role | Command | Rows |
 | --- | --- | --- | --- |
 | `source_downloads` | `framehall_subscriptions` | `INSERT` | Downloads of an enabled subscription, created in its owner's name |
-| `source_downloads` | `framehall_subscriptions`, `framehall_downloader` | `SELECT`, `UPDATE` | Every row |
+| `source_downloads` | `framehall_subscriptions`, `framehall_downloader` | `SELECT` | Every row |
+| `source_downloads` | `framehall_downloader` | `UPDATE` | Every row |
 | `audit_events` | `framehall_subscriptions` | `INSERT` | `source.subscription.paused` without an actor on a `source_subscription`, and `source.download.created` on a download of a subscription whose owner is the actor |
 | `audit_events` | `framehall_subscriptions` | `SELECT` | Those two actions (only `created_at` is granted) |
 
