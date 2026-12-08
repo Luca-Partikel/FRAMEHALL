@@ -79,6 +79,33 @@ def test_recorded_debian_12_only_warns_about_the_container(report: SystemReport)
     assert not has_errors(findings)
 
 
+LANDLOCK = (
+    "The kernel has no Landlock, which profile pictures need: FRAMEHALL refuses picture "
+    "uploads on it."
+)
+
+
+@pytest.mark.parametrize(
+    ("modules", "warned"),
+    [
+        (("lockdown", "capability", "landlock", "yama", "apparmor"), False),
+        (("capability", "yama", "apparmor"), True),
+        ((), True),
+        # Not readable (no securityfs): nothing is claimed.
+        (None, False),
+    ],
+)
+def test_a_kernel_without_landlock_is_a_warning(
+    report: SystemReport, modules: tuple[str, ...] | None, warned: bool
+) -> None:
+    # Core decodes profile pictures only in a child locked with Landlock (AV-1).
+    assert report.operating_system is not None
+    system = replace(report.operating_system, security_modules=modules)
+    findings = check_system(replace(report, operating_system=system))
+    assert (LANDLOCK in _messages(findings, Severity.WARNING)) is warned
+    assert not has_errors(findings)
+
+
 def test_not_root_is_an_error(report: SystemReport) -> None:
     findings = check_system(replace(report, running_as_root=False))
     assert "The installer is not running as root." in _messages(findings, Severity.ERROR)

@@ -20,8 +20,8 @@
 
   Steps
   1. Prepare /srv/framehall
-     - Create the missing directories (config, database, media, downloads, metadata, transcode,
-       cache, sources, backups, logs), each owned by the service that uses it
+     - Create the missing directories (config, database, media, downloads, metadata, profiles,
+       transcode, cache, sources, backups, logs), each owned by the service that uses it
      - Media directory: /srv/framehall/media
      - Generate the database and Valkey passwords (256 bits each) into config/secrets, readable
        only by the service that uses them and never shown or logged

@@ -33,8 +33,12 @@
 #      IPv4-only network it shares with Caddy alone; replacing the root as DEPLOYMENT.md describes for a
 #      leaked key gives a new root that alone verifies the server;
 #   4. init-data-root.sh run again changes nothing and refuses a lone half of
-#      a secret pair; with a media directory elsewhere it creates only the
-#      import root there, and it refuses a missing, read-only or linked media
+#      a secret pair; it moves profile pictures named as Core names them from
+#      metadata/avatars to profiles/avatars once, as fresh files, but no link
+#      and no other file, finishes an interrupted move and moves nothing into
+#      a linked profiles/avatars;
+#      with a media directory elsewhere it creates only the import root
+#      there, and it refuses a missing, read-only or linked media
 #      directory, an import root that belongs to someone else or is a link,
 #      and an import root or downloads folder that others may write to.
 #
@@ -683,6 +687,23 @@ for service in downloader worker transcoder; do
 done
 echo "no internal network gives the host an address; the downloader and the workers do not reach it"
 
+log "checking that only Core mounts profiles/ (Security AV-3)"
+for service in core worker transcoder downloader metadata gateway postgres valkey; do
+    # shellcheck disable=SC2016 # a Go template, not shell
+    profiles=$($sudo docker inspect \
+        --format '{{range .Mounts}}{{if eq .Source "'"$root/profiles"'"}}{{.Destination}}:{{.RW}} {{end}}{{end}}' \
+        "$(compose ps --quiet "$service")")
+    expected=""
+    if [ "$service" = core ]; then
+        expected="/srv/framehall/profiles:true "
+    fi
+    [ "$profiles" = "$expected" ] \
+        || fail "$service mounts profiles/ as '$profiles', not as '$expected'"
+done
+compose exec -T core sh -c "printf 'x\n' > /srv/framehall/profiles/stack-test && rm /srv/framehall/profiles/stack-test" \
+    || fail "Core cannot write profiles/"
+echo "only Core mounts profiles/, and it can write there"
+
 log "checking the metadata worker's mounts, secrets, limits and settings"
 # shellcheck disable=SC2016 # a Go template, not shell
 mounts=$($sudo docker inspect --format '{{range .Mounts}}{{.Destination}}:{{.RW}} {{end}}' \
@@ -1034,6 +1055,78 @@ fi
 printf '%s\n' "$refusal" | tail -n 1
 $sudo test ! -e "$partial/config/secrets/postgres_password" \
     || fail "init-data-root.sh wrote a new postgres_password next to an old database_url"
+
+log "checking that init-data-root.sh moves profile pictures to profiles/ once (Security AV-3)"
+init_root() {
+    $sudo "$repo/deploy/scripts/init-data-root.sh" "$@"
+}
+moving="$root/avatars-root"
+$sudo mkdir -p "$moving"
+init_root "$moving" >/dev/null
+[ "$($sudo stat -c '%u %a' "$moving/profiles")" = "10001 750" ] \
+    || fail "profiles/ is not 10001, mode 0750"
+picture=0123456789abcdef0123456789abcdef.jpg
+other=fedcba9876543210fedcba9876543210.jpg
+old="$moving/metadata/avatars"
+new="$moving/profiles/avatars"
+$sudo mkdir -p "$old/ab" "$old/cd" "$old/zz"
+printf 'jpeg\n' | $sudo tee "$old/ab/$picture" "$old/cd/$picture" "$old/zz/$picture" \
+    "$old/ab/not-a-picture.jpg" >/dev/null
+# A link, a second name of a file (two links) and a folder Core never names.
+$sudo ln -s /etc/hostname "$old/ab/$other"
+$sudo ln "$old/zz/$picture" "$old/cd/$other"
+$sudo chown -R 10001:10001 "$old"
+$sudo chmod 0644 "$old/ab/$picture"
+moved=$(init_root "$moving" | grep '^moved' || true)
+printf '%s\n' "$moved"
+[ "$moved" = "moved    2 profile pictures from $old to $new" ] \
+    || fail "init-data-root.sh did not move exactly the two profile pictures"
+for name in "ab/$picture" "cd/$picture"; do
+    [ "$($sudo stat -c '%u %g %a %h' "$new/$name")" = "10001 10001 600 1" ] \
+        || fail "the moved picture $name is not 10001's alone with mode 0600"
+    [ "$($sudo cat "$new/$name")" = jpeg ] || fail "the moved picture $name changed"
+    $sudo test ! -e "$old/$name" || fail "metadata/avatars/$name is still there"
+done
+[ "$($sudo stat -c '%u %a' "$new" "$new/ab" "$new/cd" | sort -u)" = "10001 750" ] \
+    || fail "the folders in profiles/avatars are not 10001's with mode 0750"
+for kept in "ab/$other" ab/not-a-picture.jpg "zz/$picture" "cd/$other"; do
+    $sudo test -e "$old/$kept" || $sudo test -L "$old/$kept" \
+        || fail "init-data-root.sh moved or removed metadata/avatars/$kept"
+    $sudo test ! -e "$new/$kept" || fail "init-data-root.sh moved metadata/avatars/$kept"
+done
+$sudo test ! -e "$moving/.profiles-moving" || fail "the root-only folder of the move is left"
+# Once: profiles/avatars exists, so a picture that turns up later stays.
+$sudo mkdir -p "$old/ef"
+printf 'later\n' | $sudo tee "$old/ef/$picture" >/dev/null
+[ -z "$(init_root "$moving" | grep '^moved' || true)" ] || fail "a second run moved pictures"
+$sudo test -f "$old/ef/$picture" || fail "a second run moved metadata/avatars/ef/$picture"
+# An interrupted move goes on: the root-only folder holds a picture already.
+$sudo rm -rf "$new"
+$sudo mkdir -m 0700 "$moving/.profiles-moving"
+$sudo mkdir -p "$moving/.profiles-moving/in/12"
+printf 'staged\n' | $sudo tee "$moving/.profiles-moving/in/12/$other" >/dev/null
+moved=$(init_root "$moving" | grep '^moved' || true)
+printf '%s\n' "$moved"
+[ "$moved" = "moved    2 profile pictures from $old to $new" ] \
+    || fail "init-data-root.sh did not finish the interrupted move"
+[ "$($sudo cat "$new/12/$other")" = staged ] && [ "$($sudo cat "$new/ef/$picture")" = later ] \
+    || fail "the interrupted move lost a picture"
+$sudo test ! -e "$moving/.profiles-moving" || fail "the finished move left its folder"
+# profiles/avatars as a link (Core can make one): nothing moves through it.
+$sudo rm -rf "$new"
+$sudo ln -s "$root/elsewhere-avatars" "$new"
+$sudo mkdir -p "$root/elsewhere-avatars" "$old/34"
+printf 'jpeg\n' | $sudo tee "$old/34/$picture" >/dev/null
+[ -z "$(init_root "$moving" | grep '^moved' || true)" ] || fail "pictures moved into a link"
+[ -z "$($sudo ls -A "$root/elsewhere-avatars")" ] || fail "a picture went where the link points"
+# A leftover root-only folder next to an existing profiles/avatars is named.
+$sudo mkdir -m 0700 "$moving/.profiles-moving"
+warned=$(init_root "$moving" 2>&1 >/dev/null || true)
+case $warned in
+    *"$moving/.profiles-moving holds profile pictures from an interrupted move"*) ;;
+    *) fail "init-data-root.sh did not name the folder of an interrupted move: $warned" ;;
+esac
+echo "two pictures moved once, fresh files 10001's alone with mode 0600; links, second names, foreign names stay; an interrupted move goes on"
 
 log "checking init-data-root.sh with a media directory elsewhere"
 elsewhere="$root/elsewhere"

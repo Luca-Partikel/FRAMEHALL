@@ -16,9 +16,9 @@
 
 If a step before the switch fails, the new project is removed and the
 current version starts again. After the switch, the update rolls back: the
-stack stops, ``config/`` (with the old project), ``metadata/`` and the
-database come back from the before-update backup, and the old version starts
-and is checked. ``rollback`` does the same by hand, later.
+stack stops, ``config/`` (with the old project), ``metadata/``,
+``profiles/`` and the database come back from the before-update backup, and
+the old version starts and is checked. ``rollback`` does the same by hand, later.
 """
 
 from __future__ import annotations
@@ -28,7 +28,7 @@ import os
 import shutil
 from dataclasses import dataclass
 
-from framehall_installer.manage.backup import create_backup, open_backup
+from framehall_installer.manage.backup import BACKED_UP, create_backup, open_backup
 from framehall_installer.manage.installation import Installation, Log
 from framehall_installer.manage.operation import Operation, OperationError, Task
 from framehall_installer.manage.restore import FilesRestore, restore_database, stop_stack
@@ -153,7 +153,7 @@ def update_operation(installation: Installation, plan: Plan) -> Operation:
         tasks=(
             Task(title="Prepare the new version (FRAMEHALL keeps running)", action=prepare),
             Task(title="Stop FRAMEHALL", action=stop),
-            Task(title="Back up the database, config/ and metadata/", action=backup),
+            Task(title=f"Back up {BACKED_UP}", action=backup),
             Task(title="Switch to the new version", action=switch),
             Task(title="Start the new version (migrates the database)", action=start),
             Task(title="Check that FRAMEHALL is ready", action=ready),

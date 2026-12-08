@@ -541,6 +541,42 @@ def test_diagnostics_point_to_leftovers_and_unreadable_backups(tmp_path: Path) -
     assert any("metadata.before-restore-20261208T000000Z" in text for text in texts)
 
 
+def test_diagnostics_name_a_docker_engine_older_than_28(tmp_path: Path) -> None:
+    report, _ = fixture_report()
+    assert report.docker is not None
+    old = replace(
+        report.docker,
+        server_version=Version(26, 1, 5),
+        source="distribution",
+        problems=("Docker Engine 26.1.5 is older than 28.0.0",),
+    )
+    sections = _diagnose(tmp_path, report_change={"docker": old})
+    system = next(section for section in sections if section.title == "System")
+    found = [f for f in system.findings if f.text == "Docker Engine 26.1.5 is older than 28.0.0"]
+    assert len(found) == 1
+    assert found[0].problem
+    assert "apt remove docker.io" in found[0].hint
+    current = _diagnose(tmp_path)
+    system = next(section for section in current if section.title == "System")
+    assert not any(finding.problem for finding in system.findings)
+
+
+def test_diagnostics_point_to_an_interrupted_move_of_profile_pictures(tmp_path: Path) -> None:
+    installation = make_installation(tmp_path)
+    moving = Path(installation.data_root, ".profiles-moving")
+    moving.mkdir()
+    sections = _diagnose(tmp_path)
+    data = next(section for section in sections if section.title == "Data root")
+    found = [finding for finding in data.findings if str(moving) in finding.text]
+    assert len(found) == 1
+    assert found[0].problem
+    assert found[0].hint.startswith("Run: framehall-installer repair, which finishes the move.")
+    moving.rmdir()
+    sections = _diagnose(tmp_path)
+    data = next(section for section in sections if section.title == "Data root")
+    assert not any(".profiles-moving" in finding.text for finding in data.findings)
+
+
 def test_the_report_file_is_new_root_only_and_has_the_logs(tmp_path: Path) -> None:
     installation = make_installation(tmp_path)
     commands = make_commands(outputs={tuple(compose_argv("logs")): "core-1 | started\n"})

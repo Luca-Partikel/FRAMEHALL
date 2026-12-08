@@ -105,6 +105,12 @@ docker tag "$image" "$next"
 # The administrator's own setting stays; with search lookups off, the
 # summary has no search note.
 printf 'FRAMEHALL_SEARCH_LOOKUPS=false\n' >>"$data_root/config/compose/.env"
+# A profile picture where versions before profiles/ kept them (Security AV-3).
+picture=ab/0123456789abcdef0123456789abcdef.jpg
+[ ! -e "$data_root/profiles/avatars" ] || fail "profiles/avatars exists before the update"
+mkdir -p "$data_root/metadata/avatars/ab"
+printf 'e2e picture\n' >"$data_root/metadata/avatars/$picture"
+chown -R 10001:10001 "$data_root/metadata/avatars"
 maintain update --image "$next" --yes | tee "$work/update.out"
 grep -q "^FRAMEHALL is updated to $next and ready\.$" "$work/update.out" || fail "update failed"
 check_state complete "$next"
@@ -114,8 +120,15 @@ grep -qxF "FRAMEHALL_SEARCH_LOOKUPS=false" "$data_root/config/compose/.env" ||
 [ "$(docker exec framehall-core-1 printenv FRAMEHALL_SEARCH_LOOKUPS)" = false ] ||
     fail "Core does not get FRAMEHALL_SEARCH_LOOKUPS=false from .env"
 echo "the update kept FRAMEHALL_SEARCH_LOOKUPS=false from .env, and Core has it"
+[ "$(stat -c '%u %g %a %h' "$data_root/profiles/avatars/$picture")" = "10001 10001 600 1" ] ||
+    fail "the update did not move the profile picture to profiles/avatars"
+[ ! -e "$data_root/metadata/avatars/$picture" ] || fail "the picture is still in metadata/avatars"
+[ "$(docker exec framehall-core-1 cat "/srv/framehall/profiles/avatars/$picture")" = "e2e picture" ] ||
+    fail "Core does not see the moved picture"
+echo "the update moved the profile picture to profiles/avatars, where Core reads it"
 first_update=$(backup_named before-update)
 [ -n "$first_update" ] || fail "no before-update backup"
+[ -f "$first_update/profiles.tar" ] || fail "the before-update backup has no profiles.tar"
 check_ready "$https" --cacert "$ca"
 maintain update --image "$next" | grep -q 'nothing to update' || fail "a second update was not a no-op"
 
@@ -156,6 +169,8 @@ grep 'Rolled back' "$work/broken.out"
 check_state complete "$next"
 [ "$(table_exists e2e_broken_version)" = f ] || fail "the broken version's migration stayed"
 [ "$(sql 'SELECT x FROM e2e_kept')" = 7 ] || fail "data lost in the rollback"
+[ "$(cat "$data_root/profiles/avatars/$picture")" = "e2e picture" ] ||
+    fail "the rolled back update lost the profile picture"
 check_ready "$https" --cacert "$ca"
 
 log "4. rollback by hand to the version before the first update"
@@ -163,6 +178,12 @@ maintain rollback "$(basename "$first_update")" --yes | tee "$work/rollback.out"
 grep -q '^FRAMEHALL runs the version of the backup again, with its data\.$' "$work/rollback.out" ||
     fail "rollback failed"
 check_state complete "$image"
+# The version before the update: its picture is back in metadata/avatars,
+# and profiles/ is as it was then.
+[ "$(cat "$data_root/metadata/avatars/$picture")" = "e2e picture" ] ||
+    fail "the rollback did not bring the picture back to metadata/avatars"
+[ ! -e "$data_root/profiles/avatars" ] || fail "the rollback kept profiles/avatars"
+echo "the rollback put the profile picture back where the older version reads it"
 check_ready "$https" --cacert "$ca"
 
 log "5. diagnose finds a broken installation, repair fixes it"
@@ -178,6 +199,11 @@ grep -q 'PROBLEM\] core:' "$work/diagnose-broken.out" || fail "stopped core not 
 maintain repair --yes | tee "$work/repair.out"
 grep -q '^FRAMEHALL is repaired and ready\.$' "$work/repair.out" || fail "repair failed"
 [ -f "$data_root/config/compose/compose.yaml.previous" ] || fail "the edited file was not kept"
+# Repair runs init-data-root.sh while FRAMEHALL is up: it moves the picture
+# the rollback brought back, through the root-only folder.
+[ "$(stat -c '%u %g %a' "$data_root/profiles/avatars/$picture")" = "10001 10001 600" ] ||
+    fail "repair did not move the profile picture to profiles/avatars"
+[ ! -e "$data_root/.profiles-moving" ] || fail "repair left the root-only folder of the move"
 framehall_installer diagnose --output "$work/report.txt" | tee "$work/diagnose.out"
 grep -q '^No problems found\.$' "$work/diagnose.out" || fail "diagnose after repair"
 [ "$(stat -c %a "$work/report.txt")" = 600 ] || fail "the report is not mode 600"

@@ -16,6 +16,7 @@ STANDARD_DIRECTORIES = (
     "downloads",
     "transcode",
     "metadata",
+    "profiles",
     "cache",
     "sources",
     "backups",
@@ -23,7 +24,13 @@ STANDARD_DIRECTORIES = (
 )
 # The directories FRAMEHALL fills itself; uninstall --remove-data deletes
 # them, so a media directory must never be inside one.
-MANAGED_DIRECTORIES = ("config", "database", "metadata", "cache", "transcode", "sources", "logs")
+MANAGED_DIRECTORIES = (
+    "config", "database", "metadata", "profiles", "cache", "transcode", "sources", "logs",
+)  # fmt: skip
+# Root-only folder through which init-data-root.sh moves profile pictures from
+# metadata/avatars to profiles/avatars (Security AV-3); only an interrupted
+# move leaves it.
+PROFILES_MOVE = ".profiles-moving"
 DOCKER_PS_ARGV = (
     "docker",
     "ps",

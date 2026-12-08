@@ -143,6 +143,22 @@ def check_system(
             f"The installer runs inside a container ({system.container}).",
             "Install FRAMEHALL on the host or in a virtual machine.",
         )
+    if (
+        system is not None
+        and system.security_modules is not None
+        and "landlock" not in system.security_modules
+    ):
+        # Core decodes uploaded profile pictures only in a child process that
+        # locks itself with Landlock (Security AV-1); without it, uploads fail.
+        add(
+            Severity.WARNING,
+            Topic.SYSTEM,
+            "The kernel has no Landlock, which profile pictures need: FRAMEHALL refuses "
+            "picture uploads on it.",
+            "Everything else works. For profile pictures, use a kernel with Landlock "
+            "enabled: Linux 5.13 or later with landlock in its active security modules "
+            "(/sys/kernel/security/lsm, set with the lsm= boot option).",
+        )
     memory = report.memory
     if memory is not None:
         if memory.total_bytes < MIN_MEMORY_BYTES:

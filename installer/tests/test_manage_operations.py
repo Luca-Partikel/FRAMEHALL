@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import glob
+import json
 import os
+import stat
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -12,7 +14,7 @@ from typing import Any
 import pytest
 
 from framehall_installer.manage import backup
-from framehall_installer.manage.backup import list_backups
+from framehall_installer.manage.backup import MANIFEST, list_backups
 from framehall_installer.manage.installation import Installation
 from framehall_installer.manage.maintenance import removable, repair_operation, uninstall_operation
 from framehall_installer.manage.operation import Operation, Task, run_operation
@@ -30,6 +32,7 @@ from framehall_installer.plan.state import load_state
 from tests.fakes import FakeCommands
 from tests.manage_support import (
     DEPLOY,
+    PICTURE,
     FakeSteps,
     make_commands,
     make_data_root,
@@ -74,9 +77,10 @@ def make_backup(installation: Installation, tmp_path: Path, dump: bytes = b"orig
 
 
 def change_everything(installation: Installation) -> None:
-    """What happens after a backup: new metadata, new config, a new project file."""
+    """What happens after a backup: new metadata and pictures, new config, a new project file."""
     root = root_of(installation)
     (root / "metadata/added.jpg").write_bytes(b"new")
+    (root / "profiles/avatars/ab" / PICTURE).write_bytes(b"picture-2")
     (root / "config/core/config.toml").write_text("name = 'changed'\n")
     (root / "config/compose/compose.yaml").write_text("services: {current: {}}\n")
     commands = installation.commands
@@ -208,6 +212,7 @@ def test_a_restore_brings_back_data_and_keeps_the_installed_project(tmp_path: Pa
     assert ok, events
     assert not (root / "metadata/added.jpg").exists()
     assert (root / "metadata/artwork/poster.jpg").read_bytes() == b"poster-1"
+    assert (root / "profiles/avatars/ab" / PICTURE).read_bytes() == b"picture-1"
     assert (root / "config/core/config.toml").read_text() == "name = 'old'\n"
     assert (root / "config/compose/compose.yaml").read_text() == "services: {current: {}}\n"
     assert (root / "media/movies/film.mkv").read_bytes() == b"film"
@@ -226,8 +231,48 @@ def test_a_restore_brings_back_data_and_keeps_the_installed_project(tmp_path: Pa
             "--command=DROP DATABASE IF EXISTS framehall WITH (FORCE)") in argvs  # fmt: skip
     steps = installation.deploy
     assert isinstance(steps, FakeSteps)
-    assert steps.kinds() == [StepKind.START, StepKind.CHECK_READY]
+    # The installed version's data root: init-data-root.sh runs before the start.
+    assert steps.kinds() == [StepKind.PREPARE_DATA_ROOT, StepKind.START, StepKind.CHECK_READY]
     assert {image for _, image, _ in steps.calls} == {"framehall-core:old"}
+
+
+def _as_format_1(path: str) -> None:
+    """Turn a backup into one from before profiles/ (format 1, no profiles.tar)."""
+    manifest = json.loads(Path(path, MANIFEST).read_text())
+    manifest["format"] = 1
+    manifest["files"] = [entry for entry in manifest["files"] if entry["name"] != "profiles.tar"]
+    Path(path, MANIFEST).write_text(json.dumps(manifest))
+    Path(path, "profiles.tar").unlink()
+
+
+def test_a_backup_from_before_profiles_restores_with_profiles_empty(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # A format 1 backup keeps its profile pictures in metadata/avatars, so
+    # profiles/ starts empty, as it was then; init-data-root.sh (the step
+    # before the start) moves the pictures for the installed version.
+    owner = (os.getuid(), os.getgid(), stat.S_IRWXU | stat.S_IRGRP | stat.S_IXGRP)
+    monkeypatch.setitem(backup.DIRECTORY_OWNERS, "profiles", owner)
+    installation = make_installation(tmp_path)
+    root = root_of(installation)
+    saved = make_backup(installation, tmp_path)
+    _as_format_1(saved)
+    change_everything(installation)
+    ok, events = run(restore_operation(installation, saved, safety_backup=False), tmp_path)
+    assert ok, events
+    assert not (root / "metadata/added.jpg").exists()
+    profiles = root / "profiles"
+    assert list(profiles.iterdir()) == []
+    status = profiles.stat()
+    assert (status.st_uid, status.st_gid, stat.S_IMODE(status.st_mode)) == owner
+    assert any(event.message == "profiles/ starts empty: the backup is older than it"
+               for event in events)  # fmt: skip
+    kept = leftovers(root)
+    assert [name.split(".")[0] for name in kept] == ["config", "metadata", "profiles"]
+    assert (root / kept[2] / "avatars/ab" / PICTURE).read_bytes() == b"picture-2"
+    steps = installation.deploy
+    assert isinstance(steps, FakeSteps)
+    assert steps.kinds()[0] is StepKind.PREPARE_DATA_ROOT
 
 
 def test_without_a_safety_backup_the_previous_directories_stay(tmp_path: Path) -> None:
@@ -238,7 +283,7 @@ def test_without_a_safety_backup_the_previous_directories_stay(tmp_path: Path) -
     ok, events = run(restore_operation(installation, saved, safety_backup=False), tmp_path)
     assert ok
     kept = leftovers(root)
-    assert [name.split(".")[0] for name in kept] == ["config", "metadata"]
+    assert [name.split(".")[0] for name in kept] == ["config", "metadata", "profiles"]
     assert (root / kept[1] / "added.jpg").read_bytes() == b"new"
     assert any("delete it once all is well" in event.message for event in events)
 
@@ -255,7 +300,7 @@ def test_a_failed_restore_puts_files_and_database_back(tmp_path: Path) -> None:
     assert not ok
     message = failure(events)
     assert message.startswith("Start FRAMEHALL failed: start failed.")
-    assert "config/ and metadata/ are back as they were" in message
+    assert "config/, metadata/ and profiles/ are back as they were" in message
     assert "the database is back from the safety backup" in message
     assert "FRAMEHALL runs again with its previous data" in message
     assert (root / "metadata/added.jpg").read_bytes() == b"new"
@@ -263,9 +308,9 @@ def test_a_failed_restore_puts_files_and_database_back(tmp_path: Path) -> None:
     commands = installation.commands
     assert isinstance(commands, FakeCommands)
     assert restores(commands) == [b"original", b"current"]
-    assert steps.kinds() == [StepKind.START, StepKind.START]
+    assert steps.kinds() == [StepKind.PREPARE_DATA_ROOT, StepKind.START, StepKind.START]
     aside = [name.split(".", 1) for name in leftovers(root)]
-    assert [directory for directory, _ in aside] == ["config", "metadata"]
+    assert [directory for directory, _ in aside] == ["config", "metadata", "profiles"]
     assert len({suffix for _, suffix in aside}) == 1
     assert aside[0][1].startswith("failed-restore-")
 
@@ -589,6 +634,17 @@ def test_uninstall_with_data_removal_keeps_media_downloads_and_backups(tmp_path:
     assert (outside / "keep.txt").read_text() == "keep"
     reasons = [entry.manifest.reason for entry in list_backups(str(root)) if entry.manifest]
     assert reasons == ["before-uninstall"]
+
+
+def test_uninstall_deletes_an_interrupted_move_of_profile_pictures(tmp_path: Path) -> None:
+    installation = make_installation(tmp_path)
+    root = root_of(installation)
+    (root / ".profiles-moving" / "avatars").mkdir(parents=True)
+    assert str(root / ".profiles-moving") in removable(str(root), None)
+    ok, _ = run(uninstall_operation(installation, remove_data=True, backup=False), tmp_path)
+    assert ok
+    assert not (root / ".profiles-moving").exists()
+    assert not (root / "profiles").exists()
 
 
 def test_uninstall_never_deletes_a_media_directory_inside_what_it_removes(tmp_path: Path) -> None:

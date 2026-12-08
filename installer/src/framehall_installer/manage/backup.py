@@ -1,4 +1,4 @@
-"""Backups of an installation (ADR-0014): the database, ``config/`` and ``metadata/``.
+"""Backups of an installation (ADR-0014): the database, ``config/``, ``metadata/``, ``profiles/``.
 
 A backup is a directory in ``<data>/backups`` (root only)::
 
@@ -11,6 +11,11 @@ A backup is a directory in ``<data>/backups`` (root only)::
                         the secrets, Core's configuration and Caddy's
                         certificate authority
         metadata.tar    metadata/ (artwork and other downloaded metadata)
+        profiles.tar    profiles/ (profile pictures, which only Core
+                        mounts; format 2, Security AV-3)
+
+A format 1 backup, from before profiles/, has no profiles.tar; restoring
+one leaves profiles/ as it is.
 
 Media is not included (ADR-0014). A backup is written under a hidden name
 and renamed once complete, so every listed backup is whole; a failed one
@@ -51,14 +56,21 @@ from framehall_installer.plan.project import compose_directory
 from framehall_installer.plan.settings import InstallSettings
 from framehall_installer.plan.state import StateError, settings_from_dict, settings_to_dict
 
-FORMAT = 1
+FORMAT = 2
 MANIFEST = "manifest.json"
 DATABASE_DUMP = "database.dump"
 CONFIG_ARCHIVE = "config.tar"
 METADATA_ARCHIVE = "metadata.tar"
-# Archive name -> the directory of the data root it holds.
-ARCHIVES = {CONFIG_ARCHIVE: "config", METADATA_ARCHIVE: "metadata"}
-BACKUP_FILES = (DATABASE_DUMP, CONFIG_ARCHIVE, METADATA_ARCHIVE)
+PROFILES_ARCHIVE = "profiles.tar"
+# Archive name -> the directory of the data root it holds, by format.
+FORMAT_ARCHIVES = {
+    1: {CONFIG_ARCHIVE: "config", METADATA_ARCHIVE: "metadata"},
+    2: {CONFIG_ARCHIVE: "config", METADATA_ARCHIVE: "metadata", PROFILES_ARCHIVE: "profiles"},
+}
+ARCHIVES = FORMAT_ARCHIVES[FORMAT]
+BACKUP_FILES = (DATABASE_DUMP, *ARCHIVES)
+# What a backup holds, for task titles and help texts.
+BACKED_UP = "the database, config/, metadata/ and profiles/"
 # Owners in the data root (deploy/scripts/init-data-root.sh): root, PostgreSQL
 # and Valkey, Core, Caddy. A restored entry must have one of them.
 KNOWN_OWNERS = frozenset({0, 999, 10001, 10002})
@@ -67,7 +79,11 @@ KNOWN_OWNERS = frozenset({0, 999, 10001, 10002})
 ARCHIVE_MODE_BITS = 0o755
 # Owner (uid, gid) and mode of each archived directory, as init-data-root.sh
 # creates it: used when the directory is missing at backup time.
-DIRECTORY_OWNERS = {"config": (0, 0, 0o755), "metadata": (10001, 10001, 0o750)}
+DIRECTORY_OWNERS = {
+    "config": (0, 0, 0o755),
+    "metadata": (10001, 10001, 0o750),
+    "profiles": (10001, 10001, 0o750),
+}
 MAX_MANIFEST_BYTES = 1024 * 1024
 DATABASE = "framehall"
 DATABASE_USER = "framehall"
@@ -119,6 +135,11 @@ class Manifest:
     def size(self) -> int:
         return sum(entry.size for entry in self.files)
 
+    @property
+    def archives(self) -> dict[str, str]:
+        """Archive name -> data root directory, for this backup's format."""
+        return FORMAT_ARCHIVES[self.format]
+
     def install_settings(self) -> InstallSettings:
         """The settings the backup was made with; raises if it has none."""
         if self.settings is None:
@@ -160,8 +181,11 @@ def manifest_from_json(text: str) -> Manifest:
         raise BackupError(f"manifest: not JSON ({exc.msg})") from exc
     if not isinstance(data, dict):
         raise BackupError("manifest: not a JSON object")
-    if data.get("format") != FORMAT:
-        raise BackupError(f"manifest: format {data.get('format')!r}, this installer reads {FORMAT}")
+    backup_format = data.get("format")
+    if isinstance(backup_format, bool) or backup_format not in FORMAT_ARCHIVES:
+        readable = " and ".join(str(number) for number in FORMAT_ARCHIVES)
+        raise BackupError(f"manifest: format {backup_format!r}, this installer reads {readable}")
+    expected = (DATABASE_DUMP, *FORMAT_ARCHIVES[backup_format])
     files = data.get("files")
     if not isinstance(files, list):
         raise BackupError("manifest: files is missing")
@@ -178,13 +202,13 @@ def manifest_from_json(text: str) -> Manifest:
         ):
             raise BackupError("manifest: a file entry is incomplete")
         entries.append(BackupFile(name=name, size=size, sha256=digest))
-    if sorted(entry.name for entry in entries) != sorted(BACKUP_FILES):
-        raise BackupError(f"manifest: files must be {', '.join(BACKUP_FILES)}")
+    if sorted(entry.name for entry in entries) != sorted(expected):
+        raise BackupError(f"manifest: files must be {', '.join(expected)}")
     settings = data.get("settings")
     if settings is not None and not isinstance(settings, dict):
         raise BackupError("manifest: settings is not an object")
     return Manifest(
-        format=FORMAT,
+        format=backup_format,
         created_at=_text(data, "created_at") or "",
         reason=_text(data, "reason") or "",
         installer_version=_text(data, "installer_version") or "",
@@ -492,7 +516,7 @@ def create_backup(
     now: Callable[[], datetime] = lambda: datetime.now(UTC),
     free: FreeSpace | None = None,
 ) -> tuple[str, Manifest]:
-    """Back up the database, config/ and metadata/; returns the path and manifest.
+    """Back up the database, config/, metadata/ and profiles/; returns the path and manifest.
 
     PostgreSQL must be able to run (it is started when it is not); Core may
     keep running: pg_dump reads one consistent snapshot.

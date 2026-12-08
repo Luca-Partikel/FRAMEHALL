@@ -18,23 +18,25 @@ import fnmatch
 import os
 import shutil
 
-from framehall_installer.detect.installation import MANAGED_DIRECTORIES
-from framehall_installer.manage.backup import create_backup
+from framehall_installer.detect.installation import MANAGED_DIRECTORIES, PROFILES_MOVE
+from framehall_installer.manage.backup import BACKED_UP, create_backup
 from framehall_installer.manage.installation import Installation, Log
 from framehall_installer.manage.operation import Operation, Task
 from framehall_installer.plan.executor import compose_argv
 from framehall_installer.plan.plan import StepKind
 
 # Directories of the data root that uninstall --remove-data deletes.
-REMOVED_DIRECTORIES = MANAGED_DIRECTORIES
+REMOVED_DIRECTORIES = (*MANAGED_DIRECTORIES, PROFILES_MOVE)
 # What it keeps: the user's media and downloads, and the backups.
 KEPT_DIRECTORIES = ("media", "downloads", "backups")
 # Left by restores, rollbacks and updates.
 LEFTOVER_PATTERNS = (
     "config.before-restore-*",
     "metadata.before-restore-*",
+    "profiles.before-restore-*",
     "config.failed-*",
     "metadata.failed-*",
+    "profiles.failed-*",
     ".restore-*",
     ".rollback-*",
     ".update-*",
@@ -146,7 +148,7 @@ def uninstall_operation(
 
     tasks = []
     if remove_data and backup:
-        tasks.append(Task(title="Back up the database, config/ and metadata/", action=back_up))
+        tasks.append(Task(title=f"Back up {BACKED_UP}", action=back_up))
     tasks.append(
         Task(
             title="Remove FRAMEHALL's containers and networks"
@@ -157,7 +159,8 @@ def uninstall_operation(
     if remove_data:
         tasks.append(
             Task(
-                title="Delete the database, config/, metadata/, cache/, transcode/ and logs/",
+                title="Delete the database, config/, metadata/, profiles/, cache/, transcode/ "
+                "and logs/",
                 action=delete_data,
             )
         )

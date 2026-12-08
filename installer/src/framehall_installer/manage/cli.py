@@ -19,7 +19,7 @@ from typing import TextIO
 
 from framehall_installer.detect import LocalHost, collect_system_report
 from framehall_installer.manage import diagnose
-from framehall_installer.manage.backup import BackupEntry, list_backups, size_text
+from framehall_installer.manage.backup import BACKED_UP, BackupEntry, list_backups, size_text
 from framehall_installer.manage.installation import Installation
 from framehall_installer.manage.maintenance import (
     removable,
@@ -64,7 +64,7 @@ def _deploy_dir(parser: argparse.ArgumentParser) -> None:
 
 
 def add_parsers(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
-    _deploy_dir(sub.add_parser("backup", help="back up the database, config/ and metadata/"))
+    _deploy_dir(sub.add_parser("backup", help=f"back up {BACKED_UP}"))
     _deploy_dir(sub.add_parser("backups", help="list the backups of this installation"))
 
     restore = sub.add_parser(
@@ -135,7 +135,8 @@ def add_parsers(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> Non
     uninstall.add_argument(
         "--remove-data",
         action="store_true",
-        help="also delete the database, config/, metadata/, cache/, transcode/ and logs/ "
+        help="also delete the database, config/, metadata/, profiles/, cache/, transcode/, "
+        "sources/ and logs/ "
         "(media/, downloads/ and backups/ stay)",
     )
     uninstall.add_argument(
@@ -296,8 +297,8 @@ def restore_command(args: argparse.Namespace, default_bundle: DefaultBundle) -> 
         operation,
         args,
         (
-            "This replaces the database, config/ and metadata/ of this installation with the "
-            "backup's and stops FRAMEHALL while it runs. The installed version stays.",
+            f"This replaces {BACKED_UP} of this installation with the backup's and stops "
+            "FRAMEHALL while it runs. The installed version stays.",
         ),
     )
 

@@ -8,12 +8,16 @@ The order keeps a way back at every point:
    later reads them from there (backup.open_backup);
 2. a safety backup of the current state is made;
 3. the stack is stopped;
-4. ``config/`` and ``metadata/`` are unpacked next to the current ones and
-   swapped in; the current ones stay as ``<dir>.before-restore-<time>``
-   until the restore has worked. The current Compose project
-   (``config/compose``) is kept: it belongs to the version installed now.
-   A rollback (``version=True``) restores the backup's project and settings
-   too, so the version the backup was made with runs again;
+4. ``config/``, ``metadata/`` and ``profiles/`` are unpacked next to the
+   current ones and swapped in; the current ones stay as ``<dir>.before-restore-<time>``
+   until the restore has worked. A format 1 backup has no ``profiles/``:
+   it starts empty, as it was then, and the backup's profile pictures are
+   in ``metadata/avatars``. The current Compose project
+   (``config/compose``) is kept: it belongs to the version installed now,
+   and the bundle's ``init-data-root.sh`` prepares the restored data root
+   for it, moving such pictures to ``profiles/``. A rollback
+   (``version=True``) restores the backup's project and settings too, so
+   the version the backup was made with runs again on its data as it was;
 5. the database is replaced: PostgreSQL's password is set to the restored
    secret, the database is dropped, created and filled with ``pg_restore``
    in one transaction;
@@ -27,14 +31,17 @@ from __future__ import annotations
 
 import os
 import shutil
+import stat
 import tempfile
 from dataclasses import dataclass, field
 
 from framehall_installer.manage.backup import (
     ARCHIVES,
+    BACKED_UP,
     DATABASE,
     DATABASE_DUMP,
     DATABASE_USER,
+    DIRECTORY_OWNERS,
     BackupError,
     BackupOwnerError,
     OpenBackup,
@@ -122,7 +129,7 @@ def restore_database(
 
 @dataclass
 class FilesRestore:
-    """Puts a backup's ``config/`` and ``metadata/`` in place, and can undo that.
+    """Puts a backup's ``config/``, ``metadata/`` and ``profiles/`` in place, and can undo that.
 
     The current directories are renamed to ``<dir>.<aside>`` (same disk, so
     nothing is copied) and stay until :meth:`discard` or :meth:`undo`.
@@ -139,9 +146,21 @@ class FilesRestore:
 
     def run(self, backup: OpenBackup, log: Log) -> None:
         os.makedirs(self.work, mode=0o700, exist_ok=True)
-        for archive, directory in ARCHIVES.items():
+        archives = backup.manifest.archives
+        for archive, directory in archives.items():
             entries = extract_archive(backup.file(archive), self.work, directory)
             log(f"unpacked {directory}/ ({entries} entries)")
+        for directory in ARCHIVES.values():
+            if directory not in archives.values():
+                # A format 1 backup is older than profiles/: its profile
+                # pictures are in metadata/avatars, and profiles/ starts
+                # empty, as it was then.
+                path = os.path.join(self.work, directory)
+                uid, gid, mode = DIRECTORY_OWNERS[directory]
+                os.mkdir(path, stat.S_IRWXU)
+                os.chown(path, uid, gid)
+                os.chmod(path, mode)
+                log(f"{directory}/ starts empty: the backup is older than it")
         restored_project = os.path.join(self.work, PROJECT)
         if self.keep_project:
             if os.path.lexists(restored_project):
@@ -276,6 +295,11 @@ def restore_operation(
 
     def unpack(log: Log) -> None:
         files.run(progress.backup(), log)
+        if not version:
+            # The installed version keeps profile pictures in profiles/: the
+            # bundle's script moves those of an older backup there from
+            # metadata/avatars (Security AV-3) and adds missing directories.
+            installation.step(StepKind.PREPARE_DATA_ROOT, log, target[0])
 
     def database(log: Log) -> None:
         progress.database_touched = True
@@ -307,7 +331,7 @@ def restore_operation(
         if files.swapped or progress.database_touched:
             stop_stack(commands, compose_dir, log)
         if files.undo(f"failed-restore-{stamp}"):
-            done.append("config/ and metadata/ are back as they were")
+            done.append("config/, metadata/ and profiles/ are back as they were")
         if progress.database_touched:
             if progress.safety_backup is None:
                 files.clean()
@@ -330,7 +354,7 @@ def restore_operation(
     tasks += [
         Task(title="Stop FRAMEHALL", action=stop),
         Task(
-            title="Restore config/ and metadata/"
+            title="Restore config/, metadata/ and profiles/"
             + (" with the Compose project" if version else ""),
             action=unpack,
         ),
@@ -380,7 +404,7 @@ def backup_operation(installation: Installation, *, reason: str = "manual") -> O
     return Operation(
         name="backup",
         title="Back up FRAMEHALL",
-        tasks=(Task(title="Back up the database, config/ and metadata/", action=backup),),
+        tasks=(Task(title=f"Back up {BACKED_UP}", action=backup),),
         success="The backup is complete.",
     )
 

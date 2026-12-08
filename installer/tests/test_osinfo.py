@@ -115,3 +115,16 @@ def test_falls_back_to_kernel_architecture_without_dpkg() -> None:
     assert system.support is SupportLevel.SUPPORTED
     assert system.init_system == "systemd"
     assert system.container is None
+
+
+def test_reads_the_active_security_modules() -> None:
+    files: dict[str, str | None] = {
+        "/etc/os-release": "ID=debian\nVERSION_ID=12\n",
+        "/sys/kernel/security/lsm": "lockdown,capability,landlock,yama,apparmor\n",
+    }
+    system = detect_operating_system(make_host(files=files))
+    assert system.security_modules == ("lockdown", "capability", "landlock", "yama", "apparmor")
+    files["/sys/kernel/security/lsm"] = ""
+    assert detect_operating_system(make_host(files=files)).security_modules == ()
+    del files["/sys/kernel/security/lsm"]
+    assert detect_operating_system(make_host(files=files)).security_modules is None

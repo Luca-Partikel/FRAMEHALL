@@ -17,7 +17,8 @@
     "/sys/class/net/eth0/type": "1\n",
     "/sys/class/net/lo/address": "00:00:00:00:00:00\n",
     "/sys/class/net/lo/operstate": "unknown\n",
-    "/sys/class/net/lo/type": "772\n"
+    "/sys/class/net/lo/type": "772\n",
+    "/sys/kernel/security/lsm": null
   },
   "dirs": {
     "/srv/framehall": null,

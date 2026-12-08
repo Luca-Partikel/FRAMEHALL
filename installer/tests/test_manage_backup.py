@@ -36,6 +36,7 @@ from framehall_installer.manage.backup import (
 from framehall_installer.plan.commands import CommandFailedError
 from tests.manage_support import (
     DEPLOY,
+    PICTURE,
     SCHEMA,
     Clock,
     make_commands,
@@ -87,12 +88,28 @@ def test_a_manifest_survives_json_with_its_settings(tmp_path: Path) -> None:
     assert again.size == sum(entry.size for entry in again.files)
 
 
+def test_a_manifest_names_the_files_of_its_format() -> None:
+    def entry(name: str) -> dict[str, object]:
+        return {"name": name, "size": 1, "sha256": "x"}
+
+    old = ["database.dump", "config.tar", "metadata.tar"]
+    base = {"created_at": "", "reason": "manual", "installer_version": "0", "data_root": "/srv"}
+    manifest = manifest_from_json(json.dumps({**base, "format": 1, "files": [*map(entry, old)]}))
+    assert manifest.format == 1
+    assert manifest.archives == {"config.tar": "config", "metadata.tar": "metadata"}
+    for files, version in (([*old, "profiles.tar"], 1), (old, 2)):
+        text = json.dumps({**base, "format": version, "files": [*map(entry, files)]})
+        with pytest.raises(BackupError, match="files must be"):
+            manifest_from_json(text)
+
+
 @pytest.mark.parametrize(
     ("text", "message"),
     [
         ("not json", "not JSON"),
         ("[]", "not a JSON object"),
-        ('{"format": 2}', "format 2"),
+        ('{"format": 3}', "format 3, this installer reads 1 and 2"),
+        ('{"format": true}', "format True"),
         ('{"format": 1}', "files is missing"),
         ('{"format": 1, "files": [1]}', "not an object"),
         ('{"format": 1, "files": [{"name": "database.dump"}]}', "incomplete"),
@@ -214,11 +231,12 @@ def test_a_missing_directory_gets_the_owner_init_data_root_gives_it() -> None:
     assert backup.DIRECTORY_OWNERS == {
         "config": (0, 0, 0o755),
         "metadata": (10001, 10001, 0o750),
+        "profiles": (10001, 10001, 0o750),
     }
     script = (DEPLOY / "scripts/init-data-root.sh").read_text()
     assert 'make_dir "$root/config" root:root 0755' in script
     assert "CORE_UID=10001" in script
-    loop = 'for dir in metadata transcode cache sources; do\n    make_dir "$root/$dir"'
+    loop = 'for dir in metadata profiles transcode cache sources; do\n    make_dir "$root/$dir"'
     assert f'{loop} "$CORE_UID:$CORE_UID" 0750' in script
 
 
@@ -350,10 +368,14 @@ def test_a_backup_holds_the_dump_config_metadata_and_a_manifest(tmp_path: Path) 
     assert manifest.postgres_version == "17.12"
     assert read_manifest(path) == manifest
     assert verify_backup(path) == manifest
+    assert manifest.format == 2
     with tarfile.open(Path(path, "config.tar")) as tar:
         names = tar.getnames()
     assert "config/secrets/postgres_password" in names
     assert "config/compose/compose.yaml" in names
+    # Profile pictures, which only Core mounts (Security AV-3).
+    with tarfile.open(Path(path, "profiles.tar")) as tar:
+        assert f"profiles/avatars/ab/{PICTURE}" in tar.getnames()
     dump = [argv for argv in commands.argvs() if "pg_dump" in argv]
     assert dump == [
         (

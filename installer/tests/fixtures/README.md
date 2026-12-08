@@ -19,6 +19,11 @@ Each file's `description` names the image digest.
 | `ubuntu-24.04-minimal.json` | `ubuntu:24.04` | – | |
 | `ubuntu-22.04-minimal.json` | `ubuntu:22.04` | – | |
 
+`/sys/kernel/security/lsm` was added to all five later the same day: the
+detection reads it since then, and `cat` in each image (same digests, same
+VM) found no such file, because containers do not mount securityfs. The
+recordings hold it as missing.
+
 Limits of container recordings: no systemd, no iproute2 (the base images do
 not contain it, and the package mirrors were not reachable from the
 recording environment), no GPU, and the container's own mount table. The
