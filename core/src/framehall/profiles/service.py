@@ -318,6 +318,7 @@ async def delete_profile(
 
 async def set_pin(
     db: AsyncSession,
+    limiter: RateLimiter,
     principal: Principal,
     profile_id: uuid.UUID,
     *,
@@ -325,7 +326,10 @@ async def set_pin(
     pepper: bytes,
     origin: RequestOrigin,
 ) -> None:
-    """Set (or with ``pin=None`` remove) the PIN of a profile; needs a recent password."""
+    """Set (or with ``pin=None`` remove) the PIN of a profile; needs a recent password.
+
+    A new PIN also lifts a PIN lock and clears the 24-hour failure count.
+    """
     profile = await _profile(db, principal, profile_id)
     await check_access(db, principal, await _owner(db, profile.user_id))
     require_recent_password(principal.session)
@@ -338,6 +342,7 @@ async def set_pin(
     profile.pin_locked_at = None
     _audit(db, "profile.pin.set" if pin else "profile.pin.removed", principal, profile, origin)
     await db.commit()
+    await limiter.reset(PIN_FAILURES_PER_PROFILE, str(profile.id))
 
 
 async def select_profile(
@@ -372,32 +377,50 @@ async def _check_pin(
     pepper: bytes,
     origin: RequestOrigin,
 ) -> None:
+    """Verify a PIN under the RL-4 limits.
+
+    Every attempt is counted, in the session and for the profile, *before*
+    the PIN is verified, so parallel requests cannot all be verified before
+    the first failure is counted. An attempt beyond either limit is refused
+    unverified; a correct PIN takes its count back.
+    """
     if profile.pin_locked_at is not None:
         raise ProfileLockedError
-    session_subject = f"{principal.session.id}:{profile.id}"
-    await limiter.check(PIN_FAILURES_PER_SESSION, session_subject)
     if pin is None:
         raise PinRequiredError
+    session_subject = f"{principal.session.id}:{profile.id}"
+    profile_subject = str(profile.id)
+    in_session, retry_after = await limiter.count(PIN_FAILURES_PER_SESSION, session_subject)
+    in_day, _ = await limiter.count(PIN_FAILURES_PER_PROFILE, profile_subject)
+    if in_day > PIN_FAILURES_PER_PROFILE.attempts:
+        await _lock_profile(db, principal, profile, origin)
+        await db.commit()
+        raise ProfileLockedError
+    if in_session > PIN_FAILURES_PER_SESSION.attempts:
+        raise RateLimitedError(retry_after)
+
     stored = profile.pin_hash or ""
     await db.commit()  # no pooled connection is held while Argon2 runs
     if await verify_pin(pepper, stored, pin):
         await limiter.reset(PIN_FAILURES_PER_SESSION, session_subject)
+        await limiter.release(PIN_FAILURES_PER_PROFILE, profile_subject)
         return
-    in_session = await limiter.hit(PIN_FAILURES_PER_SESSION, session_subject)
-    try:
-        in_day = await limiter.hit(PIN_FAILURES_PER_PROFILE, str(profile.id))
-    except RateLimitedError:
-        in_day = PIN_FAILURES_PER_PROFILE.attempts  # concurrent attempts went past the limit
     if in_session == PIN_FAILURES_PER_SESSION.attempts:
         log.warning("profile_pin_locked", profile_id=str(profile.id), scope="session")
         _audit(db, "profile.pin.locked", principal, profile, origin, {"scope": "session"})
     if in_day >= PIN_FAILURES_PER_PROFILE.attempts:
-        locked = await db.get(Profile, profile.id, with_for_update=True, populate_existing=True)
-        if locked is not None and locked.pin_locked_at is None:
-            locked.pin_locked_at = _now()
-            log.warning("profile_pin_locked", profile_id=str(profile.id), scope="account_password")
-            _audit(
-                db, "profile.pin.locked", principal, locked, origin, {"scope": "account_password"}
-            )
+        await _lock_profile(db, principal, profile, origin)
     await db.commit()
     raise InvalidPinError
+
+
+async def _lock_profile(
+    db: AsyncSession, principal: Principal, profile: Profile, origin: RequestOrigin
+) -> None:
+    """Lock the profile until the account password is entered (once; the caller commits)."""
+    locked = await db.get(Profile, profile.id, with_for_update=True, populate_existing=True)
+    if locked is None or locked.pin_locked_at is not None:
+        return
+    locked.pin_locked_at = _now()
+    log.warning("profile_pin_locked", profile_id=str(profile.id), scope="account_password")
+    _audit(db, "profile.pin.locked", principal, locked, origin, {"scope": "account_password"})

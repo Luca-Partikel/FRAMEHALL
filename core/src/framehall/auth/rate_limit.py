@@ -36,6 +36,15 @@ end
 return {count, ttl}
 """
 
+# Take back one counted attempt, without creating or reviving an expired counter.
+_RELEASE_SCRIPT = """
+local count = tonumber(redis.call('GET', KEYS[1]) or '0')
+if count > 0 then
+  return redis.call('DECR', KEYS[1])
+end
+return 0
+"""
+
 
 @dataclass(frozen=True, slots=True)
 class Limit:
@@ -57,7 +66,8 @@ SETUP_PER_CLIENT = Limit("setup-client", attempts=10, window_seconds=15 * 60)
 PASSWORD_CONFIRM_FAILURES = Limit("password-confirm", attempts=5, window_seconds=15 * 60)
 # Profile PINs (AUTH_REQUIREMENTS RL-4): 5 wrong PINs lock the profile in that
 # session for 15 minutes; 10 within 24 hours lock it until the account
-# password is entered again (``profiles.pin_locked_at``).
+# password is entered again (``profiles.pin_locked_at``). Every PIN attempt is
+# counted before it is verified; a correct one is taken back afterwards.
 PIN_FAILURES_PER_SESSION = Limit("pin-session", attempts=5, window_seconds=15 * 60)
 PIN_FAILURES_PER_PROFILE = Limit("pin-profile", attempts=10, window_seconds=24 * 60 * 60)
 
@@ -92,6 +102,28 @@ class RateLimiter:
     def __init__(self, redis: Redis) -> None:
         self._redis = redis
         self._hit = redis.register_script(_HIT_SCRIPT)
+        self._release = redis.register_script(_RELEASE_SCRIPT)
+
+    async def count(self, limit: Limit, subject: str) -> tuple[int, int]:
+        """Count an attempt and return the count and the seconds left in the window.
+
+        Unlike ``hit`` this never raises ``RateLimitedError``: callers that must
+        count several limits before deciding (PIN entry) compare the counts.
+        """
+        try:
+            count, ttl = await self._hit(keys=[_key(limit, subject)], args=[limit.window_seconds])
+        except RedisError as exc:
+            log.error("rate_limiter_unavailable", limit=limit.name, error=type(exc).__name__)
+            raise RateLimiterUnavailableError from exc
+        return int(count), int(ttl)
+
+    async def release(self, limit: Limit, subject: str) -> None:
+        """Take back one attempt counted with ``count`` (it turned out to be no failure)."""
+        try:
+            await self._release(keys=[_key(limit, subject)])
+        except RedisError as exc:
+            # The counter expires on its own; a failed release only counts one attempt too many.
+            log.warning("rate_limit_release_failed", limit=limit.name, error=type(exc).__name__)
 
     async def hit(self, limit: Limit, subject: str) -> int:
         """Count an attempt and return the count; raise ``RateLimitedError`` beyond the limit."""
