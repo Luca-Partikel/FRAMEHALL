@@ -512,6 +512,11 @@ Picture subtitles (PGS, VobSub, DVB) are only burned into a transcode.
   - a forced stream is `FORCED=YES` and `AUTOSELECT=YES`;
   - the stream the player chose in the session request is `DEFAULT=YES`.
 
+  A player that draws subtitles itself from the WebVTT URLs (the Apple apps
+  place them per profile) sends `request.subtitle_renditions: false`: the
+  master playlist then lists none, so the system player adds no menu of its
+  own. The `.vtt` URLs stay available.
+
   An HLS session on a file with text subtitles queues their conversion
   5 s after its first run, so they are usually ready when the player asks.
   Requesting a subtitle playlist queues it too.

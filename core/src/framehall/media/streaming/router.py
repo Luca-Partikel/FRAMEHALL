@@ -53,6 +53,7 @@ from framehall.jobs.models import Job, JobState
 from framehall.jobs.service import wake_workers
 from framehall.library.models import AnalysisState, LibraryRoot, MediaVersion
 from framehall.library.pins import pinned_roots
+from framehall.media.capabilities import PlaybackRequest
 from framehall.media.decision import Delivery, PlaybackDecision, SubtitleDelivery
 from framehall.media.errors import MediaError
 from framehall.media.files import MediaRoot, OpenMediaFile, open_media_file
@@ -370,8 +371,10 @@ async def stream_master(request: Request, session_id: str, token: str) -> Respon
         frame_rate=video.frame_rate if video else None,
         video_range=video.dynamic_range if video else None,
     )
-    analysis = MediaAnalysis.model_validate(resolved.version.analysis)
-    subtitles = _subtitle_renditions(analysis, stream.decision)
+    subtitles: list[HlsSubtitleRendition] = []
+    if PlaybackRequest.model_validate(resolved.session.request or {}).subtitle_renditions:
+        analysis = MediaAnalysis.model_validate(resolved.version.analysis)
+        subtitles = _subtitle_renditions(analysis, stream.decision)
     return _text_response(request, master_playlist([variant], subtitles))
 
 
