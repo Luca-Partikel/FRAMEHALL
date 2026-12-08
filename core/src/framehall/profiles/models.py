@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import uuid
+from datetime import datetime
 
 from sqlalchemy import (
     CheckConstraint,
@@ -21,6 +22,8 @@ from framehall.users.models import User
 DISPLAY_NAME_MAX_LENGTH = 50
 # Minimum viewer age in years; covers FSK, PEGI, BBFC, MPA and similar systems.
 MAX_AGE_RATING_LIMIT = 21
+# Limit of a child profile nobody chose one for: only content rated for all ages.
+CHILD_DEFAULT_MAX_AGE_RATING = 0
 # BCP 47 language tag, e.g. "de", "en-US", "zh-Hant-TW".
 LANGUAGE_PATTERN = r"^[A-Za-z]{2,3}(-[A-Za-z0-9]{2,8})*$"
 LANGUAGE_MAX_LENGTH = 35
@@ -55,8 +58,11 @@ class Profile(UUIDPrimaryKey, Timestamps, Base):
     is_child: Mapped[bool] = mapped_column(default=False, server_default=false())
     max_age_rating: Mapped[int | None] = mapped_column(SmallInteger)
     language: Mapped[str | None] = mapped_column(String(LANGUAGE_MAX_LENGTH))
-    # Argon2id hash of the PIN; NULL when the profile has no PIN.
+    # Argon2id hash of HMAC-SHA256(pepper, PIN); NULL when the profile has no PIN.
     pin_hash: Mapped[str | None] = mapped_column(Text)
+    # Set after 10 wrong PINs within 24 hours; cleared when the account
+    # password is entered again (AUTH_REQUIREMENTS RL-4).
+    pin_locked_at: Mapped[datetime | None]
 
     # Declared so the unit of work inserts the user before its profiles. "raise":
     # implicit lazy loads are errors under asyncio; load explicitly when needed.

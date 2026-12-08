@@ -254,3 +254,52 @@ async def test_existing_sessions_get_an_absolute_lifetime(
         await migrations.downgrade(settings, "1bef4a907893")
     finally:
         await engine.dispose()
+
+
+async def test_profiles_of_child_accounts_become_child_profiles(
+    make_settings: SettingsFactory, empty_database_url: str
+) -> None:
+    """249a384ddf87 adds the PIN lock and makes profiles of CHILD accounts child profiles."""
+    settings = make_settings(database_url=empty_database_url)
+    engine = create_async_engine(empty_database_url)
+    try:
+        await migrations.upgrade(settings, "cdc9598b6147")
+        async with engine.begin() as connection:
+            await connection.execute(
+                text(
+                    "INSERT INTO users (id, username, role, password_hash) VALUES "
+                    "(gen_random_uuid(), 'kid', 'child', '$argon2id$x'), "
+                    "(gen_random_uuid(), 'anna', 'user', '$argon2id$x')"
+                )
+            )
+            await connection.execute(
+                text(
+                    "INSERT INTO profiles (id, user_id, display_name, max_age_rating) "
+                    "SELECT gen_random_uuid(), users.id, v.name, v.rating FROM users, "
+                    "(VALUES ('A', NULL::smallint), ('B', 12::smallint)) AS v (name, rating)"
+                )
+            )
+        await migrations.upgrade(settings)
+        query = text(
+            "SELECT u.username, p.display_name, p.is_child, p.max_age_rating, p.pin_locked_at "
+            "FROM profiles p JOIN users u ON u.id = p.user_id ORDER BY 1, 2"
+        )
+        async with engine.connect() as connection:
+            rows = [tuple(row) for row in await connection.execute(query)]
+        assert rows == [
+            ("anna", "A", False, None, None),
+            ("anna", "B", False, 12, None),
+            ("kid", "A", True, 0, None),
+            ("kid", "B", True, 12, None),
+        ]
+        await migrations.downgrade(settings, "cdc9598b6147")
+        async with engine.connect() as connection:
+            column = await connection.scalar(
+                text(
+                    "SELECT count(*) FROM information_schema.columns "
+                    "WHERE table_name = 'profiles' AND column_name = 'pin_locked_at'"
+                )
+            )
+        assert column == 0
+    finally:
+        await engine.dispose()
