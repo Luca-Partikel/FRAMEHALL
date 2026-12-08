@@ -196,6 +196,21 @@ test.describe("on a German device", () => {
     await expectGermanScreenFits(page);
     await page.keyboard.press("Escape");
 
+    // An empty folder keeps its entries until they are removed on purpose.
+    if (filme)
+      filme.rootProblems = [{ path: "/srv/framehall/media/Filme", problem: "empty", items: 2 }];
+    await page.reload();
+    const ordner = page.getByRole("region", { name: "Ordner" });
+    await expect(ordner.getByText("Ordner ist leer, Einträge behalten")).toBeVisible();
+    await ordner
+      .getByRole("button", { name: "Einträge von /srv/framehall/media/Filme entfernen" })
+      .click();
+    await expect(
+      page.getByRole("alertdialog", { name: "Einträge dieses Ordners entfernen?" }),
+    ).toBeVisible();
+    await expectGermanScreenFits(page);
+    await page.getByRole("button", { name: "Abbrechen" }).click();
+
     await page.goto("/sources");
     await expect(page.getByRole("heading", { level: 1, name: "Quellen" })).toBeVisible();
     await page.getByLabel("MediathekView durchsuchen").fill("Tatort");

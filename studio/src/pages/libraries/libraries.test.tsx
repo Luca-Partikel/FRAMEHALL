@@ -137,6 +137,69 @@ describe("libraries", () => {
   });
 });
 
+describe("library folders", () => {
+  it("keeps the entries of an empty folder until the administrator removes them", async () => {
+    const user = userEvent.setup();
+    const core = installFakeCore();
+    core.recentPassword = false;
+    const library = core.media.addLibrary({
+      name: "Filme",
+      roots: ["/srv/framehall/media/Filme", "/srv/framehall/media/Filme/Klassiker"],
+      itemCount: 5,
+      rootProblems: [
+        { path: "/srv/framehall/media/Filme", problem: "empty", items: 3 },
+        { path: "/srv/framehall/media/Filme/Klassiker", problem: "unavailable", items: 2 },
+      ],
+    });
+    const { container } = renderRoutes(routes, `/libraries/${library.id}`);
+
+    const folders = await screen.findByRole("region", { name: "Folders" });
+    expect(within(folders).getByText("Folder is empty, entries kept")).toBeVisible();
+    expect(
+      within(folders).getByText(
+        "FRAMEHALL keeps 3 entries from this folder in case the folder is only unreachable for now, for example a network share that isn't mounted.",
+      ),
+    ).toBeVisible();
+    expect(within(folders).getByText("Folder can't be reached, entries kept")).toBeVisible();
+    // An unreachable folder is never emptied from Studio.
+    expect(within(folders).getAllByRole("button", { name: /^Remove the entries of/ })).toHaveLength(
+      1,
+    );
+    await expectNoAxeViolations(container);
+
+    await user.click(
+      within(folders).getByRole("button", {
+        name: "Remove the entries of /srv/framehall/media/Filme",
+      }),
+    );
+    const confirm = await screen.findByRole("alertdialog", {
+      name: "Remove the entries of this folder?",
+    });
+    expect(
+      within(confirm).getByText(/^3 entries leave FRAMEHALL with their watch progress/),
+    ).toBeVisible();
+    await user.click(within(confirm).getByRole("button", { name: "Remove entries" }));
+    const password = await screen.findByRole("dialog", { name: "Confirm it's you" });
+    await user.type(
+      within(password).getByLabelText("Your account password"),
+      "a-long-test-passphrase",
+    );
+    await user.click(within(password).getByRole("button", { name: "Confirm" }));
+    expect(await screen.findByText("Scanning Filme to remove the entries")).toBeVisible();
+    expect(library.removeWhenEmpty).toEqual(["/srv/framehall/media/Filme"]);
+
+    core.media.finishScan(library.id);
+    await waitFor(
+      () => {
+        expect(within(folders).queryByText("Folder is empty, entries kept")).toBeNull();
+      },
+      { timeout: 5000 },
+    );
+    expect(within(folders).getByText("Folder can't be reached, entries kept")).toBeVisible();
+    expect(screen.getByText("Films · 2 films")).toBeVisible();
+  }, 15_000);
+});
+
 describe("matching titles", () => {
   it("confirms an uncertain match and picks another entry by its link", async () => {
     const user = userEvent.setup();

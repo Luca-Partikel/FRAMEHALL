@@ -662,6 +662,26 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/v1/libraries/{library_id}/remove-empty-roots": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Remove the entries of empty roots
+     * @description For roots that `root_problems` lists as `empty`: queues a scan (or returns the scan already queued or running, which walks the library once more) that removes the entries of these roots if they are still empty then. A root with files again or one the scan cannot reach keeps every entry; the request applies to the next scan of each root only. Files are never touched. Needs the password confirmed within the last 10 minutes (`POST /api/v1/auth/reauthenticate`). 422 `not_a_library_root` when a path is not a root of this library.
+     */
+    post: operations["remove_empty_roots"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/v1/items": {
     parameters: {
       query?: never;
@@ -2006,6 +2026,14 @@ export interface components {
       /** Url */
       url: string;
     };
+    /** EmptyRootsRemoval */
+    EmptyRootsRemoval: {
+      /**
+       * Roots
+       * @description Roots of the library, as in `roots`, whose entries go if the scan finds the root empty.
+       */
+      roots: string[];
+    };
     /** EventTicket */
     EventTicket: {
       /** Ticket */
@@ -2669,6 +2697,11 @@ export interface components {
        * @description Server folders; only for holders of `libraries.manage`, otherwise null.
        */
       roots: string[] | null;
+      /**
+       * Root Problems
+       * @description Roots the last scan could not use, sorted by path; empty when every root was fine or before the first scan. Only for holders of `libraries.manage`, otherwise null.
+       */
+      root_problems: components["schemas"]["RootProblem"][] | null;
       /**
        * Created At
        * Format: date-time
@@ -3406,6 +3439,27 @@ export interface components {
      * @enum {string}
      */
     RightsBasis: "rights_holder" | "written_permission";
+    /** RootProblem */
+    RootProblem: {
+      /**
+       * Path
+       * @description The library root, as in `roots`.
+       */
+      path: string;
+      /** @description What the last scan of the root found. `empty`: the folder is there but holds no media files, while the library still has entries from it (often a share that is not mounted); the entries are kept. `unavailable`: the folder is missing, not a folder, a link or outside the media folders; the entries are kept. */
+      problem: components["schemas"]["RootProblemKind"];
+      /**
+       * Items
+       * @description Movies, episodes, tracks and videos with a file in this root: what removing the root's entries would take.
+       */
+      items: number;
+    };
+    /**
+     * RootProblemKind
+     * @description What the last scan found wrong with a library root.
+     * @enum {string}
+     */
+    RootProblemKind: "empty" | "unavailable";
     /** ScanAccepted */
     ScanAccepted: {
       /**
@@ -7451,6 +7505,72 @@ export interface operations {
       cookie?: never;
     };
     requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      202: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ScanAccepted"];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": unknown;
+          "application/json": components["schemas"]["ProblemDetails"];
+        };
+      };
+      /** @description Forbidden */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": unknown;
+          "application/json": components["schemas"]["ProblemDetails"];
+        };
+      };
+      /** @description Not Found */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": unknown;
+          "application/json": components["schemas"]["ProblemDetails"];
+        };
+      };
+      /** @description Unprocessable Content */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": unknown;
+          "application/json": components["schemas"]["ProblemDetails"];
+        };
+      };
+    };
+  };
+  remove_empty_roots: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        library_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["EmptyRootsRemoval"];
+      };
+    };
     responses: {
       /** @description Successful Response */
       202: {

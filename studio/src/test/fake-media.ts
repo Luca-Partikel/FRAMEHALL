@@ -40,6 +40,16 @@ export interface FakeLibrary {
     finishedAt: string | null;
     error: string | null;
   };
+  /** What the last scan found wrong with a folder (`root_problems`). */
+  rootProblems?: FakeRootProblem[];
+  /** Folders whose entries the next scan removes if they are still empty. */
+  removeWhenEmpty?: string[];
+}
+
+export interface FakeRootProblem {
+  path: string;
+  problem: "empty" | "unavailable";
+  items: number;
 }
 
 // Sources --------------------------------------------------------------------------------
@@ -430,6 +440,16 @@ export class FakeMedia {
       error: result.error ?? null,
     };
     if (result.items !== undefined) library.itemCount = result.items;
+    // A marked folder that is still empty loses its entries, once.
+    const removed = (library.rootProblems ?? []).filter(
+      (entry) => entry.problem === "empty" && library.removeWhenEmpty?.includes(entry.path),
+    );
+    library.itemCount = Math.max(
+      0,
+      library.itemCount - removed.reduce((sum, entry) => sum + entry.items, 0),
+    );
+    library.rootProblems = (library.rootProblems ?? []).filter((entry) => !removed.includes(entry));
+    library.removeWhenEmpty = [];
   }
 
   provider(providerId: string): FakeProvider {
@@ -726,12 +746,30 @@ export class FakeMedia {
       if (!manage) return problem(403, "permission_denied");
       return this.createLibrary(body);
     }
-    const match = /^\/api\/v1\/libraries\/([^/]+)(\/scan|\/metadata\/refresh)?$/.exec(path);
+    const match =
+      /^\/api\/v1\/libraries\/([^/]+)(\/scan|\/metadata\/refresh|\/remove-empty-roots)?$/.exec(
+        path,
+      );
     const library = this.libraries.find((l) => l.id === match?.[1]);
     if (!match || !library) return problem(404, "library_not_found");
     if (method === "GET" && !match[2]) return json(this.libraryOut(library, manage));
     if (!manage) return problem(403, "permission_denied");
     if (method === "POST" && match[2] === "/scan") {
+      if (library.scan.state !== "queued" && library.scan.state !== "running") {
+        library.scan = { ...library.scan, state: "queued", jobId: id("6"), error: null };
+      }
+      return json({ job_id: library.scan.jobId }, 202);
+    }
+    if (method === "POST" && match[2] === "/remove-empty-roots") {
+      const roots = Array.isArray(body.roots) ? body.roots : [];
+      if (roots.length === 0 || roots.length > 50) {
+        return problem(422, "validation_error", { errors: [] });
+      }
+      if (roots.some((root) => typeof root !== "string" || !library.roots.includes(root))) {
+        return problem(422, "not_a_library_root");
+      }
+      if (!actor.recentPassword) return problem(403, "reauthentication_required");
+      library.removeWhenEmpty = [...(library.removeWhenEmpty ?? []), ...(roots as string[])];
       if (library.scan.state !== "queued" && library.scan.state !== "running") {
         library.scan = { ...library.scan, state: "queued", jobId: id("6"), error: null };
       }
@@ -765,6 +803,7 @@ export class FakeMedia {
         error: library.scan.error,
       },
       roots: manage ? library.roots : null,
+      root_problems: manage ? (library.rootProblems ?? []) : null,
       created_at: NOW,
       updated_at: NOW,
     };
