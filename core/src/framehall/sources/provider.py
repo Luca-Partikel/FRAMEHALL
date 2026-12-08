@@ -230,12 +230,15 @@ def is_secret_field_name(name: str) -> bool:
     Covers the log redaction names (``password``, ``token``, ``api_key``...) and
     further ones such as ``access_key``, ``signing_key``, ``passphrase`` and
     ``netrc``: any name ending in ``key`` or ``keys`` except a few known
-    harmless ones.
+    harmless ones. The harmless names are checked first, so they stay
+    harmless however broadly the log redaction matches ``key`` names.
     """
     lowered = name.lower()
+    if lowered in _NOT_SECRET_KEY_NAMES:
+        return False
     if is_sensitive_key(lowered) or any(part in lowered for part in _EXTRA_SECRET_NAMES):
         return True
-    return lowered.endswith(("key", "keys")) and lowered not in _NOT_SECRET_KEY_NAMES
+    return lowered.endswith(("key", "keys"))
 
 
 def unprotected_secret_fields(model: type[BaseModel], prefix: str = "") -> list[str]:
