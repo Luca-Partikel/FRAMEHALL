@@ -24,6 +24,7 @@ from framehall.sources import (
     ProviderContext,
     ProviderRegistry,
     RightsBasis,
+    ToolPaths,
     validate_url,
 )
 from framehall.sources.egress import EgressProxy
@@ -269,16 +270,16 @@ async def test_existing_files_are_never_reused(resolver: FakeResolver, tmp_path:
     runner = FakeRunner()
     provider = make(runner, resolver, tmp_path)
     (tmp_path / "Mine.mp4").write_bytes(b"old")
-    (tmp_path / "Other.f137.mp4.part").write_bytes(b"partial")
     with pytest.raises(PathRejectedError) as caught:
         await provider.download(
             VIDEO_ID, tmp_path, rights_basis=RightsBasis.RIGHTS_HOLDER, filename="Mine"
         )
     assert caught.value.reason is PathRejection.ALREADY_EXISTS
+    (tmp_path / "Other.mkv.part").write_bytes(b"not ours")
     outcome = await provider.download(
         VIDEO_ID, tmp_path, rights_basis=RightsBasis.RIGHTS_HOLDER, filename="Other"
     )
-    assert outcome.path.name == "Other.mkv"  # a partial file of the same name is resumed
+    assert outcome.path.name == "Other.mkv"
 
 
 @pytest.mark.parametrize("video_id", ["../../etc/x", "short", "BaW_jenozKc\n", ""])
@@ -298,6 +299,43 @@ def test_file_stems() -> None:
     assert len(file_stem("x" * 400).encode()) <= 200
     assert file_stem("") == "download"
     assert file_stem("...") == "download"
+    # Plain text: the stem never reaches yt-dlp's templates (review Y-1).
+    assert file_stem("Clip ${HOME} %(id)s {x} [abc]") == "Clip ${HOME} %(id)s {x} [abc]"
+    assert file_stem("v1.2 final") == "v1.2 final"
+
+
+async def test_programs_come_from_server_configuration(
+    resolver: FakeResolver, tmp_path: Path
+) -> None:
+    runner = FakeRunner()
+    tools = ToolPaths(ffmpeg=Path("/opt/tools/ffmpeg"), deno=Path("/opt/tools/deno"))
+    context = ProviderContext(resolver=resolver, state_directory=tmp_path / "state", tools=tools)
+    provider = provider_class(runner)(YouTubeConfig(), context)
+    library = tmp_path / "library"
+    library.mkdir()
+    await provider.download(VIDEO_ID, library, rights_basis=RightsBasis.RIGHTS_HOLDER)
+    assert runner.settings[-1].ffmpeg == Path("/opt/tools/ffmpeg")
+    assert runner.settings[-1].js_runtime == Path("/opt/tools/deno")
+    _, (_, options) = runner.calls[-1]
+    assert options["key"] == VIDEO_ID
+    assert "+ba" in options["format_spec"]  # merging, because FFmpeg is configured
+    with pytest.raises(ValueError, match="absolute"):
+        ToolPaths(ffmpeg=Path("ffmpeg"))
+    with pytest.raises(ValueError, match="absolute"):
+        ToolPaths(deno=Path("/usr/bin/deno\n"))
+
+
+async def test_download_directories_yt_dlp_would_expand_are_refused(
+    resolver: FakeResolver, tmp_path: Path
+) -> None:
+    runner = FakeRunner()
+    provider = make(runner, resolver, tmp_path)
+    directory = tmp_path / "${HOME}"
+    directory.mkdir()
+    with pytest.raises(PathRejectedError) as caught:
+        await provider.download(VIDEO_ID, directory, rights_basis=RightsBasis.RIGHTS_HOLDER)
+    assert caught.value.reason is PathRejection.INVALID
+    assert all(call[0] != "download" for call in runner.calls)
 
 
 def test_format_selection(resolver: FakeResolver) -> None:
@@ -313,9 +351,9 @@ def test_format_selection(resolver: FakeResolver) -> None:
 @pytest.mark.parametrize(
     "config",
     [
-        {"js_runtime_path": "deno"},
-        {"ffmpeg_path": "relative/ffmpeg"},
-        {"ffmpeg_path": "/usr/bin/ffmpeg\n"},
+        # Programs come from server configuration only (security review Y-2).
+        {"js_runtime_path": "/usr/bin/deno"},
+        {"ffmpeg_path": "/usr/bin/ffmpeg"},
         {"page_size": 0},
         {"max_height": 100_000},
         {"cookies": "x"},

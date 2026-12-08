@@ -11,7 +11,11 @@ from __future__ import annotations
 import asyncio
 import copy
 import ipaddress
+import re
+import shutil
+import subprocess
 from collections.abc import AsyncIterator
+from dataclasses import replace
 from pathlib import Path
 from typing import Any, ClassVar
 
@@ -24,10 +28,13 @@ from yt_dlp.utils import DownloadError  # type: ignore[import-untyped]
 from framehall.sources import NetworkRules, UrlPolicy, UrlRejectedError, UrlRejection
 from framehall.sources.egress import EgressProxy
 from framehall.sources.http import FetchError, FetchFailure
+from framehall.sources.paths import PathRejectedError, PathRejection
 from framehall.sources.providers.youtube.runner import (
     RunnerSettings,
     YtDlpRunner,
     _GuardedYoutubeDL,
+    check_unexpanded,
+    staging_directory,
 )
 from tests.sources.conftest import FakeResolver
 from tests.sources.fake_internet import Internet, http_files
@@ -81,6 +88,29 @@ class FormatsIE(InfoExtractor):  # type: ignore[misc]
 
     def _real_extract(self, url: str) -> dict[str, Any]:
         protocol = self._match_id(url)
+        if protocol == "split":
+            return {
+                "id": "abcdefghijk",
+                "title": "Split",
+                "formats": [
+                    {
+                        "format_id": "video",
+                        "url": "http://media.example.org/v.mp4",
+                        "ext": "mp4",
+                        "protocol": "http",
+                        "vcodec": "mp4v.20.9",
+                        "acodec": "none",
+                    },
+                    {
+                        "format_id": "audio",
+                        "url": "http://media.example.org/a.m4a",
+                        "ext": "m4a",
+                        "protocol": "http",
+                        "vcodec": "none",
+                        "acodec": "mp4a.40.2",
+                    },
+                ],
+            }
         return {
             "id": "abcdefghijk",
             "title": "Formats",
@@ -197,18 +227,28 @@ async def download(
     *,
     url: str = "http://fixture.example.com/ok",
     max_bytes: int = 1024 * 1024,
+    stem: str = "Fixture 100% [abcdefghijk]",
+    format_spec: str = "best",
+    runner_settings: RunnerSettings | None = None,
 ) -> Path:
     async with EgressProxy(POLICY, resolver=resolver, connector=internet.connect) as proxy:
-        runner = YtDlpRunner(proxy.url, settings(), refusal=lambda: proxy.stats.last_refusal)
+        runner = YtDlpRunner(
+            proxy.url, runner_settings or settings(), refusal=lambda: proxy.stats.last_refusal
+        )
         result = await asyncio.to_thread(
             runner.download,
             url,
             directory=directory,
-            stem="Fixture 100% [abcdefghijk]",
-            format_spec="best",
+            key="abcdefghijk",
+            stem=stem,
+            format_spec=format_spec,
             max_bytes=max_bytes,
         )
     return result.path
+
+
+def all_names(directory: Path) -> set[str]:
+    return {str(path.relative_to(directory)) for path in directory.rglob("*")}
 
 
 async def test_media_downloads_go_through_the_proxy(
@@ -218,6 +258,7 @@ async def test_media_downloads_go_through_the_proxy(
     assert path == tmp_path / "Fixture 100% [abcdefghijk].mp4"
     assert path.read_bytes() == MEDIA
     assert set(internet.calls) == {("93.184.215.15", 80)}
+    assert all_names(tmp_path) == {path.name}  # the staging directory is gone
 
 
 async def test_the_size_limit_holds(
@@ -227,6 +268,145 @@ async def test_the_size_limit_holds(
         await download(ytdlp_resolver, internet, tmp_path, max_bytes=1000)
     assert caught.value.failure is FetchFailure.TOO_LARGE
     assert not mp4_files(tmp_path)
+    # Partial files stay in the staging directory only, for the next attempt.
+    staging = staging_directory(tmp_path, "abcdefghijk")
+    assert {name.split("/")[0] for name in all_names(tmp_path)} == {staging.name}
+    assert re.fullmatch(r"framehall-[0-9a-f]{32}", staging.name)
+
+
+@pytest.mark.parametrize(
+    "stem",
+    [
+        "Clip ${FRAMEHALL_PROBE_SECRET} [abcdefghijk]",
+        "Clip $FRAMEHALL_PROBE_SECRET [abcdefghijk]",
+        "Clip $$FRAMEHALL_PROBE_SECRET %(id)s %% [abcdefghijk]",
+        "~ Clip [abcdefghijk]",
+    ],
+)
+async def test_titles_are_never_expanded_with_the_environment(
+    ytdlp_resolver: FakeResolver,
+    internet: Internet,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    stem: str,
+) -> None:
+    """Security review Y-1: yt-dlp expands ``$VAR`` and ``~`` in its templates."""
+    monkeypatch.setenv("FRAMEHALL_PROBE_SECRET", "postgresql://framehall:hunter2@db")
+    path = await download(ytdlp_resolver, internet, tmp_path, stem=stem)
+    assert path == tmp_path / f"{stem}.mp4"
+    assert all_names(tmp_path) == {path.name}
+    assert not any("hunter2" in name for name in all_names(tmp_path))
+
+
+async def test_a_directory_valued_variable_writes_nothing_elsewhere(
+    ytdlp_resolver: FakeResolver,
+    internet: Internet,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    library = tmp_path / "library"
+    elsewhere = tmp_path / "elsewhere"
+    library.mkdir()
+    elsewhere.mkdir()
+    monkeypatch.setenv("PROBE_DIR", f"{elsewhere}/")
+    path = await download(ytdlp_resolver, internet, library, stem="${PROBE_DIR} [abcdefghijk]")
+    assert path == library / "${PROBE_DIR} [abcdefghijk].mp4"
+    assert list(elsewhere.iterdir()) == []
+    with pytest.raises(FetchError):
+        await download(ytdlp_resolver, internet, library, stem="${PROBE_DIR} x", max_bytes=10)
+    assert list(elsewhere.iterdir()) == []
+
+
+@pytest.mark.parametrize("name", ["$HOME", "a${PROBE_DIR}b"])
+async def test_download_directories_that_yt_dlp_would_expand_are_refused(
+    ytdlp_resolver: FakeResolver, internet: Internet, tmp_path: Path, name: str
+) -> None:
+    directory = tmp_path / name
+    directory.mkdir()
+    with pytest.raises(PathRejectedError) as caught:
+        await download(ytdlp_resolver, internet, directory)
+    assert caught.value.reason is PathRejection.INVALID
+    assert internet.calls == []
+    assert list(directory.iterdir()) == []
+    with pytest.raises(PathRejectedError):
+        check_unexpanded(Path("~/videos"))
+
+
+@pytest.mark.parametrize("stem", ["", "../escape", "a/b", ".hidden", "a\\b"])
+async def test_unsafe_stems_are_refused(
+    ytdlp_resolver: FakeResolver, internet: Internet, tmp_path: Path, stem: str
+) -> None:
+    with pytest.raises(ValueError, match="safe file name"):
+        await download(ytdlp_resolver, internet, tmp_path, stem=stem)
+    assert internet.calls == []
+
+
+async def test_an_existing_file_is_never_replaced(
+    ytdlp_resolver: FakeResolver, internet: Internet, tmp_path: Path
+) -> None:
+    existing = tmp_path / "Fixture 100% [abcdefghijk].mp4"
+    existing.symlink_to(tmp_path / "target-of-a-planted-link")
+    with pytest.raises(PathRejectedError) as caught:
+        await download(ytdlp_resolver, internet, tmp_path)
+    assert caught.value.reason is PathRejection.ALREADY_EXISTS
+    assert not (tmp_path / "target-of-a-planted-link").exists()
+
+
+def test_the_merger_reads_local_files_only() -> None:
+    """Security review Y-3: ``-protocol_whitelist file`` before every ``-i``."""
+    from yt_dlp.postprocessor.ffmpeg import FFmpegMergerPP  # type: ignore[import-untyped]
+
+    runner = YtDlpRunner("http://framehall:x@127.0.0.1:9", settings())
+    with runner._youtube_dl(runner._params(_messages())) as ydl:
+        merger = FFmpegMergerPP(ydl)
+        for number in (1, 2):
+            arguments = merger._configuration_args("ffmpeg", [f"_i{number}", "_i"])
+            assert arguments == ["-protocol_whitelist", "file"]
+
+
+def make_split_media(media: Path) -> dict[str, tuple[str, bytes]]:
+    """A tiny video-only MP4 and audio-only M4A, made by FFmpeg."""
+    media.mkdir()
+    for name, source, codec in (
+        ("v.mp4", "color=c=black:s=16x16:d=0.2", ["-c:v", "mpeg4", "-an"]),
+        ("a.m4a", "anullsrc=r=8000:cl=mono", ["-t", "0.2", "-c:a", "aac", "-vn"]),
+    ):
+        subprocess.run(  # noqa: S603 - fixed arguments
+            ["ffmpeg", "-v", "error", "-f", "lavfi", "-i", source, *codec, str(media / name)],  # noqa: S607
+            check=True,
+        )
+    return {
+        "/v.mp4": ("video/mp4", (media / "v.mp4").read_bytes()),
+        "/a.m4a": ("audio/mp4", (media / "a.m4a").read_bytes()),
+    }
+
+
+@pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="needs FFmpeg")
+async def test_separate_video_and_audio_are_merged_in_the_staging_directory(
+    ytdlp_resolver: FakeResolver, tmp_path: Path
+) -> None:
+    files = await asyncio.to_thread(make_split_media, tmp_path / "media")
+    net = Internet()
+    await net.serve("93.184.215.15", 80, http_files(files))
+    library = tmp_path / "library"
+    library.mkdir()
+    try:
+        path = await download(
+            ytdlp_resolver,
+            net,
+            library,
+            url="http://formats.example.com/split",
+            stem="Merged ${HOME} [abcdefghijk]",
+            format_spec="video+audio",
+            runner_settings=replace(settings(), ffmpeg=Path(str(shutil.which("ffmpeg")))),
+        )
+    finally:
+        await net.close()
+    assert path.parent == library
+    assert path.name.startswith("Merged ${HOME} [abcdefghijk].")
+    assert path.suffix in {".mkv", ".mp4"}
+    assert all_names(library) == {path.name}
+    assert set(net.calls) == {("93.184.215.15", 80)}
 
 
 @pytest.mark.parametrize("protocol", ["rtmp", "m3u8", "rtmp_ffmpeg"])

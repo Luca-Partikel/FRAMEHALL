@@ -48,6 +48,7 @@ from framehall.sources.provider import (
     ProviderContext,
     ProviderInfo,
     SelfTestCheck,
+    ToolPaths,
     validate_provider_class,
 )
 from framehall.sources.urls import (
@@ -201,12 +202,14 @@ class ProviderRegistry:
         state_directory: Path | None = None,
         protected_paths: Iterable[Path] = (),
         egress_connector: Connector | None = None,
+        tools: ToolPaths | None = None,
     ) -> None:
         """``network_rules`` defaults to the detected own addresses and attached
         networks with an empty administrator allowlist. ``state_directory``
         holds provider caches (for example ``<data_dir>/sources``);
         ``protected_paths`` are the configuration, data and database
-        directories, which no local source root may expose."""
+        directories, which no local source root may expose. ``tools`` are the
+        programs providers may start, from server configuration."""
         if network_rules is None:
             network_rules = detect_network_rules()
         self._store: ProviderStateStore = store or InMemoryProviderStateStore()
@@ -220,6 +223,7 @@ class ProviderRegistry:
             state_directory=state_directory,
             protected_paths=frozenset(protected_paths),
             egress_connector=egress_connector,
+            tools=tools or ToolPaths(),
         )
         self._self_test_timeout = self_test_timeout
         self._entries: dict[str, _Entry] = {}

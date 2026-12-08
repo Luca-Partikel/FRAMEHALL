@@ -180,13 +180,42 @@ def resolve_inside(root: LocalRoot, relative: str, *, expect: Literal["file", "d
     return real
 
 
-def safe_filename(raw: str, *, fallback: str = "download", max_bytes: int = MAX_NAME_BYTES) -> str:
+def move_without_replacing(source: Path, target: Path) -> None:
+    """Move the regular file ``source`` to ``target``; never replace a file.
+
+    Uses a hard link without following symbolic links, so an existing
+    ``target`` (also a link someone planted) raises ``ALREADY_EXISTS``.
+    """
+    try:
+        os.link(source, target, follow_symlinks=False)
+    except FileExistsError:
+        raise _reject(PathRejection.ALREADY_EXISTS) from None
+    except OSError:
+        # Filesystems without hard links (some network shares). The standard
+        # library has no rename that refuses to replace, so a file created
+        # between this check and the rename would be replaced.
+        if os.path.lexists(target):
+            raise _reject(PathRejection.ALREADY_EXISTS) from None
+        os.rename(source, target)
+        return
+    os.unlink(source)
+
+
+def safe_filename(
+    raw: str,
+    *,
+    fallback: str = "download",
+    max_bytes: int = MAX_NAME_BYTES,
+    has_extension: bool = True,
+) -> str:
     """A single file name that is safe on Linux, macOS and Windows shares.
 
     Drops any directory part (``../../etc/passwd`` becomes ``passwd``),
     replaces reserved and control characters, strips leading dots and
     trailing dots and spaces, avoids Windows device names and keeps the name
     within ``max_bytes`` (255 by default) while preserving the extension.
+    With ``has_extension=False`` (directory names, file names without their
+    extension) a dot is ordinary text.
     """
     name = unicodedata.normalize("NFC", raw).replace("\\", "/").rsplit("/", 1)[-1]
     # Format characters (U+202E, U+200B) make a name display unlike what it is.
@@ -194,16 +223,19 @@ def safe_filename(raw: str, *, fallback: str = "download", max_bytes: int = MAX_
     name = _FILENAME_UNSAFE.sub("_", name).strip().lstrip(".").rstrip(". ")
     if not name:
         return fallback
-    stem, dot, extension = name.rpartition(".")
+    stem, dot, extension = name.rpartition(".") if has_extension else ("", "", "")
     if not dot:
         stem, extension = name, ""
-    if stem.lower() in _WINDOWS_RESERVED:
+    # Windows reserves device names with any extension too ("con.txt").
+    if stem.split(".", 1)[0].lower() in _WINDOWS_RESERVED:
         stem = f"_{stem}"
     suffix = f".{extension}" if dot else ""
     if len(suffix.encode("utf-8")) > max_bytes // 2:
         suffix = ""
     while len((stem + suffix).encode("utf-8")) > max_bytes and stem:
         stem = stem[:-1]
+    if not suffix:
+        stem = stem.rstrip(". ")
     return (stem or fallback) + suffix
 
 

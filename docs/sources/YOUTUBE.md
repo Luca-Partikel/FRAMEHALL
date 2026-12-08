@@ -78,6 +78,21 @@ the security reviews (finding 2, R8 and the egress proxy review):
    logged; there is no verbose mode.
 6. **JavaScript challenges** run in deno, which yt-dlp starts without
    network or file permissions (`--no-remote`, no `--allow-*`).
+7. **No text in yt-dlp's templates** (security review Y-1). yt-dlp expands
+   environment variables (`$VAR`, `${VAR}`) and `~` in its output template
+   and paths, so a title such as `Clip ${DATABASE_URL}` would otherwise put
+   a secret into a file name or write outside the download directory. yt-dlp
+   therefore writes `download.<ext>` into a staging directory
+   `framehall-<hex>` inside the destination (the same name for every attempt
+   of a video, so partial files are resumed); FRAMEHALL then moves the
+   finished file to its safe name with a hard link that never replaces an
+   existing file or link, and removes the staging directory. Destination
+   and cache paths containing `$` or starting with `~` are refused.
+8. **Programs come from server configuration** (Y-2): the deno and FFmpeg
+   executables are `ProviderContext.tools` (`ToolPaths`), set by the server,
+   never provider settings that an administrator account or the API could
+   change. FFmpeg's merger runs with `-protocol_whitelist file` before
+   every input (Y-3), so it opens local files only.
 
 Downloads: format `bv*[height<=?H]+ba` with the protocol and DRM filters,
 falling back to the best single file (`max_height`, default 1080); merged
@@ -94,8 +109,10 @@ made safe and at most 200 bytes before the extension.
 | `page_size` | 50 | Entries per playlist or channel page (1 to 200) |
 | `max_height` | 1080 | Highest resolution to download |
 | `max_file_size_mib` | 51200 | Size limit per download |
-| `js_runtime_path` | `deno` on `PATH` | Absolute path to deno |
-| `ffmpeg_path` | `ffmpeg` on `PATH` | Absolute path to FFmpeg, for merging |
+
+deno and FFmpeg are not provider settings: the server passes their paths as
+`ToolPaths` (from its own configuration); without one, `deno` and `ffmpeg`
+are looked up on the server's `PATH`.
 
 The self-test reports the yt-dlp version, whether deno and FFmpeg were
 found, and that the egress proxy starts. It does not contact YouTube.
@@ -113,7 +130,12 @@ found, and that the egress proxy starts. It does not contact YouTube.
   download through the proxy, the size limit, refused RTMP and FFmpeg-only
   formats, disabled external downloaders, plugins and request handlers,
   that nothing is logged, and the provider's format selection with
-  yt-dlp's own selector.
+  yt-dlp's own selector. For Y-1: names with `${VAR}`, `$VAR`, `$$`, `%`
+  and `~` stay literal with the variables set, a directory-valued variable
+  writes nothing elsewhere (also when the run fails), destinations with
+  `$` are refused, an existing file or planted link is never replaced, and
+  separate video and audio are merged by real FFmpeg in the staging
+  directory. For Y-3: the merger's input arguments.
 - `test_youtube_mapping.py` covers link parsing (including lookalike hosts
   and redirect links) and the mapping of info dictionaries shaped like
   yt-dlp's output: text cleaning, unsafe thumbnail links, availability,
@@ -129,6 +151,10 @@ a real installation can replace them later.
 
 ## 6. Limitations
 
+- The staging directory `framehall-<hex>` lives in the destination while a
+  download runs or waits for its next attempt; library scans should skip
+  it. Cancelling a download must remove it (`remove_staging` in
+  `runner.py`); the download manager's job integration does that (WP-S5).
 - YouTube changes often and blocks some server addresses ("sign in to
   confirm you are not a bot"); yt-dlp must be updated regularly (pinned
   version, update path in PROVIDERS.md section 9) and such videos are
