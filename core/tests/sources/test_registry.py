@@ -1,0 +1,412 @@
+"""Provider registration, state, configuration, self-tests and URL routing."""
+
+from __future__ import annotations
+
+from datetime import UTC, datetime
+
+import pytest
+
+from framehall.sources import (
+    Capability,
+    CapabilityNotSupportedError,
+    DownloadReason,
+    DownloadRules,
+    InMemoryProviderStateStore,
+    ItemKind,
+    NoProviderForUrlError,
+    Provider,
+    ProviderConfigError,
+    ProviderDisabledError,
+    ProviderInfo,
+    ProviderRegistrationError,
+    ProviderRegistry,
+    ProviderState,
+    RemoteItem,
+    RightsBasis,
+    UnknownProviderError,
+    UrlPolicy,
+    UrlRejectedError,
+    UrlRejection,
+    ValidatedUrl,
+    validate_url,
+)
+from framehall.sources.registry import SELF_TEST_TIMEOUT_SECONDS
+from tests.sources.conftest import FakeResolver
+from tests.sources.fakes import (
+    AnyPublicUrlProvider,
+    BrokenSelfTestProvider,
+    LanProvider,
+    LinkOnlyProvider,
+    SlowSelfTestProvider,
+    VideoSiteProvider,
+)
+
+NOW = datetime(2026, 12, 8, 12, 0, tzinfo=UTC)
+KEY = {"api_key": "k-123"}
+
+
+@pytest.fixture
+def store() -> InMemoryProviderStateStore:
+    return InMemoryProviderStateStore()
+
+
+@pytest.fixture
+def registry(store: InMemoryProviderStateStore, resolver: FakeResolver) -> ProviderRegistry:
+    registry = ProviderRegistry(store, resolver=resolver, clock=lambda: NOW)
+    for cls in (VideoSiteProvider, LinkOnlyProvider, AnyPublicUrlProvider):
+        registry.register(cls)
+    return registry
+
+
+# Registration
+
+
+def test_duplicate_registration_is_refused(registry: ProviderRegistry) -> None:
+    with pytest.raises(ProviderRegistrationError, match="already registered"):
+        registry.register(VideoSiteProvider)
+
+
+def _provider(
+    *,
+    provider_id: str = "test",
+    capabilities: frozenset[Capability] = frozenset({Capability.RESOLVE_ITEM}),
+    rules: DownloadRules | None = None,
+    implements_resolve: bool = True,
+    implements_playlist: bool = False,
+) -> type[Provider]:
+    info = ProviderInfo(
+        id=provider_id,
+        name="Test",
+        description="",
+        capabilities=capabilities,
+        url_policy=UrlPolicy(),
+        download_rules=rules or DownloadRules(),
+    )
+    namespace: dict[str, object] = {"info": info, "handles": lambda self, url: True}
+    if implements_resolve:
+
+        async def resolve_item(self: Provider, url: ValidatedUrl) -> RemoteItem:
+            raise NotImplementedError
+
+        namespace["resolve_item"] = resolve_item
+    if implements_playlist:
+
+        async def list_playlist(
+            self: Provider, url: ValidatedUrl, *, cursor: str | None = None
+        ) -> None:
+            raise NotImplementedError
+
+        namespace["list_playlist"] = list_playlist
+    return type("TestProvider", (Provider,), namespace)
+
+
+@pytest.mark.parametrize(
+    ("kwargs", "message"),
+    [
+        ({"provider_id": "Bad Id"}, "must match"),
+        ({"provider_id": "x"}, "must match"),
+        ({"capabilities": frozenset()}, "at least one capability"),
+        ({"implements_resolve": False}, "does not implement resolve_item"),
+        ({"implements_playlist": True}, "does not declare list_playlist"),
+        (
+            {"capabilities": frozenset({Capability.RESOLVE_ITEM, Capability.MONITOR})},
+            "monitor requires list_channel or list_playlist",
+        ),
+        (
+            {"capabilities": frozenset({Capability.RESOLVE_ITEM, Capability.DOWNLOAD})},
+            "download rules permit nothing",
+        ),
+        ({"rules": DownloadRules(own_storage=True)}, "does not declare download"),
+    ],
+)
+def test_inconsistent_providers_are_refused(kwargs: dict[str, object], message: str) -> None:
+    registry = ProviderRegistry()
+    with pytest.raises(ProviderRegistrationError, match=message):
+        registry.register(_provider(**kwargs))  # type: ignore[arg-type]
+
+
+def test_provider_without_declaration_is_refused() -> None:
+    class NoInfo(Provider):
+        def handles(self, url: ValidatedUrl) -> bool:
+            return True
+
+    with pytest.raises(ProviderRegistrationError, match="no ProviderInfo"):
+        ProviderRegistry().register(NoInfo)
+
+
+# State, configuration and persistence
+
+
+def test_status_lists_capabilities_and_masks_nothing_before_configuration(
+    registry: ProviderRegistry,
+) -> None:
+    status = registry.status("video-site")
+    assert not status.enabled
+    assert not status.configured  # api_key is required
+    assert status.config is None
+    assert Capability.DOWNLOAD in status.capabilities
+    assert status.terms_url == "https://videos.example.com/terms"
+    assert status.limitations == ("No members-only videos.",)
+    assert [item.id for item in registry.statuses()] == ["video-site", "link-only", "any-url"]
+
+
+async def test_enable_requires_valid_configuration(registry: ProviderRegistry) -> None:
+    with pytest.raises(ProviderConfigError) as caught:
+        await registry.enable("video-site")
+    assert [error.location for error in caught.value.errors] == [("api_key",)]
+    assert not registry.status("video-site").enabled
+    with pytest.raises(ProviderDisabledError):
+        registry.get("video-site")
+
+
+async def test_configure_validates_without_echoing_values(registry: ProviderRegistry) -> None:
+    with pytest.raises(ProviderConfigError) as caught:
+        await registry.configure("video-site", {"api_key": "k", "page_size": 0, "typo": "secret"})
+    errors = {error.location: error.type for error in caught.value.errors}
+    assert errors == {("page_size",): "greater_than_equal", ("typo",): "extra_forbidden"}
+    assert "secret" not in repr(caught.value.errors)
+
+
+async def test_configure_enable_disable_and_persist(
+    registry: ProviderRegistry, store: InMemoryProviderStateStore
+) -> None:
+    status = await registry.configure("video-site", {**KEY, "page_size": 20})
+    assert status.configured
+    assert status.config == {"api_key": "**********", "page_size": 20}
+    assert store.states["video-site"].config == {"api_key": "k-123", "page_size": 20}
+    assert not store.states["video-site"].enabled
+
+    status = await registry.enable("video-site")
+    assert status.enabled
+    provider = registry.get("video-site")
+    assert isinstance(provider, VideoSiteProvider)
+    assert store.states["video-site"] == ProviderState(
+        provider_id="video-site",
+        enabled=True,
+        config={"api_key": "k-123", "page_size": 20},
+        updated_at=NOW,
+    )
+
+    await registry.configure("video-site", {"api_key": "k-456"})
+    assert registry.get("video-site") is not provider  # new configuration, new instance
+
+    await registry.disable("video-site")
+    assert not store.states["video-site"].enabled
+    with pytest.raises(ProviderDisabledError):
+        registry.get("video-site")
+
+
+async def test_enabled_by_default_needs_no_configuration(registry: ProviderRegistry) -> None:
+    assert registry.status("link-only").enabled
+    assert isinstance(registry.get("link-only"), LinkOnlyProvider)
+
+
+async def test_state_survives_a_restart(
+    store: InMemoryProviderStateStore, resolver: FakeResolver
+) -> None:
+    first = ProviderRegistry(store, resolver=resolver)
+    first.register(VideoSiteProvider)
+    first.register(LinkOnlyProvider)
+    await first.configure("video-site", KEY)
+    await first.enable("video-site")
+    await first.disable("link-only")
+
+    second = ProviderRegistry(store, resolver=resolver)
+    second.register(VideoSiteProvider)
+    second.register(LinkOnlyProvider)
+    await second.load()
+    assert second.status("video-site").enabled
+    assert second.status("video-site").config == {"api_key": "**********", "page_size": 50}
+    assert not second.status("link-only").enabled
+
+
+async def test_invalid_stored_configuration_disables_the_provider(
+    store: InMemoryProviderStateStore,
+) -> None:
+    store.states["video-site"] = ProviderState("video-site", True, {"page_size": 5}, NOW)
+    store.states["removed-plugin"] = ProviderState("removed-plugin", True, None, NOW)
+    registry = ProviderRegistry(store)
+    registry.register(VideoSiteProvider)
+    await registry.load()
+    assert not registry.status("video-site").enabled
+
+
+def test_unknown_provider(registry: ProviderRegistry) -> None:
+    with pytest.raises(UnknownProviderError):
+        registry.status("nope")
+    with pytest.raises(UnknownProviderError):
+        registry.get("nope")
+
+
+# Self-tests
+
+
+async def test_self_test_reports_configuration_problems(registry: ProviderRegistry) -> None:
+    result = await registry.test("video-site")
+    assert not result.passed
+    assert result.checks[0].name == "configuration"
+    assert result.checks[0].detail == "invalid: api_key"
+
+
+async def test_self_test_passes_and_fails(registry: ProviderRegistry) -> None:
+    await registry.configure("video-site", KEY)
+    assert (await registry.test("video-site")).passed  # works while disabled
+    await registry.configure("video-site", {"api_key": "revoked"})
+    result = await registry.test("video-site")
+    assert not result.passed
+    assert result.checks[0].detail == "key rejected"
+
+
+async def test_self_test_errors_and_timeouts_are_results() -> None:
+    registry = ProviderRegistry(self_test_timeout=0.05)
+    registry.register(BrokenSelfTestProvider)
+    registry.register(SlowSelfTestProvider)
+    broken = await registry.test("broken")
+    assert not broken.passed
+    assert broken.checks[0].detail == "error: RuntimeError"
+    assert "secret" not in broken.checks[0].detail
+    slow = await registry.test("slow")
+    assert not slow.passed
+    assert slow.checks[0].detail == "timed out"
+    assert SELF_TEST_TIMEOUT_SECONDS > 0.05
+
+
+# URL routing
+
+
+async def test_find_for_url_routes_to_the_matching_provider(registry: ProviderRegistry) -> None:
+    await registry.configure("video-site", KEY)
+    await registry.enable("video-site")
+    provider, url = registry.find_for_url("https://videos.example.com/watch?v=v1")
+    assert provider.info.id == "video-site"
+    assert url.url == "https://videos.example.com/watch?v=v1"
+    provider, _ = registry.find_for_url("https://media.example.org/programme/1")
+    assert provider.info.id == "link-only"
+
+
+async def test_disabled_providers_do_not_receive_urls(registry: ProviderRegistry) -> None:
+    with pytest.raises(NoProviderForUrlError):
+        registry.find_for_url("https://videos.example.com/watch?v=v1")
+
+
+async def test_provider_can_decline_a_url_on_its_host(registry: ProviderRegistry) -> None:
+    await registry.configure("video-site", KEY)
+    await registry.enable("video-site")
+    with pytest.raises(NoProviderForUrlError):
+        registry.find_for_url("https://videos.example.com/about")
+
+
+@pytest.mark.parametrize(
+    ("raw", "reason"),
+    [
+        ("http://127.0.0.1:6379/", UrlRejection.ADDRESS_NOT_ALLOWED),
+        ("http://169.254.169.254/latest/meta-data/", UrlRejection.ADDRESS_NOT_ALLOWED),
+        ("http://redis:6379/", UrlRejection.INTERNAL_HOST),
+        ("http://2130706433/", UrlRejection.AMBIGUOUS_HOST),
+        ("https://user:pw@media.example.org/", UrlRejection.CREDENTIALS),
+        ("https://media.example.org/\r\n", UrlRejection.INVALID),
+    ],
+)
+async def test_unsafe_urls_are_reported_as_unsafe(
+    registry: ProviderRegistry, raw: str, reason: UrlRejection
+) -> None:
+    await registry.enable("any-url")
+    with pytest.raises(UrlRejectedError) as caught:
+        registry.find_for_url(raw)
+    assert caught.value.reason is reason
+
+
+async def test_file_urls_have_no_provider(registry: ProviderRegistry) -> None:
+    await registry.enable("any-url")
+    with pytest.raises(NoProviderForUrlError):
+        registry.find_for_url("file:///etc/passwd")
+
+
+async def test_accept_url_checks_dns(registry: ProviderRegistry, resolver: FakeResolver) -> None:
+    await registry.enable("any-url")
+    accepted = await registry.accept_url("https://videos.example.com/file.mp4")
+    assert accepted.provider.info.id == "any-url"
+    assert str(accepted.addresses[0]) == "93.184.215.14"
+    for host in ("rebind.example.com", "metadata.example.com", "lan.example.com"):
+        with pytest.raises(UrlRejectedError) as caught:
+            await registry.accept_url(f"https://{host}/file.mp4")
+        assert caught.value.reason is UrlRejection.ADDRESS_NOT_ALLOWED
+
+
+async def test_local_provider_reaches_the_lan_but_not_the_host(resolver: FakeResolver) -> None:
+    registry = ProviderRegistry(resolver=resolver)
+    registry.register(LanProvider)
+    await registry.enable("lan")
+    accepted = await registry.accept_url("http://lan.example.com/movie.mkv")
+    assert [str(address) for address in accepted.addresses] == ["192.168.1.20"]
+    with pytest.raises(UrlRejectedError):
+        await registry.accept_url("http://127.0.0.1:5432/")
+
+
+# Capabilities and download decisions through the registry
+
+
+async def test_undeclared_capability_raises(registry: ProviderRegistry) -> None:
+    provider = registry.get("link-only")
+    url = validate_url("https://media.example.org/p", provider.info.url_policy)
+    item = await provider.resolve_item(url)
+    assert provider.external_link(item) == "https://media.example.org/p"
+    with pytest.raises(CapabilityNotSupportedError) as caught:
+        await provider.list_playlist(url)
+    assert caught.value.capability == "list_playlist"
+    with pytest.raises(CapabilityNotSupportedError):
+        await provider.list_formats(item)
+    with pytest.raises(CapabilityNotSupportedError):
+        await provider.list_subtitles(item)
+
+
+async def test_external_link_needs_the_capability(registry: ProviderRegistry) -> None:
+    await registry.enable("any-url")
+    provider = registry.get("any-url")
+    item = await provider.resolve_item(validate_url("https://a.example.com/x", UrlPolicy()))
+    with pytest.raises(CapabilityNotSupportedError):
+        provider.external_link(item)
+
+
+def _item(provider_id: str) -> RemoteItem:
+    return RemoteItem(
+        provider_id=provider_id,
+        external_id="1",
+        kind=ItemKind.VIDEO,
+        title="t",
+        url="https://videos.example.com/watch?v=1",
+    )
+
+
+@pytest.mark.parametrize(
+    ("provider_id", "basis", "permitted", "reason"),
+    [
+        ("link-only", RightsBasis.RIGHTS_HOLDER, False, DownloadReason.NO_DOWNLOAD_CAPABILITY),
+        ("video-site", None, False, DownloadReason.RIGHTS_BASIS_REQUIRED),
+        ("video-site", RightsBasis.WRITTEN_PERMISSION, True, DownloadReason.RIGHTS_BASIS),
+        ("any-url", RightsBasis.WRITTEN_PERMISSION, False, DownloadReason.RIGHTS_BASIS_REQUIRED),
+    ],
+)
+def test_download_decisions_follow_provider_rules(
+    registry: ProviderRegistry,
+    provider_id: str,
+    basis: RightsBasis | None,
+    permitted: bool,
+    reason: DownloadReason,
+) -> None:
+    decision = registry.decide_download(provider_id, _item(provider_id), rights_basis=basis)
+    assert (decision.permitted, decision.reason) == (permitted, reason)
+
+
+def test_download_decision_refuses_foreign_items(registry: ProviderRegistry) -> None:
+    with pytest.raises(ValueError, match="another provider"):
+        registry.decide_download("video-site", _item("any-url"), rights_basis=None)
+
+
+async def test_playlist_listing(registry: ProviderRegistry) -> None:
+    await registry.configure("video-site", KEY)
+    await registry.enable("video-site")
+    provider, url = registry.find_for_url("https://videos.example.com/playlist?list=pl1")
+    page = await provider.list_playlist(url)
+    assert [entry.external_id for entry in page.entries] == ["v1"]
+    assert page.next_cursor is None

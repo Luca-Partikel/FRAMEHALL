@@ -1,0 +1,393 @@
+"""Provider registry: register, enable, disable, configure and test providers.
+
+Provider classes are registered in code (and later by plugins). Their state
+(enabled, configuration) lives in a :class:`ProviderStateStore`; this module
+ships an in-memory store, and the PostgreSQL store follows once the database
+foundation (WP-B1) has landed. Only enabled providers serve requests, and a
+provider is enabled only with a valid configuration.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import time
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from typing import Any, Final, Protocol
+
+import structlog
+from pydantic import BaseModel, SecretBytes, SecretStr, ValidationError
+from pydantic_core import to_jsonable_python
+
+from framehall.sources.capabilities import (
+    Capability,
+    DownloadDecision,
+    RightsBasis,
+    decide_download,
+)
+from framehall.sources.errors import (
+    NoProviderForUrlError,
+    ProviderConfigError,
+    ProviderDisabledError,
+    ProviderRegistrationError,
+    UnknownProviderError,
+    UrlRejectedError,
+    UrlRejection,
+)
+from framehall.sources.models import RemoteItem
+from framehall.sources.provider import (
+    Provider,
+    ProviderConfig,
+    ProviderInfo,
+    SelfTestCheck,
+    validate_provider_class,
+)
+from framehall.sources.urls import (
+    IPAddress,
+    Resolver,
+    ValidatedUrl,
+    check_destination,
+    system_resolver,
+    validate_url,
+)
+
+log = structlog.get_logger(__name__)
+
+SELF_TEST_TIMEOUT_SECONDS: Final = 15.0
+
+# Rejections that only mean "this provider does not handle the URL". Any
+# other rejection is a problem with the URL itself and is reported as such.
+_NOT_MINE: Final = frozenset(
+    {
+        UrlRejection.SCHEME_NOT_ALLOWED,
+        UrlRejection.HOST_NOT_ALLOWED,
+        UrlRejection.PORT_NOT_ALLOWED,
+    }
+)
+
+
+@dataclass(frozen=True, slots=True)
+class ProviderState:
+    """Persisted state of one provider. ``config`` holds plain values,
+    including secrets, so stores must protect it at rest."""
+
+    provider_id: str
+    enabled: bool
+    config: Mapping[str, Any] | None
+    updated_at: datetime
+
+
+class ProviderStateStore(Protocol):
+    async def load_all(self) -> Mapping[str, ProviderState]: ...
+
+    async def save(self, state: ProviderState) -> None: ...
+
+
+class InMemoryProviderStateStore:
+    """State store for tests and for running without persistence."""
+
+    def __init__(self) -> None:
+        self.states: dict[str, ProviderState] = {}
+
+    async def load_all(self) -> Mapping[str, ProviderState]:
+        return dict(self.states)
+
+    async def save(self, state: ProviderState) -> None:
+        self.states[state.provider_id] = state
+
+
+@dataclass(frozen=True, slots=True)
+class ProviderStatus:
+    """What administrators see about a provider. Secrets are masked."""
+
+    id: str
+    name: str
+    description: str
+    capabilities: tuple[Capability, ...]
+    enabled: bool
+    configured: bool
+    config: Mapping[str, Any] | None
+    terms_url: str | None
+    limitations: tuple[str, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class ProviderTestResult:
+    provider_id: str
+    passed: bool
+    checks: tuple[SelfTestCheck, ...]
+    duration_ms: int
+
+
+@dataclass(frozen=True, slots=True)
+class AcceptedUrl:
+    """A URL a provider accepted, with the addresses to connect to."""
+
+    provider: Provider
+    url: ValidatedUrl
+    addresses: tuple[IPAddress, ...]
+
+
+@dataclass(slots=True)
+class _Entry:
+    cls: type[Provider]
+    info: ProviderInfo
+    enabled: bool
+    config: ProviderConfig | None
+    instance: Provider | None = None
+
+
+def _plain_values(value: Any) -> Any:
+    """Configuration as storable data, with secrets unwrapped."""
+    if isinstance(value, BaseModel):
+        return {name: _plain_values(getattr(value, name)) for name in type(value).model_fields}
+    if isinstance(value, SecretStr | SecretBytes):
+        return _plain_values(value.get_secret_value())
+    if isinstance(value, Mapping):
+        return {str(key): _plain_values(item) for key, item in value.items()}
+    if isinstance(value, list | tuple | set | frozenset):
+        return [_plain_values(item) for item in value]
+    return to_jsonable_python(value)
+
+
+class ProviderRegistry:
+    def __init__(
+        self,
+        store: ProviderStateStore | None = None,
+        *,
+        resolver: Resolver = system_resolver,
+        clock: Callable[[], datetime] = lambda: datetime.now(UTC),
+        self_test_timeout: float = SELF_TEST_TIMEOUT_SECONDS,
+    ) -> None:
+        self._store: ProviderStateStore = store or InMemoryProviderStateStore()
+        self._resolver = resolver
+        self._clock = clock
+        self._self_test_timeout = self_test_timeout
+        self._entries: dict[str, _Entry] = {}
+        self._lock = asyncio.Lock()
+
+    # Registration and state
+
+    def register(self, cls: type[Provider]) -> None:
+        """Register a provider class. Raises if it is inconsistent or a duplicate."""
+        info = validate_provider_class(cls)
+        if info.id in self._entries:
+            msg = f"provider {info.id!r} is already registered"
+            raise ProviderRegistrationError(msg)
+        self._entries[info.id] = _Entry(
+            cls=cls, info=info, enabled=info.enabled_by_default, config=None
+        )
+
+    async def load(self) -> None:
+        """Apply persisted state. Invalid stored configuration disables the provider."""
+        async with self._lock:
+            states = await self._store.load_all()
+            for provider_id, state in states.items():
+                entry = self._entries.get(provider_id)
+                if entry is None:
+                    log.warning("source_provider_state_without_provider", provider=provider_id)
+                    continue
+                config: ProviderConfig | None = None
+                if state.config is not None:
+                    try:
+                        config = entry.info.config_model.model_validate(state.config)
+                    except ValidationError as error:
+                        log.error(
+                            "source_provider_stored_config_invalid",
+                            provider=provider_id,
+                            fields=[list(item["loc"]) for item in error.errors()],
+                        )
+                        entry.enabled = False
+                        entry.config = None
+                        entry.instance = None
+                        continue
+                entry.config = config
+                entry.enabled = state.enabled
+                entry.instance = None
+
+    def _entry(self, provider_id: str) -> _Entry:
+        entry = self._entries.get(provider_id)
+        if entry is None:
+            raise UnknownProviderError(provider_id)
+        return entry
+
+    def _effective_config(self, entry: _Entry) -> ProviderConfig:
+        if entry.config is not None:
+            return entry.config
+        try:
+            return entry.info.config_model()
+        except ValidationError as error:
+            raise ProviderConfigError.from_validation_error(entry.info.id, error) from None
+
+    async def _persist(self, entry: _Entry) -> None:
+        await self._store.save(
+            ProviderState(
+                provider_id=entry.info.id,
+                enabled=entry.enabled,
+                config=None if entry.config is None else _plain_values(entry.config),
+                updated_at=self._clock(),
+            )
+        )
+
+    async def enable(self, provider_id: str) -> ProviderStatus:
+        async with self._lock:
+            entry = self._entry(provider_id)
+            config = self._effective_config(entry)
+            entry.enabled = True
+            entry.instance = entry.cls(config)
+            await self._persist(entry)
+        log.info("source_provider_enabled", provider=provider_id)
+        return self.status(provider_id)
+
+    async def disable(self, provider_id: str) -> ProviderStatus:
+        async with self._lock:
+            entry = self._entry(provider_id)
+            entry.enabled = False
+            entry.instance = None
+            await self._persist(entry)
+        log.info("source_provider_disabled", provider=provider_id)
+        return self.status(provider_id)
+
+    async def configure(self, provider_id: str, values: Mapping[str, Any]) -> ProviderStatus:
+        """Replace the provider's configuration after validating it."""
+        async with self._lock:
+            entry = self._entry(provider_id)
+            try:
+                config = entry.info.config_model.model_validate(dict(values))
+            except ValidationError as error:
+                raise ProviderConfigError.from_validation_error(provider_id, error) from None
+            entry.config = config
+            entry.instance = entry.cls(config) if entry.enabled else None
+            await self._persist(entry)
+        log.info("source_provider_configured", provider=provider_id)
+        return self.status(provider_id)
+
+    # Queries
+
+    def status(self, provider_id: str) -> ProviderStatus:
+        entry = self._entry(provider_id)
+        try:
+            config: ProviderConfig | None = self._effective_config(entry)
+        except ProviderConfigError:
+            config = None
+        info = entry.info
+        return ProviderStatus(
+            id=info.id,
+            name=info.name,
+            description=info.description,
+            capabilities=tuple(sorted(info.capabilities)),
+            enabled=entry.enabled,
+            configured=config is not None,
+            config=None if config is None else config.model_dump(mode="json"),
+            terms_url=info.terms_url,
+            limitations=info.limitations,
+        )
+
+    def statuses(self) -> list[ProviderStatus]:
+        return [self.status(provider_id) for provider_id in self._entries]
+
+    def get(self, provider_id: str) -> Provider:
+        """The configured instance of an enabled provider."""
+        entry = self._entry(provider_id)
+        if not entry.enabled:
+            raise ProviderDisabledError(provider_id)
+        if entry.instance is None:
+            entry.instance = entry.cls(self._effective_config(entry))
+        return entry.instance
+
+    def _enabled(self) -> list[Provider]:
+        providers: list[Provider] = []
+        for provider_id, entry in self._entries.items():
+            if not entry.enabled:
+                continue
+            try:
+                providers.append(self.get(provider_id))
+            except ProviderConfigError:
+                log.warning("source_provider_enabled_without_valid_config", provider=provider_id)
+        return providers
+
+    def find_for_url(self, raw_url: str) -> tuple[Provider, ValidatedUrl]:
+        """The first enabled provider (in registration order) that accepts ``raw_url``.
+
+        Raises :class:`UrlRejectedError` when the URL itself is unsafe or invalid,
+        and :class:`NoProviderForUrlError` when it is fine but nobody handles it.
+        """
+        problem: UrlRejectedError | None = None
+        for provider in self._enabled():
+            try:
+                url = validate_url(raw_url, provider.info.url_policy)
+            except UrlRejectedError as rejection:
+                if rejection.reason not in _NOT_MINE and problem is None:
+                    problem = rejection
+                continue
+            if provider.handles(url):
+                return provider, url
+        if problem is not None:
+            raise problem
+        raise NoProviderForUrlError
+
+    async def accept_url(self, raw_url: str) -> AcceptedUrl:
+        """:meth:`find_for_url` plus the DNS check of the destination."""
+        provider, url = self.find_for_url(raw_url)
+        addresses = await check_destination(url, provider.info.url_policy, resolver=self._resolver)
+        return AcceptedUrl(provider=provider, url=url, addresses=addresses)
+
+    def decide_download(
+        self,
+        provider_id: str,
+        item: RemoteItem,
+        *,
+        rights_basis: RightsBasis | None,
+        now: datetime | None = None,
+    ) -> DownloadDecision:
+        info = self._entry(provider_id).info
+        if item.provider_id != provider_id:
+            msg = "item belongs to another provider"
+            raise ValueError(msg)
+        return decide_download(
+            capabilities=info.capabilities,
+            rules=info.download_rules,
+            item=item,
+            rights_basis=rights_basis,
+            now=now or self._clock(),
+        )
+
+    # Testing
+
+    async def test(self, provider_id: str) -> ProviderTestResult:
+        """Run the provider's self-test with its current or default configuration.
+
+        Works for disabled providers too, so administrators can test before
+        enabling. Failures are reported in the result, not raised.
+        """
+        entry = self._entry(provider_id)
+        started = time.monotonic()
+        checks: list[SelfTestCheck] = []
+        try:
+            config = self._effective_config(entry)
+        except ProviderConfigError as error:
+            fields = ", ".join(".".join(map(str, item.location)) for item in error.errors)
+            checks.append(SelfTestCheck("configuration", passed=False, detail=f"invalid: {fields}"))
+        else:
+            checks.extend(await self._run_self_test(entry.cls(config)))
+        duration_ms = int((time.monotonic() - started) * 1000)
+        passed = bool(checks) and all(check.passed for check in checks)
+        log.info("source_provider_tested", provider=provider_id, passed=passed)
+        return ProviderTestResult(
+            provider_id=provider_id, passed=passed, checks=tuple(checks), duration_ms=duration_ms
+        )
+
+    async def _run_self_test(self, provider: Provider) -> Sequence[SelfTestCheck]:
+        provider_id = provider.info.id
+        try:
+            async with asyncio.timeout(self._self_test_timeout):
+                return list(await provider.self_test())
+        except TimeoutError:
+            log.warning("source_provider_self_test_timeout", provider=provider_id)
+            return [SelfTestCheck("self_test", passed=False, detail="timed out")]
+        except Exception as error:
+            log.warning("source_provider_self_test_failed", provider=provider_id, exc_info=True)
+            return [
+                SelfTestCheck("self_test", passed=False, detail=f"error: {type(error).__name__}")
+            ]
