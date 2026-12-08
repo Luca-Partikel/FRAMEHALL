@@ -118,9 +118,14 @@ class Settings(BaseSettings):
             raise ValueError(msg)
         return value
 
-    def session_max_age(self, platform: str) -> timedelta:
-        """Absolute lifetime of a new session for a client ``platform`` ("web" or an app)."""
-        if platform == "web":
+    def session_max_age(self, platform: str, *, cookies: bool) -> timedelta:
+        """Absolute lifetime of a new session.
+
+        Apps holding bearer tokens get the app lifetime; a session in browser
+        cookies always gets the web lifetime, whatever platform the client
+        claims (the platform is only a hint the client sends).
+        """
+        if cookies or platform == "web":
             return timedelta(days=self.session_max_age_web_days)
         return timedelta(days=self.session_max_age_app_days)
 

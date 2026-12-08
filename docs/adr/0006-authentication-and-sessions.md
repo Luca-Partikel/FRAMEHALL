@@ -40,15 +40,19 @@
   attacker elsewhere cannot lock the owner out); client IP from proxy headers
   only when the proxy is in `FRAMEHALL_TRUSTED_PROXIES`.
 - **Password policy:** 12–256 characters, 15 for SUPERADMIN and ADMIN; no
-  username, server name or product name in the password, and not on a
-  bundled list of common passwords. Passwords chosen by someone else
+  username, server name or product name in the password, not on a bundled
+  list of common passwords (also not with digits or symbols around it), no
+  repeated short unit and no run along the alphabet, the digits or a
+  keyboard row. Passwords chosen by someone else
   (administrator, recovery command) are temporary and must be changed
   before the account can do anything else.
-- **Sensitive operations** (creating or promoting administrators, later
+- **Sensitive operations** (creating or promoting administrators, resetting
+  an administrator's password or enabling an administrator again, later
   security settings, storage roots and provider credentials) need the
   password entered in the same session within 10 minutes.
 - **Session lifetime:** besides the rotating refresh token, every session
-  has an absolute end (default 90 days for browsers, 365 days for apps).
+  has an absolute end (default 90 days for browsers and any session kept in
+  cookies, 365 days for apps holding bearer tokens).
 - **Recovery:** `framehall users reset-password` on the server host sets a
   temporary password when nobody who could reset it can sign in.
 
@@ -74,3 +78,6 @@ child restrictions are straightforward and enforced server-side.
   re-authentication for sensitive operations, absolute session lifetime,
   host recovery command and NFKC case-folded usernames, as Security's review
   of WP-B2 required (AUTH_REQUIREMENTS PW-5 to PW-8, SE-2, SE-7, AC-1).
+  After Security's review of WP-B3: derived weak passwords, re-authentication
+  for taking over administrator accounts, and the browser lifetime for every
+  cookie session.

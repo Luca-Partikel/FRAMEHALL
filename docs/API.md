@@ -150,16 +150,19 @@ Implemented in WP-B2 (ADR-0006). Tokens never appear in URLs.
 - Clients should refresh when a request fails with `401 token_expired`.
 - **Absolute lifetime:** a session ends at `expires_at` however often it
   refreshes, by default 90 days after sign-in for browsers and 365 days for
-  apps (`FRAMEHALL_SESSION_MAX_AGE_WEB_DAYS`, `..._APP_DAYS`). Token expiries
-  never pass it; afterwards the user signs in again.
+  apps (`FRAMEHALL_SESSION_MAX_AGE_WEB_DAYS`, `..._APP_DAYS`). A session kept
+  in cookies (`use_cookies: true`) always gets the browser lifetime, whatever
+  `platform` the client names. Token expiries never pass it; afterwards the
+  user signs in again.
 - **Temporary passwords:** when someone else chose the password (an
   administrator created the account or reset its password, or the host
   recovery command ran), `user.password_change_required` is `true`. The
   account can then only read `GET /auth/me`, sign out and change its
   password with `POST /auth/password`; every other endpoint answers
   `403 password_change_required`.
-- **Re-authentication:** creating or promoting administrators needs the
-  password entered in the same session within the last 10 minutes (sign-in,
+- **Re-authentication:** creating or promoting administrators, and resetting
+  the password of an ADMIN or SUPERADMIN account or enabling one again, needs
+  the password entered in the same session within the last 10 minutes (sign-in,
   password change or `POST /auth/reauthenticate`); otherwise the request
   fails with `403 reauthentication_required`. Refreshing does not renew it.
 
@@ -271,9 +274,14 @@ with the same token), `422 validation_error`, `422 weak_password`,
 Passwords have 12 to 256 characters; SUPERADMIN and ADMIN accounts need at
 least 15. A password must not contain the username, the server name (when it
 has 4 or more characters) or the word "framehall", and must not be on the
-bundled list of 10,000 common passwords. Comparisons are case-insensitive
-and use Unicode NFKC normalisation. Violations fail with
-`422 weak_password`; the `detail` says which rule failed.
+bundled list of 10,000 common passwords, also not with digits, spaces or
+symbols before or after it (`Password1234!`). It must not repeat a unit of up
+to 4 characters or a common password (`abcabcabcabcabc`, `passwordpassword`),
+and fewer than 60 % of its neighbouring characters may step along the alphabet,
+the digits or a keyboard row (`123456789012345`, `poiuytrewq0987`).
+Comparisons are case-insensitive and use Unicode NFKC normalisation.
+Violations fail with `422 weak_password`; the `detail` says which rule
+failed.
 
 Usernames are NFKC-normalised and case-folded before they are checked or
 looked up, so `Anna` and full-width `Ａｎｎａ` are the same account.
@@ -392,8 +400,10 @@ One account. `404 user_not_found`.
 
 Any of `role`, `disabled` (`true` signs out every session of the account),
 `password` (a temporary password; signs out every session). `200` with the
-account. Promoting to ADMIN or SUPERADMIN needs a recent password entry.
-Errors: `403 cannot_manage_user`, `403 role_not_assignable`,
+account. Promoting to ADMIN or SUPERADMIN, and resetting the password of an
+ADMIN or SUPERADMIN account or enabling one again, needs a recent password
+entry. A new password is checked and hashed first; all checks then run again
+on the locked account. Errors: `403 cannot_manage_user`, `403 role_not_assignable`,
 `403 reauthentication_required`, `404 user_not_found`,
 `409 last_superadmin` (the last active SUPERADMIN cannot be demoted or
 disabled), `409 own_account` (nobody disables their own account or resets
