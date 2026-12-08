@@ -80,3 +80,30 @@ class NoStoreMiddleware:
             await send(message)
 
         await self.app(scope, receive, send_with_cache_control)
+
+
+class SecurityHeadersMiddleware:
+    """Headers every HTTP response of Core carries unless it sets its own.
+
+    ``nosniff`` keeps browsers from reading a response as another type than
+    the one sent (FILE-06); ``X-Frame-Options`` keeps other sites from framing
+    Core's pages (WEB-03). Studio responses add their full policy
+    (framehall.studio).
+    """
+
+    def __init__(self, app: ASGIApp) -> None:
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+
+        async def send_with_headers(message: Message) -> None:
+            if message["type"] == "http.response.start":
+                headers = MutableHeaders(scope=message)
+                headers.setdefault("X-Content-Type-Options", "nosniff")
+                headers.setdefault("X-Frame-Options", "DENY")
+            await send(message)
+
+        await self.app(scope, receive, send_with_headers)

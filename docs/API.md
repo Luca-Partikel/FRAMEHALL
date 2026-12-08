@@ -16,6 +16,9 @@ OpenAPI document is the authoritative contract.
   additive changes (new endpoints, new optional fields) stay in `v1`.
 - Health endpoints live outside the versioned API: `/health/live` and
   `/health/ready`.
+- Every other path belongs to the Studio web app when Core serves it (see
+  [Studio pages](#studio-pages)); an unknown path under `/api` or `/health`
+  stays a JSON `404`.
 
 ### OpenAPI
 
@@ -334,6 +337,28 @@ status of each check.
 - `200 OK` when every check passes.
 - `503 Service Unavailable` when at least one check fails; the body names the
   failing checks. No connection strings or credentials are included.
+
+### Studio pages
+
+When `FRAMEHALL_STUDIO_DIR` names the built Studio (the server image sets
+it), Core serves it from `/`. Core reads the folder once when it starts,
+regular files only (no links, no hidden names), and does not start without
+its `index.html`. Unset, Core serves only `/api` and `/health`.
+
+- `GET`/`HEAD` of a file answers it; files under `/assets/` (hashed names)
+  with `Cache-Control: public, max-age=31536000, immutable`, all others with
+  `no-cache`, an `ETag` and `304` for `If-None-Match`. One `Range` per
+  request answers `206` (the intro videos need it in Safari).
+- Any other path outside `/api` and `/health` answers `index.html`, so the
+  Studio's own addresses work when reloaded. A missing file under
+  `/assets/` is a `404`, so a page from an older release fails instead of
+  reading HTML as a script. Other methods answer `405`.
+- Studio responses carry `Content-Security-Policy` (only this origin; no
+  inline scripts; one inline style of React Aria by its hash; no framing),
+  `Referrer-Policy: same-origin`, `Cross-Origin-Opener-Policy: same-origin`,
+  `Permissions-Policy` and `X-Frame-Options: DENY`. Every response of Core
+  carries `X-Content-Type-Options: nosniff` and `X-Frame-Options: DENY`
+  unless it sets its own.
 
 ### `GET /api/v1/system/info`
 
