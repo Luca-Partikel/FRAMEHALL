@@ -44,3 +44,6 @@ PLAYBACK_SESSION_ENDED = "playback.session.ended"
 # account's sockets where that profile is active); ``data``: ``download_id``,
 # ``state``, ``progress``.
 DOWNLOAD_UPDATED = "download.updated"
+# The server settings changed (to every signed-in socket); ``data``:
+# ``version``, ``settings`` (names of the settings whose value changed).
+SETTINGS_UPDATED = "settings.updated"

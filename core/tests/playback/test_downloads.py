@@ -19,6 +19,7 @@ from framehall.offline import service as downloads_service
 from framehall.offline.models import OfflineDownload
 from framehall.offline.service import content_disposition
 from framehall.profiles.models import Profile
+from framehall.server.models import ServerSettingsRecord
 from framehall.users.models import User, UserRole
 from tests.accounts import UserFactory, bearer, login
 from tests.playback.conftest import Movies, Sessions, select_profile
@@ -367,3 +368,25 @@ async def test_deleting_the_version_removes_its_downloads(
 )
 def test_the_file_name_header_is_safe(name: str, expected: str) -> None:
     assert content_disposition(name) == expected
+
+
+async def test_the_server_settings_decide_who_may_download(
+    client: httpx.AsyncClient, viewer: dict[str, str], movies: Movies, sessions: Sessions
+) -> None:
+    await select_profile(client, viewer)
+    body = (await _create(client, viewer, item_id=str(movies.alien))).json()
+    async with sessions() as db:
+        await db.execute(
+            update(ServerSettingsRecord).values(document={"download_roles": ["admin"]})
+        )
+        await db.commit()
+    for response in (
+        await _create(client, viewer, item_id=str(movies.hook)),
+        await client.get(body["url"], headers=viewer),
+    ):
+        assert (response.status_code, response.json()["code"]) == (403, "downloads_not_allowed")
+    # What the profile has stays listed, and it can forget it.
+    assert [
+        item["id"] for item in (await client.get(DOWNLOADS, headers=viewer)).json()["items"]
+    ] == [body["id"]]
+    assert (await client.delete(f"{DOWNLOADS}/{body['id']}", headers=viewer)).status_code == 204

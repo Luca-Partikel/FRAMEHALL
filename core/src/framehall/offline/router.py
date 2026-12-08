@@ -33,6 +33,7 @@ from framehall.media import (
 from framehall.offline import service
 from framehall.offline.schemas import DownloadCreate, DownloadOut
 from framehall.profiles.restrictions import restriction_for
+from framehall.server import settings as server_settings
 
 router = APIRouter(prefix="/downloads", tags=["downloads"])
 
@@ -47,23 +48,36 @@ def _problems(*codes: int) -> dict[int | str, dict[str, Any]]:
     }
 
 
+async def _ensure_allowed(db: AsyncSession, principal: Principal, request: Request) -> None:
+    """The server setting ``download_roles`` (WP-B7) allows the caller's role."""
+    if not await server_settings.downloads_allowed(db, request.app.state.settings, principal.role):
+        raise service.DownloadsNotAllowedError
+
+
 @router.post(
     "",
     status_code=status.HTTP_201_CREATED,
     summary="Download an item for offline use",
     description="`original` is the library file itself and is `ready` at once. The same "
     "item, version, quality and device name again answer `200` with the existing download. "
-    "`409 profile_required` without an active profile; `409 download_limit_reached` beyond "
+    "`403 downloads_not_allowed` when the server settings turn downloads off for the "
+    "caller's role; `409 profile_required` without an active profile; "
+    "`409 download_limit_reached` beyond "
     f"{service.MAX_DOWNLOADS_PER_PROFILE} per profile; `501 not_implemented` for "
     "transcoded qualities until the server makes download copies.",
     responses={
         200: {"model": DownloadOut, "description": "The existing download."},
-        **_problems(401, 404, 409, 422, 501),
+        **_problems(401, 403, 404, 409, 422, 501),
     },
 )
 async def create_offline_download(
-    body: DownloadCreate, principal: CurrentPrincipal, db: DbSession, response: Response
+    body: DownloadCreate,
+    principal: CurrentPrincipal,
+    db: DbSession,
+    request: Request,
+    response: Response,
 ) -> DownloadOut:
+    await _ensure_allowed(db, principal, request)
     restriction = await restriction_for(db, principal)
     download, version, created = await service.create_download(db, principal, restriction, body)
     await db.commit()
@@ -127,12 +141,13 @@ async def delete_offline_download(
     description="Send the bearer header. One `Range` per request (several ranges get the "
     "whole file) and `If-Range` with the `ETag` resume an interrupted download; "
     "`Content-Disposition: attachment` names the file. `HEAD` answers the same headers. "
-    f"`429 download_busy` beyond {service.FILES_PER_ACCOUNT} files at once per account.",
+    f"`429 download_busy` beyond {service.FILES_PER_ACCOUNT} files at once per account; "
+    "`403 downloads_not_allowed` as for creating.",
     response_class=FileResponse,
     responses={
         200: {"content": {"application/octet-stream": {}}, "description": "The file."},
         206: {"description": "The requested range."},
-        **_problems(401, 404, 409, 416, 429),
+        **_problems(401, 403, 404, 409, 416, 429),
     },
 )
 async def get_offline_download_file(
@@ -151,6 +166,7 @@ async def head_offline_download_file(
 async def _file(
     download_id: uuid.UUID, principal: Principal, db: AsyncSession, request: Request
 ) -> MediaFileResponse:
+    await _ensure_allowed(db, principal, request)
     restriction = await restriction_for(db, principal)
     settings: Settings = request.app.state.settings
     found = await service.download_file(db, principal, restriction, download_id)

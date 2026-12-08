@@ -50,6 +50,7 @@ from framehall.auth.schemas import (
 from framehall.auth.setup import setup_required
 from framehall.config import Settings
 from framehall.db.session import get_session
+from framehall.server import settings as server_settings
 
 DbSession = Annotated[AsyncSession, Depends(get_session)]
 Limiter = Annotated[RateLimiter, Depends(get_rate_limiter)]
@@ -260,7 +261,7 @@ async def post_password(
         current_password=body.current_password,
         new_password=body.new_password,
         origin=_origin(request),
-        server_name=settings.server_name,
+        server_name=await server_settings.server_name(db, settings),
     )
 
 

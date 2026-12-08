@@ -107,15 +107,16 @@ security and column grants for the downloader's role) and `36e6d6cb4379`
 (profile pictures), `e6f674e4b4e9` (search: folded titles and names),
 `4c1f7e2a9b35` (WP-S9, the Source Manager's tasks), `f70518fad691`
 (the downloader's role writes only the job types of the `sources` queue),
-`eab9acf876fe` (offline downloads) and `a5622a78d6b9` (WP-S6,
-subscriptions). All ids are UUIDv7, all
-timestamps `timestamptz`.
+`eab9acf876fe` (offline downloads), `a5622a78d6b9` (WP-S6,
+subscriptions) and `c1659ccb0a5b` (server settings). All ids are UUIDv7,
+all timestamps `timestamptz`.
 
 ### `server_instance`
 
 The identity of this server: exactly one row, created by the migration
 itself, so every migrated database has a server id. Clients will use it to
-recognise a server when its address changes (exposed by WP-B7).
+recognise a server when its address changes (`server_id` in
+`GET /api/v1/system/diagnostics`).
 
 | Column | Type | Notes |
 | --- | --- | --- |
@@ -125,6 +126,24 @@ recognise a server when its address changes (exposed by WP-B7).
 
 Code: `framehall.server.models.ServerInstance`,
 `framehall.server.instance.get_server_id()`.
+
+### `server_settings`
+
+The settings administrators change while the server runs (WP-B7): exactly
+one row, created by its migration with version 1 and no setting set.
+
+| Column | Type | Notes |
+| --- | --- | --- |
+| `id` | uuid | |
+| `singleton` | boolean | Always `true`; unique and checked, so a second row is rejected |
+| `version` | integer | At least 1; grows by one with every change. `PATCH /api/v1/settings` sends the version it is based on (optimistic concurrency) and locks the row while it changes it |
+| `document` | jsonb | JSON object (checked) with only the settings an administrator set, by name. A missing setting has its default. Values this version cannot read stay stored and are ignored |
+| `updated_by` | uuid, null | Who changed it last. No foreign key, like the audit log: the account may be deleted later |
+| `created_at`, `updated_at` | timestamptz | |
+
+Code: `framehall.server.models.ServerSettingsRecord`,
+`framehall.server.settings` (names, types and defaults of the settings).
+The downloader's role has no privileges on it.
 
 ### `users`
 
@@ -216,7 +235,7 @@ session whenever it refreshes again.
 
 Append-only record of security-relevant actions, written with
 `framehall.server.audit.record_audit_event()` in the same transaction as the
-change it describes. The audit log API is WP-B7.
+change it describes. SUPERADMINs read it with `GET /api/v1/audit` (WP-B7).
 
 | Column | Type | Notes |
 | --- | --- | --- |
@@ -740,7 +759,7 @@ detail here when its migration lands.
 | Group | Tables | Work package |
 | --- | --- | --- |
 | Identity | `users`, `profiles`, `auth_sessions`, `auth_rotated_refresh_tokens`, `audit_events` (implemented), `devices` | B1–B4 |
-| Server | `server_instance` (implemented), `server_settings` | B1, B7 |
+| Server | `server_instance`, `server_settings` (implemented) | B1, B7 |
 | Jobs | `jobs`, `job_events` (implemented) | B5 |
 | Library | `libraries`, `library_roots`, `media_items`, `media_versions`, `item_artwork`, `people`, `item_people`, `item_ratings` (implemented), `collections` | B9–B14, M6 |
 | Playback | `watch_progress`, `playback_sessions`, `media_version_keyframes`, `watchlist_entries` (implemented) | B10, M7 |
