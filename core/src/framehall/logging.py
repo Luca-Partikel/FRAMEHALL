@@ -4,6 +4,10 @@ Application code logs with ``structlog.get_logger()``. Standard-library
 loggers (Uvicorn, SQLAlchemy, Alembic) are routed through the same processors
 so every line has the same format. Values under sensitive keys are masked
 before rendering.
+
+The HTTP client loggers stay at WARNING whatever the log level: httpx logs
+every request with its full URL inside the message, where the masking cannot
+see it, and URLs can carry API keys or signed download tokens.
 """
 
 from __future__ import annotations
@@ -32,6 +36,8 @@ _SENSITIVE_PARTS = (
     "credential",
     "netrc",
 )
+# Loggers that write request URLs into their messages; held at WARNING.
+URL_LOGGERS = ("httpx", "httpcore")
 
 
 def _is_key_name(lowered: str) -> bool:
@@ -116,6 +122,8 @@ def configure_logging(settings: Settings) -> None:
         uvicorn_logger = logging.getLogger(name)
         uvicorn_logger.handlers = []
         uvicorn_logger.propagate = True
+    for name in URL_LOGGERS:
+        logging.getLogger(name).setLevel(logging.WARNING)
 
 
 def bind_request_context(context: MutableMapping[str, Any]) -> None:
