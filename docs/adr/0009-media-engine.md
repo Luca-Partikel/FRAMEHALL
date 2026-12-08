@@ -10,9 +10,16 @@
   are invoked as argument lists (never through a shell) with timeouts, and
   their versions are recorded in diagnostics.
 - A pure, unit-tested **playback decision** function maps (media streams,
-  client capabilities, user/server limits) to one of: Direct Play, Direct
-  Stream (remux into a supported container, codecs copied), Transcode (video
-  and/or audio), with reasons. Direct Play is preferred whenever supported.
+  client capabilities, user/server limits) to one of four modes, with
+  reasons, preferring the cheapest that works:
+  - **Direct Play**: the original file over HTTP range requests.
+  - **Remux**: all selected streams copied into HLS fMP4 (container, MP4
+    sample entry or audio track choice is the only problem).
+  - **Direct Stream**: video copied, audio re-encoded.
+  - **Transcode**: video re-encoded (for audio-only files: the audio),
+    including HDR tone mapping, quality limits and burned-in subtitles.
+  Text subtitles are delivered as separate WebVTT/ASS files and never force
+  a transcode; image subtitles are embedded during Direct Play or burned in.
 - Direct Play is served by Core with HTTP range requests on the original file
   (read-only, path validated against library roots).
 - Adaptive streaming uses HLS with fMP4 segments; transcode sessions are jobs
