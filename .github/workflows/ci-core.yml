@@ -55,6 +55,8 @@ jobs:
     env:
       FRAMEHALL_TEST_DATABASE_URL: postgresql+asyncpg://framehall:framehall@127.0.0.1:5432/framehall
       FRAMEHALL_TEST_REDIS_URL: redis://127.0.0.1:6379/15
+      # Media tests need FFmpeg/FFprobe; fail instead of skipping when they are missing.
+      FRAMEHALL_TEST_REQUIRE_MEDIA_TOOLS: "1"
     steps:
       - name: Check out
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -63,6 +65,12 @@ jobs:
 
       - name: Set up uv
         uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+
+      - name: Install FFmpeg
+        run: |
+          sudo apt-get update
+          sudo apt-get install --no-install-recommends -y ffmpeg
+          ffprobe -version | head -n 1
 
       - name: Install
         run: uv sync --locked
