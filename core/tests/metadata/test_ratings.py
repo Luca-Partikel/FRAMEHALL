@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import pytest
 
-from framehall.metadata import age_from_certification
+from framehall.metadata import age_from_certification, read_nfo
 
 
 @pytest.mark.parametrize(
@@ -41,9 +41,19 @@ from framehall.metadata import age_from_certification
         ("99", None, None),
         ("X" * 50, None, None),
         ("Mars:12", None, None),
+        ("1\u00b2", "DE", None),
+        ("DE:1\u00b2", None, None),
+        ("\u0663", None, None),
+        ("\uff11\uff12", None, None),
     ],
 )
 def test_age_from_certification(
     certification: str | None, country: str | None, expected: int | None
 ) -> None:
     assert age_from_certification(certification, country) == expected
+
+
+def test_nfo_with_non_ascii_digits_in_the_rating() -> None:
+    parsed = read_nfo("<movie><mpaa>DE:1\u00b2</mpaa></movie>".encode())
+    assert parsed is not None
+    assert parsed.age_rating is None
