@@ -111,3 +111,26 @@ changes.
   icons.
 - Source Manager: the SSRF-safe HTTP client and JSON limits are part of the
   module's public interface for other modules.
+- Metadata: file and folder name parser, NFO reader and sidecar subtitle
+  names, matching at TMDB (with the administrator's own key) and TVmaze,
+  and an opt-in IMDb ratings import (`docs/metadata/`).
+- Intro, recap and credits markers from chapter names and audio
+  fingerprints, computed on the server only.
+- Media Engine: library files opened at use time with Direct Play byte
+  ranges, keyframes read from MP4 and Matroska indexes, HLS runs that
+  restart after a seek with keyframe pieces, and the worker side of HLS
+  streams with progress and stall detection.
+- Libraries with checked roots and a folder picker, library scans into
+  items and versions, item browsing, metadata edits, watch progress and
+  the home rows (continue watching, next up, recently added).
+- Playback sessions: start, progress and stop, with limits per account and
+  server and stream tokens that are masked in every log line.
+- Production stack: worker, transcoder and downloader services for
+  background jobs, FFmpeg runs and Source Manager jobs; the media folder is
+  mounted read-only, and only the downloader reaches the internet.
+- Installer: the root certificate's short fingerprint for TVs, and the
+  steps to replace the internal root after its key leaks.
+- Studio: the profile hall, with the intro playing into it, profiles that
+  open as doors and the PIN entry beside the chosen profile.
+- Threat model version 2: every status checked against `main`, and two new
+  risks (FILE-07 library folder content, CONT-06 tool process credentials).
