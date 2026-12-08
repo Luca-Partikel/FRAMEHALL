@@ -230,7 +230,12 @@ def _check_docker(report: SystemReport) -> list[Finding]:
             )
         ]
     found = [
-        Finding(severity=Severity.ERROR, topic=Topic.DOCKER, message=_sentence(problem))
+        Finding(
+            severity=Severity.ERROR,
+            topic=Topic.DOCKER,
+            message=_sentence(problem),
+            hint=_engine_hint(docker.source) if problem.startswith("Docker Engine ") else "",
+        )
         for problem in docker.problems
     ]
     if docker.rootless:
@@ -243,6 +248,22 @@ def _check_docker(report: SystemReport) -> list[Finding]:
             )
         )
     return found
+
+
+def _engine_hint(source: str) -> str:
+    """How to get Docker Engine 28, which isolates FRAMEHALL's internal networks."""
+    if source == "distribution":
+        return (
+            "FRAMEHALL needs Docker Engine 28.0 or later, which keeps its internal networks "
+            "away from services on this server. Replace the distribution's docker.io with "
+            "Docker's own packages: remove it (apt remove docker.io), then run the installer "
+            "again, which installs the current Docker Engine from Docker's APT repository."
+        )
+    return (
+        "FRAMEHALL needs Docker Engine 28.0 or later, which keeps its internal networks away "
+        "from services on this server. Update Docker Engine "
+        "(https://docs.docker.com/engine/install/)."
+    )
 
 
 def _sentence(text: str) -> str:
@@ -714,7 +735,8 @@ def _check_loopback_proxies(settings: InstallSettings) -> list[Finding]:
             topic=Topic.NETWORK,
             message=f"Core never sees a proxy at {', '.join(loopback)}: Docker forwards "
             f"connections from this server to Core from {bridge}.",
-            hint=f"For a reverse proxy on this server, enter {bridge} as its address.",
+            hint=f"For a reverse proxy on this server, enter {bridge} as its address and "
+            "let Core listen on 127.0.0.1, so that other machines cannot go around the proxy.",
         )
     ]
 

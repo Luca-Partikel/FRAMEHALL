@@ -44,11 +44,13 @@ DPKG_QUERY_ARGV = (
     *PACKAGES,
 )
 
-# Provisional minimums: the Docker Engine and Compose shipped with Debian 13
-# (docker.io 26.1.5, docker-compose 2.26.1), the oldest FRAMEHALL plans to
-# support. Confirmed or raised with the production Compose file (WP-I3) and
-# the VM tests of the deployment executor (WP-I6).
-MIN_DOCKER_ENGINE = Version(26, 1, 0)
+# Docker Engine 28.0 is the first whose internal networks can leave the host off
+# their bridge (gateway mode "isolated", moby/moby#49262; 27 rejects the mode,
+# 26 ignores it), which keeps the downloader and the workers away from services
+# on the server (Security GW-7). Debian 13's own docker.io (26.1.5) is older:
+# such a system needs Docker's packages, which the installer adds when Docker
+# is missing. Compose: the version shipped with Debian 13 (2.26.1).
+MIN_DOCKER_ENGINE = Version(28, 0, 0)
 MIN_COMPOSE = Version(2, 26, 0)
 
 

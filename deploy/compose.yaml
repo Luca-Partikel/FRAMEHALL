@@ -390,10 +390,22 @@ services:
     networks: [metadata-backend, metadata-egress]
     restart: unless-stopped
 
+# Docker gives the host an address on every bridge, internal ones included, and
+# filters only forwarded traffic: a container could reach services on the host
+# that listen on all addresses (sshd, a NAS interface). In gateway mode
+# "isolated" an internal network's bridge gets no address on the host
+# (Security GW-7). It needs Docker Engine 28.0, FRAMEHALL's minimum: 27
+# refuses the mode and 26 ignores it.
+x-internal-network: &internal-network
+  internal: true
+  driver_opts:
+    com.docker.network.bridge.gateway_mode_ipv4: isolated
+    com.docker.network.bridge.gateway_mode_ipv6: isolated
+
 networks:
   backend:
-    # No published ports and no route to the outside.
-    internal: true
+    # No published ports, no route to the outside and no way to the host.
+    <<: *internal-network
   # Core and Caddy. The subnet is fixed because in the managed HTTPS mode Core
   # trusts forwarded client addresses from this network alone, not from the
   # workers on backend; set FRAMEHALL_FRONTEND_SUBNET in .env if it is in use
@@ -408,12 +420,12 @@ networks:
   # PostgreSQL and Valkey for the downloader, without Core or the other
   # workers on it: the downloader runs parsers on content from the internet.
   downloader-backend:
-    internal: true
+    <<: *internal-network
   # The downloader and the egress gateway, without a route out. The subnet is
   # fixed because the gateway serves exactly this network; set
   # FRAMEHALL_GATEWAY_SUBNET in .env if it is in use where FRAMEHALL runs.
   downloader-gateway:
-    internal: true
+    <<: *internal-network
     enable_ipv6: false
     ipam:
       config:
@@ -421,7 +433,7 @@ networks:
   # PostgreSQL and Valkey for the metadata worker, without Core or the other
   # workers on it.
   metadata-backend:
-    internal: true
+    <<: *internal-network
   # Internet access for the metadata worker only.
   metadata-egress: {}
 

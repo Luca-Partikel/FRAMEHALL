@@ -244,6 +244,20 @@ checks it like the gateway's subnet, and takes another with
 Valkey are also on `metadata-backend` and `downloader-backend`, the internal
 networks of the metadata worker and the downloader.
 
+Docker gives the host an address on every bridge network, internal ones
+included, and filters only traffic it forwards: without more, a container
+on an internal network reaches services on the server that listen on all
+addresses, such as SSH or a NAS interface. The four internal networks
+(`backend`, `downloader-backend`, `downloader-gateway`, `metadata-backend`)
+therefore use the bridge gateway mode `isolated`, which gives the host no
+address on them (Security GW-7). It needs Docker Engine 28.0, FRAMEHALL's
+minimum: 27 refuses the mode and 26 ignores it. `framehall-installer update`
+stops the stack with `docker compose down`, which removes the networks, so
+the new version creates them isolated; after a manual update, run
+`docker compose down` before `up` for the same effect. The metadata worker's
+`metadata-egress` and the gateway's `egress` are not internal and cannot be
+isolated this way.
+
 The downloader runs parsers on content from the internet (yt-dlp, deno,
 FFmpeg), so it gets no route out of its own and no way to Core or the other
 workers. It reaches PostgreSQL and Valkey on its own `internal` network
@@ -343,7 +357,10 @@ forwarded header from them is ignored: Core logs and rate-limits their own
 address (Security API-06). Core refuses `*` in production. Caddy replaces an
 `X-Forwarded-For` header sent by a client with the client's real address, so
 Core logs and rate-limits the real client. `frontend` has IPv6 off, so Caddy
-always reaches Core from its address there. Processes on the server itself
+always reaches Core from its address there. For the same reason, a client
+that connects to Caddy over IPv6 reaches it through Docker's userland proxy,
+from the bridge address of `frontend`: Core logs and rate-limits all IPv6
+clients as that one address. Processes on the server itself
 reach `frontend` from its bridge address, the first one of the subnet, which
 Core trusts as well: anyone who can run programs on the server can set the
 client address that Core logs.
@@ -570,6 +587,11 @@ checks:
   and the metadata worker read the TMDB key, the worker, the transcoder and
   the downloader do not have it; Core, the worker and the metadata worker see
   the same metadata settings;
+- the four internal networks are in gateway mode `isolated` and the host has
+  no address on their bridges (the test refuses an Engine older than 28.0); a listener
+  on all of the host's addresses, which the gateway reaches over `egress`,
+  is reachable from neither the downloader, the worker, the transcoder nor
+  the metadata worker over an internal network;
 - the downloader's own credentials: only its two URLs are mounted;
   `migrate` gave its database role a password; it connects as
   `framehall_downloader`, can read `jobs` and cannot read `users`,

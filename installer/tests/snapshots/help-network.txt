@@ -11,7 +11,7 @@
   Certif█                                                                                  █
   ▐●▌ FR█    • Own certificate authority: for a server on your local network. Each         █
   ▐●▌ Pu█      device trusts the authority's root certificate once; the installer          █
-        █      shows where to find it.                                                     █
+        █      shows where to find it.                                                 ▂▂  █
   Certif█    • Public certificate: for a domain name that points to this server, with      █
   172.17█      ports 80 and 443 reachable from the internet.                               █
         █                                                                                  █
