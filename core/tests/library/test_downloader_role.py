@@ -42,7 +42,6 @@ EXPECTED = {
     ("job_events", "SELECT"),
     ("job_events", "INSERT"),
     ("libraries", "SELECT"),
-    ("libraries", "UPDATE"),
     ("library_roots", "SELECT"),
     ("source_providers", "SELECT"),
     ("source_downloads", "SELECT"),
@@ -81,6 +80,133 @@ async def test_the_role_has_exactly_its_grants(db_engine: AsyncEngine) -> None:
             {"role": DOWNLOADER_ROLE},
         )
         assert {(table, privilege) for table, privilege in rows} == EXPECTED
+
+
+# Column privileges on top of EXPECTED (Security DR-2): the scan bookkeeping only.
+EXPECTED_COLUMNS = {
+    ("libraries", "scan_state", "UPDATE"),
+    ("libraries", "scan_job_id", "UPDATE"),
+    ("libraries", "scan_again", "UPDATE"),
+    ("libraries", "updated_at", "UPDATE"),
+}
+
+
+async def test_the_role_changes_only_the_scan_columns_of_libraries(
+    db_engine: AsyncEngine, downloader: AsyncEngine
+) -> None:
+    async with db_engine.connect() as connection:
+        rows = await connection.execute(
+            text(
+                """
+                SELECT c.relname, a.attname, p.privilege
+                FROM pg_class c
+                JOIN pg_namespace n ON n.oid = c.relnamespace
+                JOIN pg_attribute a ON a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped
+                CROSS JOIN unnest(ARRAY['SELECT', 'INSERT', 'UPDATE', 'REFERENCES'])
+                    AS p(privilege)
+                WHERE n.nspname = 'public' AND c.relkind IN ('r', 'p', 'v', 'm')
+                  AND has_column_privilege(:role, c.oid, a.attnum, p.privilege)
+                  AND NOT has_table_privilege(:role, c.oid, p.privilege)
+                """
+            ),
+            {"role": DOWNLOADER_ROLE},
+        )
+        assert {tuple(row) for row in rows} == EXPECTED_COLUMNS
+    for statement in (
+        "UPDATE libraries SET name = 'x' WHERE false",
+        "UPDATE libraries SET kind = 'music' WHERE false",
+    ):
+        async with downloader.connect() as connection:
+            with pytest.raises(ProgrammingError, match="permission denied"):
+                await connection.execute(text(statement))
+
+
+async def _job(db: AsyncSession, queue: str, job_type: str) -> uuid.UUID:
+    job_id = uuid.uuid4()
+    await db.execute(
+        text(
+            "INSERT INTO jobs (id, type, queue, state, priority, payload, max_attempts) "
+            "VALUES (:id, :type, :queue, 'queued', 0, '{}', 1)"
+        ),
+        {"id": job_id, "type": job_type, "queue": queue},
+    )
+    await db.execute(
+        text(
+            "INSERT INTO job_events (id, job_id, to_state, attempt) "
+            "VALUES (:id, :job_id, 'queued', 0)"
+        ),
+        {"id": uuid.uuid4(), "job_id": job_id},
+    )
+    return job_id
+
+
+async def test_the_role_sees_and_changes_only_its_own_jobs(
+    db_engine: AsyncEngine, downloader: AsyncEngine
+) -> None:
+    """Security DR-1: no reading other payloads, cancelling others' runs or
+    feeding jobs to the workers that run as the tables' owner."""
+    async with create_sessionmaker(db_engine)() as db:
+        own = await _job(db, "sources", "sources.download")
+        scan = await _job(db, "media", "library.scan")
+        media = await _job(db, "media", "library.keyframes")
+        transcode = await _job(db, "transcode", "media.stream")
+        await db.commit()
+
+    async with downloader.connect() as connection:
+        visible = set(await connection.scalars(text("SELECT id FROM jobs")))
+        assert visible == {own, scan}
+        events = set(await connection.scalars(text("SELECT job_id FROM job_events")))
+        assert events == {own, scan}
+        for other in (scan, media, transcode):
+            changed = await connection.execute(
+                text("UPDATE jobs SET priority = 9 WHERE id = :id"), {"id": other}
+            )
+            assert changed.rowcount == 0
+            deleted = await connection.execute(
+                text("DELETE FROM jobs WHERE id = :id"), {"id": other}
+            )
+            assert deleted.rowcount == 0
+        changed = await connection.execute(
+            text("UPDATE jobs SET priority = 9 WHERE id = :id"), {"id": own}
+        )
+        assert changed.rowcount == 1
+        await connection.commit()
+
+    # A job of its own may not move to another queue.
+    async with downloader.connect() as connection:
+        with pytest.raises(ProgrammingError, match="row-level security"):
+            await connection.execute(
+                text("UPDATE jobs SET queue = 'media' WHERE id = :id"), {"id": own}
+            )
+    for queue, job_type in (
+        ("media", "library.keyframes"),
+        ("transcode", "media.stream"),
+        ("transcode", "library.scan"),
+        ("default", "sources.download"),
+    ):
+        async with downloader.connect() as connection:
+            with pytest.raises(ProgrammingError, match="row-level security"):
+                await connection.execute(
+                    text(
+                        "INSERT INTO jobs (id, type, queue, state, priority, payload, "
+                        "max_attempts) VALUES (:id, :type, :queue, 'queued', 0, '{}', 1)"
+                    ),
+                    {"id": uuid.uuid4(), "type": job_type, "queue": queue},
+                )
+    async with downloader.connect() as connection:
+        with pytest.raises(ProgrammingError, match="row-level security"):
+            await connection.execute(
+                text(
+                    "INSERT INTO job_events (id, job_id, to_state, attempt) "
+                    "VALUES (:id, :job_id, 'cancelled', 0)"
+                ),
+                {"id": uuid.uuid4(), "job_id": media},
+            )
+
+    async with create_sessionmaker(db_engine)() as db:
+        rows = await db.execute(text("SELECT id, priority FROM jobs"))
+        states = {job_id: priority for job_id, priority in rows}
+    assert states == {own: 9, scan: 0, media: 0, transcode: 0}
 
 
 @pytest.mark.parametrize(

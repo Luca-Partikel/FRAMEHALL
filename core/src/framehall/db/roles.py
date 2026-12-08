@@ -92,6 +92,17 @@ $$"""
     op.execute(f"GRANT {listed} ON TABLE {table} TO {role}")
 
 
+def grant_columns_to_downloader(table: str, privilege: str, *columns: str) -> None:
+    """In a migration, after ``grant_to_downloader``: ``privilege`` (``UPDATE``,
+    ``INSERT``) on these columns of ``table`` only."""
+    _checked(table, (privilege,))
+    if not columns or not all(_IDENTIFIER.fullmatch(column) for column in columns):
+        msg = f"not plain column names: {columns!r}"
+        raise ValueError(msg)
+    listed = ", ".join(columns)
+    op.execute(f"GRANT {privilege} ({listed}) ON TABLE {table} TO {DOWNLOADER_ROLE}")
+
+
 def revoke_from_downloader(table: str) -> None:
     """In a downgrade: take every privilege on ``table`` back (the role stays)."""
     _checked(table, ("SELECT",))
@@ -140,6 +151,38 @@ def scram_verifier(
         return base64.b64encode(value).decode("ascii")
 
     return f"SCRAM-SHA-256${iterations}:{b64(salt)}${b64(stored_key)}:{b64(server_key)}"
+
+
+async def downloader_role_problems(connection: AsyncConnection) -> list[str]:
+    """What makes ``framehall_downloader`` more than its grants (Security DR-3):
+    attributes like ``SUPERUSER`` or ``BYPASSRLS``, and other roles it belongs to.
+    An administrator who creates the role beforehand might add them."""
+    row = (
+        await connection.execute(
+            text(
+                """
+                SELECT array_remove(ARRAY[
+                    CASE WHEN rolsuper THEN 'SUPERUSER' END,
+                    CASE WHEN rolcreaterole THEN 'CREATEROLE' END,
+                    CASE WHEN rolcreatedb THEN 'CREATEDB' END,
+                    CASE WHEN rolbypassrls THEN 'BYPASSRLS' END,
+                    CASE WHEN rolreplication THEN 'REPLICATION' END
+                ], NULL),
+                ARRAY(
+                    SELECT 'member of ' || quote_ident(granted.rolname)
+                    FROM pg_auth_members m JOIN pg_roles granted ON granted.oid = m.roleid
+                    WHERE m.member = r.oid ORDER BY granted.rolname
+                )
+                FROM pg_roles r WHERE r.rolname = :role
+                """
+            ),
+            {"role": DOWNLOADER_ROLE},
+        )
+    ).first()
+    if row is None:
+        return []
+    attributes, memberships = row
+    return [*attributes, *memberships]
 
 
 async def enable_downloader_login(connection: AsyncConnection, password: str) -> bool:
