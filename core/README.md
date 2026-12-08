@@ -94,7 +94,7 @@ PostgreSQL advisory lock so concurrent starts do not race.
 | `FRAMEHALL_SERVER_NAME` | `FRAMEHALL` | Name shown to clients |
 | `FRAMEHALL_LOG_LEVEL` | `INFO` | `DEBUG`, `INFO`, `WARNING`, `ERROR` |
 | `FRAMEHALL_LOG_FORMAT` | `json` | `json` or `console` |
-| `FRAMEHALL_TRUSTED_PROXIES` | empty | Comma-separated proxy addresses whose `X-Forwarded-*` headers are trusted |
+| `FRAMEHALL_TRUSTED_PROXIES` | empty | Comma-separated IP addresses or networks (`10.0.0.2`, `172.16.0.0/12`) of reverse proxies whose `X-Forwarded-*` headers are trusted. `*` trusts every client and, like `0.0.0.0/0` and `::/0`, is refused in production; anything else that is not an address or network is refused at startup |
 | `FRAMEHALL_COOKIE_SECURE` | `always` in production, else `auto` | `Secure` flag of session cookies: `always`, `auto` (when the request used HTTPS) or `never`. In production, `auto` or `never` is the explicit opt-in to browser sessions over plain HTTP and logs a warning at every start |
 
 ## First run

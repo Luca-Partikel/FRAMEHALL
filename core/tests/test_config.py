@@ -111,3 +111,33 @@ def test_cookie_secure_is_read_from_the_environment(monkeypatch: pytest.MonkeyPa
     monkeypatch.setenv("FRAMEHALL_ENVIRONMENT", "production")
     monkeypatch.setenv("FRAMEHALL_COOKIE_SECURE", "auto")
     assert Settings().allows_plain_http_cookies is True
+
+
+@pytest.mark.parametrize(
+    "value",
+    ["10.0.0.1", "10.0.0.1, 172.16.0.0/12", "fd00::/8, ::1", "*", ""],
+)
+def test_trusted_proxies_accept_addresses_and_networks(value: str) -> None:
+    Settings.model_validate({"database_url": DB_URL, "trusted_proxies": value})
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        "proxy.local",  # host names are not resolved
+        "10.0.0.1/8",  # host bits set: Uvicorn would silently ignore it
+        "*, 10.0.0.1",  # the wildcard only works on its own
+        "10.0.0.300",
+    ],
+)
+def test_trusted_proxies_reject_what_uvicorn_would_ignore(value: str) -> None:
+    with pytest.raises(ValidationError, match="trusted_proxies"):
+        Settings.model_validate({"database_url": DB_URL, "trusted_proxies": value})
+
+
+@pytest.mark.parametrize("value", ["*", "0.0.0.0/0", "::/0", "10.0.0.1, ::/0"])
+def test_production_refuses_proxies_that_trust_everyone(value: str) -> None:
+    values = {"database_url": DB_URL, "trusted_proxies": value}
+    Settings.model_validate(values)  # fine outside production
+    with pytest.raises(ValidationError, match="reverse proxy"):
+        Settings.model_validate({**values, "environment": "production"})

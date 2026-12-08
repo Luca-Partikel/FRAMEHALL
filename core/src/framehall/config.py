@@ -8,6 +8,7 @@ API live in the database, not here.
 
 from __future__ import annotations
 
+import ipaddress
 from functools import lru_cache
 from pathlib import Path
 from typing import Annotated, Any, Literal
@@ -71,6 +72,37 @@ class Settings(BaseSettings):
         if isinstance(value, str):
             return [item.strip() for item in value.split(",") if item.strip()]
         return value
+
+    @field_validator("trusted_proxies")
+    @classmethod
+    def _check_proxies(cls, value: list[str]) -> list[str]:
+        # Same parsing as Uvicorn, which silently ignores entries it cannot read
+        # (for example a network with host bits set, 10.0.0.1/8).
+        if value == ["*"]:
+            return value
+        for item in value:
+            try:
+                ipaddress.ip_network(item)
+            except ValueError:
+                msg = (
+                    f"trusted_proxies: {item!r} is not an IP address or network "
+                    "('*' is only allowed on its own)"
+                )
+                raise ValueError(msg) from None
+        return value
+
+    @model_validator(mode="after")
+    def _no_wildcard_proxies_in_production(self) -> Settings:
+        if self.environment == "production" and any(
+            item == "*" or ipaddress.ip_network(item).prefixlen == 0
+            for item in self.trusted_proxies
+        ):
+            msg = (
+                "trusted_proxies must name the reverse proxy in production; '*', "
+                "0.0.0.0/0 and ::/0 would let any client forge its address"
+            )
+            raise ValueError(msg)
+        return self
 
     @field_validator("database_url")
     @classmethod

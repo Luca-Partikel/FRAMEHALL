@@ -84,9 +84,16 @@ are kept in Redis; when Redis is unreachable, the limited endpoints answer
 | PIN entry | Planned with WP-B4 |
 
 The client address is the TCP peer, or the forwarded address when the
-request came through a proxy listed in `FRAMEHALL_TRUSTED_PROXIES`. The
-failure counter is kept per account and address so that someone guessing
-passwords from elsewhere cannot lock the owner out of their own account.
+request came through a proxy listed in `FRAMEHALL_TRUSTED_PROXIES`. IPv6
+clients are counted per /64 network, because a single connection usually
+owns a whole /64; audit events and the session list keep the full address.
+The failure counter is kept per account and address so that someone
+guessing passwords from elsewhere cannot lock the owner out of their own
+account.
+
+Password checks are expensive by design. When too many of them are waiting
+in one server process, sign-in and setup answer `503 server_busy` with
+`Retry-After: 1` instead of queueing more work.
 
 ### Caching
 
@@ -264,7 +271,7 @@ tokens and `csrf_token` holds the CSRF token. Errors: `400 https_required`,
 `401 invalid_credentials` (same answer for an unknown user and a wrong
 password), `403 account_disabled` (only after a correct password),
 `403 csrf_failed` (cross-site cookie sign-in), `429 rate_limited`,
-`503 rate_limiter_unavailable`.
+`503 rate_limiter_unavailable`, `503 server_busy`.
 
 #### `POST /api/v1/auth/refresh`
 
@@ -313,6 +320,7 @@ other users' sessions is part of WP-B3.
 | 422 | `weak_password` | The password breaks the password policy |
 | 429 | `rate_limited` | See rate limits |
 | 503 | `rate_limiter_unavailable` | Redis unreachable |
+| 503 | `server_busy` | Too many password checks waiting; retry after `Retry-After` seconds |
 
 401 responses carry `WWW-Authenticate: Bearer`.
 
