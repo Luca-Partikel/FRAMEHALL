@@ -356,7 +356,7 @@ These controls apply to every component; the tables in §5 refer to them.
 | ID | STRIDE | Threat | L/I | Risk | Mitigation | Owner | Status |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | WEB-01 | E | Stored cross-site scripting from untrusted text (titles, file names, provider metadata, user names, subtitles) runs in an administrator's browser with their session. | M/H | High | React escaping, no raw HTML insertion (lint rule), strict Content Security Policy without inline scripts, subtitles rendered as text, a sanitiser for the few rich-text fields. | F6, SEC4 | partial |
-| WEB-02 | E | Third-party scripts run in the FRAMEHALL origin: today the API documentation page loads Swagger UI from a public CDN (finding F-01); later fonts, analytics or embeds could do the same. | M/H | High | No third-party script origins; self-hosted assets; `script-src 'self'`; API documentation disabled by default in production. | B8, SEC4 | open |
+| WEB-02 | E | Third-party scripts run in the FRAMEHALL origin: today the API documentation page loads Swagger UI from a public CDN (finding F-01); later fonts, analytics or embeds could do the same. | M/H | High | No third-party script origins; self-hosted assets; `script-src 'self'`; API documentation disabled by default in production. | B8, SEC4 | implemented |
 | WEB-03 | T | Clickjacking of administrative actions. | L/M | Low | `frame-ancestors 'none'`. | SEC4 | implemented |
 | WEB-04 | S | Open redirect after login used for phishing. | L/M | Low | Redirect targets limited to relative same-origin paths. | F5 | implemented |
 | WEB-05 | I | Browsers or caches keep sensitive API responses. | L/M | Low | `Cache-Control: no-store` on authentication and personal endpoints. | B2, SEC4 | implemented |
@@ -504,7 +504,7 @@ here.
 | 2 | 2026-12-08 | Statuses checked against `main` (0a7c990), evidence in §10.1; FILE-07 and CONT-06 added; D-3 implemented, D-5 decided. |
 | 3 | 2026-12-08 | Statuses checked against `main` (0b2b4c4): events, profiles, Studio sign-in, installer maintenance and the metadata providers count now; STR-06, STR-07, FILE-08, META-05 and CONT-07 added; D-2 implemented. |
 | 4 | 2026-12-08 | The download path checked against `main` (5331113), evidence in §10.2: downloader container, egress gateway, isolated networks and Docker Engine 28, import roots, Source Manager API, subscriptions. SRC-07, SRC-08, SRC-09, CONT-08 and trust boundary TB10 added; D-5 implemented. |
-| 5 | 2026-12-08 | Statuses checked against `main` (17b29639) after the first release PR, evidence in §10.3: playback and streaming, offline downloads and copies, the jobs view, server settings and audit, metadata and artwork, Studio served by Core, the Apple apps. Open for the next release: F-01 (WEB-02) and CONT-06. |
+| 5 | 2026-12-08 | Statuses checked against `main` (17b29639) after the first release PR, evidence in §10.3: playback and streaming, offline downloads and copies, the jobs view, server settings and audit, metadata and artwork, Studio served by Core, the Apple apps. F-01 fixed (WEB-02 implemented). Open for the next release: CONT-06. |
 
 ### 10.1 Status evidence (version 3)
 
@@ -630,8 +630,8 @@ changed. Each row names what is on `main` and what is still missing.
 | META-03 | accepted | The owner decided on 2026-12-08 that the providers (TMDB, TVmaze) and search lookups stay on by default; the installer says what they receive, and `FRAMEHALL_METADATA_PROVIDERS` turns them off (MS-4) | – |
 | META-05 | implemented | Provider and `.nfo` text passes `strip_unsafe` before it is stored; a database error on one item skips that item (`framehall.metadata.text`, `framehall.library.matching`) | – |
 | CONT-06 | partial | The downloader has its own role and Valkey user (CONT-07) | Core's worker, the transcoder and the metadata worker still connect as the bundled database user, which is a superuser (T-1, MW-1); open for the next release |
-| WEB-01 | partial | React escaping and no raw HTML insertion anywhere in Studio; Core serves Studio with a strict CSP (`script-src 'self'`, no inline scripts, `object-src 'none'`, `base-uri 'none'`) | A lint rule that refuses raw HTML insertion; the API documentation page has no CSP (WEB-02) |
-| WEB-02 | open | Studio loads nothing from other origins | F-01: `/api/docs` still loads Swagger UI from `cdn.jsdelivr.net` (floating major version, no integrity check) in Studio's origin. Fix: the page off by default in production |
+| WEB-01 | partial | React escaping and no raw HTML insertion anywhere in Studio; Core serves Studio with a strict CSP (`script-src 'self'`, no inline scripts, `object-src 'none'`, `base-uri 'none'`) | A lint rule that refuses raw HTML insertion |
+| WEB-02 | implemented | Studio loads nothing from other origins (`script-src 'self'`). The API documentation page, whose Swagger UI comes from a CDN, is off in production unless `FRAMEHALL_API_DOCS=true` (the image sets `FRAMEHALL_ENVIRONMENT=production`), and FastAPI's OAuth helper page is gone (F-01, `tests/test_studio.py`) | – |
 | WEB-03 | implemented | `frame-ancestors 'none'` on Studio and `X-Frame-Options: DENY` on every response of Core (`test_every_response_says_nosniff_and_no_framing`) | – |
 | APPLE-01 | implemented | Tokens in the Keychain with `kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly` (`KeychainCredentialStore`); the tvOS sign-in is per device (AT-2) | – |
 | APPLE-02 | partial | Downloads recorded per server, user and profile and excluded from backups (`OfflineStore`); Core checks the profile's restriction when a download is created and when its file is read | An explicit file protection class for downloaded files (the system default applies) |
@@ -640,6 +640,6 @@ changed. Each row names what is on `main` and what is still missing.
 | DATA-02 | implemented | `hide_parameters=True` on the engine (F-02); key-based redaction; stream tokens and secret query values kept out of access and application logs (`tests/test_logging.py`); no request bodies logged | – |
 | DATA-05 | implemented | The audit log has a read-only API (`GET /api/v1/audit`); nothing in Core edits or deletes audit rows | Host-level tampering stays out of scope |
 
-Findings in §6 on `main` at 17b29639: F-01 (API documentation from a CDN,
-now in the same origin as Studio) and F-03 (`serve` binds `0.0.0.0` by
-default; the image needs it, a development setup does not) are still open.
+Findings in §6: F-01 is fixed (the API documentation page is off in
+production by default). F-03 (`serve` binds `0.0.0.0` by default; the image
+needs it, a development setup does not) is still open.
