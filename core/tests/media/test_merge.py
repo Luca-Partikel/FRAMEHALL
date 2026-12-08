@@ -181,6 +181,11 @@ def test_hevc_is_tagged_for_apple_players(files: tuple[Path, Path, Path], opened
     dolby = DolbyVision(profile=8, level=6, rpu_present=True, base_layer_compatibility_id=1)
     argv = merge(_media((_video(codec="hevc", dolby_vision=dolby),), (_audio(1),)))
     assert argv[argv.index("-strict") + 1] == "unofficial"
+    assert argv[argv.index("-tag:v") + 1] == "hvc1"
+    profile_5 = DolbyVision(profile=5, level=6, rpu_present=True, base_layer_compatibility_id=0)
+    argv = merge(_media((_video(codec="hevc", dolby_vision=profile_5),), (_audio(1),)))
+    assert argv[argv.index("-tag:v") + 1] == "dvh1"
+    assert argv[argv.index("-strict") + 1] == "unofficial"
 
 
 def test_merge_command_refusals(

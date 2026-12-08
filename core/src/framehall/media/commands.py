@@ -669,9 +669,13 @@ def build_audio_merge_command(
     for fd in inputs:
         argv += [*input_options(), "-i", file_url(_fd_path(fd))]
     argv += [*maps, "-c", "copy", "-disposition:v:0", "default"]
+    dolby_vision = video.dolby_vision
     if video.codec == "hevc":
-        argv += ["-tag:v", "hvc1"]  # Apple's players need hvc1, not hev1
-    if video.dolby_vision is not None:
+        # Apple's players need hvc1, not hev1. Dolby Vision profile 5 has no
+        # HDR10 base layer and must be signalled as dvh1, as in stream runs.
+        profile_5 = dolby_vision is not None and dolby_vision.profile == 5
+        argv += ["-tag:v", "dvh1" if profile_5 else "hvc1"]
+    if dolby_vision is not None:
         argv += ["-strict", "unofficial"]  # FFmpeg writes dvcC only when asked
     argv += [
         *stream_args,
