@@ -4,9 +4,10 @@ from __future__ import annotations
 
 import glob
 import os
-from collections.abc import Callable
-from dataclasses import replace
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass, replace
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -27,7 +28,14 @@ from framehall_installer.plan.project import check_bundle, project_content
 from framehall_installer.plan.runner import EventKind, RunEvent
 from framehall_installer.plan.state import load_state
 from tests.fakes import FakeCommands
-from tests.manage_support import DEPLOY, FakeSteps, make_commands, make_installation, make_settings
+from tests.manage_support import (
+    DEPLOY,
+    FakeSteps,
+    make_commands,
+    make_data_root,
+    make_installation,
+    make_settings,
+)
 
 COMPOSE = ("docker", "compose", "--progress", "plain")
 PG_DUMP = (*COMPOSE, "exec", "-T", "postgres", "pg_dump")
@@ -280,6 +288,61 @@ class _Problem:
     message = "/srv is writable by others."
 
 
+def test_a_backup_with_a_file_others_can_change_is_not_restored(tmp_path: Path) -> None:
+    installation = make_installation(tmp_path)
+    saved = make_backup(installation, tmp_path)
+    Path(saved, "config.tar").chmod(0o666)
+    commands = installation.commands
+    assert isinstance(commands, FakeCommands)
+    commands.calls.clear()
+    ok, events = run(restore_operation(installation, saved), tmp_path)
+    assert not ok
+    message = failure(events)
+    assert "another user could change this backup" in message
+    assert "config.tar can be changed by its group or other users." in message
+    assert f"sudo cp -r {saved} {root_of(installation)}/backups/" in message
+    assert "chown" not in message  # a process holding a file open keeps write access
+    assert "Nothing was changed." in message
+    assert commands.calls == []
+
+
+@dataclass
+class _SwappingCommands(FakeCommands):
+    """Replaces the backup's files when FRAMEHALL stops, after the check."""
+
+    backup: str = ""
+
+    def run(self, argv: Sequence[str], **options: Any) -> None:
+        if "down" in argv and self.backup:
+            for name in ("database.dump", "config.tar"):
+                Path(self.backup, name).unlink()
+                Path(self.backup, name).write_bytes(b"swapped")
+            self.backup = ""
+        super().run(argv, **options)
+
+
+def test_a_restore_uses_the_files_it_checked_even_if_they_are_replaced(tmp_path: Path) -> None:
+    commands = _SwappingCommands(outputs=make_commands().outputs)
+    installation = make_installation(tmp_path, commands=commands)
+    root = root_of(installation)
+    saved = make_backup(installation, tmp_path)
+    change_everything(installation)
+    commands.backup = saved
+
+    ok, events = run(restore_operation(installation, saved, safety_backup=False), tmp_path)
+
+    assert ok, events
+    assert Path(saved, "database.dump").read_bytes() == b"swapped"
+    assert restores(commands) == [b"original"]
+    assert (root / "config/core/config.toml").read_text() == "name = 'old'\n"
+
+
+def test_the_password_sync_keeps_the_password_out_of_postgres_logs() -> None:
+    lines = SYNC_PASSWORD_SQL.splitlines()
+    assert lines[:2] == ["SET log_min_error_statement = panic;", "SET log_statement = 'none';"]
+    assert lines[-1] == "ALTER ROLE framehall PASSWORD :'password';"
+
+
 def test_a_damaged_backup_changes_nothing(tmp_path: Path) -> None:
     installation = make_installation(tmp_path)
     saved = make_backup(installation, tmp_path)
@@ -525,6 +588,30 @@ def test_uninstall_never_deletes_a_media_directory_inside_what_it_removes(tmp_pa
     assert ok
     assert (root / "metadata" / "library").is_dir()
     assert list_backups(str(root)) == []
+
+
+def test_uninstall_keeps_media_inside_a_removed_directory_of_a_linked_data_root(
+    tmp_path: Path,
+) -> None:
+    real = tmp_path / "disk" / "framehall"
+    make_data_root(real)
+    (real / "cache" / "library").mkdir()
+    (real / "cache" / "library" / "film.mkv").write_bytes(b"film")
+    linked = tmp_path / "srv"
+    linked.symlink_to(real)
+    # Typed through the link or as the real path: the media directory stays.
+    for media in (real / "cache" / "library", linked / "cache" / "library"):
+        paths = removable(str(linked), str(media))
+        assert str(linked / "cache") not in paths
+        assert str(linked / "database") in paths
+        paths = removable(str(real), str(media))
+        assert str(real / "cache") not in paths
+    settings = make_settings(linked, media_root=str(real / "cache" / "library"))
+    installation = make_installation(tmp_path, settings=settings)
+    ok, _ = run(uninstall_operation(installation, remove_data=True, backup=False), tmp_path)
+    assert ok
+    assert (real / "cache" / "library" / "film.mkv").read_bytes() == b"film"
+    assert not (real / "database").exists()
 
 
 def test_uninstall_without_a_compose_project_still_forgets_the_installation(

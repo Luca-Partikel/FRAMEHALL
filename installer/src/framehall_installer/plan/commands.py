@@ -12,7 +12,7 @@ import os
 import subprocess
 import threading
 from collections.abc import Callable, Mapping, Sequence
-from typing import Protocol
+from typing import BinaryIO, Protocol
 
 OnLine = Callable[[str], None]
 
@@ -51,11 +51,13 @@ class Commands(Protocol):
         cwd: str | None = None,
         env: Mapping[str, str] | None = None,
         timeout: float = 600.0,
-        stdin_path: str | None = None,
+        stdin: BinaryIO | None = None,
     ) -> None:
         """Run ``argv``; raise :class:`CommandFailedError` unless it exits with 0.
 
-        ``stdin_path``: a file to read standard input from (else none)."""
+        ``stdin``: an open file to read standard input from (else none). The
+        command reads its descriptor from the current position, so pass an
+        unbuffered file (``buffering=0``). The caller opens, checks and closes it."""
 
     def output(
         self,
@@ -98,15 +100,9 @@ class LocalCommands:
         cwd: str | None = None,
         env: Mapping[str, str] | None = None,
         timeout: float = 600.0,
-        stdin_path: str | None = None,
+        stdin: BinaryIO | None = None,
     ) -> None:
-        stdin = None
         try:
-            stdin = (
-                open(stdin_path, "rb")  # noqa: SIM115 - closed below
-                if stdin_path is not None
-                else None
-            )
             process = subprocess.Popen(  # noqa: S603 - fixed argument lists, no shell
                 list(argv),
                 cwd=cwd,
@@ -119,8 +115,6 @@ class LocalCommands:
                 bufsize=1,
             )
         except OSError as exc:
-            if stdin is not None:
-                stdin.close()
             raise CommandFailedError(argv, f"cannot start: {exc.strerror or exc}") from exc
         timed_out = threading.Event()
 
@@ -138,8 +132,6 @@ class LocalCommands:
             returncode = process.wait()
         finally:
             timer.cancel()
-            if stdin is not None:
-                stdin.close()
         if timed_out.is_set():
             raise CommandFailedError(argv, f"stopped after {timeout:.0f} seconds")
         if returncode != 0:

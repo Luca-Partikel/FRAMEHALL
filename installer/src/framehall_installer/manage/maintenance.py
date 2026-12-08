@@ -18,6 +18,7 @@ import fnmatch
 import os
 import shutil
 
+from framehall_installer.detect.installation import MANAGED_DIRECTORIES
 from framehall_installer.manage.backup import create_backup
 from framehall_installer.manage.installation import Installation, Log
 from framehall_installer.manage.operation import Operation, Task
@@ -25,7 +26,7 @@ from framehall_installer.plan.executor import compose_argv
 from framehall_installer.plan.plan import StepKind
 
 # Directories of the data root that uninstall --remove-data deletes.
-REMOVED_DIRECTORIES = ("config", "database", "metadata", "cache", "transcode", "logs")
+REMOVED_DIRECTORIES = MANAGED_DIRECTORIES
 # What it keeps: the user's media and downloads, and the backups.
 KEPT_DIRECTORIES = ("media", "downloads", "backups")
 # Left by restores, rollbacks and updates.
@@ -72,13 +73,14 @@ def removable(data_root: str, media_root: str | None) -> list[str]:
     ]
     paths = [os.path.join(root, name) for name in chosen]
     if media_root is not None:
+        # Both sides resolved: the data root may be reached through a link.
         media = os.path.realpath(media_root)
-        paths = [
-            path
-            for path in paths
-            if not (media == os.path.realpath(path) or media.startswith(f"{path}/"))
-        ]
+        paths = [path for path in paths if not _holds(os.path.realpath(path), media)]
     return paths
+
+
+def _holds(directory: str, path: str) -> bool:
+    return path == directory or path.startswith(f"{directory.rstrip('/')}/")
 
 
 def _remove(path: str) -> None:

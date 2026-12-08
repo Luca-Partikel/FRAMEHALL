@@ -205,20 +205,21 @@ def test_a_missing_program_cannot_start() -> None:
         LocalCommands().output(["/nonexistent/program"])
 
 
-def test_a_command_reads_its_input_from_a_file(tmp_path: Path) -> None:
+def test_a_command_reads_its_input_from_an_open_file(tmp_path: Path) -> None:
     source = tmp_path / "input.sql"
-    source.write_bytes(b"line one\nline two\n")
+    source.write_bytes(b"skip me\nline one\nline two\n")
     lines: list[str] = []
-    LocalCommands().run(
-        [sys.executable, "-c", "import sys; print(sys.stdin.read().upper(), end='')"],
-        on_line=lines.append,
-        stdin_path=str(source),
-    )
+    with source.open("rb", buffering=0) as handle:
+        handle.read(len(b"skip me\n"))
+        LocalCommands().run(
+            [sys.executable, "-c", "import sys; print(sys.stdin.read().upper(), end='')"],
+            on_line=lines.append,
+            stdin=handle,
+        )
+        assert not handle.closed
+        with pytest.raises(CommandFailedError, match="cannot start"):
+            LocalCommands().run(["/nonexistent/program"], on_line=print, stdin=handle)
     assert lines == ["LINE ONE", "LINE TWO"]
-    with pytest.raises(CommandFailedError, match="cannot start"):
-        LocalCommands().run(["/nonexistent/program"], on_line=print, stdin_path=str(source))
-    with pytest.raises(CommandFailedError, match="cannot start"):
-        LocalCommands().run(["true"], on_line=print, stdin_path=str(tmp_path / "missing"))
 
 
 def test_binary_output_goes_to_a_new_root_only_file(tmp_path: Path) -> None:

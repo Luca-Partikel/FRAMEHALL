@@ -2,8 +2,10 @@
 
 The order keeps a way back at every point:
 
-1. the backup is checked (manifest, every checksum, root-owned location)
-   before anything changes;
+1. the backup is checked before anything changes: a location only root
+   can change, every file root's and not writable by group or others,
+   the manifest and every checksum. The files stay open, and everything
+   later reads them from there (backup.open_backup);
 2. a safety backup of the current state is made;
 3. the stack is stopped;
 4. ``config/`` and ``metadata/`` are unpacked next to the current ones and
@@ -25,6 +27,7 @@ from __future__ import annotations
 
 import os
 import shutil
+import tempfile
 from dataclasses import dataclass, field
 
 from framehall_installer.manage.backup import (
@@ -33,13 +36,15 @@ from framehall_installer.manage.backup import (
     DATABASE_DUMP,
     DATABASE_USER,
     BackupError,
-    Manifest,
+    BackupOwnerError,
+    OpenBackup,
+    backups_directory,
     create_backup,
     extract_archive,
+    open_backup,
     postgres_argv,
     psql_argv,
     start_database,
-    verify_backup,
 )
 from framehall_installer.manage.installation import Installation, Log
 from framehall_installer.manage.operation import Operation, OperationError, Task
@@ -48,8 +53,12 @@ from framehall_installer.plan.executor import compose_argv
 from framehall_installer.plan.plan import Plan, StepKind
 
 # psql reads the password from the secret inside the container, so it never
-# appears on a command line or in the log.
+# appears on a command line or in the installer's log. The SET lines keep it
+# out of PostgreSQL's log too, even if the statement failed or statement
+# logging were on (the role is a superuser, so it may change both).
 SYNC_PASSWORD_SQL = (
+    "SET log_min_error_statement = panic;\n"
+    "SET log_statement = 'none';\n"
     "\\set password `cat /run/secrets/postgres_password`\n"
     f"ALTER ROLE {DATABASE_USER} PASSWORD :'password';\n"
 )
@@ -63,31 +72,31 @@ def stop_stack(commands: Commands, compose_dir: str, log: Log) -> None:
     )
 
 
-def restore_database(commands: Commands, compose_dir: str, dump: str, work: str, log: Log) -> None:
-    """Replace the database with ``dump`` (pg_dump custom format), in one transaction.
+def restore_database(
+    commands: Commands, compose_dir: str, backup: OpenBackup, work: str, log: Log
+) -> None:
+    """Replace the database with the backup's dump, in one transaction.
 
     ``work``: a root-only directory for the password script.
     """
     start_database(commands, compose_dir, log)
     os.makedirs(work, mode=0o700, exist_ok=True)
-    sql = os.path.join(work, "sync-password.sql")
-    if not os.path.exists(sql):
-        descriptor = os.open(sql, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
-        with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
-            handle.write(SYNC_PASSWORD_SQL)
-    commands.run(
-        postgres_argv(
-            "psql",
-            f"--username={DATABASE_USER}",
-            "--dbname=postgres",
-            "--no-psqlrc",
-            "--set=ON_ERROR_STOP=1",
-            "--file=-",
-        ),
-        cwd=compose_dir,
-        on_line=log,
-        stdin_path=sql,
-    )
+    with tempfile.TemporaryFile(dir=work, buffering=0) as script:
+        script.write(SYNC_PASSWORD_SQL.encode())
+        script.seek(0)
+        commands.run(
+            postgres_argv(
+                "psql",
+                f"--username={DATABASE_USER}",
+                "--dbname=postgres",
+                "--no-psqlrc",
+                "--set=ON_ERROR_STOP=1",
+                "--file=-",
+            ),
+            cwd=compose_dir,
+            on_line=log,
+            stdin=script,
+        )
     log("database password set from config/secrets")
     for statement in (
         f"DROP DATABASE IF EXISTS {DATABASE} WITH (FORCE)",
@@ -106,9 +115,9 @@ def restore_database(commands: Commands, compose_dir: str, dump: str, work: str,
         cwd=compose_dir,
         on_line=log,
         timeout=3600,
-        stdin_path=dump,
+        stdin=backup.file(DATABASE_DUMP),
     )
-    log(f"database restored from {dump}")
+    log(f"database restored from {os.path.join(backup.path, DATABASE_DUMP)}")
 
 
 @dataclass
@@ -120,7 +129,6 @@ class FilesRestore:
     """
 
     root: str
-    backup: str
     # A root-only directory on the data root's disk, created here.
     work: str
     # Suffix for the current directories: "before-restore-<time>".
@@ -129,10 +137,10 @@ class FilesRestore:
     keep_project: bool = True
     swapped: list[tuple[str, str | None]] = field(default_factory=list)
 
-    def run(self, log: Log) -> None:
+    def run(self, backup: OpenBackup, log: Log) -> None:
         os.makedirs(self.work, mode=0o700, exist_ok=True)
         for archive, directory in ARCHIVES.items():
-            entries = extract_archive(os.path.join(self.backup, archive), self.work, directory)
+            entries = extract_archive(backup.file(archive), self.work, directory)
             log(f"unpacked {directory}/ ({entries} entries)")
         restored_project = os.path.join(self.work, PROJECT)
         if self.keep_project:
@@ -183,11 +191,21 @@ class FilesRestore:
 class _Progress:
     """What the restore changed so far, for putting it back."""
 
-    manifest: Manifest | None = None
+    # The checked backup, open until the operation ends.
+    opened: OpenBackup | None = None
     safety_backup: str | None = None
     stopped: bool = False
     database_touched: bool = False
     saved: bool = False
+
+    def backup(self) -> OpenBackup:
+        if self.opened is None:  # pragma: no cover - the check task comes first
+            raise OperationError("the backup was not checked")
+        return self.opened
+
+    def close(self) -> None:
+        if self.opened is not None:
+            self.opened.close()
 
 
 def restore_operation(
@@ -204,7 +222,6 @@ def restore_operation(
     stamp = installation.stamp()
     files = FilesRestore(
         root=root,
-        backup=backup,
         # On the data root's filesystem, so the unpacked directories move in by rename.
         work=os.path.join(root, f".restore-{stamp}"),
         aside=f"before-restore-{stamp}",
@@ -214,14 +231,18 @@ def restore_operation(
     target: list[Plan] = [installation.plan]
 
     def check(log: Log) -> None:
-        problems = installation.path_check(backup)
+        problems = [problem.message for problem in installation.path_check(backup)]
+        if not problems:
+            try:
+                progress.opened = open_backup(backup)
+            except BackupOwnerError as exc:
+                problems = [f"{exc}."]
         if problems:
-            details = " ".join(problem.message for problem in problems)
             raise OperationError(
-                f"another user could change this backup, and restoring it runs its files as "
-                f"root: {details}"
+                "another user could change this backup, and restoring it runs its files as "
+                f"root: {' '.join(problems)} {_owner_hint(backup, root)}"
             )
-        progress.manifest = manifest = verify_backup(backup)
+        manifest = progress.backup().manifest
         log(f"backup of {manifest.created_at} ({manifest.reason}), every checksum matches")
         log(f"made with {manifest.image or 'an unknown image'}, schema {manifest.schema_revision}")
         if version:
@@ -253,11 +274,12 @@ def restore_operation(
         progress.stopped = True
         stop_stack(commands, compose_dir, log)
 
+    def unpack(log: Log) -> None:
+        files.run(progress.backup(), log)
+
     def database(log: Log) -> None:
         progress.database_touched = True
-        restore_database(
-            commands, compose_dir, os.path.join(backup, DATABASE_DUMP), files.work, log
-        )
+        restore_database(commands, compose_dir, progress.backup(), files.work, log)
 
     def pull(log: Log) -> None:
         installation.step(StepKind.PULL_IMAGES, log, target[0])
@@ -293,13 +315,8 @@ def restore_operation(
                     " The database may be incomplete: restore a backup again before using "
                     "FRAMEHALL."
                 )
-            restore_database(
-                commands,
-                compose_dir,
-                os.path.join(progress.safety_backup, DATABASE_DUMP),
-                files.work,
-                log,
-            )
+            with open_backup(progress.safety_backup) as safety_files:
+                restore_database(commands, compose_dir, safety_files, files.work, log)
             done.append(f"the database is back from the safety backup {progress.safety_backup}")
         if progress.stopped:
             installation.step(StepKind.START, log)
@@ -315,7 +332,7 @@ def restore_operation(
         Task(
             title="Restore config/ and metadata/"
             + (" with the Compose project" if version else ""),
-            action=files.run,
+            action=unpack,
         ),
         Task(title="Restore the database", action=database),
     ]
@@ -336,6 +353,17 @@ def restore_operation(
             else "The backup is restored and FRAMEHALL is ready."
         ),
         recover=recover,
+        cleanup=progress.close,
+    )
+
+
+def _owner_hint(backup: str, root: str) -> str:
+    # Only a copy: chown keeps the files, and a process of their former owner
+    # that holds one open for writing could still change it after the check.
+    return (
+        "Restore it only if you trust its content: copy it as root into the backups "
+        f"directory (sudo cp -r {backup} {backups_directory(root)}/), which makes new files "
+        "only root can change, and restore the copy."
     )
 
 
