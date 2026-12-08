@@ -1,6 +1,6 @@
 # Provider interface, registry, URL safety and the first providers
 
-Status: **implemented and tested (WP-S2, security fixes, WP-S4, MediathekView, egress proxy, WP-S3 YouTube, WP-S5 domain logic and download jobs), 2026-12-08.** Code:
+Status: **implemented and tested (WP-S2, security fixes, WP-S4, MediathekView, egress proxy, WP-S3 YouTube, WP-S5 domain logic and download jobs, egress gateway), 2026-12-08.** Code:
 `core/src/framehall/sources/`; tests: `core/tests/sources/`. Decision record:
 [ADR-0010](../adr/0010-source-manager.md). Provider research and the
 download permission of each provider: [PROVIDERS.md](PROVIDERS.md).
@@ -24,7 +24,8 @@ with WP-S9 (see "Limitations").
 | `registry.py` | `ProviderRegistry`, `ProviderStateStore` protocol, in-memory store |
 | `http.py` | `SafeHttpClient`: HTTP requests pinned to checked addresses, redirects re-checked |
 | `transfer.py` | `download_file`: size-limited, resumable file download into a `.part` file, published without overwriting |
-| `egress.py` | `EgressProxy`: loopback proxy that checks every connection of tools such as yt-dlp |
+| `egress.py` | `EgressProxy`: loopback proxy that checks every connection of tools such as yt-dlp; `GatewayAddress` |
+| `gateway.py` | The egress gateway service of the `downloader` (`python -m framehall.sources.gateway`, section 7) |
 | `paths.py` | Path safety for local files: `LocalRoot`, `resolve_inside`, `scan_directory`, `safe_filename` |
 | `media.py` | Media type detection from file extensions and `Content-Type` |
 | `numbers.py` | `parse_decimal`: ASCII-only number parsing for headers, cursors and provider data |
@@ -211,7 +212,8 @@ accepted = await registry.accept_url(raw)   # plus the DNS destination check
   the connector that `EgressProxy` uses upstream (`egress_connector`; tests
   inject a fake internet) and the programs providers may start
   (`tools`: `ToolPaths` with FFmpeg and deno, from server configuration and
-  never from provider settings). They make HTTP requests only through
+  never from provider settings), and in the `downloader` the egress gateway
+  every connection goes through (`egress_gateway`, section 7). They make HTTP requests only through
   `SafeHttpClient` with that context, and tools that open their own
   connections only through `EgressProxy`.
 - `ProviderInfo.attribution` is a data source credit that the interface
@@ -266,7 +268,14 @@ accepted = await registry.accept_url(raw)   # plus the DNS destination check
   checked with `nesting_exceeds` (Python's decoder has no nesting limit of
   its own on every version).
   Failures are `FetchError` with a code (`connection_failed`, `timeout`,
-  `http_status`, `too_large`, `not_media`, `protocol_error`) and no URL.
+  `http_status`, `too_large`, `not_media`, `protocol_error`,
+  `refused_by_gateway`) and no URL.
+- With `gateway` set (from `ProviderContext.egress_gateway`), requests go
+  through the egress gateway instead of to a checked address: HTTPS in a
+  `CONNECT` tunnel (TLS end to end, the certificate is still checked against
+  the name here), HTTP in absolute form. Names are not resolved locally;
+  ports other than 80 and 443 are refused before asking the gateway. A
+  refusal by the gateway is `refused_by_gateway` and is not retried.
 
 **`EgressProxy`** (`egress.py`) is for tools that open their own
 connections, such as yt-dlp (security review finding 2, re-review R8). Such
@@ -296,6 +305,45 @@ a tool gets the proxy's URL and no other way out:
 async with EgressProxy(provider.url_policy) as proxy:
     run_tool(proxy=proxy.url)   # every connection of the tool is checked
 ```
+
+**Egress gateway** (`gateway.py`, security review DL-2). The in-process
+checks above protect against what FRAMEHALL asks for, not against a
+compromised parser (yt-dlp, deno, FFmpeg). So the `downloader` container
+has no route out: it sits on an internal network shared only with the
+gateway, a service of its own that is the downloader's only way to the
+internet.
+
+- The gateway is `EgressProxy` listening on its internal network, without
+  a password (it holds no secrets, mounts nothing and has no database), and
+  serving only the client networks given with `--clients`
+  (`client_not_allowed` otherwise). `0.0.0.0/0` and `::/0` are refused as
+  client networks.
+- It resolves every name itself and connects only to public addresses on
+  ports 80 and 443 (`gateway_policy`): loopback, private, link-local,
+  shared (CGNAT), multicast, unique local, reserved and documentation
+  ranges are refused, as is every IPv4-mapped IPv6 address, the gateway's
+  own addresses, the networks it is attached to and its routers (the
+  Docker gateway is the host; `gateway_rules` reads them from `/proc/net`).
+- In the downloader, `FRAMEHALL_SOURCES_EGRESS_GATEWAY=host:port` sets
+  `egress_gateway` in the provider context. The loopback `EgressProxy` of
+  each yt-dlp call checks the URL against the provider's policy and then
+  opens a `CONNECT host:port` tunnel through the gateway (`upstream`)
+  instead of resolving the name; the gateway's refusal reason is passed on
+  to the tool. `SafeHttpClient` uses the gateway as its proxy (above), and
+  `ProviderRegistry.accept_url` skips its DNS check.
+- Health check: `python -m framehall.sources.gateway --check` asks
+  `GET /healthz` over loopback; only the gateway answers it.
+- Logs name the refusal reason, never the host or URL. Up to 128
+  connections at a time (`--max-connections`).
+
+```sh
+python -m framehall.sources.gateway --listen 0.0.0.0:3128 --clients 172.30.10.0/24
+python -m framehall.sources.gateway --check     # container health check
+```
+
+Local-network destinations (`allow_local_network` of direct URLs and
+MediathekView) cannot be reached through the gateway; with the gateway in
+place they work only from Core, not in download jobs.
 
 **Direct URL** (`direct-url`, `providers/direct_url.py`): single video or
 audio files on any public web server.
@@ -390,7 +438,8 @@ FRAMEHALL. Details: [YOUTUBE.md](YOUTUBE.md).
 - Downloads run as jobs in the `downloader` container
   ([DOWNLOADS.md](DOWNLOADS.md)). Before a release enables them, the
   downloader gets its own database role (DL-1) and reaches the internet
-  only through a separate egress proxy service (DL-2). Provider caches (the
+  only through the egress gateway (DL-2, section 7), which DevOps runs as
+  a service of its own. Provider caches (the
   MediathekView index) live in files under `state_directory`, not in
   PostgreSQL.
 - Paths are checked before they are opened, and a directory on a share

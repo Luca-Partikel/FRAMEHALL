@@ -57,7 +57,10 @@ the security reviews (finding 2, R8 and the egress proxy review):
    (server network rules included), narrowed to HTTPS on port 443 and to
    YouTube's and Google's hosts (`youtube.com`, `youtu.be`,
    `youtube-nocookie.com`, `googlevideo.com`, `ytimg.com`, `ggpht.com`,
-   `googleapis.com`, `googleusercontent.com`, `google.com`).
+   `googleapis.com`, `googleusercontent.com`, `google.com`). In the
+   `downloader` the proxy does not resolve names: it sends every checked
+   connection through the egress gateway (DL-2, PROVIDER_INTERFACE.md
+   section 7), which resolves them and allows only public addresses.
 2. **No way around the proxy.** yt-dlp's socket helper is limited to the
    proxy of the current call and refuses any other address before a DNS
    lookup; only the built-in `urllib` and `websockets` request handlers are
