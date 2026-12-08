@@ -69,12 +69,14 @@ def check_space(
     reserved_bytes: int = 0,
 ) -> StorageCheck:
     """Whether ``needed_bytes`` fit above the reserve, after ``reserved_bytes``
-    that running downloads will still write. Unknown sizes need some room."""
+    that running downloads will still write. Unknown sizes need some room,
+    and so does every other size: an announced size can be too small, so
+    nothing is written once no room is left above the reserve."""
     if (needed_bytes is not None and needed_bytes < 0) or reserved_bytes < 0:
         msg = "sizes must not be negative"
         raise ValueError(msg)
     available = max(policy.available(status) - reserved_bytes, 0)
-    fits = available > 0 if needed_bytes is None else needed_bytes <= available
+    fits = available > 0 and (needed_bytes is None or needed_bytes <= available)
     return StorageCheck(
         ok=fits, available_bytes=available, reason=None if fits else "insufficient_space"
     )

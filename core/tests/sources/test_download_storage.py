@@ -47,6 +47,13 @@ def test_check_space() -> None:
     assert not check_space(status, policy, needed_bytes=600, reserved_bytes=500).ok
     assert check_space(status, policy, needed_bytes=None).ok
     assert not check_space(status, policy, needed_bytes=None, reserved_bytes=5_000).ok
+    # Nothing is written once the reserve is reached, not even "0 bytes more"
+    # of a file that has grown past its announced size.
+    assert check_space(status, policy, needed_bytes=0).ok
+    at_reserve = StorageStatus(total_bytes=10_000, free_bytes=100)
+    assert check_space(at_reserve, policy, needed_bytes=0) == StorageCheck(
+        False, 0, "insufficient_space"
+    )
 
 
 def test_invalid_values_are_refused() -> None:

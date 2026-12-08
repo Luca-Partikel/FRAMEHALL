@@ -138,6 +138,6 @@ def _fits(candidate: Download, budget: Mapping[str, int]) -> bool:
         return True
     room = budget[candidate.destination_id]
     needed = candidate.remaining_bytes
-    if needed is None:
-        return room > 0
-    return needed <= room
+    # Some room in every case: a retry that already wrote more than the
+    # announced size has 0 bytes "left", but its file is still growing.
+    return room > 0 and (needed is None or needed <= room)

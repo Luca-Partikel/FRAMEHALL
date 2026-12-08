@@ -193,6 +193,7 @@ class _Attempt:
     rights_basis: RightsBasis | None
     expected_bytes: int | None
     bytes_done: int
+    bytes_total: int | None
     deadline_at: datetime
 
 
@@ -261,6 +262,7 @@ async def _claim(context: JobContext, download_id: uuid.UUID) -> _Attempt | None
             rights_basis=row.rights_basis,
             expected_bytes=row.expected_bytes,
             bytes_done=row.bytes_done,
+            bytes_total=row.bytes_total,
             deadline_at=row.deadline_at,
         )
 
@@ -290,15 +292,22 @@ async def _check_destination(
         return await import_root_identity(db, attempt.root)
 
 
-def _space_left(attempt: _Attempt, config: SourcesSettings, bytes_done: int) -> bool:
-    """Whether the rest of the download fits above the reserve (IR-7)."""
+def _space_left(
+    attempt: _Attempt, config: SourcesSettings, bytes_done: int, bytes_total: int | None = None
+) -> bool:
+    """Whether the rest of the download fits above the reserve (IR-7).
+
+    The size the provider announced is an estimate (MediathekView's film
+    list gives about half the size of some HD films): the transfer's own
+    total (HTTP ``Content-Length``) wins once known. Past the total the
+    rest is unknown and needs some room above the reserve, never none.
+    """
     try:
         status = read_storage(attempt.root)
     except OSError:
         return True  # the fetch itself reports a missing or full volume
-    remaining = None
-    if attempt.expected_bytes is not None:
-        remaining = max(attempt.expected_bytes - bytes_done, 0)
+    total = bytes_total or attempt.bytes_total or attempt.expected_bytes
+    remaining = None if total is None or bytes_done >= total else total - bytes_done
     return check_space(status, config.storage_policy, needed_bytes=remaining).ok
 
 
@@ -311,7 +320,7 @@ async def _flush_progress(
         if latest is None:
             continue
         bytes_done, bytes_total = latest
-        if not await asyncio.to_thread(_space_left, attempt, config, bytes_done):
+        if not await asyncio.to_thread(_space_left, attempt, config, bytes_done, bytes_total):
             progress.stop(INSUFFICIENT_SPACE.reason or "insufficient_space")
         async with context.sessions() as db:
             await db.execute(

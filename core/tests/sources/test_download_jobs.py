@@ -33,6 +33,7 @@ from framehall.sources.downloads.service import (
     create_download,
     pause_download,
 )
+from framehall.sources.downloads.storage import GIB, StorageStatus
 from framehall.sources.downloads.workdir import STAGING_FOLDER
 from framehall.sources.jobs import clean_up, run_attempt
 from framehall.sources.provider import DownloadRequest
@@ -544,6 +545,81 @@ async def test_progress_is_written_while_downloading(
     assert env.progress[-1].current == 4096
     assert env.progress[-1].total == 8192
     assert (done.failure_code, done.failure_reason) == ("io_error", "eio")
+
+
+async def test_a_download_larger_than_announced_stops_at_the_reserve(
+    env: DownloadEnv, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """MediathekView announced about half the size of a 3sat HD film: once
+    more than the announced size was written, the disk could fill up."""
+    monkeypatch.setattr("framehall.sources.jobs.PROGRESS_INTERVAL", 0.01)
+    env.config = env.config.model_copy(update={"min_free_gib": 1, "min_free_percent": 0})
+    reserve = GIB
+    free = {"bytes": reserve + 10_000}
+    monkeypatch.setattr(
+        "framehall.sources.jobs.read_storage",
+        lambda root: StorageStatus(total_bytes=100 * GIB, free_bytes=free["bytes"]),
+    )
+    written: list[int] = []
+
+    async def bigger(
+        request: DownloadRequest, directory: Path, *, progress: ProgressCallback | None = None
+    ) -> DownloadOutcome:
+        assert progress is not None
+        for step in range(1, 1000):
+            written.append(step * 1000)
+            free["bytes"] = reserve + 10_000 - step * 1000  # the reserve is reached at 10 kB
+            progress(step * 1000, None)  # no Content-Length: only the announced size
+            await asyncio.sleep(0.01)
+        raise AssertionError("the download was not stopped")
+
+    monkeypatch.setattr(env.registry.get("direct-url"), "fetch", bigger)
+    row = await _create(env)
+    async with env.sessions() as db:
+        await db.execute(
+            update(SourceDownload).where(SourceDownload.id == row.id).values(expected_bytes=2000)
+        )
+        await db.commit()
+    done = await _attempt(env, row)
+    assert (done.failure_reason, done.state) == (
+        "insufficient_space",
+        DownloadState.RETRY_SCHEDULED,
+    )
+    # Stopped once nothing was left above the reserve, not at the announced 2 kB.
+    assert 10_000 <= written[-1] < 100_000
+
+
+async def test_the_transfers_total_wins_over_the_announced_size(
+    env: DownloadEnv, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("framehall.sources.jobs.PROGRESS_INTERVAL", 0.01)
+    env.config = env.config.model_copy(update={"min_free_gib": 1, "min_free_percent": 0})
+    monkeypatch.setattr(
+        "framehall.sources.jobs.read_storage",
+        lambda root: StorageStatus(total_bytes=100 * GIB, free_bytes=GIB + 50_000),
+    )
+    written: list[int] = []
+
+    async def announced_too_small(
+        request: DownloadRequest, directory: Path, *, progress: ProgressCallback | None = None
+    ) -> DownloadOutcome:
+        assert progress is not None
+        for step in range(1, 1000):
+            written.append(step * 1000)
+            progress(step * 1000, 100_000)  # Content-Length: 100 kB, 50 kB above the reserve
+            await asyncio.sleep(0.01)
+        raise AssertionError("the download was not stopped")
+
+    monkeypatch.setattr(env.registry.get("direct-url"), "fetch", announced_too_small)
+    row = await _create(env)
+    async with env.sessions() as db:
+        await db.execute(
+            update(SourceDownload).where(SourceDownload.id == row.id).values(expected_bytes=2000)
+        )
+        await db.commit()
+    done = await _attempt(env, row)
+    assert done.failure_reason == "insufficient_space"
+    assert written[-1] < 10_000  # stopped at the first check, long before the disk filled
 
 
 async def test_cleanup_waits_for_the_attempt_then_removes_the_work_directory(
