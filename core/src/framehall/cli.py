@@ -13,6 +13,7 @@ import sys
 from collections.abc import Sequence
 from pathlib import Path
 
+import structlog
 from pydantic import ValidationError
 
 from framehall import __version__
@@ -52,10 +53,12 @@ def _serve(settings: Settings, host: str, port: int) -> int:
 
 
 def _migrate(settings: Settings) -> int:
-    from framehall.db.migrations import upgrade
+    from framehall.db.migrations import apply_role_logins, upgrade
 
     configure_logging(settings)
     asyncio.run(upgrade(settings))
+    if asyncio.run(apply_role_logins(settings)):
+        structlog.get_logger(__name__).info("database_role_login_set", role="framehall_downloader")
     return 0
 
 

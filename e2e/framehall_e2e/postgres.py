@@ -73,6 +73,13 @@ def throwaway_database(admin_url: str) -> Iterator[Database]:
             # Membership lets a non-superuser admin create a database owned by the role.
             admin.execute(sql.SQL("GRANT {} TO CURRENT_USER").format(role))
             admin.execute(sql.SQL("CREATE DATABASE {} OWNER {}").format(name, role))
+            # Core's migrations grant to the downloader's restricted role; the
+            # throwaway role may not create roles, so the admin creates it, as
+            # docs/DATABASE.md describes. Roles belong to the cluster: it stays.
+            admin.execute(
+                "DO $$ BEGIN CREATE ROLE framehall_downloader NOLOGIN; "
+                "EXCEPTION WHEN duplicate_object THEN NULL; END $$"
+            )
         except BaseException:
             admin.execute(sql.SQL("DROP ROLE IF EXISTS {}").format(role))
             raise

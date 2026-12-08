@@ -104,6 +104,7 @@ PostgreSQL advisory lock so concurrent starts do not race.
 | `FRAMEHALL_DATABASE_URL_FILE` | – | File containing the database URL (instead of the variable above) |
 | `FRAMEHALL_REDIS_URL` | `redis://127.0.0.1:6379/0` | Redis/Valkey URL |
 | `FRAMEHALL_REDIS_URL_FILE` | – | File containing the Redis URL |
+| `FRAMEHALL_DOWNLOADER_DB_PASSWORD_FILE` | – | File with the password `framehall migrate` gives the downloader's database role `framehall_downloader` (16 to 512 printable ASCII characters, no spaces); unset, the role cannot log in. Or `FRAMEHALL_DOWNLOADER_DB_PASSWORD` |
 | `FRAMEHALL_ENVIRONMENT` | `development` | `development`, `test` or `production` |
 | `FRAMEHALL_DATA_DIR` | `/srv/framehall` | Root of FRAMEHALL data |
 | `FRAMEHALL_CONFIG_DIR` | `/srv/framehall/config` | Configuration directory |

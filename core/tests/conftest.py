@@ -17,6 +17,7 @@ drops them afterwards.
 from __future__ import annotations
 
 import os
+import secrets
 import uuid
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
@@ -32,6 +33,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, create_async_engin
 from framehall.app import create_app
 from framehall.config import Settings
 from framehall.db import migrations
+from framehall.db.roles import DOWNLOADER_ROLE, enable_downloader_login
 
 DEFAULT_DATABASE_URL = "postgresql+asyncpg://framehall:framehall@127.0.0.1:5432/framehall"
 DEFAULT_REDIS_URL = "redis://127.0.0.1:6379/15"
@@ -86,6 +88,26 @@ async def db_engine(database_url: str) -> AsyncIterator[AsyncEngine]:
         yield engine
     finally:
         await engine.dispose()
+
+
+@pytest.fixture
+async def downloader_url(database_url: str, db_engine: AsyncEngine) -> AsyncIterator[str]:
+    """URL of the migrated database as the downloader's restricted role.
+
+    The role belongs to the whole cluster: it gets a login with a fresh
+    password for the test and is back to ``NOLOGIN`` afterwards.
+    """
+    password = secrets.token_hex(24)
+    async with db_engine.connect() as connection:
+        assert await enable_downloader_login(connection, password)
+        await connection.commit()
+    try:
+        url = make_url(database_url).set(username=DOWNLOADER_ROLE, password=password)
+        yield url.render_as_string(hide_password=False)
+    finally:
+        async with db_engine.connect() as connection:
+            await connection.exec_driver_sql(f"ALTER ROLE {DOWNLOADER_ROLE} NOLOGIN PASSWORD NULL")
+            await connection.commit()
 
 
 @pytest.fixture
