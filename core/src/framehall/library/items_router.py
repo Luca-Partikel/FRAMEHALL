@@ -32,7 +32,7 @@ from framehall.library.item_schemas import (
     ProgressOut,
     ProgressUpdate,
 )
-from framehall.library.models import ItemKind, PersonRole
+from framehall.library.models import ItemKind, MetadataState, PersonRole
 from framehall.library.service import list_libraries
 from framehall.profiles.restrictions import restriction_for
 
@@ -80,6 +80,13 @@ async def list_items(
     q: Annotated[
         str | None, Query(min_length=1, max_length=200, description="Title search.")
     ] = None,
+    metadata_state: Annotated[
+        list[MetadataState] | None,
+        Query(
+            description="Only items in these match states, e.g. `needs_confirmation` and "
+            "`unmatched` for the movies and shows an administrator should check."
+        ),
+    ] = None,
     sort: service.SortKey = "title",
     limit: Annotated[int, Query(ge=1, le=MAX_LIMIT)] = DEFAULT_LIMIT,
     cursor: Annotated[str | None, Query(max_length=64)] = None,
@@ -98,6 +105,7 @@ async def list_items(
         role=role if person_id is not None else None,
         unwatched=unwatched,
         q=q,
+        metadata_states=metadata_state or (),
         sort=sort,
         limit=limit,
         offset=service.decode_offset(cursor),

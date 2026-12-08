@@ -12,6 +12,8 @@ endpoint under a Backend path prefix that is neither in ``MATRIX`` nor in
 from __future__ import annotations
 
 import uuid
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from functools import cache
 from pathlib import Path
@@ -32,11 +34,13 @@ from framehall.auth.permissions import (
 from framehall.config import Settings
 from framehall.db.ids import uuid7
 from framehall.db.session import create_sessionmaker
+from framehall.library import matching
 from framehall.library.models import ItemKind, Library, LibraryKind, LibraryRoot, MediaItem
 from framehall.profiles.models import Profile
 from framehall.users.models import User, UserRole
 from tests.accounts import PASSWORD, UserFactory, bearer, login
 from tests.conftest import SettingsFactory
+from tests.library.test_metadata import FakeProvider
 
 ROLES = ("anonymous", "child", "user", "admin", "superadmin")
 NEW_PASSWORD = "a brand new passphrase 42"
@@ -212,6 +216,7 @@ MATRIX = (
     Case("GET", "/api/v1/downloads/{download_id}/file", PROGRESS),
     Case("GET", "/api/v1/about/attributions", SIGNED_IN),
     Case("GET", "/api/v1/items/{item_id}/match-candidates", ADMINS_ONLY_READ),
+    Case("GET", "/api/v1/items/{item_id}/match-search", ADMINS_ONLY_READ, params={"q": "Bambi"}),
     Case(
         "POST",
         "/api/v1/items/{item_id}/match",
@@ -242,6 +247,18 @@ def media_dir(tmp_path: Path) -> Path:
 def settings(make_settings: SettingsFactory, media_dir: Path) -> Settings:
     # TMDB counts as set up, so movies can be matched by hand; no job runs here.
     return make_settings(media_roots=[media_dir], tmdb_api_key="0" * 32)
+
+
+@pytest.fixture(autouse=True)
+def no_provider_calls(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Searches at the metadata providers answer here, without a network."""
+
+    @asynccontextmanager
+    async def answering(settings: Settings) -> AsyncIterator[matching.Providers]:
+        del settings
+        yield matching.Providers([FakeProvider()], {})
+
+    monkeypatch.setattr(matching, "open_providers", answering)
 
 
 @pytest.fixture

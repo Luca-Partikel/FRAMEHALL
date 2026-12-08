@@ -77,6 +77,10 @@ scraping of any site (IMDb forbids it explicitly).
   submit, never per keystroke); lookups are cached per account and query for
   a day and limited per account and server, and `FRAMEHALL_SEARCH_LOOKUPS=false` turns
   them off. Core makes these requests itself.
+- When an administrator searches for the right entry of a movie or show
+  (`GET /api/v1/items/{id}/match-search`), the title and year they typed are
+  sent to TMDB (and TVmaze for shows), each time they search; limited per
+  account and server. Core makes these requests itself.
 - The IMDb import downloads one public file; nothing about the library is
   sent to IMDb.
 - Intro and credits detection (`framehall.markers`) compares audio

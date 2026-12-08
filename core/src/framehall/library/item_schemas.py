@@ -81,6 +81,11 @@ class ItemSummary(BaseModel):
     track_number: int | None
     age_rating: int | None
     duration_seconds: float | None
+    metadata_state: MetadataState = Field(
+        description="Where title, overview and artwork come from: `matched` to a provider "
+        "entry, `needs_confirmation` (an administrator picks among candidates), `unmatched`, "
+        "or `manual` (edited by an administrator)."
+    )
     artwork: ArtworkOut = Field(
         description="Image URLs; each null until the metadata providers have one."
     )
@@ -138,6 +143,7 @@ def _summary_fields(
         "track_number": item.track_number,
         "age_rating": item.age_rating,
         "duration_seconds": item.duration_seconds,
+        "metadata_state": item.metadata_state,
         "artwork": artwork or ArtworkOut(),
         "progress": ProgressOut.of(progress),
         "child_count": child_count,
@@ -297,7 +303,6 @@ class ItemDetail(ItemSummary):
     studios: list[str]
     release_date: date | None
     external_ids: dict[str, str]
-    metadata_state: MetadataState
     people: list[PersonCredit] = Field(
         description="Cast in billing order, then directors, creators and writers. Movies and "
         "shows only."
@@ -331,7 +336,6 @@ class ItemDetail(ItemSummary):
             studios=list(item.studios),
             release_date=item.release_date,
             external_ids={str(key): str(value) for key, value in item.external_ids.items()},
-            metadata_state=item.metadata_state,
             people=people or [],
             ratings=ratings or [],
             links=links_of(item),
@@ -374,7 +378,9 @@ class MatchCandidatesOut(BaseModel):
     provider: str | None = Field(description="The matched entry's provider, if matched.")
     provider_id: str | None
     candidates: list[MatchCandidateOut] = Field(
-        description="What the last search found when no candidate was certain enough."
+        description="`match-candidates`: what the last automatic search found when no "
+        "candidate was certain enough. `match-search`: what the providers list for the "
+        "administrator's query."
     )
 
 

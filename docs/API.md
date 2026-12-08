@@ -804,7 +804,7 @@ Summary (lists):
   "parent_id": "01a3...", "show_id": "01a4...",
   "season_number": 1, "episode_number": 1, "episode_number_end": null,
   "disc_number": null, "track_number": null,
-  "age_rating": 12, "duration_seconds": 2712.4,
+  "age_rating": 12, "duration_seconds": 2712.4, "metadata_state": "matched",
   "artwork": {"poster": "/api/v1/items/01a5.../artwork/poster?v=1", "backdrop": "/api/v1/items/01a4.../artwork/backdrop?v=2", "logo": null, "thumb": "/api/v1/items/01a2.../artwork/thumb?v=1"},
   "progress": {"position_seconds": 1210.0, "completed": false, "play_count": 0, "last_played_at": "..."},
   "child_count": null, "unwatched_count": null, "on_watchlist": false,
@@ -818,7 +818,9 @@ the active profile has not completed) are set for shows, seasons, artists
 (see [Metadata and artwork](#metadata-and-artwork-wp-b11)); a season or
 episode without its own poster or backdrop shows its season's or show's.
 `progress` and `on_watchlist` are the active profile's (`null` and `false`
-without one).
+without one). `metadata_state` says where title, overview and artwork come
+from: `matched`, `needs_confirmation` (an administrator picks among
+candidates), `unmatched` or `manual` (edited by an administrator).
 
 The detail adds `original_title`, `overview`, `tagline`, `runtime_minutes`,
 `certification` (the provider's for the server's country, for display;
@@ -863,7 +865,7 @@ Media Engine code such as `media_unreadable`).
 
 | Endpoint | Notes |
 | --- | --- |
-| `GET /api/v1/items` | Filters: `library_id`, `kind` (repeatable), `parent_id`, `genre`, `year`, `year_from` and `year_to` (inclusive, for decade pages), `person_id` with optional `role` (`cast`, `director`, `writer`, `creator`; a show counts for credits on its episodes), `unwatched=true`, `q` (title search, 1–200 characters; `%` and `_` are literal). `sort`: `title` (default), `-added_at`, `-year`, `release_date`, `-last_played_at`. Cursor pages (`limit` up to 200) |
+| `GET /api/v1/items` | Filters: `library_id`, `kind` (repeatable), `parent_id`, `genre`, `year`, `year_from` and `year_to` (inclusive, for decade pages), `person_id` with optional `role` (`cast`, `director`, `writer`, `creator`; a show counts for credits on its episodes), `unwatched=true`, `q` (title search, 1–200 characters; `%` and `_` are literal), `metadata_state` (repeatable; `needs_confirmation` and `unmatched` list the movies and shows an administrator should check). `sort`: `title` (default), `-added_at`, `-year`, `release_date`, `-last_played_at`. Cursor pages (`limit` up to 200) |
 | `GET /api/v1/items/{item_id}` | Detail |
 | `GET /api/v1/items/{item_id}/children` | Seasons of a show, episodes of a season, albums of an artist, tracks of an album, in order; one page |
 | `PATCH /api/v1/items/{item_id}` | `libraries.manage`: `title`, `sort_title`, `original_title`, `year`, `overview`, `age_rating`, `genres`. Sets `metadata_state` to `manual`, which scans keep. An age rating on a show applies to its seasons and episodes, on an album to its tracks, on an artist to its albums and tracks; seasons, episodes and tracks answer `422 age_rating_inherited` |
@@ -910,6 +912,7 @@ days.
 | `GET /api/v1/items/{item_id}/artwork/{kind}` | `kind`: `poster`, `backdrop`, `logo`, `thumb`. The JPEG, PNG or WebP file (`X-Content-Type-Options: nosniff`, `ETag`; `If-None-Match` with it answers `304`). With the current `v`: `Cache-Control: private, max-age=31536000, immutable`; otherwise `private, no-cache`. An item the profile may not see: `404 item_not_found`; no such image: `404 artwork_not_found` |
 | `GET /api/v1/people/{person_id}/image` | The person's photo, for profiles that may see at least one item crediting them; otherwise `404 artwork_not_found` |
 | `GET /api/v1/items/{item_id}/match-candidates` | `libraries.manage`. `{"metadata_state", "provider", "provider_id", "candidates": [{"provider", "provider_id", "media_type", "title", "original_title", "year", "overview", "score"}]}`; candidates are kept while the match is uncertain (`needs_confirmation`), up to 10 |
+| `GET /api/v1/items/{item_id}/match-search?q=&year=` | `libraries.manage`, movies and shows. Searches the configured providers live for `q` (1–200 characters, whitespace collapsed; only spaces: `422 query_blank`) and the optional `year` (1800–2200); only these two values are sent. Answers like `match-candidates`, with what the providers list: TMDB first, TVmaze too for shows, each provider's best first. 20 searches a minute per account and 30 for the server (`429 rate_limited` with `Retry-After`). No provider set up: `409 metadata_providers_disabled`; none that lists this kind (a movie without a TMDB key): `422 metadata_provider_unsupported`; every provider failed or took longer than 10 seconds: `503 metadata_provider_unavailable` |
 | `POST /api/v1/items/{item_id}/match` | `libraries.manage`. `{"provider": "tmdb", "provider_id": "879"}` → `202 {"job_id"}`. Applies that entry, also to an edited item. A waiting match takes the newest pick; one already running answers `409 metadata_match_in_progress`. A provider that is not set up or has no such kind of entry (TVmaze and movies): `422 metadata_provider_unsupported` |
 | `POST /api/v1/items/{item_id}/metadata/refresh` | `libraries.manage`. `202 {"job_id"}`: details and artwork again (only changed images are downloaded); identifies an unmatched item again |
 | `POST /api/v1/libraries/{library_id}/metadata/refresh` | `libraries.manage`. `202 {"job_id"}`: the same for the whole library. Music libraries: `422 item_not_matchable` |

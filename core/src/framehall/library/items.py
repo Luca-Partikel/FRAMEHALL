@@ -165,6 +165,7 @@ class ItemQuery:
     role: PersonRole | None = None
     unwatched: bool = False
     q: str | None = None
+    metadata_states: Sequence[MetadataState] = ()
     sort: SortKey = "title"
     limit: int = 50
     offset: int = 0
@@ -182,6 +183,8 @@ def _filtered(
         statement = statement.where(MediaItem.library_id == query.library_id)
     if query.kinds:
         statement = statement.where(MediaItem.kind.in_(list(query.kinds)))
+    if query.metadata_states:
+        statement = statement.where(MediaItem.metadata_state.in_(list(query.metadata_states)))
     if query.parent_id is not None:
         statement = statement.where(MediaItem.parent_id == query.parent_id)
     if query.genre:

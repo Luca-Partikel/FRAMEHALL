@@ -6,6 +6,7 @@ replaced), so no test reaches TMDB or TVmaze.
 
 from __future__ import annotations
 
+import asyncio
 import os
 import uuid
 from collections.abc import AsyncIterator, Callable
@@ -17,16 +18,18 @@ from typing import Any, ClassVar
 
 import httpx
 import pytest
+from fastapi import FastAPI
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
+from framehall.auth.rate_limit import Limit
 from framehall.config import Settings
 from framehall.db.session import create_sessionmaker
 from framehall.events.bus import PUBLISHER, Event
 from framehall.jobs.models import Job, JobState
 from framehall.jobs.types import JobContext, JobError, PermanentJobError, Progress
 from framehall.library import artwork as store
-from framehall.library import matching
+from framehall.library import matching, metadata_router
 from framehall.library.jobs import METADATA, MetadataPayload, MetadataResult
 from framehall.library.models import (
     ArtworkKind,
@@ -1085,3 +1088,196 @@ def test_artwork_names_and_sizes(settings: Settings) -> None:
     assert store.artwork_path(settings, fresh).exists()
     assert stray.exists()
     assert store.sweep_artwork(settings, set(), older_than=1_000_000_000) == 0
+
+
+# Titles to check (Studio's match review)
+
+
+async def _states(db_engine: AsyncEngine, **states: tuple[uuid.UUID, MetadataState]) -> None:
+    async with create_sessionmaker(db_engine)() as db:
+        for item_id, state in states.values():
+            item = await db.get_one(MediaItem, item_id)
+            item.metadata_state = state
+        await db.commit()
+
+
+async def test_items_can_be_listed_by_match_state(
+    client: httpx.AsyncClient, admin: dict[str, str], catalogue: Catalogue, db_engine: AsyncEngine
+) -> None:
+    ids = catalogue.ids
+    await _states(
+        db_engine,
+        matrix=(ids["matrix"], MetadataState.NEEDS_CONFIRMATION),
+        hook=(ids["hook"], MetadataState.MATCHED),
+        dark=(ids["dark"], MetadataState.MANUAL),
+    )
+
+    async def listed(*states: str, **filters: str) -> dict[str, str]:
+        params: list[tuple[str, str | int | float | bool | None]] = [
+            ("library_id", str(catalogue.library_id))
+        ]
+        params += [("metadata_state", state) for state in states]
+        params += list(filters.items())
+        response = await client.get("/api/v1/items", params=params, headers=admin)
+        assert response.status_code == 200, response.text
+        return {item["title"]: item["metadata_state"] for item in response.json()["items"]}
+
+    assert await listed("needs_confirmation") == {"The Matrix": "needs_confirmation"}
+    assert await listed("needs_confirmation", "unmatched", kind="movie") == {
+        "The Matrix": "needs_confirmation",
+        "Bambi": "unmatched",
+        "100% Home_Video": "unmatched",
+    }
+    everything = await listed()
+    assert (everything["Hook"], everything["Dark"]) == ("matched", "manual")
+    response = await client.get("/api/v1/items", params={"metadata_state": "lost"}, headers=admin)
+    assert response.status_code == 422
+    detail = (await client.get(f"/api/v1/items/{ids['matrix']}", headers=admin)).json()
+    assert detail["metadata_state"] == "needs_confirmation"
+
+
+async def test_an_administrator_searches_the_providers_for_a_title(
+    client: httpx.AsyncClient,
+    admin: dict[str, str],
+    viewer: dict[str, str],
+    catalogue: Catalogue,
+    db_engine: AsyncEngine,
+    provider: FakeProvider,
+) -> None:
+    matrix = catalogue.ids["matrix"]
+    await _states(db_engine, matrix=(matrix, MetadataState.NEEDS_CONFIRMATION))
+    provider.found["Matrix Reloaded"] = [
+        candidate("605", "The Matrix Revolutions", 2003, MediaType.MOVIE),
+        candidate("604", "The Matrix Reloaded", 2003, MediaType.MOVIE),
+    ]
+    path = f"/api/v1/items/{matrix}/match-search"
+    params = {"q": "  Matrix \n Reloaded ", "year": "2003"}
+    assert (await client.get(path, params=params, headers=viewer)).status_code == 403
+    assert provider.searches == []
+
+    response = await client.get(path, params=params, headers=admin)
+    assert response.status_code == 200, response.text
+    found = response.json()
+    # Only the title, on one line, reaches the provider.
+    assert provider.searches == ["Matrix Reloaded"]
+    assert (found["metadata_state"], found["provider"], found["provider_id"]) == (
+        "needs_confirmation",
+        None,
+        None,
+    )
+    assert [c["provider_id"] for c in found["candidates"]] == ["604", "605"]  # best first
+    assert found["candidates"][0] == {
+        "provider": "tmdb",
+        "provider_id": "604",
+        "media_type": "movie",
+        "title": "The Matrix Reloaded",
+        "original_title": None,
+        "year": 2003,
+        "overview": "An overview.",
+        "score": found["candidates"][0]["score"],
+    }
+    assert found["candidates"][0]["score"] > found["candidates"][1]["score"]
+
+    provider.searches.clear()
+    for bad, code in (
+        ({"q": " \n "}, "query_blank"),
+        ({"q": "x" * 201}, "validation_error"),
+        ({"q": "Matrix", "year": "99"}, "validation_error"),
+    ):
+        response = await client.get(path, params=bad, headers=admin)
+        assert (response.status_code, response.json()["code"]) == (422, code)
+    response = await client.get(
+        f"/api/v1/items/{catalogue.ids['band']}/match-search", params=params, headers=admin
+    )
+    assert response.json()["code"] == "item_not_matchable"
+    response = await client.get(
+        f"/api/v1/items/{uuid.uuid4()}/match-search", params=params, headers=admin
+    )
+    assert response.status_code == 404
+    assert provider.searches == []
+
+
+async def test_a_failing_or_slow_provider_answers_503(
+    client: httpx.AsyncClient,
+    admin: dict[str, str],
+    catalogue: Catalogue,
+    provider: FakeProvider,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    path = f"/api/v1/items/{catalogue.ids['dark']}/match-search"
+
+    async def fail() -> None:
+        raise ProviderRateLimitedError("tmdb", "slow down", retry_after=10)
+
+    provider.hook = fail
+    response = await client.get(path, params={"q": "Dark"}, headers=admin)
+    assert (response.status_code, response.json()["code"]) == (503, "metadata_provider_unavailable")
+
+    async def hang() -> None:
+        await asyncio.sleep(5)
+
+    provider.hook = hang
+    monkeypatch.setattr(metadata_router, "MATCH_SEARCH_TIMEOUT_SECONDS", 0.05)
+    response = await client.get(path, params={"q": "Dark"}, headers=admin)
+    assert (response.status_code, response.json()["code"]) == (503, "metadata_provider_unavailable")
+
+
+async def test_a_search_needs_a_provider_that_lists_such_titles(
+    client: httpx.AsyncClient,
+    admin: dict[str, str],
+    catalogue: Catalogue,
+    app: FastAPI,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    path = f"/api/v1/items/{catalogue.ids['hook']}/match-search"
+
+    @asynccontextmanager
+    async def shows_only(settings: Settings) -> AsyncIterator[matching.Providers]:
+        del settings
+        yield matching.Providers([TvmazeOnly()], {})
+
+    monkeypatch.setattr(matching, "open_providers", shows_only)
+    response = await client.get(path, params={"q": "Hook"}, headers=admin)
+    assert (response.status_code, response.json()["code"]) == (
+        422,
+        "metadata_provider_unsupported",
+    )
+    settings: Settings = app.state.settings
+    monkeypatch.setattr(
+        app.state, "settings", settings.model_copy(update={"metadata_providers": []})
+    )
+    response = await client.get(path, params={"q": "Hook"}, headers=admin)
+    assert (response.status_code, response.json()["code"]) == (409, "metadata_providers_disabled")
+
+
+async def test_searches_are_limited_per_account_and_for_the_server(
+    client: httpx.AsyncClient,
+    admin: dict[str, str],
+    catalogue: Catalogue,
+    create_user: UserFactory,
+    provider: FakeProvider,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        metadata_router, "MATCH_SEARCHES_PER_ACCOUNT", Limit("match-search-account", 2, 60)
+    )
+    monkeypatch.setattr(
+        metadata_router, "MATCH_SEARCHES_PER_SERVER", Limit("match-search-server", 3, 60)
+    )
+    await create_user("berta", role=UserRole.ADMIN)
+    other = bearer((await login(client, "berta"))["access_token"])
+    path = f"/api/v1/items/{catalogue.ids['hook']}/match-search"
+    statuses = [
+        (await client.get(path, params={"q": "Hook"}, headers=headers)).status_code
+        for headers in (admin, admin, admin, other, other)
+    ]
+    assert statuses == [200, 200, 429, 200, 429]  # the third of the server's three
+    response = await client.get(path, params={"q": "Hook"}, headers=other)
+    assert response.headers["retry-after"]
+    assert len(provider.searches) == 3
+
+
+@dataclass
+class TvmazeOnly(FakeProvider):
+    name: ClassVar[str] = "tvmaze"
+    media_types: ClassVar[frozenset[MediaType]] = frozenset({MediaType.SHOW})
