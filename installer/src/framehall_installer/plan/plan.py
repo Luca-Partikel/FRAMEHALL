@@ -17,6 +17,13 @@ from framehall_installer.plan.settings import AccessMode, InstallSettings, TlsIs
 
 CA_ROOT_CERTIFICATE = "config/caddy/data/caddy/pki/authorities/local/root.crt"
 
+# The transcoder's memory cap (FRAMEHALL_TRANSCODER_MEMORY_LIMIT): half the
+# server's memory, between 2 GiB and Compose's default of 8 GiB, so that it
+# still binds on a small server (Security TL-2).
+MIB = 1024**2
+TRANSCODER_MEMORY_MINIMUM_MIB = 2 * 1024
+TRANSCODER_MEMORY_DEFAULT_MIB = 8 * 1024
+
 
 class StepKind(StrEnum):
     INSTALL_DOCKER = "install_docker"
@@ -48,8 +55,22 @@ def access_file(settings: InstallSettings) -> str:
     return "compose.caddy.yaml" if settings.access is AccessMode.HTTPS else "compose.direct.yaml"
 
 
-def env_values(settings: InstallSettings) -> list[tuple[str, str]]:
-    """The project's .env variables (deploy/.env.example). Never a secret."""
+def transcoder_memory_limit(report: SystemReport | None) -> str | None:
+    """Half the server's memory, from 2 GiB to 8 GiB; None when it is unknown."""
+    if report is None or report.memory is None:
+        return None
+    half = report.memory.total_bytes // 2 // MIB
+    limit = min(max(half, TRANSCODER_MEMORY_MINIMUM_MIB), TRANSCODER_MEMORY_DEFAULT_MIB)
+    return f"{limit}m"
+
+
+def env_values(
+    settings: InstallSettings, report: SystemReport | None = None
+) -> list[tuple[str, str]]:
+    """The project's .env variables (deploy/.env.example). Never a secret.
+
+    With the system report, the values that depend on the server, too.
+    """
     values = [
         ("COMPOSE_FILE", f"compose.yaml:{access_file(settings)}"),
         ("FRAMEHALL_DATA_ROOT", settings.data_root),
@@ -73,6 +94,9 @@ def env_values(settings: InstallSettings) -> list[tuple[str, str]]:
             ("FRAMEHALL_TRUSTED_PROXIES", ",".join(settings.trusted_proxies)),
             ("FRAMEHALL_COOKIE_SECURE", "auto" if settings.allow_plain_http else "always"),
         ]
+    memory = transcoder_memory_limit(report)
+    if memory is not None:
+        values.append(("FRAMEHALL_TRANSCODER_MEMORY_LIMIT", memory))
     return values
 
 
@@ -120,14 +144,14 @@ def env_problems(settings: InstallSettings) -> list[EnvProblem]:
     return problems
 
 
-def render_env(settings: InstallSettings) -> str:
+def render_env(settings: InstallSettings, report: SystemReport | None = None) -> str:
     """The project's .env, every value single-quoted (literal in Compose).
 
     A value with a problem from ``env_problems`` blocks the installation; it is
     shown escaped here for the review and never written (the executor checks).
     """
     lines = ["# Written by the FRAMEHALL installer. Secrets are files in config/secrets/."]
-    for name, value in env_values(settings):
+    for name, value in env_values(settings, report):
         if _unsafe_character(value) is not None:
             value = value.encode("unicode_escape").decode("ascii").replace("'", "\\'")
         lines.append(f"{name}='{value}'")
@@ -256,7 +280,7 @@ def build_plan(settings: InstallSettings, report: SystemReport) -> Plan:
     return Plan(
         settings=settings,
         steps=tuple(steps),
-        env_file=render_env(settings),
+        env_file=render_env(settings, report),
         access_urls=urls,
         certificate_path=certificate,
     )

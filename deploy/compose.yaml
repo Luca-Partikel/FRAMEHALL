@@ -225,8 +225,12 @@ services:
     # cores, so two transcodes on a large server use a few hundred. Memory:
     # two transcodes of up to about 3 GiB each (4K HDR tone mapping on a
     # 16-core server), 14 copy runs of about 50 MB and the worker itself.
+    # The installer sets half the server's memory, from 2g to 8g. No swap:
+    # memory pressure ends in a quick kill of one FFmpeg instead of swapping
+    # (Security TL-3).
     pids_limit: 1024
     mem_limit: ${FRAMEHALL_TRANSCODER_MEMORY_LIMIT:-8g}
+    memswap_limit: ${FRAMEHALL_TRANSCODER_MEMORY_LIMIT:-8g}
     depends_on:
       migrate:
         condition: service_completed_successfully
@@ -276,9 +280,10 @@ services:
     # An interrupted download goes back to the queue and resumes later.
     stop_grace_period: 45s
     # It runs parsers on content from the internet: cap its processes and
-    # memory (Security DL-3).
+    # memory (Security DL-3), without swap (TL-3).
     pids_limit: 512
     mem_limit: ${FRAMEHALL_DOWNLOADER_MEMORY_LIMIT:-2g}
+    memswap_limit: ${FRAMEHALL_DOWNLOADER_MEMORY_LIMIT:-2g}
     networks: [backend, egress]
     restart: unless-stopped
 

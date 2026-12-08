@@ -1,6 +1,5 @@
  ⭘                        FRAMEHALL Installer — Preview: changes nothing
 
-       only by the service that uses them and never shown or logged
      - Nothing that already exists is changed
   2. Write the Compose project to /srv/framehall/config/compose
      - Files: compose.yaml, compose.caddy.yaml, caddy/Caddyfile, .env
@@ -12,8 +11,8 @@
      - docker compose up --detach --wait in config/compose
      - The database migrations run before Core starts
   5. Check that FRAMEHALL is ready
-     - GET https://1d007dee16b5/health/ready                                                    ▃▃
-
+     - GET https://1d007dee16b5/health/ready
+                                                                                                ▁▁
   Settings file config/compose/.env
   ╭────────────────────────────────────────────────────────────────────────────────────────────╮
   │ # Written by the FRAMEHALL installer. Secrets are files in config/secrets/.                │
@@ -26,6 +25,7 @@
   │ FRAMEHALL_TLS_DEFAULT_NAME='172.17.0.2'                                                    │
   │ FRAMEHALL_HTTP_PORT='80'                                                                   │
   │ FRAMEHALL_HTTPS_PORT='443'                                                                 │
+  │ FRAMEHALL_TRANSCODER_MEMORY_LIMIT='8043m'                                                  │
   ╰────────────────────────────────────────────────────────────────────────────────────────────╯
 
                                                                 ▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔  ▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔

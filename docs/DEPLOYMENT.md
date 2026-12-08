@@ -188,8 +188,8 @@ hand with an image built from source (see [Manual setup](#manual-setup)).
 | `migrate` | Core image | uid 10001 | One-shot `framehall migrate`; Core starts only after it exited with 0 |
 | `core` | Core image (`FRAMEHALL_IMAGE`) | uid 10001 | `framehall serve`; media mounted read-only |
 | `worker` | Core image | uid 10001 | `framehall worker` on the `default` (2 at a time) and `media` (1) queues, for example library scans with FFprobe; media mounted read-only; its health check only says the process is up, because it serves no HTTP |
-| `transcoder` | Core image | uid 10001 | `framehall worker` on the `transcode` queue (16 at a time): every playing HLS session holds one long job there, copy runs and transcodes alike; Core's session limits allow at most 12 live runs (2 CPU transcodes, 10 copy runs), and the rest leaves room for runs still stopping after a seek and for the stream sweep; FFmpeg writes the segments into `transcode/`; media mounted read-only; at most 1024 processes (threads count) and 8 GiB of memory (`FRAMEHALL_TRANSCODER_MEMORY_LIMIT`); the only service that will get GPU devices; health check as for `worker` |
-| `downloader` | Core image | uid 10001 | `framehall worker` on the `sources` queue (4 at a time): Source Manager downloads and film-list refreshes with yt-dlp and deno; the only worker with internet access; mounts `downloads/`, `sources/` and, read-write, the import root `media/Downloads`, no other media; at most 512 processes and 2 GiB of memory (`FRAMEHALL_DOWNLOADER_MEMORY_LIMIT`); only the settings every process needs (database, Valkey, folders, name, log level) plus the media and import roots; health check as for `worker` |
+| `transcoder` | Core image | uid 10001 | `framehall worker` on the `transcode` queue (16 at a time): every playing HLS session holds one long job there, copy runs and transcodes alike; Core's session limits allow at most 12 live runs (2 CPU transcodes, 10 copy runs), and the rest leaves room for runs still stopping after a seek and for the stream sweep; FFmpeg writes the segments into `transcode/`; media mounted read-only; at most 1024 processes (threads count) and 8 GiB of memory without swap (`FRAMEHALL_TRANSCODER_MEMORY_LIMIT`; the installer sets half the server's memory, from 2 to 8 GiB); the only service that will get GPU devices; health check as for `worker` |
+| `downloader` | Core image | uid 10001 | `framehall worker` on the `sources` queue (4 at a time): Source Manager downloads and film-list refreshes with yt-dlp and deno; the only worker with internet access; mounts `downloads/`, `sources/` and, read-write, the import root `media/Downloads`, no other media; at most 512 processes and 2 GiB of memory without swap (`FRAMEHALL_DOWNLOADER_MEMORY_LIMIT`); only the settings every process needs (database, Valkey, folders, name, log level) plus the media and import roots; health check as for `worker` |
 | `caddy` | `caddy:2`, pinned by digest | uid 10002 | Only in the managed HTTPS mode |
 
 Core, the worker and the transcoder see the media folder
@@ -400,12 +400,12 @@ checks:
   FFprobe and FFmpeg; the downloader starts on `sources`, is on `backend`
   and the non-internal `egress` network, which no other service joins,
   writes `downloads/` and `sources/`, sees only `Downloads/` of the media
-  folder, is limited to 512 processes and 2 GiB of memory, has the media and
-  import roots but no proxy or cookie settings; a file the downloader writes
-  into the import root reads back in Core, which cannot write there; the
-  transcoder is limited to 1024 processes and 8 GiB of memory; a file the
-  transcoder writes into `transcode/` reads back in Core, which cannot write
-  there; Core, the worker and the
+  folder, is limited to 512 processes and 2 GiB of memory without swap, has
+  the media and import roots but no proxy or cookie settings; a file the
+  downloader writes into the import root reads back in Core, which cannot
+  write there; the transcoder is limited to 1024 processes and 8 GiB of
+  memory without swap; a file the transcoder writes into `transcode/` reads
+  back in Core, which cannot write there; Core, the worker and the
   transcoder read the same file in the media folder at
   `/srv/framehall/media` and cannot write there;
 - a row written before `docker compose down` is still there after the next

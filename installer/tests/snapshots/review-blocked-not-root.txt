@@ -11,7 +11,7 @@
   │ Certificates     FRAMEHALL's own certificate authority                                     │
   │ Core image       framehall-core:local                                                      │
   ╰────────────────────────────────────────────────────────────────────────────────────────────╯
-
+                                                                                                ▁▁
   Findings
   ✗ The installer is not running as root.
     Start it with sudo; it needs root to create directories and run Docker.

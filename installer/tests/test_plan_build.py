@@ -6,12 +6,15 @@ from pathlib import Path
 
 import pytest
 
+from framehall_installer.detect.hardware import MemoryInfo
 from framehall_installer.detect.network import NetworkInfo
+from framehall_installer.detect.report import SystemReport
 from framehall_installer.plan.plan import (
     StepKind,
     access_urls,
     build_plan,
     render_env,
+    transcoder_memory_limit,
 )
 from framehall_installer.plan.runner import EventKind, PreviewRunner, RunEvent
 from framehall_installer.plan.settings import (
@@ -161,13 +164,44 @@ def test_env_keys_match_the_deployment_files() -> None:
     )
     used = set(re.findall(r"\$\{(FRAMEHALL_[A-Z_]+)", compose))
     written: set[str] = set()
+    report, _ = fixture_report()
     for settings in (
         InstallSettings(media_root="/mnt/media"),
         InstallSettings(access=AccessMode.DIRECT),
     ):
-        written |= set(_env(render_env(settings)))
+        written |= set(_env(render_env(settings, report)))
+    assert "FRAMEHALL_TRANSCODER_MEMORY_LIMIT" in written
     assert written <= documented
     assert written - {"COMPOSE_FILE"} <= used
+
+
+def _with_memory(total_gib: float) -> SystemReport:
+    report, _ = fixture_report()
+    memory = MemoryInfo(
+        total_bytes=int(total_gib * 1024**3),
+        available_bytes=None,
+        swap_total_bytes=None,
+        swap_free_bytes=None,
+    )
+    return replace(report, memory=memory)
+
+
+@pytest.mark.parametrize(
+    ("total_gib", "limit"),
+    [(64, "8192m"), (16, "8192m"), (12, "6144m"), (6, "3072m"), (3, "2048m"), (1, "2048m")],
+)
+def test_the_transcoder_gets_half_the_memory_from_2_to_8_gib(total_gib: float, limit: str) -> None:
+    report = _with_memory(total_gib)
+    assert transcoder_memory_limit(report) == limit
+    env = _env(render_env(InstallSettings(), report))
+    assert env["FRAMEHALL_TRANSCODER_MEMORY_LIMIT"] == limit
+
+
+def test_unknown_memory_keeps_the_compose_default() -> None:
+    report, _ = fixture_report()
+    assert transcoder_memory_limit(replace(report, memory=None)) is None
+    assert transcoder_memory_limit(None) is None
+    assert "FRAMEHALL_TRANSCODER_MEMORY_LIMIT" not in render_env(InstallSettings())
 
 
 def test_access_urls() -> None:
