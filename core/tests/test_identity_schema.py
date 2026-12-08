@@ -40,9 +40,10 @@ INSERT_PROFILE = (
 )
 INSERT_SESSION = (
     "INSERT INTO auth_sessions (id, user_id, access_token_hash, access_expires_at, "
-    "refresh_token_hash, refresh_expires_at, device_name, platform, revoked_at, revoked_reason) "
+    "refresh_token_hash, refresh_expires_at, expires_at, device_name, platform, revoked_at, "
+    "revoked_reason) "
     "VALUES (:id, :user_id, :access_token_hash, now(), :refresh_token_hash, now(), "
-    ":device_name, :platform, :revoked_at, :revoked_reason)"
+    "now() + interval '1 day', :device_name, :platform, :revoked_at, :revoked_reason)"
 )
 
 

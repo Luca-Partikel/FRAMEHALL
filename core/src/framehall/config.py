@@ -9,6 +9,7 @@ API live in the database, not here.
 from __future__ import annotations
 
 import ipaddress
+from datetime import timedelta
 from functools import lru_cache
 from pathlib import Path
 from typing import Annotated, Any, Literal
@@ -49,6 +50,10 @@ class Settings(BaseSettings):
     # arrived over HTTPS (directly or through a trusted proxy); setting "auto"
     # or "never" in production is the explicit opt-in to plain HTTP.
     cookie_secure: CookieSecure | None = None
+    # Absolute session lifetime in days, however often a session is refreshed
+    # (browser sessions; app sessions on phones, tablets and TVs).
+    session_max_age_web_days: int = Field(default=90, ge=1, le=3650)
+    session_max_age_app_days: int = Field(default=365, ge=1, le=3650)
 
     @model_validator(mode="before")
     @classmethod
@@ -112,6 +117,12 @@ class Settings(BaseSettings):
             msg = "database_url must be a PostgreSQL URL"
             raise ValueError(msg)
         return value
+
+    def session_max_age(self, platform: str) -> timedelta:
+        """Absolute lifetime of a new session for a client ``platform`` ("web" or an app)."""
+        if platform == "web":
+            return timedelta(days=self.session_max_age_web_days)
+        return timedelta(days=self.session_max_age_app_days)
 
     @property
     def effective_cookie_secure(self) -> CookieSecure:

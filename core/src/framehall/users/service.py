@@ -17,6 +17,7 @@ Rules enforced here, on the server:
 
 from __future__ import annotations
 
+import secrets
 import uuid
 from datetime import UTC, datetime
 from typing import Any
@@ -30,14 +31,15 @@ from framehall.auth.dependencies import Principal
 from framehall.auth.models import SessionRevocationReason
 from framehall.auth.passwords import check_password_policy, hash_password
 from framehall.auth.permissions import can_manage
-from framehall.auth.service import RequestOrigin, revoke_user_sessions
+from framehall.auth.service import RequestOrigin, require_recent_password, revoke_user_sessions
 from framehall.db.ids import uuid7
 from framehall.profiles.models import Profile
 from framehall.server.audit import record_audit_event
-from framehall.users.models import User, UserRole
+from framehall.users.models import User, UserRole, normalize_username
 
 # pg_advisory_xact_lock key for changes that may remove a SUPERADMIN.
 SUPERADMIN_LOCK_KEY = 0x46485355  # "FHSU"
+ADMIN_ROLES = frozenset({UserRole.SUPERADMIN, UserRole.ADMIN})
 
 
 class UserNotFoundError(AppError):
@@ -145,10 +147,19 @@ async def create_user(
 ) -> User:
     if not can_manage(actor.role, role):
         raise RoleNotAssignableError
+    if role in ADMIN_ROLES:
+        require_recent_password(actor.session)
     check_password_policy(password, username=username, role=role, server_name=server_name)
     await db.commit()  # no pooled connection is held while Argon2 runs
     password_hash = await hash_password(password)
-    user = User(id=uuid7(), username=username, role=role, password_hash=password_hash)
+    # The administrator knows this password: the owner replaces it at first sign-in.
+    user = User(
+        id=uuid7(),
+        username=username,
+        role=role,
+        password_hash=password_hash,
+        password_change_required=True,
+    )
     db.add(user)
     db.add(Profile(id=uuid7(), user_id=user.id, display_name=display_name or username))
     record_audit_event(
@@ -191,6 +202,8 @@ async def update_user(
         raise RoleNotAssignableError
     if user.id == actor.user_id and (password is not None or disable is True):
         raise OwnAccountError
+    if new_role in ADMIN_ROLES and new_role != user.role:
+        require_recent_password(actor.session)
     if password is not None:
         check_password_policy(
             password, username=user.username, role=new_role or user.role, server_name=server_name
@@ -216,6 +229,7 @@ async def update_user(
         audit["disabled"] = False
     if password is not None:
         user.password_hash = await hash_password(password)
+        user.password_change_required = True
         revoke_reason = revoke_reason or SessionRevocationReason.PASSWORD_CHANGED
 
     revoked = 0
@@ -274,3 +288,44 @@ async def delete_user(
     )
     await db.delete(user)
     await db.commit()
+
+
+# Temporary passwords from the recovery command: 24 URL-safe characters.
+TEMPORARY_PASSWORD_BYTES = 18
+
+
+async def recover_account(
+    db: AsyncSession, username: str, *, enable: bool = False
+) -> tuple[User, str]:
+    """Give an account a temporary password from the host (``framehall users reset-password``).
+
+    For when nobody who could reset it can sign in (AUTH_REQUIREMENTS PW-8).
+    The owner must change the password at the next sign-in; every session of
+    the account is signed out. With ``enable`` a disabled account is enabled.
+    Returns the account and the temporary password, which is shown once.
+    """
+    user = await db.scalar(
+        select(User).where(User.username == normalize_username(username)).with_for_update()
+    )
+    if user is None:
+        raise UserNotFoundError
+    temporary = secrets.token_urlsafe(TEMPORARY_PASSWORD_BYTES)
+    user.password_hash = await hash_password(temporary)
+    user.password_change_required = True
+    details: dict[str, Any] = {"via": "command_line"}
+    if enable and user.is_disabled:
+        user.disabled_at = None
+        details["enabled"] = True
+    details["sessions_revoked"] = await revoke_user_sessions(
+        db, user.id, SessionRevocationReason.PASSWORD_CHANGED
+    )
+    record_audit_event(
+        db,
+        "user.password.reset",
+        actor_user_id=None,
+        target_type="user",
+        target_id=user.id,
+        details=details,
+    )
+    await db.commit()
+    return user, temporary

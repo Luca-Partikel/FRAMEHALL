@@ -18,6 +18,7 @@ class UserOut(BaseModel):
     role: UserRole
     disabled: bool
     disabled_at: datetime | None
+    password_change_required: bool
     last_login_at: datetime | None
     created_at: datetime
     updated_at: datetime
@@ -30,6 +31,7 @@ class UserOut(BaseModel):
             role=user.role,
             disabled=user.is_disabled,
             disabled_at=user.disabled_at,
+            password_change_required=user.password_change_required,
             last_login_at=user.last_login_at,
             created_at=user.created_at,
             updated_at=user.updated_at,
@@ -68,5 +70,8 @@ class UserUpdate(BaseModel):
         default=None,
         min_length=PASSWORD_MIN_LENGTH,
         max_length=PASSWORD_MAX_LENGTH,
-        description="Set a new password; signs out every session of the account.",
+        description=(
+            "Set a temporary password: signs out every session of the account, and the "
+            "owner must change it at the next sign-in."
+        ),
     )

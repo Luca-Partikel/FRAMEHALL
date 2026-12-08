@@ -5,6 +5,7 @@ import os
 import re
 import subprocess
 import sys
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -196,3 +197,58 @@ def test_cli_reports_missing_configuration() -> None:
     result = _cli(["check-config"], {})
     assert result.returncode == 2
     assert "database_url" in result.stderr
+
+
+async def test_existing_sessions_get_an_absolute_lifetime(
+    make_settings: SettingsFactory, empty_database_url: str
+) -> None:
+    """5c1e0a7d2f43 backfills ``expires_at`` and caps the token expiries to it."""
+    settings = make_settings(database_url=empty_database_url)
+    engine = create_async_engine(empty_database_url)
+    try:
+        await migrations.upgrade(settings, "1bef4a907893")
+        async with engine.begin() as connection:
+            await connection.execute(
+                text(
+                    "INSERT INTO users (id, username, role, password_hash) "
+                    "VALUES (gen_random_uuid(), 'anna', 'user', '$argon2id$x')"
+                )
+            )
+            insert = text(
+                "INSERT INTO auth_sessions (id, user_id, access_token_hash, access_expires_at, "
+                "refresh_token_hash, refresh_expires_at, device_name, platform, created_at) "
+                "SELECT gen_random_uuid(), id, :access, now() + interval '15 minutes', "
+                ":refresh, now() + interval '30 days', 'Device', :platform, :created "
+                "FROM users"
+            )
+            for platform, days in (("web", 100), ("ios", 10)):
+                await connection.execute(
+                    insert,
+                    {
+                        "access": os.urandom(32),
+                        "refresh": os.urandom(32),
+                        "platform": platform,
+                        "created": datetime.now(UTC) - timedelta(days=days),
+                    },
+                )
+        await migrations.upgrade(settings)
+        async with engine.connect() as connection:
+            rows = (
+                await connection.execute(
+                    text(
+                        "SELECT platform, expires_at - created_at, "
+                        "refresh_expires_at <= expires_at, password_verified_at "
+                        "FROM auth_sessions ORDER BY platform"
+                    )
+                )
+            ).all()
+            required = await connection.scalar(text("SELECT password_change_required FROM users"))
+        assert [(row[0], row[1].days, row[2], row[3]) for row in rows] == [
+            ("ios", 365, True, None),
+            ("web", 90, True, None),
+        ]
+        assert required is False
+        # The downgrade removes the columns again.
+        await migrations.downgrade(settings, "1bef4a907893")
+    finally:
+        await engine.dispose()

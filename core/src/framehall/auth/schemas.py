@@ -85,6 +85,10 @@ class LoginRequest(ClientDescription):
     password: str = Field(min_length=1, max_length=PASSWORD_MAX_LENGTH)
 
 
+class ReauthenticateRequest(BaseModel):
+    password: str = Field(min_length=1, max_length=PASSWORD_MAX_LENGTH)
+
+
 class PasswordChangeRequest(BaseModel):
     current_password: str = Field(min_length=1, max_length=PASSWORD_MAX_LENGTH)
     new_password: str = Field(min_length=PASSWORD_MIN_LENGTH, max_length=PASSWORD_MAX_LENGTH)
@@ -102,10 +106,21 @@ class UserSummary(BaseModel):
     id: uuid.UUID
     username: str
     role: UserRole
+    password_change_required: bool = Field(
+        description=(
+            "The password was set by someone else: until the user changes it with "
+            "POST /api/v1/auth/password, other endpoints answer 403 password_change_required."
+        )
+    )
 
     @classmethod
     def of(cls, user: User) -> UserSummary:
-        return cls(id=user.id, username=user.username, role=user.role)
+        return cls(
+            id=user.id,
+            username=user.username,
+            role=user.role,
+            password_change_required=user.password_change_required,
+        )
 
 
 class SessionInfo(BaseModel):
@@ -118,6 +133,7 @@ class SessionInfo(BaseModel):
     created_at: datetime
     last_seen_at: datetime
     refresh_expires_at: datetime
+    expires_at: datetime = Field(description="The session ends then, however often it refreshes.")
     current: bool = Field(description="True for the session that made this request.")
 
     @classmethod
@@ -132,6 +148,7 @@ class SessionInfo(BaseModel):
             created_at=auth_session.created_at,
             last_seen_at=auth_session.last_seen_at,
             refresh_expires_at=auth_session.refresh_expires_at,
+            expires_at=auth_session.expires_at,
             current=auth_session.id == current_id,
         )
 

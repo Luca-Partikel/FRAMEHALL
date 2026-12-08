@@ -22,6 +22,7 @@ from framehall.auth.dependencies import (
     CSRF_HEADER,
     REFRESH_COOKIE,
     CurrentPrincipal,
+    PrincipalAllowingPasswordChange,
     check_same_origin,
     clear_auth_cookies,
     client_ip,
@@ -38,6 +39,7 @@ from framehall.auth.schemas import (
     LoginRequest,
     MeResponse,
     PasswordChangeRequest,
+    ReauthenticateRequest,
     RefreshRequest,
     SessionInfo,
     SetupRequest,
@@ -164,6 +166,7 @@ async def post_login(
         password=body.password,
         client=_client(request, body),
         use_cookies=body.use_cookies,
+        max_age=settings.session_max_age(body.platform.value),
     )
     return _token_response(
         issued, request=request, response=response, settings=settings, use_cookies=body.use_cookies
@@ -217,7 +220,7 @@ async def post_refresh(
     responses=_problems(401, 403),
 )
 async def post_logout(
-    principal: CurrentPrincipal,
+    principal: PrincipalAllowingPasswordChange,
     request: Request,
     response: Response,
     db: DbSession,
@@ -243,7 +246,7 @@ async def post_logout(
 )
 async def post_password(
     body: PasswordChangeRequest,
-    principal: CurrentPrincipal,
+    principal: PrincipalAllowingPasswordChange,
     request: Request,
     db: DbSession,
     limiter: Limiter,
@@ -253,7 +256,7 @@ async def post_password(
         db,
         limiter,
         user=principal.user,
-        current_session_id=principal.session.id,
+        current_session=principal.session,
         current_password=body.current_password,
         new_password=body.new_password,
         origin=_origin(request),
@@ -261,8 +264,36 @@ async def post_password(
     )
 
 
+@auth_router.post(
+    "/reauthenticate",
+    status_code=status.HTTP_204_NO_CONTENT,
+    summary="Confirm the password for sensitive operations",
+    description=(
+        "Sensitive operations (creating or promoting administrators) need the password "
+        "entered in the same session within the last 10 minutes; otherwise they answer "
+        "403 reauthentication_required."
+    ),
+    responses=_problems(401, 403, 422, 429, 503),
+)
+async def post_reauthenticate(
+    body: ReauthenticateRequest,
+    principal: CurrentPrincipal,
+    request: Request,
+    db: DbSession,
+    limiter: Limiter,
+) -> None:
+    await service.reauthenticate(
+        db,
+        limiter,
+        user=principal.user,
+        auth_session=principal.session,
+        password=body.password,
+        origin=_origin(request),
+    )
+
+
 @auth_router.get("/me", summary="The current user and session", responses=_problems(401))
-async def get_me(principal: CurrentPrincipal) -> MeResponse:
+async def get_me(principal: PrincipalAllowingPasswordChange) -> MeResponse:
     return MeResponse(
         user=UserSummary.of(principal.user),
         session=SessionInfo.of(principal.session, current_id=principal.session.id),

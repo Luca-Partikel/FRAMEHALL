@@ -7,7 +7,7 @@ import re
 import unicodedata
 from datetime import datetime
 
-from sqlalchemy import CheckConstraint, String, Text
+from sqlalchemy import CheckConstraint, String, Text, false
 from sqlalchemy.orm import Mapped, mapped_column
 
 from framehall.db.base import Base, Timestamps, UUIDPrimaryKey, text_enum
@@ -62,6 +62,10 @@ class User(UUIDPrimaryKey, Timestamps, Base):
     password_hash: Mapped[str] = mapped_column(Text)
     disabled_at: Mapped[datetime | None]
     last_login_at: Mapped[datetime | None]
+    # Set when someone else chose the password (account creation by an
+    # administrator, reset, recovery command): until the owner sets their own,
+    # the account can only change its password, read itself and sign out.
+    password_change_required: Mapped[bool] = mapped_column(default=False, server_default=false())
 
     @property
     def is_disabled(self) -> bool:

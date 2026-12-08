@@ -27,6 +27,7 @@ from framehall.auth.service import (
     CsrfError,
     IssuedTokens,
     NotAuthenticatedError,
+    PasswordChangeRequiredError,
     authenticate,
     check_csrf,
 )
@@ -87,12 +88,16 @@ def get_settings(request: Request) -> Settings:
     return settings
 
 
-async def get_principal(
+async def get_principal_allowing_password_change(
     request: Request,
     db: Annotated[AsyncSession, Depends(get_session)],
     credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(_bearer)],
 ) -> Principal:
-    """Require a valid access token (bearer header first, then cookie)."""
+    """Require a valid access token (bearer header first, then cookie).
+
+    Accounts that must change their password get through here; only the
+    endpoints that let them do that (and read themselves, sign out) use it.
+    """
     if credentials is not None:
         token, via_cookie = credentials.credentials, False
     else:
@@ -105,6 +110,18 @@ async def get_principal(
         check_same_origin(request)
         check_csrf(auth_session, request.headers.get(CSRF_HEADER))
     return Principal(user=user, session=auth_session, via_cookie=via_cookie)
+
+
+PrincipalAllowingPasswordChange = Annotated[
+    Principal, Depends(get_principal_allowing_password_change)
+]
+
+
+async def get_principal(principal: PrincipalAllowingPasswordChange) -> Principal:
+    """The signed-in caller, refused while their password must be changed (403)."""
+    if principal.user.password_change_required:
+        raise PasswordChangeRequiredError
+    return principal
 
 
 CurrentPrincipal = Annotated[Principal, Depends(get_principal)]
