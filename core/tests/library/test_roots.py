@@ -116,6 +116,23 @@ def test_framehall_folders_are_never_roots(make_settings: SettingsFactory, tmp_p
         resolve_library_root(str(data / "cache"), settings)
 
 
+def test_the_source_manager_folders_are_never_roots(
+    make_settings: SettingsFactory, tmp_path: Path
+) -> None:
+    data = tmp_path / "data"
+    for name in ("downloads", "sources"):
+        (data / name / "Filme").mkdir(parents=True)
+    settings = make_settings(
+        data_dir=data,
+        config_dir=tmp_path / "config",
+        media_roots=[data / "downloads", data / "sources"],
+    )
+    assert media_roots(settings) == []
+    for name in ("downloads", "sources"):
+        with pytest.raises(InvalidLibraryRootError):
+            resolve_library_root(str(data / name / "Filme"), settings)
+
+
 def test_media_roots_setting(make_settings: SettingsFactory, tmp_path: Path) -> None:
     settings = make_settings(media_roots=f" {tmp_path}/a , {tmp_path}/b,{tmp_path}/a ")
     assert settings.media_roots == [tmp_path / "a", tmp_path / "b"]

@@ -160,7 +160,7 @@ import into the target library → notification.
   secrets, tokens and PINs are never logged.
 - **Security:** see [SECURITY.md](../SECURITY.md) and the threat model in
   `docs/security/` (owned by the Security workstream).
-- **Storage layout:** `/srv/framehall/{config,database,media,downloads,transcode,metadata,cache,backups,logs}`
+- **Storage layout:** `/srv/framehall/{config,database,media,downloads,sources,transcode,metadata,cache,backups,logs}`
   by default, every path configurable, multiple media roots supported, media
   never inside container filesystems ([ADR-0014](adr/0014-deployment.md)).
 
