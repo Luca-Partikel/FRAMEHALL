@@ -82,7 +82,7 @@ are kept in Redis; when Redis is unreachable, the limited endpoints answer
 | `POST /api/v1/auth/refresh` | 60 per client address per minute |
 | `POST /api/v1/setup` | 10 per client address per 15 minutes |
 | `POST /api/v1/auth/password`, `POST /api/v1/auth/reauthenticate` | 5 wrong passwords per account per 15 minutes, both endpoints together |
-| `POST /api/v1/profiles/{profile_id}/select` | 5 wrong PINs per profile and session per 15 minutes (`429`); 10 wrong PINs per profile within 24 hours lock the profile until the account password is entered again (`423 profile_locked`) |
+| `POST /api/v1/profiles/{profile_id}/select` | 5 PIN attempts per profile and session per 15 minutes (`429`); 10 per profile within 24 hours lock the profile until the account password is entered again (`423 profile_locked`). Attempts are counted before the PIN is checked, so parallel guesses cannot get past the limit; a correct PIN is not counted |
 
 The client address is the TCP peer, or the forwarded address when the
 request came through a proxy listed in `FRAMEHALL_TRUSTED_PROXIES`. IPv6

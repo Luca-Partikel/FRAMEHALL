@@ -153,10 +153,11 @@ async def set_pin(
     principal: ProfilesManager,
     request: Request,
     db: DbSession,
+    limiter: Limiter,
     pepper: Pepper,
 ) -> None:
     await service.set_pin(
-        db, principal, profile_id, pin=body.pin, pepper=pepper, origin=_origin(request)
+        db, limiter, principal, profile_id, pin=body.pin, pepper=pepper, origin=_origin(request)
     )
 
 
@@ -168,9 +169,15 @@ async def set_pin(
     responses=_problems(401, 403, 404, 422),
 )
 async def remove_pin(
-    profile_id: uuid.UUID, principal: ProfilesManager, request: Request, db: DbSession
+    profile_id: uuid.UUID,
+    principal: ProfilesManager,
+    request: Request,
+    db: DbSession,
+    limiter: Limiter,
 ) -> None:
-    await service.set_pin(db, principal, profile_id, pin=None, pepper=b"", origin=_origin(request))
+    await service.set_pin(
+        db, limiter, principal, profile_id, pin=None, pepper=b"", origin=_origin(request)
+    )
 
 
 @router.post(

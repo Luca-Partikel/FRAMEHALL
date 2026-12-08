@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import uuid
 from typing import Any
 
@@ -12,7 +13,9 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 
 from framehall.db.ids import uuid7
 from framehall.db.session import create_sessionmaker
+from framehall.profiles import service
 from framehall.profiles.models import Profile
+from framehall.profiles.pins import verify_pin
 from framehall.profiles.service import MAX_PROFILES_PER_ACCOUNT
 from framehall.users.models import User, UserRole
 from tests.accounts import PASSWORD, UserFactory, bearer, execute, fetch_value, login
@@ -566,3 +569,78 @@ async def test_setting_a_new_pin_lifts_the_lock(
     assert (await _select(client, headers, profile_id, PIN)).status_code == 423
     await _set_pin(client, headers, profile_id, "86420")
     assert (await _select(client, headers, profile_id, "86420")).status_code == 200
+
+
+async def test_parallel_guesses_are_counted_before_they_are_verified(
+    client: httpx.AsyncClient,
+    anna: User,
+    db_engine: AsyncEngine,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A burst of PINs in one session gets at most 5 verifications (Security B4-1)."""
+    owner = await _sign_in(client, "anna")
+    profile_id = (await _profiles(client, owner))["Anna"]["id"]
+    await _set_pin(client, owner, profile_id)
+    shared = await _sign_in(client, "anna", device_name="Living room TV")
+
+    verified = 0
+    five_running = asyncio.Event()
+    real_verify = verify_pin
+
+    async def slow_verify(pepper: bytes, stored: str, pin: str) -> bool:
+        nonlocal verified
+        verified += 1
+        if verified >= 5:
+            five_running.set()
+        await asyncio.sleep(0.25)  # about the cost of Argon2 in production
+        return await real_verify(pepper, stored, pin)
+
+    monkeypatch.setattr(service, "verify_pin", slow_verify)
+    guesses = [f"{number:04d}" for number in range(39) if f"{number:04d}" != PIN]
+    burst = [asyncio.create_task(_select(client, shared, profile_id, pin)) for pin in guesses]
+    await asyncio.wait_for(five_running.wait(), timeout=10)
+    right = await _select(client, shared, profile_id, PIN)  # the 40th guess, while 5 still verify
+    answers = await asyncio.gather(*burst)
+
+    assert right.status_code in {423, 429}, right.text
+    assert verified == 5
+    codes = sorted(response.json()["code"] for response in answers)
+    assert codes.count("invalid_pin") == 5
+    assert set(codes) <= {"invalid_pin", "rate_limited", "profile_locked"}
+    # More than 10 attempts counted for the profile: locked until the password is entered.
+    assert (await _select(client, owner, profile_id, PIN)).json()["code"] == "profile_locked"
+    scopes = [details["scope"] for details in await _audit(db_engine, "profile.pin.locked")]
+    assert scopes.count("account_password") == 1
+    assert scopes.count("session") == 1
+
+
+async def test_correct_pins_do_not_count_towards_the_daily_limit(
+    client: httpx.AsyncClient, anna: User, db_engine: AsyncEngine
+) -> None:
+    headers = await _sign_in(client, "anna")
+    profiles = await _profiles(client, headers)
+    protected = profiles["Anna"]["id"]
+    await _set_pin(client, headers, protected)
+    other = (await client.post(PROFILES, json={"display_name": "Guest"}, headers=headers)).json()
+    for _ in range(12):  # switching back and forth enters the PIN every time
+        assert (await _select(client, headers, protected, PIN)).status_code == 200
+        assert (await _select(client, headers, other["id"])).status_code == 200
+    assert await _audit(db_engine, "profile.pin.locked") == []
+
+
+async def test_an_administrator_setting_a_new_pin_clears_the_failure_count(
+    client: httpx.AsyncClient, create_user: UserFactory, anna: User
+) -> None:
+    await create_user("adam", role=UserRole.ADMIN)
+    owner = await _sign_in(client, "anna")  # signed in before the lock
+    profile_id = (await _profiles(client, owner))["Anna"]["id"]
+    await _set_pin(client, owner, profile_id)
+    for device in ("TV", "Tablet"):
+        session = await _sign_in(client, "anna", device_name=device)
+        for _ in range(5):
+            await _select(client, session, profile_id, WRONG_PIN)
+    assert (await _select(client, owner, profile_id, PIN)).json()["code"] == "profile_locked"
+
+    admin = await _sign_in(client, "adam")
+    await _set_pin(client, admin, profile_id, "97531")
+    assert (await _select(client, owner, profile_id, "97531")).status_code == 200
