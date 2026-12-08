@@ -12,7 +12,7 @@ from pathlib import Path
 import pytest
 from pydantic import ValidationError
 
-from framehall.config import DEFAULT_WORKER_QUEUES, Settings, parse_worker_queues
+from framehall.config import QUEUE_CONCURRENCY, Settings, parse_worker_queues
 from framehall.jobs import models
 from framehall.jobs.registry import JOB_MODULES, load_job_types
 
@@ -48,7 +48,7 @@ def _framehall(settings: Settings, *args: str) -> subprocess.Popen[str]:
     ],
 )
 def test_queue_specifications(spec: str, queues: dict[str, int]) -> None:
-    assert parse_worker_queues(spec, DEFAULT_WORKER_QUEUES) == queues
+    assert parse_worker_queues(spec, QUEUE_CONCURRENCY) == queues
 
 
 @pytest.mark.parametrize(
@@ -70,13 +70,10 @@ def test_worker_settings(monkeypatch: pytest.MonkeyPatch) -> None:
     for name in ("FRAMEHALL_WORKER_QUEUES", "FRAMEHALL_JOB_LEASE_SECONDS"):
         monkeypatch.delenv(name, raising=False)
     defaults = Settings.model_validate({"database_url": DB_URL})
-    assert defaults.worker_queues == {
-        "default": 2,
-        "media": 1,
-        "transcode": 1,
-        "sources": 2,
-        "metadata": 1,
-    }
+    # Downloads (sources) never run in a worker that did not ask for them.
+    assert defaults.worker_queues == {"default": 2, "media": 1, "transcode": 1, "metadata": 1}
+    downloader = Settings.model_validate({"database_url": DB_URL, "worker_queues": "sources"})
+    assert downloader.worker_queues == {"sources": 2}
     assert defaults.job_lease_seconds == 60
     assert defaults.job_retention_days == 30
 
@@ -110,6 +107,21 @@ def test_burst_worker_exits_when_idle(settings: Settings) -> None:
     assert process.returncode == 0, output
     assert "worker_started" in output
     assert "worker_stopped" in output
+
+
+def test_a_worker_serves_downloads_only_when_asked(settings: Settings) -> None:
+    # No FRAMEHALL_WORKER_QUEUES: the default queues.
+    process = _framehall(settings, "worker", "--burst")
+    output, _ = process.communicate(timeout=30)
+    assert process.returncode == 0, output
+    started = next(line for line in output.splitlines() if "worker_started" in line)
+    assert "{'default': 2, 'media': 1, 'transcode': 1, 'metadata': 1}" in started, started
+
+    process = _framehall(settings, "worker", "--burst", "--queues", "sources")
+    output, _ = process.communicate(timeout=30)
+    assert process.returncode == 0, output
+    started = next(line for line in output.splitlines() if "worker_started" in line)
+    assert "{'sources': 2}" in started, started
 
 
 def test_worker_stops_on_sigterm(settings: Settings) -> None:

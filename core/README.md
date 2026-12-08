@@ -115,7 +115,7 @@ PostgreSQL advisory lock so concurrent starts do not race.
 | `FRAMEHALL_SESSION_MAX_AGE_WEB_DAYS` | `90` | Absolute lifetime of browser sessions in days (1–3650), however often they refresh |
 | `FRAMEHALL_SESSION_MAX_AGE_APP_DAYS` | `365` | Absolute lifetime of app sessions (iOS, iPadOS, tvOS, other) in days |
 | `FRAMEHALL_COOKIE_SECURE` | `always` in production, else `auto` | `Secure` flag of session cookies: `always`, `auto` (when the request used HTTPS) or `never`. In production, `auto` or `never` is the explicit opt-in to browser sessions over plain HTTP and logs a warning at every start |
-| `FRAMEHALL_WORKER_QUEUES` | `default=2,media=1,transcode=1,sources=2,metadata=1` | Queues of `framehall worker` with how many of their jobs run at once |
+| `FRAMEHALL_WORKER_QUEUES` | `default=2,media=1,transcode=1,metadata=1` | Queues of `framehall worker` with how many of their jobs run at once. `sources` (downloads, 2 at a time when named without `=n`) is never a default: only the downloader service, with its own database role, Valkey user and egress gateway, should serve it |
 | `FRAMEHALL_JOB_LEASE_SECONDS` | `60` | Lease of a running job (10–3600); renewed every third of it |
 | `FRAMEHALL_JOB_POLL_SECONDS` | `5` | How often an idle worker looks for jobs when no wake-up arrives |
 | `FRAMEHALL_JOB_RETENTION_DAYS` | `30` | Finished jobs are deleted after this many days |

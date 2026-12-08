@@ -17,7 +17,7 @@ import structlog
 from pydantic import ValidationError
 
 from framehall import __version__
-from framehall.config import Settings, get_settings, parse_worker_queues
+from framehall.config import QUEUE_CONCURRENCY, Settings, get_settings, parse_worker_queues
 from framehall.logging import configure_logging
 
 
@@ -154,7 +154,7 @@ def _worker(settings: Settings, queues_spec: str | None, *, burst: bool) -> int:
 
     try:
         queues = (
-            parse_worker_queues(queues_spec, settings.worker_queues)
+            parse_worker_queues(queues_spec, {**QUEUE_CONCURRENCY, **settings.worker_queues})
             if queues_spec
             else settings.worker_queues
         )
