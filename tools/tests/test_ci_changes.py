@@ -251,6 +251,30 @@ class DetectTests(unittest.TestCase):
             with self.subTest(label):
                 self.assert_decision(True, event, payload, "core/**")
 
+    def test_base_values_that_are_not_full_commit_ids_never_reach_git(self) -> None:
+        self.git("checkout", "-q", "-b", "feature")
+        self.commit_change("docs/readme.md")
+        written_by_git = self.repo.parent / f"{self.repo.name}-injected"
+        self.addCleanup(written_by_git.unlink, missing_ok=True)
+        option = f"--output={written_by_git}"
+        short = self.base[:12]  # a real commit, but abbreviated
+        cases: dict[str, tuple[str, dict[str, Any]]] = {
+            "option as pull request base": ("pull_request", self.pull_request(option)),
+            "option as previous tip of main": ("push", self.push("refs/heads/main", option)),
+            "abbreviated pull request base": ("pull_request", self.pull_request(short)),
+            "upper-case pull request base": ("pull_request", self.pull_request(self.base.upper())),
+            "multi-line pull request base": (
+                "pull_request",
+                self.pull_request(f"{self.base}\n::error::injected"),
+            ),
+        }
+        for label, (event, payload) in cases.items():
+            with self.subTest(label):
+                log = self.assert_decision(True, event, payload, "core/**")
+                self.assertFalse(written_by_git.exists())
+                self.assertNotIn("--output", log)
+                self.assertNotIn("::error::", log)
+
     def test_branch_push_without_main_in_the_checkout_runs(self) -> None:
         self.git("checkout", "-q", "-b", "feature")
         self.commit_change("docs/readme.md")

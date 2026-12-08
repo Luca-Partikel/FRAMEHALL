@@ -21,7 +21,8 @@ Usage:
         (``<remote>/<default branch>``, so the checkout needs full history).
         A branch push and its pull request thus look at the same changes.
         Whenever the answer is uncertain (manual or scheduled run, unreadable
-        event, missing base commit, git error) the decision is ``run=true``:
+        event, a base that is not a full commit id or not in the checkout,
+        git error) the decision is ``run=true``:
         running checks unnecessarily is safe, skipping them is not.
 
     ci_changes.py results
@@ -44,6 +45,9 @@ from collections.abc import Iterable, Mapping, Sequence
 from typing import Any
 
 _NULL_SHA = re.compile(r"^0+$")
+# SHA-1 or SHA-256 object ids, as GitHub writes them. Anything else never reaches git,
+# so a value starting with "-" cannot be read as an option.
+_FULL_SHA = re.compile(r"^(?:[0-9a-f]{40}|[0-9a-f]{64})$")
 _ACCEPTED_RESULTS = ("success", "skipped")
 _SHOWN_FILES = 20
 
@@ -96,7 +100,9 @@ def comparison_base(
     """Return (base commit or None when the change cannot be determined, description)."""
     if event_name == "pull_request":
         base = _field(payload, "pull_request", "base", "sha")
-        return (base or None), f"pull request base {base or '(missing)'}"
+        if not _FULL_SHA.match(base):
+            return None, "the pull request has no valid base commit id"
+        return base, f"pull request base {base}"
     if event_name != "push":
         return None, f"event {event_name!r} has no change set"
 
@@ -108,6 +114,8 @@ def comparison_base(
         before = _field(payload, "before")
         if not before or _NULL_SHA.match(before):
             return None, f"first push to {default}"
+        if not _FULL_SHA.match(before):
+            return None, f"the push to {default} has no valid previous commit id"
         return before, f"previous tip of {default} {before}"
 
     tracking = f"{remote}/{default}"
@@ -116,7 +124,9 @@ def comparison_base(
     result = _git("merge-base", tracking, head)
     if result.returncode != 0:
         return None, f"no common history with {tracking}"
-    base = result.stdout.decode("ascii").strip()
+    base = result.stdout.decode("ascii", "replace").strip()
+    if not _FULL_SHA.match(base):
+        return None, f"unexpected merge base from git for {tracking}"
     return base, f"{ref} left {default} at {base}"
 
 
