@@ -31,6 +31,7 @@ from framehall_installer.plan.settings import (
 )
 from framehall_installer.plan.state import InstallStatus, load_state
 from tests.fakes import FakeCommands
+from tests.helpers import ROOT_CA, ROOT_CA_FINGERPRINT
 from tests.tui_support import fixture_report
 
 
@@ -148,7 +149,7 @@ def make_setup(
     # Caddy creates its certificate authority when it starts; the fake run does not.
     ca = setup.data_root / CA_ROOT_CERTIFICATE
     ca.parent.mkdir(parents=True)
-    ca.write_text("root certificate")
+    ca.write_bytes(ROOT_CA.read_bytes())
     return setup
 
 
@@ -170,6 +171,12 @@ def test_installation_runs_every_step_and_reports_the_outcome(tmp_path: Path) ->
     assert outcome.setup_token_file == str(token_file)
     assert outcome.access_urls == ("https://framehall.test/", "https://192.0.2.10/")
     assert outcome.certificate_path == f"{setup.data_root}/{CA_ROOT_CERTIFICATE}"
+    # Apps download the root and show its fingerprint; the summary gives both.
+    assert (
+        f"Its SHA-256 fingerprint is {ROOT_CA_FINGERPRINT}. FRAMEHALL's apps download it from "
+        "https://framehall.test/.well-known/framehall/root-ca.crt and show this fingerprint: "
+        "trust it only if both match."
+    ) in outcome.notes
 
     compose_dir = str(setup.data_root / "config/compose")
     argvs = setup.commands.argvs()

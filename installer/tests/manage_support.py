@@ -10,9 +10,10 @@ from pathlib import Path
 
 from framehall_installer.manage.backup import psql_argv
 from framehall_installer.manage.installation import Installation, Log
-from framehall_installer.plan.plan import Plan, StepKind, build_plan
+from framehall_installer.plan.plan import CA_ROOT_CERTIFICATE, Plan, StepKind, build_plan
 from framehall_installer.plan.settings import InstallMode, InstallSettings, default_settings
 from tests.fakes import FakeCommands
+from tests.helpers import ROOT_CA
 from tests.tui_support import fixture_report
 
 DEPLOY = Path(__file__).resolve().parents[2] / "deploy"
@@ -59,6 +60,9 @@ def make_data_root(root: Path) -> None:
     (root / "metadata/artwork/poster.jpg").write_bytes(b"poster-1")
     (root / "media/movies/film.mkv").write_bytes(b"film")
     (root / "downloads/part.bin").write_bytes(b"part")
+    # Caddy's root certificate, created when Caddy first starts.
+    (root / CA_ROOT_CERTIFICATE).parent.mkdir(parents=True)
+    (root / CA_ROOT_CERTIFICATE).write_bytes(ROOT_CA.read_bytes())
 
 
 @dataclass

@@ -29,6 +29,7 @@ from pathlib import Path
 
 from framehall_installer import __version__
 from framehall_installer.detect.report import SystemReport
+from framehall_installer.plan.certificate import file_fingerprint, root_ca_url
 from framehall_installer.plan.commands import CommandFailedError, Commands, LocalCommands
 from framehall_installer.plan.docker_install import (
     DockerInstallError,
@@ -361,6 +362,13 @@ class DeployRunner:
                 "Devices trust FRAMEHALL's HTTPS once they trust the root certificate "
                 f"{plan.certificate_path}."
             )
+            fingerprint = file_fingerprint(plan.certificate_path)
+            if fingerprint is not None and plan.access_urls:
+                notes.append(
+                    f"Its SHA-256 fingerprint is {fingerprint}. FRAMEHALL's apps download it "
+                    f"from {root_ca_url(plan.access_urls[0])} and show this fingerprint: trust "
+                    "it only if both match."
+                )
         if plan.settings.access is AccessMode.DIRECT and plan.settings.allow_plain_http:
             notes.append("Plain HTTP is allowed: passwords cross the network unencrypted.")
         return Outcome(

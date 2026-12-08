@@ -10,6 +10,13 @@ from framehall_installer.detect.host import RECORDING_FORMAT, ReplayHost
 
 FIXTURES = Path(__file__).parent / "fixtures"
 SYSTEMS = sorted((FIXTURES / "systems").glob("*.json"))
+# A root certificate like Caddy's local root and its fingerprint as openssl
+# prints it (fixtures/README.md).
+ROOT_CA = FIXTURES / "root-ca.crt"
+ROOT_CA_FINGERPRINT = (
+    "E8:7D:05:0C:D0:78:22:59:1E:FF:ED:41:F4:2B:8B:8C:"
+    "FB:AB:C7:C3:38:13:4F:18:47:32:F4:B4:37:BF:6D:C0"
+)
 
 
 def tool_output(name: str) -> str:

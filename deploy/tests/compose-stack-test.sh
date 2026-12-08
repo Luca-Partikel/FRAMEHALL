@@ -191,6 +191,28 @@ log "GET /health/ready over HTTPS by host name"
 check_ready "https://framehall.test:$https_port" --cacert "$ca" \
     --resolve "framehall.test:$https_port:127.0.0.1"
 
+log "GET the internal root certificate that the apps download"
+root_ca_url="https://127.0.0.1:$https_port/.well-known/framehall/root-ca.crt"
+served=$(curl --fail --silent --show-error --max-time 10 --noproxy '*' --cacert "$ca" "$root_ca_url") \
+    || fail "$root_ca_url did not answer with 200"
+[ "$served" = "$(cat "$ca")" ] || fail "Caddy serves another certificate than its root"
+type=$(curl --silent --max-time 10 --noproxy '*' --cacert "$ca" --output /dev/null \
+    --write-out '%{content_type}' "$root_ca_url")
+[ "$type" = application/x-pem-file ] || fail "the root certificate is served as $type"
+printf '%s\n' "$served" | openssl x509 -noout -fingerprint -sha256
+
+log "checking that nothing else in Caddy's CA directory can be fetched"
+for probe in /.well-known/framehall/root.key /.well-known/framehall/../../root.key \
+    /.well-known/framehall/root-ca.crt/../root.key /root.key; do
+    body=$(curl --silent --max-time 10 --noproxy '*' --cacert "$ca" --path-as-is \
+        --write-out '\nHTTP %{http_code}' "https://127.0.0.1:$https_port$probe" || true)
+    case $body in
+        *"PRIVATE KEY"*) fail "$probe serves the CA's private key" ;;
+    esac
+    printf '%s: %s\n' "$probe" "${body##*HTTP }"
+done
+echo "no key behind the root certificate's address"
+
 log "checking that plain HTTP redirects to HTTPS"
 redirect=$(curl --silent --show-error --max-time 10 --noproxy '*' --output /dev/null \
     --write-out '%{http_code} %{redirect_url}' \

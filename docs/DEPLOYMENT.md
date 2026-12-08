@@ -221,10 +221,19 @@ forwards to Core, which is not published.
 
 With `internal`, the root certificate is
 `config/caddy/data/caddy/pki/authorities/local/root.crt`. Each device trusts
-it once (the installer names the file when it finishes). The CA's private key
-lies next to it: treat the directory like a secret and include it in
-backups, or every device has to trust a new root after a restore. Caddy
-renews the server certificates itself.
+it once (the installer names the file and its SHA-256 fingerprint when it
+finishes, and `framehall-installer diagnose` shows both again). The CA's
+private key lies next to it: treat the directory like a secret and include
+it in backups, or every device has to trust a new root after a restore.
+Caddy renews the server certificates itself.
+
+Caddy also serves the root certificate, never its key, at
+`https://<site address>/.well-known/framehall/root-ca.crt` (PEM,
+`application/x-pem-file`). Devices that cannot easily install a root, such
+as Apple TV, use it: FRAMEHALL's apps download it on first connection, check
+that the server's certificate chain leads to it, and show its fingerprint.
+Trust it in the app only if that fingerprint matches the installer's. With
+`acme` the address answers 404.
 
 Core trusts forwarded headers in this mode from the private address ranges
 (`FRAMEHALL_TRUSTED_PROXIES=10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,fc00::/7`),

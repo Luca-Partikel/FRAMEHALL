@@ -42,3 +42,11 @@ Inputs that could not be captured here (ARM `/proc/cpuinfo`, GPUs and
 `nvidia-smi`, IPv6, `ss` with IPv6 listeners, older util-linux JSON, Compose
 v1) are written by hand in the tests, following the documented formats, and
 are marked as such.
+
+## `root-ca.crt` – a root certificate
+
+A self-signed P-256 certificate made for the tests on 2026-12-08 with
+`openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 3650
+-subj "/CN=Test Local Authority - 2026 ECC Root"`, shaped like Caddy's local root.
+Its key was deleted. `openssl x509 -noout -fingerprint -sha256` gives
+`E8:7D:05:0C:D0:78:22:59:1E:FF:ED:41:F4:2B:8B:8C:FB:AB:C7:C3:38:13:4F:18:47:32:F4:B4:37:BF:6D:C0`.
