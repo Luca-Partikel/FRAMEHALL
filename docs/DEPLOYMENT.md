@@ -82,6 +82,7 @@ docker build -t framehall-core:dev core/
 | Writes | None in the image. Runs with a read-only root filesystem; give it a `tmpfs` on `/tmp` |
 | Architectures | `linux/amd64` and `linux/arm64`, each built and tested on a native CI runner |
 | Media tools | `ffmpeg` and `ffprobe` from Debian (FFmpeg 7.1) with x264, x265, libvpx, SVT-AV1, Opus, LAME, zimg (tone mapping) and libass (subtitle burn-in); `fontconfig` with the DejaVu fonts and a font cache built into the image. Versions follow Debian trixie and its security updates at build time |
+| JavaScript runtime | `deno` 2.9.8 from Deno's official `denoland/deno:bin` image, pinned by digest (about 96 MB). The YouTube provider's yt-dlp solves YouTube's JavaScript challenges in it, started without network, file, environment or process permissions; `DENO_NO_UPDATE_CHECK=1` |
 
 The Media Engine runs FFmpeg as the container user. It writes HLS segments
 and transcodes only to its cache directories, never into the image or the
@@ -123,6 +124,12 @@ fails), a Matroska file read back with FFprobe and the HLS muxer. It also
 fails when fontconfig has no usable cache, because the container user cannot
 write one. The script runs on any host with FFmpeg too.
 
+The same way, [`deploy/tests/js-runtime-check.sh`](../deploy/tests/js-runtime-check.sh)
+checks deno: at least version 2.3.0 (the oldest version yt-dlp accepts), a script
+read from stdin runs with the options yt-dlp passes, and that script is
+refused network, file, environment and process access. deno runs there
+without a home directory or cache and writes nothing.
+
 ```sh
 deploy/tests/core-image-smoke.sh                                # build and test
 FRAMEHALL_IMAGE=framehall-core:dev deploy/tests/core-image-smoke.sh   # test an existing image
@@ -142,9 +149,10 @@ where the Media Engine is tested against the FFmpeg version it ships with.
 
 ### Updating base images
 
-`PYTHON_IMAGE` and `UV_IMAGE` at the top of the Dockerfile name a tag and a
-digest. Update both together, rebuild and run the smoke test. Releases will
-reference the published image by digest (ADR-0014).
+`PYTHON_IMAGE`, `UV_IMAGE` and `DENO_IMAGE` at the top of the Dockerfile
+name a tag and a digest. Update both together, rebuild and run the smoke test.
+Releases will reference the published image by digest (ADR-0014). Update
+deno together with yt-dlp when yt-dlp raises its minimum deno version.
 
 ## Production Compose
 
