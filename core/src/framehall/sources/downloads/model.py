@@ -24,6 +24,7 @@ every time cannot loop forever.
 
 from __future__ import annotations
 
+import hashlib
 import random as _random
 from collections.abc import Callable
 from dataclasses import dataclass, replace
@@ -112,6 +113,22 @@ class Download:
     @property
     def is_final(self) -> bool:
         return self.state in FINAL_STATES
+
+    @property
+    def target(self) -> tuple[str, str, str]:
+        """What the download writes: the item at a provider into a destination.
+
+        At most one download per target may run, because partial files (for
+        YouTube its staging directory) are keyed by item and destination.
+        """
+        return (self.provider_id, self.external_id, self.destination_id)
+
+    @property
+    def idempotency_key(self) -> str:
+        """A bounded key for the job framework's unique index on non-final
+        jobs (ADR-0005), so the same target cannot be queued twice."""
+        digest = hashlib.sha256("\0".join(self.target).encode("utf-8")).hexdigest()
+        return f"download:{digest}"
 
     @property
     def remaining_bytes(self) -> int | None:

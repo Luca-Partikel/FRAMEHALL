@@ -59,6 +59,8 @@ from framehall.sources.providers.youtube.runner import (
     RunnerSettings,
     YtDlpRunner,
     check_unexpanded,
+    remove_staging,
+    staging_directory,
 )
 from framehall.sources.transfer import DownloadOutcome
 from framehall.sources.urls import UrlPolicy, ValidatedUrl
@@ -334,6 +336,15 @@ class YouTubeProvider(Provider):
         return DownloadOutcome(
             path=result.path, size_bytes=result.size_bytes, resumed=False, content_type=None
         )
+
+    async def discard_partial(self, external_id: str, directory: Path) -> None:
+        """Delete the partial files of an abandoned download (its staging directory).
+
+        The download manager calls this when a download is cancelled or
+        removed, so no ``framehall-<hex>`` directory is left behind.
+        """
+        check_unexpanded(directory)
+        await asyncio.to_thread(remove_staging, staging_directory(directory, external_id))
 
     # Self-test
 

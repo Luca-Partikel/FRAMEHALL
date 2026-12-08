@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 
@@ -164,3 +165,25 @@ def test_limits_cannot_be_changed_through_the_override_mapping() -> None:
     assert limits.for_provider("youtube") == 1
     with pytest.raises(TypeError):
         limits.provider_overrides["youtube"] = 5  # type: ignore[index]
+
+
+def test_one_download_per_item_and_destination() -> None:
+    """Two downloads of one item into one destination would share partial files."""
+    running = started(item("first"))
+    same_target = replace(item("second", minutes=1), external_id="first")
+    other_destination = replace(
+        item("third", minutes=2), external_id="first", destination_id="music"
+    )
+    twin_a = item("twin", minutes=3)
+    twin_b = replace(item("twin-copy", minutes=4), external_id="twin")
+    limits = QueueLimits(max_running=10, max_running_per_provider=10)
+    result = plan([running, same_target, other_destination, twin_a, twin_b], limits, now=NOW)
+    assert ids(result.start) == ["third", "twin"]
+
+
+def test_the_idempotency_key_names_the_target() -> None:
+    first = item("a")
+    assert first.idempotency_key == replace(item("b"), external_id="a").idempotency_key
+    assert first.idempotency_key != replace(first, destination_id="music").idempotency_key
+    assert first.idempotency_key != replace(first, provider_id="youtube").idempotency_key
+    assert re.fullmatch(r"download:[0-9a-f]{64}", first.idempotency_key)

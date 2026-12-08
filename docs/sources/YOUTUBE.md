@@ -153,8 +153,9 @@ a real installation can replace them later.
 
 - The staging directory `framehall-<hex>` lives in the destination while a
   download runs or waits for its next attempt; library scans should skip
-  it. Cancelling a download must remove it (`remove_staging` in
-  `runner.py`); the download manager's job integration does that (WP-S5).
+  it. `discard_partial` removes it when a download is abandoned; the
+  download manager runs at most one download per video and destination,
+  because both would share it (WP-S5, [DOWNLOADS.md](DOWNLOADS.md)).
 - YouTube changes often and blocks some server addresses ("sign in to
   confirm you are not a bot"); yt-dlp must be updated regularly (pinned
   version, update path in PROVIDERS.md section 9) and such videos are
