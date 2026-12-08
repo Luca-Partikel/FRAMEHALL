@@ -17,8 +17,8 @@
 
   HTTP port 80           HTTPS port 443
 
-  Downloader's network to its gateway (change only if in use here)
-  10.217.38.0/28
+  FRAMEHALL's internal networks (change only if in use here)
+  Caddy and Core 10.217.37.0/28         Downloader and gateway 10.217.38.0/28
 
   Findings
   i Certificates come from FRAMEHALL's own certificate authority.

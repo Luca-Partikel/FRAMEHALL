@@ -38,16 +38,17 @@ from framehall_installer.plan.ownership import bundle_hint, bundle_problems, dat
 from framehall_installer.plan.project import BundleError, check_bundle
 from framehall_installer.plan.runner import PreviewRunner, Runner
 from framehall_installer.plan.settings import (
+    DEFAULT_FRONTEND_SUBNET,
     DEFAULT_GATEWAY_SUBNET,
     DEVELOPMENT_CORE_IMAGE,
     AccessMode,
     InstallMode,
     TlsIssuer,
     default_settings,
-    gateway_subnet,
     metadata_country,
     metadata_language,
     metadata_locale,
+    private_subnet,
 )
 from framehall_installer.plan.state import InstallStatus, StateError, load_state
 from framehall_installer.plan.tmdb import TmdbKeyError, read_tmdb_key_file
@@ -150,8 +151,15 @@ def build_parser() -> argparse.ArgumentParser:
         help="country whose age ratings apply, such as DE (default: from the locale)",
     )
     options.add_argument(
+        "--frontend-subnet",
+        type=_private_subnet,
+        metavar="CIDR",
+        help="private network between Caddy and Core, if the default "
+        f"{DEFAULT_FRONTEND_SUBNET} is in use here",
+    )
+    options.add_argument(
         "--gateway-subnet",
-        type=_gateway_subnet,
+        type=_private_subnet,
         metavar="CIDR",
         help="private network between the downloader and its egress gateway, if the "
         f"default {DEFAULT_GATEWAY_SUBNET} is in use here",
@@ -202,9 +210,9 @@ def _metadata_country(text: str) -> str:
         raise argparse.ArgumentTypeError(str(exc)) from None
 
 
-def _gateway_subnet(text: str) -> str:
+def _private_subnet(text: str) -> str:
     try:
-        return gateway_subnet(text)
+        return private_subnet(text)
     except ValueError as exc:
         raise argparse.ArgumentTypeError(str(exc)) from None
 
@@ -234,6 +242,7 @@ SETTING_OPTIONS = {
     "server_name": "server_name",
     "metadata_language": "metadata_language",
     "metadata_country": "metadata_country",
+    "frontend_subnet": "frontend_subnet",
     "gateway_subnet": "gateway_subnet",
 }
 

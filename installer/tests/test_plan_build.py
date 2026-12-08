@@ -24,10 +24,11 @@ from framehall_installer.plan.settings import (
     MetadataLocale,
     TlsIssuer,
     default_settings,
-    gateway_subnet,
     metadata_country,
     metadata_language,
     metadata_locale,
+    normal_subnet,
+    private_subnet,
 )
 from framehall_installer.plan.state import settings_from_dict, settings_to_dict
 from tests.tui_support import fixture_report
@@ -184,6 +185,7 @@ def test_env_for_https() -> None:
         "FRAMEHALL_SERVER_NAME": "FRAMEHALL",
         "FRAMEHALL_METADATA_LANGUAGE": "en",
         "FRAMEHALL_METADATA_COUNTRY": "US",
+        "FRAMEHALL_FRONTEND_SUBNET": "10.217.37.0/28",
         "FRAMEHALL_GATEWAY_SUBNET": "10.217.38.0/28",
         "FRAMEHALL_MEDIA_ROOT": "/mnt/media",
         "FRAMEHALL_SITE_ADDRESS": "framehall.lan, 192.168.1.20",
@@ -322,19 +324,46 @@ def test_preview_runner_waits_between_steps() -> None:
     assert pauses == [0.25] * len(plan.steps)
 
 
-def test_the_gateway_subnet_is_a_private_network_and_reaches_the_env() -> None:
-    assert gateway_subnet(" 10.217.39.0/28 ") == "10.217.39.0/28"
-    assert gateway_subnet("192.168.250.0/29") == "192.168.250.0/29"
-    assert gateway_subnet("172.30.0.0/16") == "172.30.0.0/16"
+def test_a_subnet_is_a_private_network_and_reaches_the_env() -> None:
+    assert private_subnet(" 10.217.39.0/28 ") == "10.217.39.0/28"
+    assert private_subnet("192.168.250.0/29") == "192.168.250.0/29"
+    assert private_subnet("172.30.0.0/16") == "172.30.0.0/16"
     for text in ("10.217.38.5/28", "10.0.0.0/30", "100.64.0.0/28", "fd00::/64", ""):
         with pytest.raises(ValueError, match=r"is (not|an address)"):
-            gateway_subnet(text)
+            private_subnet(text)
     report, _ = fixture_report("debian-12-docker.json")
-    settings = replace(default_settings(report, InstallMode.STANDARD), gateway_subnet="10.9.8.0/28")
-    assert _env(render_env(settings, report))["FRAMEHALL_GATEWAY_SUBNET"] == "10.9.8.0/28"
+    settings = replace(
+        default_settings(report, InstallMode.STANDARD),
+        frontend_subnet="10.9.7.0/28",
+        gateway_subnet="10.9.8.0/28",
+    )
+    env = _env(render_env(settings, report))
+    assert env["FRAMEHALL_FRONTEND_SUBNET"] == "10.9.7.0/28"
+    assert env["FRAMEHALL_GATEWAY_SUBNET"] == "10.9.8.0/28"
 
 
-def test_a_state_file_from_before_the_gateway_subnet_gets_the_default() -> None:
+@pytest.mark.parametrize(
+    "text", ["10.217.39.0/255.255.255.240", "10.217.39.0/0.0.0.15", " 10.217.39.0/28 "]
+)
+def test_a_subnet_reaches_the_env_in_the_form_docker_takes(text: str) -> None:
+    # Docker refuses a netmask form that Python accepts (Security GS-1).
+    assert private_subnet(text) == "10.217.39.0/28"
+    assert normal_subnet(text) == "10.217.39.0/28"
+    settings = replace(InstallSettings(), frontend_subnet=text, gateway_subnet=text)
+    env = _env(render_env(settings))
+    assert env["FRAMEHALL_FRONTEND_SUBNET"] == "10.217.39.0/28"
+    assert env["FRAMEHALL_GATEWAY_SUBNET"] == "10.217.39.0/28"
+
+
+def test_a_wrong_subnet_stays_as_typed_for_the_checks() -> None:
+    assert normal_subnet(" 10.217.39.5/28 ") == "10.217.39.5/28"
+    assert normal_subnet("my network") == "my network"
+
+
+def test_a_state_file_from_before_the_subnets_gets_the_defaults() -> None:
     data = settings_to_dict(InstallSettings())
+    del data["frontend_subnet"]
     del data["gateway_subnet"]
-    assert settings_from_dict(data).gateway_subnet == "10.217.38.0/28"
+    settings = settings_from_dict(data)
+    assert settings.frontend_subnet == "10.217.37.0/28"
+    assert settings.gateway_subnet == "10.217.38.0/28"

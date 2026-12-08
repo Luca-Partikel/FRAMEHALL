@@ -32,9 +32,12 @@ _LOCALE = re.compile(r"([a-z]{2})_([A-Z]{2})(?:[.@].*)?")
 _LANGUAGE = re.compile(r"[a-z]{2}(-[A-Z]{2})?")
 _COUNTRY = re.compile(r"[A-Z]{2}")
 
-# The fixed subnet of the network between the downloader and its egress
-# gateway, which serves exactly it (deploy/compose.yaml, FRAMEHALL_GATEWAY_SUBNET).
-# Outside Docker's default address pools (172.17-31.x.x, 192.168.x.x).
+# Fixed subnets of two Compose networks (deploy/compose.yaml), outside
+# Docker's default address pools (172.17-31.x.x, 192.168.x.x): Caddy and Core,
+# whose forwarded client addresses Core trusts from it alone
+# (FRAMEHALL_FRONTEND_SUBNET), and the downloader and its egress gateway, which
+# serves exactly it (FRAMEHALL_GATEWAY_SUBNET).
+DEFAULT_FRONTEND_SUBNET = "10.217.37.0/28"
 DEFAULT_GATEWAY_SUBNET = "10.217.38.0/28"
 _PRIVATE_NETWORKS = tuple(
     ipaddress.IPv4Network(network) for network in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16")
@@ -84,7 +87,9 @@ class InstallSettings:
     core_image: str = DEVELOPMENT_CORE_IMAGE
     metadata_language: str = DEFAULT_METADATA_LANGUAGE
     metadata_country: str = DEFAULT_METADATA_COUNTRY
-    # The downloader's network to its egress gateway; rarely changed.
+    # The networks between Caddy and Core, and between the downloader and its
+    # egress gateway; rarely changed.
+    frontend_subnet: str = DEFAULT_FRONTEND_SUBNET
     gateway_subnet: str = DEFAULT_GATEWAY_SUBNET
 
     @property
@@ -131,7 +136,7 @@ def metadata_country(text: str) -> str:
     return country
 
 
-def gateway_subnet(text: str) -> str:
+def private_subnet(text: str) -> str:
     """A private IPv4 network from /16 to /29, like ``10.217.38.0/28``; ``ValueError`` otherwise."""
     try:
         network = ipaddress.IPv4Network(text.strip(), strict=False)
@@ -151,6 +156,19 @@ def gateway_subnet(text: str) -> str:
         msg = f"{network} is not in 10.0.0.0/8, 172.16.0.0/12 or 192.168.0.0/16"
         raise ValueError(msg)
     return str(network)
+
+
+def normal_subnet(text: str) -> str:
+    """``text`` in the form Docker takes, like ``10.217.38.0/28``, if it is a valid subnet.
+
+    A netmask form such as ``10.217.39.0/255.255.255.240`` passes the checks
+    but Docker refuses it, so the settings keep the normalized form. A wrong
+    value stays as typed for the checks to report.
+    """
+    try:
+        return private_subnet(text)
+    except ValueError:
+        return text.strip()
 
 
 def metadata_locale(environ: Mapping[str, str]) -> MetadataLocale | None:

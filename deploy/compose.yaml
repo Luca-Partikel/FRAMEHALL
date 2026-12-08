@@ -394,7 +394,15 @@ networks:
   backend:
     # No published ports and no route to the outside.
     internal: true
-  frontend: {}
+  # Core and Caddy. The subnet is fixed because in the managed HTTPS mode Core
+  # trusts forwarded client addresses from this network alone, not from the
+  # workers on backend; set FRAMEHALL_FRONTEND_SUBNET in .env if it is in use
+  # where FRAMEHALL runs.
+  frontend:
+    enable_ipv6: false
+    ipam:
+      config:
+        - subnet: ${FRAMEHALL_FRONTEND_SUBNET:-10.217.37.0/28}
   # Internet access for the egress gateway only.
   egress: {}
   # PostgreSQL and Valkey for the downloader, without Core or the other

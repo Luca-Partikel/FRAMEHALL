@@ -12,13 +12,14 @@
 services:
   core:
     environment:
-      # Core is not published in this mode: only containers on the Compose
-      # networks reach it, and Caddy is the only HTTP client among them.
-      # Docker gives those containers addresses from the private ranges, so
-      # forwarded headers are trusted from there. Core refuses '*' in
-      # production. Caddy replaces an X-Forwarded-For header sent by a client
-      # with the client's address, so a client cannot forge its own.
-      FRAMEHALL_TRUSTED_PROXIES: "10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,fc00::/7"
+      # Core is not published in this mode: Caddy reaches it on the frontend
+      # network, whose subnet is fixed, and forwarded headers are trusted
+      # from there alone. The workers on backend reach Core too, but cannot
+      # pass a client address off as their own (Security API-06). Core
+      # refuses '*' in production. Caddy replaces an X-Forwarded-For header
+      # sent by a client with the client's address, so a client cannot forge
+      # its own.
+      FRAMEHALL_TRUSTED_PROXIES: ${FRAMEHALL_FRONTEND_SUBNET:-10.217.37.0/28}
 
   caddy:
     image: ${FRAMEHALL_CADDY_IMAGE:-docker.io/library/caddy:2@sha256:4851e54a46b206517c574821bb5cc67f170d2156041e9fbc4c9193b45e84a75b}

@@ -13,7 +13,7 @@ from enum import StrEnum
 from framehall_installer.detect.docker import DockerState
 from framehall_installer.detect.report import SystemReport
 from framehall_installer.plan.ready import ready_target
-from framehall_installer.plan.settings import AccessMode, InstallSettings, TlsIssuer
+from framehall_installer.plan.settings import AccessMode, InstallSettings, TlsIssuer, normal_subnet
 
 CA_ROOT_CERTIFICATE = "config/caddy/data/caddy/pki/authorities/local/root.crt"
 
@@ -80,7 +80,8 @@ def env_values(
         ("FRAMEHALL_SERVER_NAME", settings.server_name),
         ("FRAMEHALL_METADATA_LANGUAGE", settings.metadata_language),
         ("FRAMEHALL_METADATA_COUNTRY", settings.metadata_country),
-        ("FRAMEHALL_GATEWAY_SUBNET", settings.gateway_subnet),
+        ("FRAMEHALL_FRONTEND_SUBNET", normal_subnet(settings.frontend_subnet)),
+        ("FRAMEHALL_GATEWAY_SUBNET", normal_subnet(settings.gateway_subnet)),
     ]
     if settings.media_root is not None:
         values.append(("FRAMEHALL_MEDIA_ROOT", settings.media_root))

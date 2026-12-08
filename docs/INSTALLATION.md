@@ -186,11 +186,19 @@ configuration management, CI), so it names the file with the setup token
 (`Setup token: in <data>/config/core/setup-token (root only)`) instead of
 printing the token. `--show-setup-token` prints the token itself.
 
-`--gateway-subnet CIDR` changes the private network between the downloader
-and its egress gateway (default `10.217.38.0/28`, a `/16` to `/29` inside
-10.0.0.0/8, 172.16.0.0/12 or 192.168.0.0/16). The installer refuses a subnet
-that overlaps a network of the server, Docker's bridges included, and names
-the clash; a custom installation shows the field on its network screen.
+`--frontend-subnet CIDR` and `--gateway-subnet CIDR` change FRAMEHALL's two
+networks with fixed addresses: the one between Caddy and Core (default
+`10.217.37.0/28`), from which alone Core accepts forwarded client addresses,
+and the one between the downloader and its egress gateway (default
+`10.217.38.0/28`). Each must be a `/16` to `/29` inside 10.0.0.0/8,
+172.16.0.0/12 or 192.168.0.0/16. The installer refuses subnets that overlap
+each other or a network of the server, Docker's bridges included, and names
+the clash; a custom installation shows both fields on its network screen.
+
+In direct mode, a reverse proxy on the same server reaches Core from the
+first address of the network between Caddy and Core (`10.217.37.1` by
+default), not from `127.0.0.1`: give that address to `--trusted-proxy`. The
+installer warns about a loopback address there.
 
 `--tmdb-key-file FILE` reads the TMDB key from a file (one line), so it stays
 out of the command line and the shell history; the installer checks it

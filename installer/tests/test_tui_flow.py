@@ -149,11 +149,13 @@ def test_network_screen_switches_modes() -> None:
     run_app(make_app(), ["#advanced", "#continue", "#continue"], check)
 
 
-def test_the_downloaders_network_can_be_changed_on_the_network_screen() -> None:
+def test_the_internal_networks_can_be_changed_on_the_network_screen() -> None:
     async def check(app: InstallerApp, pilot: Pilot[None]) -> None:
         screen = app.screen
         assert isinstance(screen, NetworkScreen)
+        frontend = screen.query_one("#frontend-subnet", Input)
         subnet = screen.query_one("#gateway-subnet", Input)
+        assert frontend.value == "10.217.37.0/28"
         assert subnet.value == "10.217.38.0/28"
         subnet.value = "10.217.38.0/30"
         await settle(pilot)
@@ -164,13 +166,26 @@ def test_the_downloaders_network_can_be_changed_on_the_network_screen() -> None:
         await settle(pilot)
         assert app.settings.gateway_subnet == "10.217.39.0/28"
         assert not _button(app, "#continue").disabled
-        assert "FRAMEHALL_GATEWAY_SUBNET='10.217.39.0/28'" in app.plan().env_file
+        frontend.value = "10.217.39.0/28"
+        await settle(pilot)
+        assert _button(app, "#continue").disabled
+        assert "overlaps the downloader's network" in screen_text(app)
+        # A netmask form passes, but .env and the review get the form Docker takes.
+        frontend.value = "10.217.40.0/255.255.255.240"
+        await settle(pilot)
+        assert app.settings.frontend_subnet == "10.217.40.0/28"
+        assert not _button(app, "#continue").disabled
+        env = app.plan().env_file
+        assert "FRAMEHALL_FRONTEND_SUBNET='10.217.40.0/28'" in env
+        assert "FRAMEHALL_GATEWAY_SUBNET='10.217.39.0/28'" in env
         await pilot.click("#continue")
         await settle(pilot)
         await pilot.click("#continue")
         await settle(pilot)
         assert isinstance(app.screen, ReviewScreen)
-        assert "Downloader network  10.217.39.0/28" in screen_text(app)
+        text = screen_text(app)
+        assert "Caddy-Core network  10.217.40.0/28" in text
+        assert "Downloader network  10.217.39.0/28" in text
 
     run_app(make_app(), ["#advanced", "#continue", "#continue"], check)
 

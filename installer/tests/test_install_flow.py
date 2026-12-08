@@ -475,7 +475,37 @@ def test_a_wrong_tmdb_key_file_stops_before_anything_happens(
     assert not OutcomeRunner.plans
 
 
-def test_the_gateway_subnet_option(
+@pytest.mark.parametrize(
+    ("option", "field", "variable"),
+    [
+        ("--frontend-subnet", "frontend_subnet", "FRAMEHALL_FRONTEND_SUBNET"),
+        ("--gateway-subnet", "gateway_subnet", "FRAMEHALL_GATEWAY_SUBNET"),
+    ],
+)
+def test_the_subnet_options(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    option: str,
+    field: str,
+    variable: str,
+) -> None:
+    monkeypatch.setattr(os, "geteuid", lambda: 0)
+    monkeypatch.setattr(cli, "load_state", lambda: None)
+    monkeypatch.setattr(cli, "LocalHost", _replay_host)
+    monkeypatch.setattr(cli, "DeployRunner", OutcomeRunner)
+    OutcomeRunner.plans.clear()
+    assert cli.main(["install", "--yes", option, "10.217.39.0/255.255.255.240"]) == 0
+    (plan,) = OutcomeRunner.plans
+    assert getattr(plan.settings, field) == "10.217.39.0/28"
+    assert f"{variable}='10.217.39.0/28'" in plan.env_file
+    capsys.readouterr()
+    with pytest.raises(SystemExit) as raised:
+        cli.main(["install", "--yes", option, "10.217.39.0/30"])
+    assert raised.value.code == 2
+    assert "is not from /16 to /29" in capsys.readouterr().err
+
+
+def test_overlapping_subnets_stop_before_anything_happens(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     monkeypatch.setattr(os, "geteuid", lambda: 0)
@@ -483,15 +513,11 @@ def test_the_gateway_subnet_option(
     monkeypatch.setattr(cli, "LocalHost", _replay_host)
     monkeypatch.setattr(cli, "DeployRunner", OutcomeRunner)
     OutcomeRunner.plans.clear()
-    assert cli.main(["install", "--yes", "--gateway-subnet", "10.217.39.0/28"]) == 0
-    (plan,) = OutcomeRunner.plans
-    assert plan.settings.gateway_subnet == "10.217.39.0/28"
-    assert "FRAMEHALL_GATEWAY_SUBNET='10.217.39.0/28'" in plan.env_file
-    capsys.readouterr()
-    with pytest.raises(SystemExit) as raised:
-        cli.main(["install", "--yes", "--gateway-subnet", "10.217.39.0/30"])
-    assert raised.value.code == 2
-    assert "is not from /16 to /29" in capsys.readouterr().err
+    code = cli.main(["install", "--yes", "--frontend-subnet", "10.217.38.0/28"])
+    assert code != 0
+    assert not OutcomeRunner.plans
+    out = capsys.readouterr()
+    assert "overlaps the downloader's network 10.217.38.0/28" in out.out + out.err
 
 
 def test_resume_from_the_command_line_uses_the_saved_settings(

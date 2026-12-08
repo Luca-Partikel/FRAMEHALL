@@ -10,7 +10,8 @@
 #      removes it again
 #   5. direct mode with plain HTTP and an existing media directory, a
 #      server name with $ and # that Compose must pass on literally, a
-#      TMDB key from --tmdb-key-file and another gateway subnet
+#      TMDB key from --tmdb-key-file, another gateway subnet and a frontend
+#      subnet in netmask form, which .env gets in prefix form
 #   6. a data directory that another user owns is refused before any change
 # Every run checks the state file, the log file and that the setup token,
 # when Core creates one, reaches neither the log nor the unattended output;
@@ -124,6 +125,12 @@ echo "metadata worker running with de-DE and DE, empty TMDB key file"
 docker exec framehall-downloader-1 printenv FRAMEHALL_SOURCES_EGRESS_GATEWAY | grep -qx 'gateway:3128' ||
     fail "the downloader does not use the egress gateway"
 echo "egress gateway healthy on 10.217.38.0/28, used by the downloader"
+# Core trusts forwarded headers only from the network it shares with Caddy.
+[ "$(docker network inspect framehall_frontend --format '{{.EnableIPv6}} {{range .IPAM.Config}}{{.Subnet}}{{end}}')" = "false 10.217.37.0/28" ] ||
+    fail "the frontend network is not IPv4-only with the subnet 10.217.37.0/28"
+[ "$(docker exec framehall-core-1 printenv FRAMEHALL_TRUSTED_PROXIES)" = 10.217.37.0/28 ] ||
+    fail "Core trusts more than the frontend network"
+echo "Core trusts forwarded headers only from the frontend network 10.217.37.0/28"
 
 log "2. a second installation is refused"
 if installer --yes --data-root "$data_root" --image "$image" >"$work/again.out" 2>&1; then
@@ -188,7 +195,7 @@ server_name='Kino $HOME #1'
 installer --yes --data-root "$data_root" --image "$image" --access direct --core-port 8080 \
     --allow-plain-http --media-root /srv/framehall-e2e-media --server-name "$server_name" \
     --metadata-language fr --metadata-country fr --tmdb-key-file "$work/tmdb-token" \
-    --gateway-subnet 10.217.39.0/28 |
+    --gateway-subnet 10.217.39.0/28 --frontend-subnet 10.217.40.0/255.255.255.240 |
     tee "$work/direct.out"
 grep -q '^FRAMEHALL is installed and ready\.$' "$work/direct.out" || fail "direct mode failed"
 check_state complete
@@ -218,6 +225,12 @@ grep -qx "FRAMEHALL_GATEWAY_SUBNET='10.217.39.0/28'" "$data_root/config/compose/
 [ "$(docker inspect framehall-downloader-1 --format '{{.State.Health.Status}}')" = healthy ] ||
     fail "the downloader is not healthy on the other subnet"
 echo "gateway subnet from --gateway-subnet: 10.217.39.0/28"
+# A netmask form passes the installer's check; Docker takes only the prefix form.
+grep -qx "FRAMEHALL_FRONTEND_SUBNET='10.217.40.0/28'" "$data_root/config/compose/.env" ||
+    fail "the .env does not have the frontend subnet from --frontend-subnet in prefix form"
+[ "$(docker network inspect framehall_frontend --format '{{range .IPAM.Config}}{{.Subnet}}{{end}}')" = 10.217.40.0/28 ] ||
+    fail "the frontend network does not have the subnet from --frontend-subnet"
+echo "frontend subnet from --frontend-subnet 10.217.40.0/255.255.255.240: 10.217.40.0/28"
 
 log "6. a data directory that another user owns is refused"
 remove_installation
