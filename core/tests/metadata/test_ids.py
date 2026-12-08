@@ -38,6 +38,10 @@ from framehall.metadata import clean_external_ids, normalize_external_id
         ("anidb", "123", None),
         ("imdb", None, None),
         ("imdb", "", None),
+        ("imdb", "tt\u0661\u0662\u0663\u0664\u0665\u0666\u0667", None),
+        ("tmdb", "1\u0663", None),
+        ("tvdb", "\uff18\uff11", None),
+        ("musicbrainz", "5b11f4ce-a62d-471e-81fc-a69a8278c7d\u0661", None),
     ],
 )
 def test_normalize_external_id(key: str, value: str | int | None, expected: str | None) -> None:

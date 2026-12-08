@@ -18,8 +18,8 @@ type ExternalIdKey = Literal["tmdb", "tvdb", "imdb", "musicbrainz"]
 
 EXTERNAL_ID_KEYS: Final[tuple[ExternalIdKey, ...]] = ("tmdb", "tvdb", "imdb", "musicbrainz")
 
-_IMDB: Final = re.compile(r"(?:tt|nm)\d{7,10}")
-_NUMERIC: Final = re.compile(r"[1-9]\d{0,11}")
+_IMDB: Final = re.compile(r"(?:tt|nm)[0-9]{7,10}")
+_NUMERIC: Final = re.compile(r"[1-9][0-9]{0,11}")
 
 
 def normalize_external_id(key: str, value: str | int | None) -> str | None:

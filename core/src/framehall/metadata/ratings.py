@@ -83,7 +83,7 @@ def age_from_certification(certification: str | None, country: str | None = None
     table = _TABLES.get(country) if country else None
     if table is not None:
         return table.get(text)
-    if text.isdigit():
+    if text.isascii() and text.isdigit():
         age = int(text)
         return age if age <= MAX_AGE else None
     if country is None:
