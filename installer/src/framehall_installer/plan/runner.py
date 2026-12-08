@@ -1,8 +1,8 @@
 """Running a plan, and the preview that runs it without changing anything.
 
-A runner reports progress as events, so the TUI can show a live log and the
-same plan can later run without a terminal. The executor that changes the
-system follows with WP-I6; this version ships only :class:`PreviewRunner`.
+A runner reports progress as events, so the TUI shows a live log and the
+command line prints the same events without a terminal UI. The executor
+that changes the system is :class:`framehall_installer.plan.executor.DeployRunner`.
 """
 
 from __future__ import annotations
@@ -26,11 +26,29 @@ class EventKind(StrEnum):
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
+class Outcome:
+    """What the administrator needs after a successful installation.
+
+    The setup token is shown once in the result and never written to the
+    installer's log (messages of events are logged, outcomes are not).
+    """
+
+    access_urls: tuple[str, ...]
+    # Root certificate of the internal CA, for the devices to trust.
+    certificate_path: str | None
+    setup_token: str | None
+    setup_token_file: str
+    notes: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
 class RunEvent:
     kind: EventKind
     message: str
     # Index into plan.steps, None for events about the whole run.
     step: int | None = None
+    # Only on FINISHED from a runner that changed the system.
+    outcome: Outcome | None = None
 
 
 Emit = Callable[[RunEvent], None]

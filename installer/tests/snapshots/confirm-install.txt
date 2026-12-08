@@ -1,0 +1,34 @@
+ ⭘                                     FRAMEHALL Installer
+
+  Review the plan
+
+  ╭────────────────────────────────────────────────────────────────────────────────────────────╮
+  │ Installation     standard                                                                  │
+  │ Data directory   /srv/framehall                                                            │
+  │ Media directory  /srv/framehall/media                                                      │
+  │ Access           HTTPS on port 443, HTTP 80 redirects                                      │
+  │ Addresses        1d007dee16b5, 172.17.0.2                                                  │
+  │ Certificates  █▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀█             │
+  │ Core image    █                                                              █             │
+  ╰───────────────█  Install FRAMEHALL now?                                      █─────────────╯
+                  █                                                              █
+  Findings        █  The installer creates what is missing in /srv/framehall,    █
+  ! The installer █  starts FRAMEHALL's containers on ports 80, 443. The log is  █
+    Install FRAMEH█  /var/log/framehall-installer.log; an interrupted run can    █              ▅▅
+  i Certificates c█  continue later.                                             █
+    Each device tr█                                                              █d it.
+                  █                          ▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔  ▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔  █
+  Steps           █                               Cancel           Install       █
+  1. Prepare /srv/█                          ▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁  ▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁  █
+     - Create the █                                                              █a, transcode,
+       cache, back█▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄█
+     - Media directory: /srv/framehall/media
+     - Generate the database and Valkey passwords (256 bits each) into config/secrets, readable
+       only by the service that uses them and never shown or logged
+     - Nothing that already exists is changed
+  2. Write the Compose project to /srv/framehall/config/compose
+
+                                                                ▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔  ▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
+                                                                      Back            Install
+                                                                ▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁  ▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁
+ esc Back  ^q Quit  f1 Help

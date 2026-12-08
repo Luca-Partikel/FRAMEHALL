@@ -31,7 +31,7 @@ from textual.widgets import (
 
 from framehall_installer.detect.report import format_report
 from framehall_installer.plan.checks import Finding, Topic, has_errors
-from framehall_installer.plan.plan import Plan
+from framehall_installer.plan.plan import Plan, StepKind
 from framehall_installer.plan.runner import EventKind, RunEvent
 from framehall_installer.plan.settings import AccessMode, InstallMode, InstallSettings, TlsIssuer
 from framehall_installer.tui import help as help_texts
@@ -88,15 +88,33 @@ class WelcomeScreen(InstallerScreen):
                     "installation plan, but changes nothing.",
                     classes="notice",
                 )
-            if installed and existing is not None:
+            resume = app.resume_state
+            if resume is not None:
+                reason = f": {resume.message.rstrip('.')}." if resume.message else "."
+                yield Static(
+                    f"The installation into {resume.settings.data_root} did not finish{reason} "
+                    "It can continue with the same settings.",
+                    classes="problem",
+                )
+            elif installed and existing is not None:
                 yield Static(
                     f"FRAMEHALL is already installed in {existing.data_root}. A new "
                     "installation never overwrites it.",
                     classes="problem",
                 )
             with Vertical(id="modes"):
+                if resume is not None:
+                    yield Button("Continue the installation", id="resume", variant="primary")
+                    yield Static(
+                        "Review the saved plan, then run it again. Finished steps find "
+                        "nothing left to do.",
+                        classes="choice-help",
+                    )
                 yield Button(
-                    "Install FRAMEHALL", id="standard", variant="primary", disabled=installed
+                    "Install FRAMEHALL",
+                    id="standard",
+                    variant="default" if resume is not None else "primary",
+                    disabled=installed,
                 )
                 yield Static(
                     "Recommended settings; HTTPS on every address of this server.",
@@ -116,6 +134,10 @@ class WelcomeScreen(InstallerScreen):
                 classes="muted",
             )
         yield Footer()
+
+    @on(Button.Pressed, "#resume")
+    def resume(self) -> None:
+        self.installer.resume_installation()
 
     @on(Button.Pressed, "#standard")
     def standard(self) -> None:
@@ -408,6 +430,22 @@ def plan_table(plan: Plan) -> Table:
     return table
 
 
+def install_summary(plan: Plan) -> str:
+    """What a real run changes, for the confirmation dialog."""
+    settings = plan.settings
+    kinds = {step.kind for step in plan.steps}
+    changes = []
+    if StepKind.INSTALL_DOCKER in kinds:
+        changes.append("installs Docker from Docker's APT repository")
+    changes.append(f"creates what is missing in {settings.data_root}")
+    ports = ", ".join(str(port) for port in settings.required_ports)
+    changes.append(f"starts FRAMEHALL's containers on port{'s' if ',' in ports else ''} {ports}")
+    return (
+        "The installer " + ", ".join(changes) + ". The log is "
+        "/var/log/framehall-installer.log; an interrupted run can continue later."
+    )
+
+
 class ReviewScreen(InstallerScreen):
     """The complete plan before anything happens."""
 
@@ -442,7 +480,23 @@ class ReviewScreen(InstallerScreen):
 
     @on(Button.Pressed, "#install")
     def install(self) -> None:
-        self.app.push_screen(ProgressScreen(self.installer.plan()))
+        plan = self.installer.plan()
+        if self.installer.runner.preview:
+            self.app.push_screen(ProgressScreen(plan))
+            return
+
+        def answered(confirmed: bool | None) -> None:
+            if confirmed:
+                self.app.push_screen(ProgressScreen(plan))
+
+        self.app.push_screen(
+            ConfirmScreen(
+                "Install FRAMEHALL now?",
+                install_summary(plan),
+                confirm_label="Install",
+            ),
+            answered,
+        )
 
 
 class ProgressScreen(InstallerScreen):
@@ -460,12 +514,14 @@ class ProgressScreen(InstallerScreen):
         self.outcome: EventKind | None = None
 
     def compose(self) -> ComposeResult:
-        preview = self.installer.runner.preview
+        app = self.installer
+        if app.runner.preview:
+            title = "Preview of the installation"
+        else:
+            title = "Continuing the installation" if app.resuming else "Installing"
         yield Header()
         with Vertical(classes="body"):
-            yield Static(
-                "Preview of the installation" if preview else "Installing", classes="title"
-            )
+            yield Static(title, classes="title")
             yield Static(id="step-list")
             yield RichLog(id="log", wrap=True, markup=False, highlight=False)
             yield Static(id="result", classes="panel")
@@ -519,12 +575,24 @@ class ProgressScreen(InstallerScreen):
         self.outcome = event.kind
         self.query_one("#log", RichLog).write(event.message)
         result = Text()
-        if event.kind is EventKind.FINISHED:
+        if event.kind is EventKind.FINISHED and event.outcome is not None:
+            outcome = event.outcome
             result.append(event.message, style="bold green")
-            if self.installer.runner.preview:
-                result.append("\nAfter a real installation FRAMEHALL is reachable at:")
-            else:
-                result.append("\nFRAMEHALL is reachable at:")
+            result.append("\nOpen FRAMEHALL at:")
+            for url in outcome.access_urls:
+                result.append(f"\n  {url}")
+            if outcome.setup_token:
+                result.append("\nSetup token: ")
+                result.append(outcome.setup_token, style="bold")
+                result.append(
+                    "\n  Enter it on the setup page to create the first administrator. "
+                    f"It works once; until then it is also in {outcome.setup_token_file}."
+                )
+            for note in outcome.notes:
+                result.append(f"\n{note}", style="dim")
+        elif event.kind is EventKind.FINISHED:
+            result.append(event.message, style="bold green")
+            result.append("\nAfter a real installation FRAMEHALL is reachable at:")
             for url in self.plan.access_urls:
                 result.append(f"\n  {url}")
             if self.plan.certificate_path:

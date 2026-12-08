@@ -1,12 +1,13 @@
 # Installing FRAMEHALL
 
-> **Status: no installer yet.** FRAMEHALL has not been released and cannot be
-> installed for regular use. The installer is in development (Phase 6, WP-I1
-> to WP-I7 in [TASKS.md](TASKS.md)): its read-only system check and an
-> interactive preview that shows the complete installation plan exist (see
-> [Checking a system](#checking-a-system) and
-> [Previewing the installation](#previewing-the-installation)). The production
-> stack can be set up by hand ([DEPLOYMENT.md](DEPLOYMENT.md#manual-setup)).
+> **Status: installs from source; not released.** FRAMEHALL has no release
+> yet, so there is no published image and no signed installer. From a source
+> checkout the installer checks the system, installs Docker when it is
+> missing and deploys FRAMEHALL with an image built locally (see
+> [Installing from source](#installing-from-source)). Update, repair, backup,
+> restore and uninstall follow with WP-I7 ([TASKS.md](TASKS.md)). The
+> production stack can also be set up by hand
+> ([DEPLOYMENT.md](DEPLOYMENT.md#manual-setup)).
 
 ## Checking a system
 
@@ -32,18 +33,27 @@ tested). Provisional minimums until measurements on real systems exist:
 Docker Engine 26.1 and Compose 2.26, 1 GiB of memory (2 GiB recommended), and
 5 GiB free for the data directory without media (20 GiB recommended).
 
-## Previewing the installation
+## Installing from source
 
-The interactive installer (WP-I5) runs the same checks, asks for the
-settings and shows every step it would take. This version changes nothing:
-its last step is a preview that logs what each step would do. The executor
-follows with WP-I6.
+Until the first release, the installer runs from a checkout and installs an
+image built from the same checkout. Use a machine you can reinstall: the
+installer is new and only tested on disposable systems so far.
 
 ```sh
-cd FRAMEHALL/installer
-uv sync
+git clone https://github.com/Luca-Partikel/FRAMEHALL.git
+cd FRAMEHALL
+docker build --tag framehall-core:local core/   # needs Docker; see below
+cd installer
+uv sync                                         # https://docs.astral.sh/uv/
 sudo .venv/bin/framehall-installer
 ```
+
+The screens need Textual, which `uv sync` installs; the unattended mode
+([below](#without-the-interface)) runs with the system's `python3` alone.
+Without Docker, start the installer first: it installs Docker Engine and the
+Compose plugin from Docker's APT repository (the repository's signing key is
+part of the installer). Build the image afterwards and choose **Continue the
+installation**.
 
 - **Install FRAMEHALL** uses the recommended settings: data in
   `/srv/framehall`, HTTPS through FRAMEHALL's Caddy with its own certificate
@@ -58,6 +68,100 @@ sudo .venv/bin/framehall-installer
 The review lists every finding: errors (with the fix) block the
 installation, warnings need attention. `F1` opens help for the current
 screen, `Escape` goes back and `Ctrl+Q` quits.
+
+The installer runs the same checks as `detect`, asks for the settings, shows
+the complete plan and asks once more before it changes anything. Then it:
+
+1. installs Docker when it is missing,
+2. prepares the data directory with `deploy/scripts/init-data-root.sh`
+   (directories with their owners, generated database and Valkey passwords),
+3. writes the Compose project to `<data>/config/compose` (the files from
+   `deploy/` and a `.env` from the settings),
+4. downloads the missing images (pinned by digest),
+5. starts the stack with `docker compose up --wait` (migrations run first),
+6. checks `/health/ready` the way clients reach FRAMEHALL: over HTTPS with the
+   configured name, verified against the internal certificate authority.
+
+At the end it shows the addresses, the root certificate that devices need to
+trust, and the one-time **setup token** for creating the first administrator
+in the browser (the token appears once on screen and is never logged; until
+setup is done Core keeps it in `<data>/config/core/setup-token`).
+
+Every run is logged to `/var/log/framehall-installer.log` (root only). The
+installer records the settings and its progress in
+`/var/lib/framehall-installer/state.json`; it holds no secrets.
+
+### Interrupted installations
+
+Every step can run again without harm: existing directories and passwords
+are kept, unchanged files are left alone (a changed one is kept as
+`<file>.previous`), present images are not downloaded again and
+`docker compose up` converges on the running stack. If an installation stops
+(an error, `Escape`, a lost SSH session), start the installer again and
+choose **Continue the installation**, or run it without the interface:
+
+```sh
+sudo .venv/bin/framehall-installer install --resume
+```
+
+A finished installation is never installed over: a second installation into
+the same data directory is refused.
+
+### Without the interface
+
+`--yes` installs without the interactive screens. Unset options keep the
+defaults the interactive installer proposes; the run prints the findings and
+the plan and stops before changing anything if a finding is an error.
+This mode needs no Textual, so it also runs with the system's `python3`:
+
+```sh
+sudo env PYTHONPATH=src python3 -m framehall_installer install --yes \
+    --site-address framehall.local --site-address 192.168.1.20
+sudo .venv/bin/framehall-installer install --yes --access direct --core-port 8080 \
+    --trusted-proxy 192.168.1.5/32          # behind your own reverse proxy
+sudo .venv/bin/framehall-installer install --help   # every option
+```
+
+Exit codes: 0 installed, 1 failed (see the log), 3 not started because of
+error findings.
+
+### Previewing
+
+`--preview` walks through the plan and logs what each step would do without
+changing anything; it needs no root:
+
+```sh
+.venv/bin/framehall-installer install --preview
+```
+
+### Testing the installer
+
+The installer changes the system, so its end-to-end test runs only on a
+machine that can be thrown away: a fresh VM or a CI runner.
+[`installer/tests/e2e/install-on-this-machine.sh`](../installer/tests/e2e/install-on-this-machine.sh)
+installs FRAMEHALL with HTTPS and checks it with `curl` against the internal
+certificate authority, checks that a second installation is refused,
+interrupts and resumes an installation, installs again in direct mode with an
+existing media directory, and removes everything at the end. It refuses to
+run unless `FRAMEHALL_E2E_DISPOSABLE=yes` is set and stops if an installation
+already exists.
+
+On a VM (Debian 12, Debian 13 or Ubuntu 24.04, amd64 or arm64, 2 GiB of
+memory, 20 GiB of disk; for example from the distribution's cloud image):
+
+```sh
+sudo apt-get install -y git curl python3 ca-certificates
+git clone https://github.com/Luca-Partikel/FRAMEHALL.git && cd FRAMEHALL
+# Docker: let the installer add it (and continue after building the image),
+# or install it from Docker's repository first. Then:
+sudo docker build --tag framehall-core:local core/
+sudo env FRAMEHALL_E2E_DISPOSABLE=yes installer/tests/e2e/install-on-this-machine.sh
+```
+
+Delete the VM afterwards. CI runs the same script on its runner in the
+`Installer` workflow (job "Install, resume and remove on the runner") and
+installs Docker with the installer's own steps in Debian 12, Debian 13 and
+Ubuntu 24.04 containers (job "Install Docker on ...").
 
 ## Planned installer
 
@@ -77,9 +181,9 @@ terminal application (Python with Textual) for Debian stable.
 4. Configure networking: local network only, own domain, existing reverse
    proxy, or FRAMEHALL-managed Caddy.
 5. Show the complete plan for review, then deploy pinned images, initialise
-   the database, run migrations and health checks.
+   the database, run migrations and health checks (implemented, WP-I6).
 6. Print the access URL and the one-time setup token for the web onboarding,
-   and write an installation log.
+   and write an installation log (implemented, WP-I6).
 
 Principles: existing configuration is never overwritten without explicit
 confirmation, every action is logged, and uninstalling keeps media and

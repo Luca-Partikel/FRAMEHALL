@@ -149,9 +149,9 @@ reference the published image by digest (ADR-0014).
 ## Production Compose
 
 Status: **implemented and tested in CI; no release yet** (WP-I3). The
-installer (WP-I6) will generate the settings and run these steps; until then
-the stack can be set up by hand with an image built from source (see
-[Manual setup](#manual-setup)).
+installer ([INSTALLATION.md](INSTALLATION.md#installing-from-source), WP-I6)
+writes the settings and runs these steps; the stack can also be set up by
+hand with an image built from source (see [Manual setup](#manual-setup)).
 
 | File in `deploy/` | Purpose |
 | --- | --- |
@@ -207,7 +207,7 @@ forwards to Core, which is not published.
 
 With `internal`, the root certificate is
 `config/caddy/data/caddy/pki/authorities/local/root.crt`. Each device trusts
-it once (the installer will guide through this, WP-I6). The CA's private key
+it once (the installer names the file when it finishes). The CA's private key
 lies next to it: treat the directory like a secret and include it in
 backups, or every device has to trust a new root after a restore. Caddy
 renews the server certificates itself.
@@ -274,8 +274,9 @@ safe to run again.
 
 ### Manual setup
 
-Until the installer exists, as root on a Debian host with Docker Engine and
-the Compose plugin, from a checkout of the repository:
+Without the installer, as root on a Debian host with Docker Engine and the
+Compose plugin, from a checkout of the repository (the installer performs the
+same steps):
 
 ```sh
 repo=$PWD    # the checkout

@@ -261,4 +261,5 @@ def test_runner_errors_are_shown() -> None:
 
     app = make_app(runner=FailingRunner())
     assert app.sub_title == ""
-    run_app(app, ["#standard", "#continue", "#install"], check)
+    # A real run asks for confirmation first.
+    run_app(app, ["#standard", "#continue", "#install", "#confirm"], check)
