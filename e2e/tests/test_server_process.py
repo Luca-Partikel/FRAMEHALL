@@ -13,6 +13,9 @@ from typing import Any
 
 import httpx
 
+from framehall_e2e.api import Account, expect
+from framehall_e2e.events import EventSocket
+from framehall_e2e.flows import create_account
 from framehall_e2e.stack import Stack
 
 
@@ -49,18 +52,31 @@ def test_logs_are_structured_json(managed: Stack, api: httpx.Client) -> None:
     assert "framehall_started" in events
 
 
-def test_no_credentials_in_any_output(managed: Stack, api: httpx.Client) -> None:
+def test_no_credentials_in_any_output(managed: Stack, owner: Account) -> None:
     assert managed.server is not None
     assert managed.migrate is not None
-    # Make the server do some work first, including a failing request.
-    api.get("/health/ready")
-    api.get("/api/v1/system/info")
-    api.get("/api/v1/e2e-missing")
+    # Do the work that handles credentials in this test, so the check does not
+    # depend on other tests: setup (through the owner fixture), sign-in with a
+    # temporary and a permanent password, a wrong password, refresh, events.
+    user = create_account(managed, owner)
+    expect(user.device.login(user.username, user.password + "x"), 401, "invalid_credentials")
+    rotated = expect(
+        user.device.request(
+            "POST", "/api/v1/auth/refresh", json={"refresh_token": user.refresh_token}
+        ),
+        200,
+    )
+    managed.secrets.extend([rotated["access_token"], rotated["refresh_token"]])
+    with EventSocket(managed.base_url) as socket:
+        socket.authenticate(token=rotated["access_token"])
+    user.device.request("GET", "/api/v1/e2e-missing")
+
     outputs = {"migrate": managed.migrate.output, "serve": managed.server.output()}
-    assert managed.secrets
+    # Database password, setup token, passwords and tokens of every flow so far.
+    assert len(managed.secrets) >= 10
     for name, output in outputs.items():
-        for secret in managed.secrets:
-            assert secret not in output, f"a database credential appears in the {name} output"
+        leaked = [index for index, secret in enumerate(managed.secrets) if secret in output]
+        assert leaked == [], f"credentials #{leaked} of the run appear in the {name} output"
 
 
 def test_sigterm_stops_the_server_cleanly(managed: Stack) -> None:

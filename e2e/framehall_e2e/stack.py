@@ -5,7 +5,7 @@ from __future__ import annotations
 import secrets
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from framehall_e2e.config import HarnessConfig
@@ -31,15 +31,20 @@ class Stack:
     server_name: str | None = None
     server: ServerProcess | None = None
     migrate: CommandResult | None = None
-    # Values that must never appear in any output of Core.
-    secrets: tuple[str, ...] = ()
+    # Core's configuration directory; the setup token file lives there.
+    config_dir: Path | None = None
+    # Setup token of an external stack (FRAMEHALL_E2E_SETUP_TOKEN).
+    setup_token: str | None = None
+    # Values that must never appear in any output of Core. Flows add the
+    # passwords and tokens they use.
+    secrets: list[str] = field(default_factory=list)
     # Starts another ``framehall serve`` against the same database and Redis.
     start_server: Callable[[str], ServerProcess] | None = None
 
 
 def external_stack(config: HarnessConfig) -> Stack:
     assert config.base_url is not None  # noqa: S101 - guarded by the caller
-    return Stack(base_url=config.base_url)
+    return Stack(base_url=config.base_url, setup_token=config.setup_token)
 
 
 @contextmanager
@@ -62,6 +67,10 @@ def managed_stack(config: HarnessConfig, workdir: Path) -> Iterator[Stack]:
                 "FRAMEHALL_CONFIG_DIR": str(workdir / "config"),
                 "FRAMEHALL_LOG_FORMAT": "json",
                 "FRAMEHALL_LOG_LEVEL": "INFO",
+                # The harness is the reverse proxy: each test sends its own
+                # X-Forwarded-For address, so rate limits per client address
+                # never leak from one test into another.
+                "FRAMEHALL_TRUSTED_PROXIES": "127.0.0.1",
             }
         )
         migrate = run_command(config.core_bin, ["migrate"], env)
@@ -84,7 +93,8 @@ def managed_stack(config: HarnessConfig, workdir: Path) -> Iterator[Stack]:
                 server_name=server_name,
                 server=main,
                 migrate=migrate,
-                secrets=(database.password,),
+                config_dir=workdir / "config",
+                secrets=[database.password],
                 start_server=start_server,
             )
         finally:

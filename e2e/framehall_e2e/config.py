@@ -34,6 +34,7 @@ class HarnessConfig:
     redis_url: str
     core_bin: Path
     startup_timeout: float
+    setup_token: str | None = None
 
     @property
     def managed(self) -> bool:
@@ -63,4 +64,5 @@ def load_config(environ: Mapping[str, str] | None = None) -> HarnessConfig:
         redis_url=env.get("FRAMEHALL_E2E_REDIS_URL", DEFAULT_REDIS_URL),
         core_bin=Path(env.get("FRAMEHALL_E2E_CORE_BIN", str(DEFAULT_CORE_BIN))),
         startup_timeout=startup_timeout,
+        setup_token=env.get("FRAMEHALL_E2E_SETUP_TOKEN", "").strip() or None,
     )

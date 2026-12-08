@@ -11,7 +11,9 @@ from collections.abc import Iterator
 import httpx
 import pytest
 
+from framehall_e2e.api import Account
 from framehall_e2e.config import ConfigError, HarnessConfig, load_config
+from framehall_e2e.flows import SetupRecord, run_first_setup
 from framehall_e2e.stack import Stack, external_stack, managed_stack
 
 
@@ -51,3 +53,17 @@ def managed(stack: Stack) -> Stack:
 def api(stack: Stack) -> Iterator[httpx.Client]:
     with httpx.Client(base_url=stack.base_url, timeout=10.0) as client:
         yield client
+
+
+@pytest.fixture(scope="session")
+def first_setup(stack: Stack) -> tuple[Account, SetupRecord]:
+    """The first-run setup, done once per stack (it can only happen once)."""
+    if stack.config_dir is None and stack.setup_token is None:
+        pytest.skip("external stack without FRAMEHALL_E2E_SETUP_TOKEN: setup cannot run")
+    return run_first_setup(stack)
+
+
+@pytest.fixture(scope="session")
+def owner(first_setup: tuple[Account, SetupRecord]) -> Account:
+    """The SUPERADMIN created by the first-run setup."""
+    return first_setup[0]
