@@ -7,10 +7,14 @@ need ``profiles.restrict`` (see ``profiles.service``).
 
 from __future__ import annotations
 
+import asyncio
 import uuid
+from dataclasses import replace
 from typing import Annotated, Any
 
-from fastapi import APIRouter, Depends, Request, status
+import anyio.to_thread
+from fastapi import APIRouter, Depends, Query, Request, status
+from fastapi.responses import FileResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from framehall.api.errors import ProblemDetails
@@ -27,7 +31,22 @@ from framehall.auth.rate_limit import RateLimiter
 from framehall.auth.service import RequestOrigin
 from framehall.config import Settings
 from framehall.db.session import get_session
+from framehall.library.artwork import open_artwork, remove_artwork, write_artwork
+from framehall.media import MediaFileResponse, plan_file_reply
 from framehall.profiles import service
+from framehall.profiles.avatars import (
+    AVATAR_CONTENT_TYPE,
+    AVATAR_SIZE,
+    AVATAR_UPLOADS_PER_ACCOUNT,
+    AVATARS,
+    MAX_AVATAR_PIXELS,
+    MAX_AVATAR_UPLOAD_BYTES,
+    AvatarNotFoundError,
+    AvatarTooLargeError,
+    AvatarTypeError,
+    decode_slots,
+    render_avatar_async,
+)
 from framehall.profiles.pins import load_pepper
 from framehall.profiles.schemas import PinBody, ProfileCreate, ProfileOut, ProfileUpdate, SelectBody
 
@@ -35,6 +54,10 @@ router = APIRouter(tags=["profiles"])
 
 DbSession = Annotated[AsyncSession, Depends(get_session)]
 Limiter = Annotated[RateLimiter, Depends(get_rate_limiter)]
+AppSettings = Annotated[Settings, Depends(get_settings)]
+# Pictures change rarely: cache a URL with the current version for good.
+IMMUTABLE = "private, max-age=31536000, immutable"
+REVALIDATE = "private, no-cache"
 
 
 def get_pepper(request: Request, settings: Annotated[Settings, Depends(get_settings)]) -> bytes:
@@ -132,9 +155,150 @@ async def update_profile(
     responses=_problems(401, 403, 404, 409, 422),
 )
 async def delete_profile(
-    profile_id: uuid.UUID, principal: ProfilesManager, request: Request, db: DbSession
+    profile_id: uuid.UUID,
+    principal: ProfilesManager,
+    request: Request,
+    db: DbSession,
+    settings: AppSettings,
 ) -> None:
-    await service.delete_profile(db, principal, profile_id, origin=_origin(request))
+    avatar = await service.delete_profile(db, principal, profile_id, origin=_origin(request))
+    if avatar is not None:
+        await anyio.to_thread.run_sync(remove_artwork, settings, [avatar], AVATARS)
+
+
+_UPLOAD_TYPES = ("image/jpeg", "image/png", "image/webp")
+
+
+async def _upload(request: Request) -> bytes:
+    """The request body: an image of at most MAX_AVATAR_UPLOAD_BYTES."""
+    content_type = request.headers.get("content-type", "").partition(";")[0].strip().lower()
+    if content_type not in _UPLOAD_TYPES:
+        raise AvatarTypeError
+    length = request.headers.get("content-length", "")
+    if length.isascii() and length.isdigit() and int(length) > MAX_AVATAR_UPLOAD_BYTES:
+        raise AvatarTooLargeError
+    data = bytearray()
+    async for chunk in request.stream():
+        data += chunk
+        if len(data) > MAX_AVATAR_UPLOAD_BYTES:
+            raise AvatarTooLargeError
+    return bytes(data)
+
+
+def _decode_slots(request: Request) -> asyncio.Semaphore:
+    slots: asyncio.Semaphore | None = getattr(request.app.state, "avatar_decodes", None)
+    if slots is None:
+        slots = decode_slots()
+        request.app.state.avatar_decodes = slots
+    return slots
+
+
+@router.put(
+    "/profiles/{profile_id}/avatar",
+    summary="Set the picture of a profile",
+    description=(
+        f"The body is the image itself (`Content-Type` `image/jpeg`, `image/png` or "
+        f"`image/webp`, at most {MAX_AVATAR_UPLOAD_BYTES // (1024 * 1024)} MiB and "
+        f"{MAX_AVATAR_PIXELS // 1_000_000} megapixels). It is cut to a square and stored as a "
+        f"new {AVATAR_SIZE} x {AVATAR_SIZE} JPEG without the upload's metadata. "
+        f"{AVATAR_UPLOADS_PER_ACCOUNT.attempts} uploads per account and hour."
+    ),
+    openapi_extra={
+        "requestBody": {
+            "required": True,
+            "content": {
+                content_type: {"schema": {"type": "string", "format": "binary"}}
+                for content_type in _UPLOAD_TYPES
+            },
+        }
+    },
+    responses=_problems(401, 403, 404, 413, 415, 422, 429),
+)
+async def set_avatar(
+    profile_id: uuid.UUID,
+    principal: ProfilesManager,
+    request: Request,
+    db: DbSession,
+    limiter: Limiter,
+    settings: AppSettings,
+) -> ProfileOut:
+    await service.check_avatar_change(db, principal, profile_id)
+    # No connection is held while the upload arrives and is decoded (a commit
+    # keeps the loaded rows; this transaction only read).
+    await db.commit()
+    await limiter.hit(AVATAR_UPLOADS_PER_ACCOUNT, str(principal.user_id))
+    picture = await render_avatar_async(await _upload(request), _decode_slots(request))
+    name = await anyio.to_thread.run_sync(
+        write_artwork, settings, picture, AVATAR_CONTENT_TYPE, AVATARS
+    )
+    try:
+        profile, replaced = await service.set_avatar(
+            db, principal, profile_id, name, origin=_origin(request)
+        )
+    except BaseException:
+        await anyio.to_thread.run_sync(remove_artwork, settings, [name], AVATARS)
+        raise
+    if replaced is not None:
+        await anyio.to_thread.run_sync(remove_artwork, settings, [replaced], AVATARS)
+    return ProfileOut.of(profile, active_id=principal.session.profile_id)
+
+
+@router.delete(
+    "/profiles/{profile_id}/avatar",
+    status_code=status.HTTP_204_NO_CONTENT,
+    summary="Remove the picture of a profile",
+    responses=_problems(401, 403, 404, 422),
+)
+async def remove_avatar(
+    profile_id: uuid.UUID,
+    principal: ProfilesManager,
+    request: Request,
+    db: DbSession,
+    settings: AppSettings,
+) -> None:
+    _, replaced = await service.set_avatar(db, principal, profile_id, None, origin=_origin(request))
+    if replaced is not None:
+        await anyio.to_thread.run_sync(remove_artwork, settings, [replaced], AVATARS)
+
+
+@router.get(
+    "/profiles/{profile_id}/avatar",
+    summary="The picture of a profile",
+    description=(
+        "For the profile's own account and administrators who may manage it. URLs come "
+        "from `avatar` in profile responses."
+    ),
+    response_class=FileResponse,
+    responses={
+        200: {"content": {"image/jpeg": {}}, "description": "The picture; cache it by URL."},
+        **_problems(401, 404, 422),
+    },
+)
+async def get_avatar(
+    profile_id: uuid.UUID,
+    principal: CurrentPrincipal,
+    request: Request,
+    db: DbSession,
+    settings: AppSettings,
+    v: Annotated[int | None, Query(description="The picture's version, from its URL.")] = None,
+) -> MediaFileResponse:
+    profile = await service.readable_profile(db, principal, profile_id)
+    if profile.avatar_file is None:
+        raise AvatarNotFoundError
+    file = await anyio.to_thread.run_sync(open_artwork, settings, profile.avatar_file, AVATARS)
+    if file is None:
+        raise AvatarNotFoundError
+    reply = plan_file_reply(
+        method="GET",
+        size=file.size,
+        etag=file.etag,
+        last_modified=file.last_modified,
+        content_type=AVATAR_CONTENT_TYPE,
+        if_none_match=request.headers.get("if-none-match"),
+    )
+    fresh = v == profile.avatar_version
+    headers = {**reply.headers, "cache-control": IMMUTABLE if fresh else REVALIDATE}
+    return MediaFileResponse(file, replace(reply, headers=headers))
 
 
 @router.put(

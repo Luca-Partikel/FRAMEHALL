@@ -10,6 +10,7 @@ from __future__ import annotations
 import uuid
 from typing import Annotated, Any
 
+import anyio.to_thread
 from fastapi import APIRouter, Depends, Query, Request, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -29,6 +30,7 @@ from framehall.auth.permissions import SessionsManager, UsersManager, UsersReade
 from framehall.auth.schemas import SessionInfo
 from framehall.config import Settings
 from framehall.db.session import get_session
+from framehall.library.artwork import remove_artwork
 from framehall.users import service
 from framehall.users.models import UserRole
 from framehall.users.schemas import UserCreate, UserOut, UserUpdate
@@ -133,9 +135,14 @@ async def update_user(
     responses=_problems(401, 403, 404, 409, 422),
 )
 async def delete_user(
-    user_id: uuid.UUID, principal: UsersManager, request: Request, db: DbSession
+    user_id: uuid.UUID,
+    principal: UsersManager,
+    request: Request,
+    db: DbSession,
+    settings: AppSettings,
 ) -> None:
-    await service.delete_user(db, principal, user_id, origin=_origin(request))
+    avatars = await service.delete_user(db, principal, user_id, origin=_origin(request))
+    await anyio.to_thread.run_sync(remove_artwork, settings, avatars, "avatars")
 
 
 @router.get(

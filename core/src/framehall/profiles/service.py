@@ -314,7 +314,8 @@ async def update_profile(
 
 async def delete_profile(
     db: AsyncSession, principal: Principal, profile_id: uuid.UUID, *, origin: RequestOrigin
-) -> None:
+) -> str | None:
+    """Delete a profile; returns its picture's file for the caller to remove."""
     profile = await _profile(db, principal, profile_id)
     owner = await _owner(db, profile.user_id, for_update=True)
     await check_access(db, principal, owner)
@@ -328,8 +329,59 @@ async def delete_profile(
     )
     announce_profile_change(db, owner.id, profile.id, "deleted")
     await end_for_profile(db, profile.id)
+    avatar_file = profile.avatar_file
     await db.delete(profile)  # sessions using it lose their active profile (SET NULL)
     await db.commit()
+    return avatar_file
+
+
+async def readable_profile(
+    db: AsyncSession, principal: Principal, profile_id: uuid.UUID
+) -> Profile:
+    """A profile whose picture ``principal`` may see: its own account's, or
+    one of an account it may manage."""
+    profile = await _profile(db, principal, profile_id)
+    if profile.user_id != principal.user_id:
+        await readable_owner(db, principal, profile.user_id)
+    return profile
+
+
+async def check_avatar_change(
+    db: AsyncSession, principal: Principal, profile_id: uuid.UUID
+) -> None:
+    """Raise unless ``principal`` may change the profile's picture."""
+    profile = await _profile(db, principal, profile_id)
+    await check_access(db, principal, await _owner(db, profile.user_id))
+
+
+async def set_avatar(
+    db: AsyncSession,
+    principal: Principal,
+    profile_id: uuid.UUID,
+    file_name: str | None,
+    *,
+    origin: RequestOrigin,
+) -> tuple[Profile, str | None]:
+    """Give a profile a new stored picture (``None`` removes it); returns the
+    profile and the file it replaced, for the caller to remove."""
+    profile = await _profile(db, principal, profile_id, for_update=True)
+    owner = await _owner(db, profile.user_id)
+    await check_access(db, principal, owner)
+    replaced = profile.avatar_file
+    if file_name is None and replaced is None:
+        return profile, None
+    profile.avatar_file = file_name
+    profile.avatar_version += 1
+    _audit(
+        db,
+        "profile.avatar.changed" if file_name else "profile.avatar.removed",
+        principal,
+        profile,
+        origin,
+    )
+    announce_profile_change(db, owner.id, profile.id, "updated")
+    await db.commit()
+    return profile, replaced
 
 
 async def set_pin(

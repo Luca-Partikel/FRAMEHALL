@@ -540,9 +540,14 @@ profile; `pin_locked` after 10 wrong PINs within 24 hours):
 {
   "id": "...", "user_id": "...", "display_name": "Kids", "is_child": true,
   "max_age_rating": 6, "language": "de", "has_pin": false, "pin_locked": false,
-  "active": false, "created_at": "...", "updated_at": "..."
+  "active": false, "avatar": "/api/v1/profiles/.../avatar?v=1",
+  "created_at": "...", "updated_at": "..."
 }
 ```
+
+`avatar` is the URL of the profile picture, or `null` (clients then show the
+initial on the profile's tone). Its `v` changes with the picture, so cache by
+URL.
 
 Rules (AUTH_REQUIREMENTS AZ-4):
 
@@ -589,6 +594,38 @@ or a straight run such as `1234` or `9876` (`422 weak_pin`). Sets or removes
 the PIN and lifts a PIN lock; `204`. Needs a recent password entry
 (`403 reauthentication_required`). The PIN only selects a profile inside a
 signed-in session; it is not a sign-in factor.
+
+#### `PUT /api/v1/profiles/{profile_id}/avatar`, `DELETE /api/v1/profiles/{profile_id}/avatar`
+
+The body of `PUT` is the image itself, with `Content-Type` `image/jpeg`,
+`image/png` or `image/webp`; `200` with the profile. Who may change a
+profile may change its picture (`profiles.manage`; no child profile active).
+The upload is checked before anything is stored (threat model FILE-06):
+
+- at most 10 MiB (`413 avatar_too_large`, also for a body without
+  `Content-Length`);
+- JPEG, PNG or WebP by the declared type and the first bytes
+  (`415 avatar_type_unsupported`); only those three decoders ever run;
+- at most 40 megapixels and 10,000 pixels on a side, and readable
+  (`422 invalid_avatar`).
+
+The stored picture is a new 512 x 512 JPEG cut from the middle of the
+image, turned as its EXIF orientation says, with transparent parts on the
+app background. Nothing else of the upload is kept: no EXIF (location),
+comments or colour profile. 30 uploads per account and hour
+(`429 rate_limited`). Changes are audited (`profile.avatar.changed`,
+`profile.avatar.removed`) and announced as `profiles.changed` (`updated`). `DELETE`
+answers `204`, also when there is no picture. Deleting a profile or an
+account deletes its pictures.
+
+#### `GET /api/v1/profiles/{profile_id}/avatar`
+
+The picture (`image/jpeg`, `X-Content-Type-Options: nosniff`, `ETag`;
+`If-None-Match` answers `304`). With the current `v`:
+`Cache-Control: private, max-age=31536000, immutable`; otherwise
+`private, no-cache`. For the profile's own account, also while a child
+profile is active, and for administrators who may manage the account
+(`403 cannot_manage_user` otherwise). No picture: `404 avatar_not_found`.
 
 #### `POST /api/v1/profiles/{profile_id}/select`
 

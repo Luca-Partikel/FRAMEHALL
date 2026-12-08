@@ -45,6 +45,12 @@ _PIN = Field(
 )
 
 
+def avatar_url(profile: Profile) -> str | None:
+    if profile.avatar_file is None:
+        return None
+    return f"/api/v1/profiles/{profile.id}/avatar?v={profile.avatar_version}"
+
+
 class ProfileOut(BaseModel):
     id: uuid.UUID
     user_id: uuid.UUID
@@ -57,6 +63,10 @@ class ProfileOut(BaseModel):
         description="Locked after 10 wrong PINs in 24 hours, until the account password is entered."
     )
     active: bool = Field(description="True for the active profile of the requesting session.")
+    avatar: str | None = Field(
+        description="URL of the profile picture on this server (JPEG, 512 x 512), or null. "
+        "Its `v` changes with the picture: cache by URL."
+    )
     created_at: datetime
     updated_at: datetime
 
@@ -71,6 +81,7 @@ class ProfileOut(BaseModel):
             language=profile.language,
             has_pin=profile.pin_hash is not None,
             pin_locked=profile.pin_locked_at is not None,
+            avatar=avatar_url(profile),
             active=profile.id == active_id,
             created_at=profile.created_at,
             updated_at=profile.updated_at,

@@ -15,7 +15,7 @@ import secrets
 import stat
 import uuid
 from pathlib import Path
-from typing import Final
+from typing import Final, Literal
 
 import structlog
 
@@ -27,6 +27,9 @@ from framehall.metadata import ImageKind
 log = structlog.get_logger(__name__)
 
 EXTENSIONS: Final = {"image/jpeg": "jpg", "image/png": "png", "image/webp": "webp"}
+# Folders of the store under <data>/metadata: item images and photos of people
+# (metadata job, scans), profile pictures (Core, framehall.profiles.avatars).
+type StoreFolder = Literal["artwork", "avatars"]
 _FILE_NAME: Final = re.compile(ARTWORK_FILE_PATTERN)
 # TMDB serves every image size from the same path; "original" can be 4K.
 _TMDB_ORIGINAL: Final = "https://image.tmdb.org/t/p/original/"
@@ -40,28 +43,30 @@ _TMDB_SIZES: Final = {
 _TMDB_SIZED: Final = re.compile(r"^https://image\.tmdb\.org/t/p/w[0-9]{2,4}/")
 
 
-def artwork_dir(settings: Settings) -> Path:
-    return settings.data_dir / "metadata" / "artwork"
+def artwork_dir(settings: Settings, folder: StoreFolder = "artwork") -> Path:
+    return settings.data_dir / "metadata" / folder
 
 
-def artwork_path(settings: Settings, file_name: str) -> Path:
+def artwork_path(settings: Settings, file_name: str, folder: StoreFolder = "artwork") -> Path:
     """Where a stored image lives; refuses names the store never makes."""
     if not _FILE_NAME.fullmatch(file_name):
         msg = "not a stored artwork file name"
         raise ValueError(msg)
-    return artwork_dir(settings) / file_name[:2] / file_name
+    return artwork_dir(settings, folder) / file_name[:2] / file_name
 
 
 _DIRECTORY_FLAGS: Final = os.O_RDONLY | os.O_CLOEXEC | os.O_DIRECTORY | os.O_NOFOLLOW
 _FILE_FLAGS: Final = os.O_RDONLY | os.O_CLOEXEC | os.O_NOFOLLOW | os.O_NOCTTY | os.O_NONBLOCK
 
 
-def open_artwork(settings: Settings, file_name: str) -> OpenMediaFile | None:
+def open_artwork(
+    settings: Settings, file_name: str, folder: StoreFolder = "artwork"
+) -> OpenMediaFile | None:
     """Open a stored image for serving, following no link below the data folder
     (Security MA-2): the worker that writes the store talks to the internet,
     while Core can read its configuration. ``None`` if it is not a regular file
     with one name there (blocking)."""
-    path = artwork_path(settings, file_name)
+    path = artwork_path(settings, file_name, folder)
     try:
         # <data>/metadata is a mount point; below it, nothing may be a link.
         directory = os.open(
@@ -70,7 +75,7 @@ def open_artwork(settings: Settings, file_name: str) -> OpenMediaFile | None:
     except OSError:
         return None
     try:
-        for part in ("artwork", file_name[:2]):
+        for part in (folder, file_name[:2]):
             inner = os.open(part, _DIRECTORY_FLAGS, dir_fd=directory)
             os.close(directory)
             directory = inner
@@ -92,11 +97,13 @@ def open_artwork(settings: Settings, file_name: str) -> OpenMediaFile | None:
     return OpenMediaFile(fd=fd, path=path, size=info.st_size, mtime_ns=info.st_mtime_ns)
 
 
-def write_artwork(settings: Settings, data: bytes, content_type: str) -> str:
+def write_artwork(
+    settings: Settings, data: bytes, content_type: str, folder: StoreFolder = "artwork"
+) -> str:
     """Store an image under a new random name and return the name (blocking)."""
     extension = EXTENSIONS[content_type]
     name = f"{secrets.token_hex(16)}.{extension}"
-    path = artwork_path(settings, name)
+    path = artwork_path(settings, name, folder)
     path.parent.mkdir(mode=0o750, parents=True, exist_ok=True)
     partial = path.with_name(f".{name}.partial")
     descriptor = os.open(partial, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_CLOEXEC, 0o600)
@@ -112,11 +119,13 @@ def write_artwork(settings: Settings, data: bytes, content_type: str) -> str:
     return name
 
 
-def remove_artwork(settings: Settings, file_names: list[str]) -> None:
+def remove_artwork(
+    settings: Settings, file_names: list[str], folder: StoreFolder = "artwork"
+) -> None:
     """Delete stored images that nothing refers to any more (blocking, best effort)."""
     for name in file_names:
         try:
-            artwork_path(settings, name).unlink(missing_ok=True)
+            artwork_path(settings, name, folder).unlink(missing_ok=True)
         except (OSError, ValueError):
             log.warning("artwork_not_removed", file_name=name)
 
