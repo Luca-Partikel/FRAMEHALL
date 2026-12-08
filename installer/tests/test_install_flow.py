@@ -30,7 +30,7 @@ from framehall_installer.plan.state import InstallState, InstallStatus
 from framehall_installer.tui.screens import ConfirmScreen, ProgressScreen, ReviewScreen
 from framehall_installer.unattended import EXIT_BLOCKED, EXIT_FAILED, EXIT_OK, run_unattended
 from tests.helpers import system_recording
-from tests.tui_support import assert_snapshot, fixture_report, make_app, run_app, screen_text
+from tests.tui_support import assert_snapshot, fixture_report, make_app, run_app, stable_text
 
 TOKEN = "0123456789abcdef-setup"  # noqa: S105 - a fixed test value
 
@@ -430,7 +430,7 @@ def test_a_real_installation_asks_first_and_shows_the_setup_token() -> None:
 
     async def confirm(pilot: Pilot[None]) -> None:
         assert isinstance(pilot.app.screen, ConfirmScreen)
-        assert_snapshot("confirm-install", screen_text(pilot.app))  # type: ignore[arg-type]
+        assert_snapshot("confirm-install", await stable_text(pilot))
         await pilot.click("#confirm")
 
     app = make_app(runner=OutcomeRunner())

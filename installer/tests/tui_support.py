@@ -101,6 +101,24 @@ async def settle(pilot: Pilot[None]) -> None:
     await pilot.pause()
 
 
+async def stable_text(pilot: Pilot[None], attempts: int = 40) -> str:
+    """The screen once it stops changing.
+
+    A busy machine can take a snapshot between a layout change and the
+    scrolling that follows it; waiting for two equal frames makes the
+    result independent of timing.
+    """
+    app = pilot.app
+    text = screen_text(app)  # type: ignore[arg-type]
+    for _ in range(attempts):
+        await pilot.pause(0.05)
+        again = screen_text(app)  # type: ignore[arg-type]
+        if again == text:
+            return text
+        text = again
+    return text
+
+
 def run_app(
     app: InstallerApp,
     steps: Sequence[Step],
@@ -112,7 +130,7 @@ def run_app(
         async with app.run_test(size=SIZE) as pilot:
             await settle(pilot)
             await drive(pilot, steps)
-            text = screen_text(app)
+            text = await stable_text(pilot)
             if check is not None:
                 await check(app, pilot)
             return text
