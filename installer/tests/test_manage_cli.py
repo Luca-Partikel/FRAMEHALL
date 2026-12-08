@@ -330,6 +330,22 @@ def test_the_import_root_must_exist_and_belong_to_the_core_user(
         f"the import root {import_root} is missing", True, "Run: framehall-installer repair"
     )  # fmt: skip
 
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    import_root.symlink_to(elsewhere)
+    finding = diagnose._import_root(str(import_root))
+    assert finding.problem
+    assert finding.text.startswith(f"the import root {import_root} is a symbolic link")
+    assert finding.hint.startswith(f"Stop FRAMEHALL, remove the link {import_root}")
+
+    import_root.unlink()
+    import_root.write_text("")
+    finding = diagnose._import_root(str(import_root))
+    assert (finding.text, finding.problem) == (
+        f"the import root {import_root} is not a directory",
+        True,
+    )
+
 
 def test_a_healthy_installation_has_no_problems(tmp_path: Path) -> None:
     sections = _diagnose(tmp_path)

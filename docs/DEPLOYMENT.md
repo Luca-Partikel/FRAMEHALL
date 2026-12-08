@@ -212,8 +212,8 @@ staged in a hidden folder inside the import root, so its final rename never
 crosses a mount (two bind mounts give `EXDEV` even on one file system), and
 library scans skip hidden folders. The installer creates `Downloads/` with
 owner 10001 and mode 0750, also in a media folder elsewhere;
-`framehall-installer diagnose` reports it when it is missing or belongs to
-someone else.
+`framehall-installer diagnose` reports it when it is missing, belongs to
+someone else or is a symbolic link.
 
 Every container runs as a non-root user with a read-only root filesystem
 (`tmpfs` where a service needs scratch space), all capabilities dropped and
@@ -337,7 +337,9 @@ write, so a compromised Core cannot change its own deployment.
 example to a mounted NAS share; Core only reads it. The media folder must
 exist; `init-data-root.sh DATA_ROOT MEDIA_ROOT` then creates only its
 `Downloads/` import root (10001, 0750) and refuses one that belongs to someone
-else. On a share that does not keep owners, give `Downloads/` to uid 10001 on
+else. Neither may be a symbolic link: Docker follows a link in a bind source
+each time a container starts, so a linked `Downloads/` would give the
+downloader whatever folder it points to. On a share that does not keep owners, give `Downloads/` to uid 10001 on
 the server side.
 
 | Secret file | Read by | Content |
@@ -417,7 +419,8 @@ checks:
 - `init-data-root.sh` run again creates and changes nothing, and refuses a
   lone half of a secret pair; with a media folder elsewhere it creates only
   that folder's `Downloads/` (10001, 0750) and no `media/` in the data root,
-  and refuses a missing media folder and a `Downloads/` that belongs to root.
+  and refuses a missing, read-only or linked media folder and a `Downloads/`
+  that belongs to root or is a link to a folder of uid 10001.
 
 ```sh
 deploy/tests/compose-stack-test.sh                                # build and test

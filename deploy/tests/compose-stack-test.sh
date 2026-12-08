@@ -22,8 +22,8 @@
 #      leaked key gives a new root that alone verifies the server;
 #   4. init-data-root.sh run again changes nothing and refuses a lone half of
 #      a secret pair; with a media directory elsewhere it creates only the
-#      import root there, and it refuses a missing or read-only media
-#      directory and an import root that belongs to someone else.
+#      import root there, and it refuses a missing, read-only or linked media
+#      directory and an import root that belongs to someone else or is a link.
 #
 # Usage: deploy/tests/compose-stack-test.sh
 # Needs: docker with the compose plugin, curl, openssl, python3, root or sudo (the
@@ -444,6 +444,22 @@ printf '%s\n' "$refusal" | tail -n 1
 $sudo mkdir -p "$elsewhere/other/Downloads"
 if refusal=$($sudo "$repo/deploy/scripts/init-data-root.sh" "$elsewhere/data" "$elsewhere/other" 2>&1); then
     fail "init-data-root.sh accepted an import root that belongs to root"
+fi
+printf '%s\n' "$refusal" | tail -n 1
+# A share user who can write the media directory replaces Downloads/ with a
+# link to a folder of the Core user (Security IR-9); and a linked media
+# directory.
+$sudo mkdir -p "$elsewhere/linked" "$elsewhere/core-only"
+$sudo chown 10001:10001 "$elsewhere/core-only"
+$sudo ln -s "$elsewhere/core-only" "$elsewhere/linked/Downloads"
+$sudo chown -h 10001:10001 "$elsewhere/linked/Downloads"
+if refusal=$($sudo "$repo/deploy/scripts/init-data-root.sh" "$elsewhere/data" "$elsewhere/linked" 2>&1); then
+    fail "init-data-root.sh accepted an import root that is a link"
+fi
+printf '%s\n' "$refusal" | tail -n 1
+$sudo ln -s "$elsewhere/nas" "$elsewhere/media-link"
+if refusal=$($sudo "$repo/deploy/scripts/init-data-root.sh" "$elsewhere/data" "$elsewhere/media-link" 2>&1); then
+    fail "init-data-root.sh accepted a media directory that is a link"
 fi
 printf '%s\n' "$refusal" | tail -n 1
 $sudo mkdir -p "$elsewhere/read-only"

@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import fnmatch
 import os
+import stat
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 
@@ -154,15 +155,29 @@ def _data_root(state: InstallState) -> Section:
 
 
 def _import_root(path: str) -> Finding:
-    """The one media folder the downloader writes; it must belong to the Core user."""
+    """The one media folder the downloader writes: a directory of the Core user.
+
+    Docker follows a link in a bind source at every start, so a linked import
+    root would give the downloader whatever it points to (Security IR-9).
+    """
     try:
-        owner = os.stat(path).st_uid
+        status = os.lstat(path)
     except FileNotFoundError:
         return Finding(
             f"the import root {path} is missing", True, "Run: framehall-installer repair"
         )
     except OSError as exc:
         return Finding(f"cannot check the import root {path}: {exc.strerror or exc}", True)
+    if stat.S_ISLNK(status.st_mode):
+        return Finding(
+            f"the import root {path} is a symbolic link; the downloader would get the folder "
+            "it points to",
+            True,
+            f"Stop FRAMEHALL, remove the link {path}, then run: framehall-installer repair",
+        )
+    if not stat.S_ISDIR(status.st_mode):
+        return Finding(f"the import root {path} is not a directory", True, f"Rename {path}")
+    owner = status.st_uid
     if owner != CORE_UID:
         return Finding(
             f"the import root {path} belongs to uid {owner}, so downloads cannot be imported",
