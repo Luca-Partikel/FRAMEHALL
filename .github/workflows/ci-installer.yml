@@ -1,0 +1,95 @@
+name: Installer
+
+on:
+  pull_request:
+    paths:
+      - "installer/**"
+      - ".github/workflows/ci-installer.yml"
+  push:
+    branches: ["**"]
+    paths:
+      - "installer/**"
+      - ".github/workflows/ci-installer.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: installer-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  checks:
+    name: Lint, types and tests (Python ${{ matrix.python }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        # 3.11 is the python3 of Debian 12, 3.13 the one of Debian 13.
+        python: ["3.11", "3.13"]
+    defaults:
+      run:
+        working-directory: installer
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+
+      - name: Install
+        run: uv sync --locked --python "${{ matrix.python }}"
+
+      - name: Lint
+        run: uv run ruff check .
+
+      - name: Format
+        run: uv run ruff format --check .
+
+      - name: Types
+        run: uv run mypy
+
+      - name: Tests
+        run: uv run pytest
+
+  detect:
+    # Runs the real detection with each distribution's own python3 and tools.
+    name: Detect on ${{ matrix.image }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        image: ["debian:12", "debian:13", "ubuntu:24.04"]
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Run framehall-installer detect in the container
+        env:
+          IMAGE: ${{ matrix.image }}
+        run: |
+          docker run --rm -v "$PWD/installer:/src:ro" -w /src -e PYTHONPATH=/src/src \
+            -e PYTHONDONTWRITEBYTECODE=1 "$IMAGE" sh -euc '
+              apt-get update -qq
+              DEBIAN_FRONTEND=noninteractive apt-get install -qq -y --no-install-recommends \
+                python3 iproute2 util-linux mount >/dev/null
+              python3 --version
+              python3 -m framehall_installer detect
+              python3 -m framehall_installer detect --json > /tmp/report.json
+              python3 - <<EOF
+          import json
+          report = json.load(open("/tmp/report.json"))
+          assert report["errors"] == [], report["errors"]
+          assert report["operating_system"]["architecture"] == "amd64", report["operating_system"]
+          assert report["network"]["source"] == "ip", report["network"]
+          assert report["ports"]["source"] == "ss", report["ports"]
+          print("detection complete:", report["operating_system"]["pretty_name"])
+          EOF
+            '

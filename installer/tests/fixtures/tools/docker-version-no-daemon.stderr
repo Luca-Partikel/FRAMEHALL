@@ -1,0 +1,1 @@
+failed to connect to the docker API at unix:///run/missing.sock; check if the path is correct and if the daemon is running: dial unix /run/missing.sock: connect: no such file or directory

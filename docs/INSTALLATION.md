@@ -2,8 +2,32 @@
 
 > **Status: no installer yet.** FRAMEHALL has not been released and cannot be
 > installed for regular use. The installer is planned (Phase 6, WP-I1 to WP-I7
-> in [TASKS.md](TASKS.md)). Developers can run the current Core skeleton from
-> source; see [DEPLOYMENT.md](DEPLOYMENT.md#current-developer-setup).
+> in [TASKS.md](TASKS.md)); its read-only system check exists (see
+> [Checking a system](#checking-a-system)). Developers can run the current Core
+> skeleton from source; see [DEPLOYMENT.md](DEPLOYMENT.md#current-developer-setup).
+
+## Checking a system
+
+The installer's detection library (WP-I4) already runs on its own. It only
+reads the system and changes nothing:
+
+```sh
+git clone https://github.com/Luca-Partikel/FRAMEHALL.git
+cd FRAMEHALL/installer
+sudo env PYTHONPATH=src python3 -m framehall_installer detect
+```
+
+It needs Python 3.11 or newer (Debian 12 and 13 ship it; on Ubuntu 22.04 use
+the `python3.11` package). It reports the operating system and its support
+level, CPU, memory, disks, filesystems, free space for `/srv/framehall`,
+network addresses, ports 80, 443 and 8080, Docker and Compose, Caddy, GPUs and
+traces of an existing installation. Details:
+[installer/README.md](../installer/README.md).
+
+Supported systems: Debian 12 and 13 on amd64 or arm64. Ubuntu LTS 22.04 or
+newer and other Debian derivatives are best effort (expected to work, not
+tested). Docker Engine 26.1 and Compose 2.26 are the provisional minimum
+versions.
 
 ## Planned installer
 
