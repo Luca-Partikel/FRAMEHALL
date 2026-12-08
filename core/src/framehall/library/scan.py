@@ -16,7 +16,10 @@ Safety rules (Security review of B9/B10, LR-2 and section 3):
   per walk are limited; analysis has the Media Engine's per-file timeout.
 - A root that is missing, unreadable, outside the media folders, or empty
   while FRAMEHALL knows files in it (an unmounted share) is skipped: its
-  items stay until the root is back.
+  items stay until the root is back. The scan records the problem on the
+  root (``library_roots.problem``). An empty root's items go only when an
+  administrator marked it for this scan job (``remove_if_empty_job_id``) and
+  it is still empty; every scan of the root clears the mark.
 - File names that are not valid UTF-8 cannot be stored as text and are
   skipped (counted in the job result).
 
@@ -70,6 +73,7 @@ from framehall.library.models import (
     MediaItem,
     MediaVersion,
     MetadataState,
+    RootProblemKind,
     ScanState,
 )
 from framehall.library.roots import media_roots, open_inside_roots, resolve_inside_roots
@@ -763,11 +767,14 @@ async def _scan_root(
     full: bool,
     result: ScanResult,
 ) -> None:
+    # An administrator's mark counts for the scan job it names, once.
+    remove_if_empty = await _take_removal_mark(context, root.id)
     root_path = Path(root.path)
     real = resolve_inside_roots(root_path, allowed)
     if real is None or real != root_path or not real.is_dir():
         result.unavailable_roots += 1
         log.warning("library_root_unavailable", library_id=str(library.id), root_id=str(root.id))
+        await _record_problem(context, root.id, RootProblemKind.UNAVAILABLE)
         return
     walk = await asyncio.to_thread(walk_root, real, allowed, library.kind)
     result.skipped += walk.skipped
@@ -781,10 +788,16 @@ async def _scan_root(
             )
         }
     if not walk.files and known:
-        # An empty root that held files is most likely an unmounted share.
-        result.unavailable_roots += 1
-        log.warning("library_root_empty", library_id=str(library.id), root_id=str(root.id))
-        return
+        if not remove_if_empty:
+            # An empty root that held files is most likely an unmounted share:
+            # keep its entries until an administrator confirms they are gone.
+            result.empty_roots += 1
+            log.warning("library_root_empty", library_id=str(library.id), root_id=str(root.id))
+            await _record_problem(context, root.id, RootProblemKind.EMPTY)
+            return
+        result.emptied_roots += 1
+        log.info("library_root_emptied", library_id=str(library.id), root_id=str(root.id))
+    await _record_problem(context, root.id, None)
 
     gone = [known[relative][0] for relative in known if relative not in walk.files]
     pending: list[tuple[str, ParsedMedia]] = []
@@ -853,6 +866,36 @@ async def _scan_root(
             changes.updated |= artwork.changed
             await changes.publish(db, library.id)
             await db.commit()
+
+
+async def _take_removal_mark(context: JobContext, root_id: uuid.UUID) -> bool:
+    """Whether an administrator marked the root for removal if empty for this
+    scan job. Clears any mark: one left by another job is stale."""
+    async with context.sessions() as db:
+        marked = await db.scalar(
+            select(LibraryRoot.remove_if_empty_job_id)
+            .where(LibraryRoot.id == root_id)
+            .with_for_update()
+        )
+        if marked is None:
+            return False
+        await db.execute(
+            update(LibraryRoot).where(LibraryRoot.id == root_id).values(remove_if_empty_job_id=None)
+        )
+        await db.commit()
+    return marked == context.job_id
+
+
+async def _record_problem(
+    context: JobContext, root_id: uuid.UUID, problem: RootProblemKind | None
+) -> None:
+    async with context.sessions() as db:
+        await db.execute(
+            update(LibraryRoot)
+            .where(LibraryRoot.id == root_id, LibraryRoot.problem.is_distinct_from(problem))
+            .values(problem=problem)
+        )
+        await db.commit()
 
 
 async def _store_file(

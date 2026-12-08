@@ -174,6 +174,12 @@ MATRIX = (
     Case("PATCH", "/api/v1/libraries/{library_id}", ADMINS_ONLY_READ, body={"language": "de"}),
     Case("DELETE", "/api/v1/libraries/{library_id}", (401, 403, 403, 204, 204)),
     Case("POST", "/api/v1/libraries/{library_id}/scan", (401, 403, 403, 202, 202)),
+    Case(
+        "POST",
+        "/api/v1/libraries/{library_id}/remove-empty-roots",
+        (401, 403, 403, 202, 202),
+        body={"roots": ["{media}/Serien"]},
+    ),
     # {item_id} is a movie rated for all ages in that library.
     Case("GET", "/api/v1/items", CONTENT),
     Case("GET", "/api/v1/items/{item_id}", CONTENT),

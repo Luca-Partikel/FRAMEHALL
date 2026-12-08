@@ -14,6 +14,7 @@ from framehall.jobs.models import JobState
 from framehall.library.jobs import SCAN
 from framehall.library.models import ItemKind, Library, MediaItem
 from tests.accounts import PASSWORD, execute, fetch_value
+from tests.library.catalogue import build
 
 
 async def _create(
@@ -259,6 +260,89 @@ async def test_deleting_needs_a_recent_password_and_keeps_files(
     )
     assert state == JobState.CANCELLED.value
     assert await fetch_value(db_engine, "SELECT count(*) FROM library_roots") == 0
+
+
+async def test_empty_roots_are_shown_and_their_entries_removed_on_request(
+    client: httpx.AsyncClient,
+    admin: dict[str, str],
+    viewer: dict[str, str],
+    media_dir: Path,
+    db_engine: AsyncEngine,
+) -> None:
+    catalogue = await build(db_engine, media_dir)
+    path = f"/api/v1/libraries/{catalogue.library_id}"
+    assert (await client.get(path, headers=admin)).json()["root_problems"] == []
+
+    # The last scan found the root empty: administrators see it with its entries.
+    await execute(db_engine, "UPDATE library_roots SET problem = 'empty'")
+    items = await fetch_value(db_engine, "SELECT count(DISTINCT item_id) FROM media_versions")
+    assert items > 4
+    problems = [{"path": catalogue.root, "problem": "empty", "items": items}]
+    assert (await client.get(path, headers=admin)).json()["root_problems"] == problems
+    listed = (await client.get("/api/v1/libraries", headers=admin)).json()
+    assert listed[0]["root_problems"] == problems
+    assert (await client.get(path, headers=viewer)).json()["root_problems"] is None
+    listed = (await client.get("/api/v1/libraries", headers=viewer)).json()
+    assert listed[0]["root_problems"] is None
+
+    removal = f"{path}/remove-empty-roots"
+    body = {"roots": [catalogue.root]}
+    await execute(
+        db_engine, "UPDATE auth_sessions SET password_verified_at = now() - interval '11 minutes'"
+    )
+    response = await client.post(removal, json=body, headers=admin)
+    assert (response.status_code, response.json()["code"]) == (403, "reauthentication_required")
+    response = await client.post(
+        "/api/v1/auth/reauthenticate", json={"password": PASSWORD}, headers=admin
+    )
+    assert response.status_code == 204
+
+    # A folder inside the root, or one of no library, is not a root of this library.
+    for roots in ([str(media_dir / "Andere")], [catalogue.root, "/nowhere"]):
+        response = await client.post(removal, json={"roots": roots}, headers=admin)
+        assert (response.status_code, response.json()["code"]) == (422, "not_a_library_root")
+    invalid_bodies: list[dict[str, Any]] = [
+        {"roots": []},
+        {"roots": [catalogue.root], "now": True},
+        {},
+    ]
+    for invalid in invalid_bodies:
+        response = await client.post(removal, json=invalid, headers=admin)
+        assert response.status_code == 422
+    response = await client.post(
+        f"/api/v1/libraries/{uuid.uuid4()}/remove-empty-roots", json=body, headers=admin
+    )
+    assert (response.status_code, response.json()["code"]) == (404, "library_not_found")
+    assert (
+        await fetch_value(
+            db_engine, "SELECT count(*) FROM library_roots WHERE remove_if_empty_job_id IS NOT NULL"
+        )
+        == 0
+    )
+
+    response = await client.post(removal, json={"roots": [catalogue.root] * 2}, headers=admin)
+    assert response.status_code == 202, response.text
+    job_id = response.json()["job_id"]
+    marked = await fetch_value(
+        db_engine,
+        "SELECT string_agg(path || '=' || remove_if_empty_job_id, ',') FROM library_roots "
+        "WHERE remove_if_empty_job_id IS NOT NULL",
+    )
+    assert marked == f"{catalogue.root}={job_id}"
+    assert await fetch_value(db_engine, "SELECT type FROM jobs WHERE id = :id", id=job_id) == (
+        SCAN.name
+    )
+    single = (await client.get(path, headers=admin)).json()
+    assert single["scan"] == {**single["scan"], "state": "queued", "job_id": job_id}
+    # A second request shares the scan.
+    again = await client.post(removal, json=body, headers=admin)
+    assert again.json()["job_id"] == job_id
+    details = await fetch_value(
+        db_engine,
+        "SELECT details FROM audit_events WHERE action = 'library.empty_roots_removal' "
+        "ORDER BY created_at LIMIT 1",
+    )
+    assert details == {"roots": [catalogue.root]}
 
 
 async def test_scan_requests_share_one_job(

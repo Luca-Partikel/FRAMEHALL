@@ -34,6 +34,7 @@ from framehall.library.models import (
     LibraryRoot,
     MediaItem,
     MediaVersion,
+    RootProblemKind,
     ScanState,
 )
 from framehall.library.roots import (
@@ -69,6 +70,13 @@ class LibraryRootInUseError(AppError):
             409,
             "library_root_in_use",
             "A folder is, contains or lies inside a folder of a library (or of this request).",
+        )
+
+
+class NotALibraryRootError(AppError):
+    def __init__(self) -> None:
+        super().__init__(
+            422, "not_a_library_root", "A folder of the request is not a root of this library."
         )
 
 
@@ -162,6 +170,31 @@ async def item_counts(
         .group_by(MediaItem.library_id)
     )
     return {library_id: count for library_id, count in rows}
+
+
+async def root_problems(
+    db: AsyncSession, library_ids: Sequence[uuid.UUID]
+) -> dict[uuid.UUID, list[tuple[str, RootProblemKind, int]]]:
+    """Each library's roots with a problem: path, problem and the items with a
+    file in the root, sorted by path."""
+    problems: dict[uuid.UUID, list[tuple[str, RootProblemKind, int]]] = {
+        library_id: [] for library_id in library_ids
+    }
+    if not library_ids:
+        return problems
+    items = (
+        select(func.count(func.distinct(MediaVersion.item_id)))
+        .where(MediaVersion.root_id == LibraryRoot.id)
+        .scalar_subquery()
+    )
+    rows = await db.execute(
+        select(LibraryRoot.library_id, LibraryRoot.path, LibraryRoot.problem, items)
+        .where(LibraryRoot.library_id.in_(library_ids), LibraryRoot.problem.is_not(None))
+        .order_by(LibraryRoot.path)
+    )
+    for library_id, path, problem, count in rows:
+        problems[library_id].append((path, problem, count))
+    return problems
 
 
 async def root_paths(
@@ -425,6 +458,42 @@ async def start_scan(
 ) -> Job:
     library = await get_library(db, library_id, for_update=True)
     job = await schedule_scan(db, library, full=full, created_by=principal.user_id)
+    announce(db, library.id, "scan_queued")
+    await _commit(db)
+    return job
+
+
+async def remove_empty_roots(
+    db: AsyncSession,
+    principal: Principal,
+    origin: RequestOrigin,
+    library_id: uuid.UUID,
+    roots: Sequence[str],
+) -> Job:
+    """Mark roots whose entries go if the scan finds them empty, and queue that
+    scan (or take the one queued or running). Needs a recently confirmed
+    password, like deleting the library.
+
+    The scan, not this request, checks the folders: a root with files again or
+    one it cannot reach keeps every entry. A mark names the scan job, so only
+    that job acts on it; one it leaves (a failed scan) is cleared unused.
+    """
+    require_recent_password(principal.session)
+    library = await get_library(db, library_id, for_update=True)
+    wanted = sorted(set(roots))
+    marked = list(
+        await db.scalars(
+            select(LibraryRoot)
+            .where(LibraryRoot.library_id == library.id, LibraryRoot.path.in_(wanted))
+            .with_for_update()
+        )
+    )
+    if len(marked) != len(wanted):
+        raise NotALibraryRootError
+    job = await schedule_scan(db, library, full=False, created_by=principal.user_id)
+    for root in marked:
+        root.remove_if_empty_job_id = job.id
+    _audit(db, "library.empty_roots_removal", principal, origin, library.id, {"roots": wanted})
     announce(db, library.id, "scan_queued")
     await _commit(db)
     return job

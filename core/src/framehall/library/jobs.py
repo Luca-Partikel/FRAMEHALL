@@ -24,7 +24,12 @@ class ScanResult(BaseModel):
     removed: int = 0
     failed: int = 0
     skipped: int = 0
+    # Roots that could not be read (missing, not a folder, a link, outside
+    # the media folders), roots found empty whose entries were kept, and
+    # marked empty roots whose entries were removed.
     unavailable_roots: int = 0
+    empty_roots: int = 0
+    emptied_roots: int = 0
     # Images next to the files (framehall.library.local_artwork).
     artwork_stored: int = 0
     artwork_removed: int = 0
