@@ -6,8 +6,8 @@ Python server and worker of FRAMEHALL (package `framehall`). Architecture:
 ## Status
 
 Foundation skeleton plus the database foundation (WP-B1), authentication
-(WP-B2), user administration (WP-B3), profiles (WP-B4) and the job framework
-(WP-B5). It contains:
+(WP-B2), user administration (WP-B3), profiles (WP-B4), the job framework
+(WP-B5) and live events (WP-B6). It contains:
 
 - settings from `FRAMEHALL_*` environment variables (with `*_FILE` variants for secrets)
 - structured JSON logging with redaction of sensitive fields
@@ -33,9 +33,13 @@ Foundation skeleton plus the database foundation (WP-B1), authentication
   progress) and the worker with leases, retries and per-queue concurrency
 - the OpenAPI document checked in as [`openapi.json`](openapi.json) and
   kept current by a test (WP-B8)
+- live events (WP-B6): a Redis event bus, `publish_after_commit()` for
+  modules, and the `/api/v1/events` WebSocket with first-message
+  authentication, one-time tickets for browsers and a server-side audience
+  for every event (protocol and event types in [`docs/API.md`](../docs/API.md))
 - a test suite that runs against real PostgreSQL and Redis
 
-It does **not** yet contain job endpoints, events or any media
+It does **not** yet contain job endpoints or any media
 functionality. Those are the Backend, Media Engine and Source
 Manager work packages in [`docs/TASKS.md`](../docs/TASKS.md).
 
@@ -115,6 +119,7 @@ PostgreSQL advisory lock so concurrent starts do not race.
 | `FRAMEHALL_JOB_POLL_SECONDS` | `5` | How often an idle worker looks for jobs when no wake-up arrives |
 | `FRAMEHALL_JOB_RETENTION_DAYS` | `30` | Finished jobs are deleted after this many days |
 | `FRAMEHALL_WORKER_SHUTDOWN_GRACE_SECONDS` | `30` | On SIGTERM, how long running jobs may finish before they are returned to the queue |
+| `FRAMEHALL_EVENTS_REVALIDATE_SECONDS` | `60` | How often an open event socket reads its session, role and profile again, also without an event (up to 3600) |
 
 ## First run
 
@@ -195,3 +200,33 @@ or `SourceError`; any other exception is stored as `internal_error` without
 its text, which only the server log keeps. The messages of these classes,
 and of every new `AppError` or `SourceError` subclass, become visible on the
 job, so they must never contain secrets, URLs or server paths.
+
+## Live events
+
+Modules announce changes on the `/api/v1/events` WebSocket
+([`docs/API.md`](../docs/API.md#events-websocket)) through the session that
+makes them. The event goes out only when that session commits; a rollback
+drops it:
+
+```python
+from framehall.events import Audience, Event, publish_after_commit
+
+publish_after_commit(
+    db,
+    Event("library.item.added", {"item_id": item.id}, Audience.for_content(item.age_rating)),
+)
+await db.commit()
+```
+
+Every event names its audience: `Audience.for_users(...)`,
+`Audience.for_sessions(...)`, `Audience.with_permission(permission)` (never
+while a child profile is active) or `Audience.for_content(age_rating)`
+(follows the active profile's restriction). Event data is visible to
+everyone in the audience, so it carries ids and short codes, never secrets,
+paths or text another audience may not see; clients load details through the
+API. Name new types in `src/framehall/events/types.py` and document them in
+`docs/API.md`.
+
+Sessions of the API process publish through Redis pub/sub on a channel per
+Redis database. Elsewhere (the worker, most commands) events are dropped;
+sockets still notice changes at their next revalidation.

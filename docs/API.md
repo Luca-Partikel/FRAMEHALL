@@ -91,6 +91,7 @@ are kept in Redis; when Redis is unreachable, the limited endpoints answer
 | `POST /api/v1/auth/refresh` | 60 per client address per minute |
 | `POST /api/v1/setup` | 10 per client address per 15 minutes |
 | `POST /api/v1/auth/password`, `POST /api/v1/auth/reauthenticate` | 5 wrong passwords per account per 15 minutes, both endpoints together |
+| `POST /api/v1/events/ticket` | 30 per session per minute |
 | `POST /api/v1/profiles/{profile_id}/select` | 5 PIN attempts per profile and session per 15 minutes (`429`); 10 per profile within 24 hours lock the profile until the account password is entered again (`423 profile_locked`). Attempts are counted before the PIN is checked, so parallel guesses cannot get past the limit; a correct PIN is not counted |
 
 The client address is the TCP peer, or the forwarded address when the
@@ -157,6 +158,9 @@ Implemented in WP-B2 (ADR-0006). Tokens never appear in URLs.
 - Every authenticated request checks the session in the database, so
   signing a session out takes effect immediately.
 - Clients should refresh when a request fails with `401 token_expired`.
+  Browsers delete the `framehall_access` cookie when it expires and then send
+  none, so a browser client gets `401 not_authenticated` instead; while it
+  still holds the `framehall_csrf` cookie it refreshes on that code too.
 - **Absolute lifetime:** a session ends at `expires_at` however often it
   refreshes, by default 90 days after sign-in for browsers and 365 days for
   apps (`FRAMEHALL_SESSION_MAX_AGE_WEB_DAYS`, `..._APP_DAYS`). A session kept
@@ -200,32 +204,100 @@ every role.
 
 ### Events (WebSocket)
 
-Planned in WP-B6:
+Implemented in WP-B6. The WebSocket is `/api/v1/events` on the same host and
+port as the API (`wss://` over HTTPS). Events are notifications: they are
+not stored, and a client that (re)connects reloads what it shows instead of
+expecting a replay.
 
-- Endpoint: `/api/v1/events` (WebSocket).
-- The client authenticates with its **first message**; the server closes the
-  connection if no valid authentication message arrives in time. Tokens are
-  never sent in the URL.
-- Server messages use this envelope:
+**Connecting**
+
+1. Browsers (Studio) cannot read their `HttpOnly` access cookie, so they
+   first ask for a ticket: `POST /api/v1/events/ticket` (cookie and
+   `X-CSRF-Token`, like every state-changing cookie request) returns
+   `{"ticket": "fhw_...", "expires_in": 30}`. A ticket works once, only for
+   the session that asked for it, and for 30 seconds (AUTH_REQUIREMENTS BR-6).
+   Native apps skip this step.
+2. Open the socket. Browsers send their page's `Origin`; a handshake from
+   another origin, or one the browser marks `Sec-Fetch-Site: cross-site`, is
+   refused with HTTP 403. Apps send no `Origin`.
+3. Send the first message within 5 seconds, at most 4096 characters:
+   `{"type": "auth", "token": "<access token>"}` (apps) or
+   `{"type": "auth", "ticket": "<ticket>"}` (browsers). Tokens never go into
+   the URL.
+4. The server answers with `auth.ok` and from then on only sends. Messages
+   from the client are read and ignored; a message over 64 KiB closes the
+   socket (`1009`).
+
+A socket belongs to its session, not to the access token it started with: it
+stays open when the access token expires and closes when the session ends
+(sign-out, revocation, password change, account disabled or deleted, idle
+past the refresh token, or the absolute lifetime).
+
+**Envelope.** Every server message has this shape (ADR-0007):
 
 ```json
 {
-  "type": "library.item.added",
-  "id": "0193a1b2-...",
+  "type": "profiles.changed",
+  "id": "01a253e3-cc20-73c0-acf9-afb1b7206460",
   "ts": "2026-12-08T09:30:00Z",
   "data": { }
 }
 ```
 
-- Event types are dot-separated nouns and verbs, for example
-  `session.revoked`, `library.item.added`, `job.progress`. Each type is
-  documented here when it is implemented.
+`id` is a UUIDv7, `ts` UTC. Event types are dot-separated nouns and verbs;
+clients ignore types they do not know.
+
+**Who receives what.** The server decides the audience of every event:
+accounts, sessions, or every signed-in socket, optionally narrowed to holders
+of a permission (never while a child profile is active) or to content of one
+age rating (by the active profile's restriction, like content requests;
+nothing while the account still has to select a profile). Before it delivers
+`account.updated`, `profile.selected` or `profiles.changed`, a socket reads
+its session, role and active profile again, so that event and the following
+ones already follow the change. It also reads them at least every
+`FRAMEHALL_EVENTS_REVALIDATE_SECONDS` (default 60): changes that sent no
+event, for example while Redis was unreachable, take effect within that time.
+
+**Limits** (per API process): 16 sockets per account, 256 sockets that have
+not authenticated yet, 256 queued events per socket. A client that falls
+behind, or does not take a message within 10 seconds, is disconnected.
+
+**Close codes.** The close reason is a short machine-readable word.
+
+| Code | Reason | Meaning and what the client does |
+| --- | --- | --- |
+| HTTP 403 | – | Cross-site handshake (`Origin` of another site) |
+| 1009 | – | A client message over 64 KiB |
+| 1012 | – | The server restarts: reconnect |
+| 1013 | `server_busy`, `too_slow`, `unavailable` | Try again later: reconnect with a growing delay |
+| 4400 | `bad_auth_message` | The first message is not a valid `auth` message |
+| 4401 | `token_expired` | Refresh the access token, then reconnect |
+| 4401 | `invalid_token`, `invalid_ticket` | Unknown or used credential: get a new ticket, or sign in again |
+| 4401 | `session_revoked` | The session ended: sign in again |
+| 4403 | `password_change_required` | Change the temporary password first |
+| 4408 | `auth_timeout` | No `auth` message within 5 seconds |
+| 4429 | `too_many_sockets` | 16 sockets of this account are open already |
+
+**Event types**
+
+| Type | Sent to | `data` |
+| --- | --- | --- |
+| `auth.ok` | The socket that authenticated | `user_id`; `profile_id` of the active profile, or `null` |
+| `session.revoked` | The sockets of the ended sessions; the server closes them right after it (`4401 session_revoked`) | `reason`: `logout`, `revoked_by_user`, `revoked_by_admin`, `refresh_token_reuse`, `password_changed`, `user_disabled` or `account_deleted` |
+| `account.updated` | The account's sockets | `user_id`. The role changed: reload `GET /auth/me` |
+| `profile.selected` | The sockets of the session that selected a profile | `profile_id` |
+| `profiles.changed` | The account's sockets | `user_id`, `profile_id`, `change`: `created`, `updated` (name, language or restriction), `deleted`, `pin_set`, `pin_removed`, `locked` or `unlocked` |
+| `users.changed` | Sockets whose role has `users.read` | `user_id`, `change`: `created`, `updated` (role, disabled or password reset) or `deleted` |
+
+Sessions that end inside the host command `framehall users reset-password`
+are announced too when it reaches Redis; otherwise their sockets close at
+the next revalidation.
 
 ## Implemented endpoints
 
 Status: Core skeleton, first-run setup and authentication (WP-B2), users,
-roles and permissions (WP-B3), profiles (WP-B4). Endpoints marked "authenticated" need a valid
-access token (bearer header or cookie).
+roles and permissions (WP-B3), profiles (WP-B4), events (WP-B6). Endpoints
+marked "authenticated" need a valid access token (bearer header or cookie).
 
 ### `GET /health/live`
 
@@ -514,6 +586,17 @@ profiles; CHILD accounts select only child profiles. Errors:
 The profiles of an account, and a new profile for it (same body as
 `POST /profiles`). `profiles.restrict` and authority over the account.
 
+### Events (WP-B6)
+
+#### `POST /api/v1/events/ticket`
+
+Authenticated. A one-time ticket for the events WebSocket:
+`{"ticket": "fhw_...", "expires_in": 30}`. Single use, bound to the calling
+session, stored only as a SHA-256 hash. Meant for browsers; apps send their
+access token instead. Errors: `429 rate_limited` (30 per session per
+minute), `503 events_unavailable` (Redis unreachable). The socket itself is
+described under [Events (WebSocket)](#events-websocket).
+
 ### Account recovery
 
 When nobody who could reset a password can sign in, the host command
@@ -564,6 +647,7 @@ endpoint; shell access to the server is the authorisation).
 | 429 | `rate_limited` | See rate limits |
 | 503 | `rate_limiter_unavailable` | Redis unreachable |
 | 503 | `server_busy` | Too many password checks waiting; retry after `Retry-After` seconds |
+| 503 | `events_unavailable` | No socket ticket: Redis unreachable |
 
 401 responses carry `WWW-Authenticate: Bearer`.
 
@@ -574,9 +658,7 @@ Work package ids refer to [TASKS.md](TASKS.md).
 | Area | Work package |
 | --- | --- |
 | Jobs (status, cancellation): the job framework is in place; the endpoints follow | B5 |
-| Events WebSocket | B6 |
 | Server settings, audit log, diagnostics | B7 |
-| OpenAPI export | B8 |
 | Libraries, import, metadata, artwork, collections, search | B9–B14 |
 | Playback decisions, direct play, HLS streaming, progress | M6–M9 |
 | Sources, subscriptions, downloads, automations | S9 |

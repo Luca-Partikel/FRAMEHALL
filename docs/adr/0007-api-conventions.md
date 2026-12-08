@@ -26,6 +26,11 @@
   `{"type": "...", "id": "...", "ts": "...", "data": {...}}`; event types are
   dot-separated nouns and verbs (`session.revoked`, `library.item.added`,
   `job.progress`) and are documented in `docs/API.md`.
+  *Amended 2026-12-08 (THREAT_MODEL D-2, AUTH_REQUIREMENTS BR-6):* apps send
+  their access token as the first message; browsers, which cannot read their
+  `HttpOnly` access cookie, send a one-time ticket from
+  `POST /api/v1/events/ticket` (single use, 30 seconds, bound to the
+  session). The server refuses cross-site handshakes by their `Origin`.
 
 ## Consequences
 
