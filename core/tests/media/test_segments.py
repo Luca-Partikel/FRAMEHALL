@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import re
+import time
+
 import pytest
 
 from framehall.media import (
@@ -18,6 +21,7 @@ from framehall.media import (
     media_playlist,
     subtitle_playlist,
 )
+from framehall.media.playlists import MAX_NAME_LENGTH
 
 # --------------------------------------------------------------------------
 # plans
@@ -199,6 +203,72 @@ def test_rendition_names_are_unique() -> None:
         if line.startswith("#EXT-X-MEDIA:")
     ]
     assert names == ["English", "English (2)", "Subtitles", "Subtitles (2)", "English'"]
+
+
+def test_rendition_names_cannot_add_playlist_lines_or_attributes() -> None:
+    """Security SB-2: players split at more than CR and LF and find tags inside lines."""
+    variant = HlsVariant(uri="video.m3u8", bandwidth=1, codecs=("avc1.640028",))
+    hostile = [
+        "Deutsch #EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID=subs,NAME=x,"
+        "URI=https://attacker.example/s.m3u8\u2028(SDH)",
+        "#EXT-X-STREAM-INF:BANDWIDTH=1,CODECS=hev1.bogus,RESOLUTION=1x1,X=",
+        "a\u2029b\x85c\x0bd\x1ee",
+        "\u202eevil\u202c \u200bzero\ufeffwidth\ue000private\U000f0000",
+        "  wide\u00a0\u3000 spaces\t ",
+        "x" * 1000,
+    ]
+    subtitles = [
+        HlsSubtitleRendition(uri=f"subtitles/{index}.m3u8", name=name, language="eng")
+        for index, name in enumerate(hostile)
+    ]
+    text = master_playlist([variant], subtitles)
+    lines = text.splitlines()  # splits at every line boundary Python knows, U+2028 included
+    assert len(lines) == 3 + len(hostile) + 2
+    assert text.count("#") == len(lines) - 1  # only the tags themselves; the URI line has none
+    media = [_attributes(line, "#EXT-X-MEDIA:") for line in lines[3 : 3 + len(hostile)]]
+    assert [entry["URI"] for entry in media] == [
+        f'"subtitles/{index}.m3u8"' for index in range(len(hostile))
+    ]
+    assert _attributes(lines[-2], "#EXT-X-STREAM-INF:")["CODECS"] == '"avc1.640028"'
+    assert [entry["NAME"].strip('"') for entry in media] == [
+        "Deutsch EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID=subs,NAME=x,"
+        "URI=https://attacker.example/s.m3u8(SDH)",
+        "EXT-X-STREAM-INF:BANDWIDTH=1,CODECS=hev1.bogus,RESOLUTION=1x1,X=",
+        "abcde",
+        "evil zerowidthprivate",
+        "wide spaces",
+        "x" * MAX_NAME_LENGTH,
+    ]
+
+
+def _attributes(line: str, tag: str) -> dict[str, str]:
+    """An attribute list read the way hls.js reads it (its attr-list regex)."""
+    assert line.startswith(tag)
+    return {
+        key.strip(): value
+        for key, value in re.findall(r'(.+?)=(".*?"|.*?)(?:,|$)', line.removeprefix(tag))
+    }
+
+
+def test_many_equal_rendition_names_take_linear_time() -> None:
+    """Security SB-4: each name continues from its last number."""
+    variant = HlsVariant(uri="video.m3u8", bandwidth=1, codecs=("avc1.640028",))
+    names = ["English", "English (2)", "English", *(["Same"] * 20_000)]
+    subtitles = [
+        HlsSubtitleRendition(uri=f"subtitles/{index}.m3u8", name=name, language="eng")
+        for index, name in enumerate(names)
+    ]
+    started = time.monotonic()
+    text = master_playlist([variant], subtitles)
+    assert time.monotonic() - started < 2  # quadratic naming takes about half a minute
+    found = [
+        line.split('NAME="')[1].split('"')[0]
+        for line in text.splitlines()
+        if line.startswith("#EXT-X-MEDIA:")
+    ]
+    assert found[:5] == ["English", "English (2)", "English (3)", "Same", "Same (2)"]
+    assert found[-1] == "Same (20000)"
+    assert len(set(found)) == len(found)
 
 
 def test_subtitle_playlist() -> None:

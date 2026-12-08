@@ -20,8 +20,11 @@ from framehall.media import TranscodeError
 from framehall.media.streaming import jobs as stream_jobs
 from framehall.media.streaming import router as stream_router
 from framehall.media.streaming.jobs import (
+    SUBTITLE_PRIORITY,
     SUBTITLES,
     SWEEP,
+    SubtitlesBusyError,
+    SubtitlesFailedError,
     SubtitlesPayload,
     SubtitlesResult,
     SweepPayload,
@@ -36,6 +39,10 @@ from framehall.media.streaming.subtitles import (
     subtitles_converted,
     work_directory,
 )
+from framehall.playback.ending import end_sessions
+from framehall.playback.models import EndedReason, PlaybackSession, PlaybackState
+from framehall.users.models import User
+from tests.accounts import UserFactory
 from tests.media.streaming.conftest import (
     Films,
     job_row,
@@ -67,6 +74,19 @@ async def _version(sessions: Sessions, item_id: uuid.UUID) -> MediaVersion:
         return found
 
 
+async def _account(sessions: Sessions, username: str = "anna") -> uuid.UUID:
+    async with sessions() as db:
+        found = await db.scalar(select(User.id).where(User.username == username))
+        assert found is not None
+        return found
+
+
+async def _end_sessions(sessions: Sessions) -> None:
+    async with sessions() as db:
+        await end_sessions(db, PlaybackSession.state != PlaybackState.ENDED, EndedReason.STOPPED)
+        await db.commit()
+
+
 async def _subtitle_jobs(sessions: Sessions) -> list[Job]:
     async with sessions() as db:
         return list(
@@ -94,7 +114,8 @@ async def test_hls_sessions_offer_their_text_subtitles(
     # The conversion is queued with the session, a few seconds after its run.
     version = await _version(sessions, films.hevc)
     [job] = await _subtitle_jobs(sessions)
-    assert (job.queue, job.priority, job.state) == ("transcode", 10, JobState.QUEUED)
+    assert (job.queue, job.priority, job.state) == ("transcode", -10, JobState.QUEUED)
+    assert job.created_by_user_id == await _account(sessions)
     assert job.payload == {"version_id": str(version.id), "key": subtitle_key(version.fingerprint)}
     assert job.run_after > datetime.now(UTC)
 
@@ -253,14 +274,31 @@ async def test_failed_conversions(
     assert answer.json()["code"] == "stream_not_found"
     assert time.monotonic() - started < 3  # not the whole wait
 
+    # Not repeated for an hour (Security SB-1): refused at once, nothing queued.
+    account = await _account(sessions)
+    started = time.monotonic()
+    paused = await client.get(f"{base}/subtitles/2.vtt")
+    assert paused.status_code == 404
+    assert time.monotonic() - started < 1
+    with pytest.raises(SubtitlesFailedError):
+        await stream_jobs_request(sessions, version, account)
+    assert len(await _subtitle_jobs(sessions)) == 1
+    async with sessions() as db:
+        await db.execute(
+            update(Job)
+            .where(Job.id == job.id)
+            .values(finished_at=datetime.now(UTC) - stream_jobs.SUBTITLE_FAILURE_PAUSE)
+        )
+        await db.commit()
+
     # FFmpeg cannot read the subtitles: none is offered until the file changes.
     async def broken(*_: object, **__: object) -> None:
         msg = "FFmpeg failed with exit status 1"
         raise TranscodeError(msg)
 
     monkeypatch.setattr(stream_jobs, "run_ffmpeg", broken)
-    second = await stream_jobs_request(sessions, version)
-    assert second != job.id  # the first one is over
+    second = await stream_jobs_request(sessions, version, account)
+    assert second != job.id  # the first one is over, and an hour old
     with pytest.raises(PermanentJobError) as failed:
         await run_subtitles_job(sessions, settings, second)
     assert failed.value.code == "media_transcode_failed"
@@ -273,9 +311,11 @@ async def test_failed_conversions(
     assert os.listdir(cache / "subtitles" / str(version.id)) == [key]
 
 
-async def stream_jobs_request(sessions: Sessions, version: MediaVersion) -> uuid.UUID:
+async def stream_jobs_request(
+    sessions: Sessions, version: MediaVersion, account_id: uuid.UUID
+) -> uuid.UUID:
     async with sessions() as db:
-        job_id = await stream_jobs.request_subtitles(db, version)
+        job_id = await stream_jobs.request_subtitles(db, version, account_id=account_id)
         await db.commit()
     return job_id
 
@@ -307,18 +347,26 @@ async def test_conversions_that_have_nothing_to_do(
     assert missing.skipped == "file_changed"
 
     payload = SubtitlesPayload(version_id=subs.id, key=subtitle_key(subs.fingerprint))
+    unwatched = await convert(payload)  # no live session plays the file (Security SB-1)
+    assert unwatched.skipped == "no_session"
+    await start_session(client, viewer, sessions, settings, item_id=str(films.subs))
     first = await convert(payload)
     assert first.streams == [2]
+    await _end_sessions(sessions)  # converted already: that is checked first
     context = job_context(sessions, settings, SUBTITLES)
     second = await convert(payload)
     assert second.skipped == "converted"
 
 
 async def test_a_conversion_outside_the_media_folders_is_refused(
+    client: httpx.AsyncClient,
+    viewer: dict[str, str],
     films: Films,
     sessions: Sessions,
     settings: Settings,
 ) -> None:
+    await select_profile(client, viewer)
+    await start_session(client, viewer, sessions, settings, item_id=str(films.subs))
     subs = await _version(sessions, films.subs)
     elsewhere = settings.model_copy(update={"media_roots": [settings.data_dir / "elsewhere"]})
     with pytest.raises(PermanentJobError) as refused:
@@ -362,13 +410,154 @@ async def test_the_sweep_removes_subtitles_of_deleted_and_changed_files(
 
 
 async def test_job_rows_of_conversions(
-    sessions: Sessions, films: Films, settings: Settings
+    sessions: Sessions, films: Films, settings: Settings, viewer: dict[str, str]
 ) -> None:
     """One conversion per state of a file is queued at a time."""
     subs = await _version(sessions, films.subs)
-    first = await stream_jobs_request(sessions, subs)
-    again = await stream_jobs_request(sessions, subs)
+    account = await _account(sessions)
+    first = await stream_jobs_request(sessions, subs, account)
+    again = await stream_jobs_request(sessions, subs, account)
     assert first == again
     job = await job_row(sessions, first)
     assert job.idempotency_key == f"subtitles:{subs.id}:{subtitle_key(subs.fingerprint)}"
     assert job.max_attempts == 2
+    assert (job.priority, job.created_by_user_id) == (SUBTITLE_PRIORITY, account)
+
+
+async def test_replacing_sessions_queues_one_conversion_per_account(
+    client: httpx.AsyncClient,
+    viewer: dict[str, str],
+    films: Films,
+    sessions: Sessions,
+    settings: Settings,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Security SB-1: start, ask for subtitles, drop the request, start the next file."""
+    monkeypatch.setattr(stream_router, "MAX_WAIT_SECONDS", 0.3)
+    await select_profile(client, viewer)
+    body = await start_session(client, viewer, sessions, settings, item_id=str(films.subs))
+    assert (body["mode"], body["delivery"]) == ("direct_play", "file")
+    assert (await client.get(f"{_base(body['url'])}/subtitles/2.vtt")).status_code == 503
+    [queued] = await _subtitle_jobs(sessions)
+    assert queued.created_by_user_id == await _account(sessions)
+
+    last = body["id"]
+    for item in (films.hevc, films.subs) * 3:
+        started = await start_session(
+            client, viewer, sessions, settings, item_id=str(item), replaces=last
+        )
+        last = started["id"]
+        base = _base(started["url"])
+        index = started["subtitles"][0]["index"]
+        if started["delivery"] == "hls":  # the playlist leaves the decision to the file
+            assert (await client.get(f"{base}/subtitles/{index}.m3u8")).status_code == 200
+        waiting = await client.get(f"{base}/subtitles/{index}.vtt")
+        assert waiting.status_code == 503
+        assert waiting.json()["code"] == "stream_not_ready"
+    assert [job.id for job in await _subtitle_jobs(sessions)] == [queued.id]
+
+    # Once the conversion is over, the account's next file is converted.
+    result = await run_subtitles_job(sessions, settings, queued.id)
+    assert result.streams == [2]  # the last session plays it
+    async with sessions() as db:  # as the worker records it
+        await db.execute(
+            update(Job)
+            .where(Job.id == queued.id)
+            .values(state=JobState.SUCCEEDED, finished_at=datetime.now(UTC))
+        )
+        await db.commit()
+    hevc = await start_session(
+        client, viewer, sessions, settings, item_id=str(films.hevc), replaces=last
+    )
+    assert hevc["delivery"] == "hls"
+    assert len(await _subtitle_jobs(sessions)) == 2  # queued with the session
+
+
+async def test_conversions_are_limited_per_server(
+    sessions: Sessions, create_user: UserFactory
+) -> None:
+    accounts = [(await create_user(name)).id for name in ("anna", "bert", "carl", "dora")]
+    versions = [MediaVersion(id=uuid.uuid4(), size_bytes=1, mtime_ns=n) for n in range(4)]
+    first = await stream_jobs_request(sessions, versions[0], accounts[0])
+    with pytest.raises(SubtitlesBusyError):  # one per account
+        await stream_jobs_request(sessions, versions[1], accounts[0])
+    second = await stream_jobs_request(sessions, versions[1], accounts[1])
+    with pytest.raises(SubtitlesBusyError):  # two per server
+        await stream_jobs_request(sessions, versions[2], accounts[2])
+    # Joining a queued conversion adds no work: always possible.
+    assert await stream_jobs_request(sessions, versions[0], accounts[2]) == first
+
+    async with sessions() as db:
+        await db.execute(
+            update(Job)
+            .where(Job.id.in_([first, second]))
+            .values(state=JobState.SUCCEEDED, finished_at=datetime.now(UTC))
+        )
+        await db.commit()
+    # Requests at the same moment are counted one after the other.
+    outcomes = await asyncio.gather(
+        *(
+            stream_jobs_request(sessions, version, account)
+            for version, account in zip(versions[1:], accounts[1:], strict=True)
+        ),
+        return_exceptions=True,
+    )
+    assert sum(isinstance(outcome, uuid.UUID) for outcome in outcomes) == 2
+    assert sum(isinstance(outcome, SubtitlesBusyError) for outcome in outcomes) == 1
+    assert len(await _subtitle_jobs(sessions)) == 4
+
+
+async def test_a_conversion_stops_once_no_session_plays_the_file(
+    client: httpx.AsyncClient,
+    viewer: dict[str, str],
+    films: Films,
+    sessions: Sessions,
+    settings: Settings,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(stream_jobs, "SUBTITLE_CHECK_SECONDS", 0.1)
+    stopped = asyncio.Event()
+
+    async def endless(*_: object, **__: object) -> None:
+        try:
+            await asyncio.sleep(60)
+        finally:
+            stopped.set()
+
+    monkeypatch.setattr(stream_jobs, "run_ffmpeg", endless)
+    await select_profile(client, viewer)
+    await start_session(client, viewer, sessions, settings, item_id=str(films.subs))
+    version = await _version(sessions, films.subs)
+    job_id = await stream_jobs_request(sessions, version, await _account(sessions))
+    running = asyncio.create_task(run_subtitles_job(sessions, settings, job_id))
+    await asyncio.sleep(0.5)
+    assert not running.done()  # a session plays the file: the conversion goes on
+
+    await _end_sessions(sessions)
+    result = await asyncio.wait_for(running, timeout=3)
+    assert result.skipped == "no_session"
+    assert stopped.is_set()  # FFmpeg was stopped
+    cache = transcode_root(settings)
+    assert os.listdir(cache / "subtitles" / str(version.id)) == []  # no work folder left
+    assert not subtitles_converted(cache, version.id, subtitle_key(version.fingerprint))
+
+
+async def test_ffmpeg_stops_writing_a_subtitle_file_at_the_size_limit(
+    client: httpx.AsyncClient,
+    viewer: dict[str, str],
+    films: Films,
+    sessions: Sessions,
+    settings: Settings,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Security SB-3: a huge text track cannot fill the cache before the size check."""
+    monkeypatch.setattr(stream_jobs, "MAX_SUBTITLE_BYTES", 40)
+    await select_profile(client, viewer)
+    body = await start_session(client, viewer, sessions, settings, item_id=str(films.hevc))
+    [job] = await _subtitle_jobs(sessions)
+    result = await run_subtitles_job(sessions, settings, job.id)
+    assert result.streams == [3, 4]  # published: Core's own limit is not lowered here
+    english = await client.get(f"{_base(body['url'])}/subtitles/3.vtt")
+    assert english.status_code == 200
+    assert "Hello from FRAMEHALL." in english.text
+    assert "Your Personal Cinema." not in english.text  # FFmpeg stopped after the first cue

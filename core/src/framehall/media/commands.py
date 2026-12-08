@@ -851,6 +851,7 @@ def build_subtitles_command(
     output_dir: str | Path,
     *,
     allowed_roots: Sequence[Path],
+    max_file_bytes: int,
     tools: MediaTools | None = None,
 ) -> FfmpegCommand:
     """FFmpeg command that converts several text subtitle streams to WebVTT in one pass.
@@ -859,11 +860,16 @@ def build_subtitles_command(
     stream is converted at once: ``output_dir/<index>.vtt`` per stream,
     with times on the file's own timeline made to start at 0 (as the HLS
     runs see it). ``output_dir`` must exist outside the library roots.
-    Picture subtitles raise :class:`MediaCommandError`.
+    FFmpeg stops writing an output once it has ``max_file_bytes``; the other
+    outputs go on (Security SB-3). Picture subtitles raise
+    :class:`MediaCommandError`.
     """
     tools = tools or MediaTools()
     if not stream_indexes or len(set(stream_indexes)) != len(stream_indexes):
         msg = "name each subtitle stream once"
+        raise MediaCommandError(msg)
+    if max_file_bytes <= 0:
+        msg = "the size limit of a subtitle file must be positive"
         raise MediaCommandError(msg)
     for index in stream_indexes:
         subtitle = _subtitle_stream(analysis, index)
@@ -895,6 +901,8 @@ def build_subtitles_command(
             "-1",
             "-map_chapters",
             "-1",
+            "-fs",
+            str(max_file_bytes),
             "-f",
             "webvtt",
             file_url(directory / f"{index}.vtt"),

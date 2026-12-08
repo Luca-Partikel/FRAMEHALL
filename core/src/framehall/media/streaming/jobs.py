@@ -16,7 +16,10 @@ Both job types are on the ``transcode`` queue:
 - ``media.subtitles`` converts the text subtitles of one file to WebVTT
   (:mod:`framehall.media.streaming.subtitles`). Core queues it when a player
   asks for subtitles that are not converted yet (:func:`request_subtitles`),
-  and a little after an HLS session starts on a file that has some.
+  and a little after an HLS session starts on a file that has some. Each
+  conversion reads a whole file, so few run at once, none starts or goes on
+  while no live session plays the file, and a failed one is not repeated
+  for an hour (Security SB-1).
 """
 
 from __future__ import annotations
@@ -31,20 +34,25 @@ import stat
 import time
 import uuid
 from collections.abc import Callable
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import structlog
 from pydantic import BaseModel, Field
-from sqlalchemy import exists, select, update
+from sqlalchemy import exists, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from framehall.jobs.models import Job, JobInterruption, JobState
+from framehall.jobs.models import ACTIVE_STATES, Job, JobInterruption, JobState
 from framehall.jobs.service import database_now, enqueue, transition
 from framehall.jobs.types import JobContext, JobType, PermanentJobError
 from framehall.library.models import AnalysisState, LibraryRoot, MediaVersion
 from framehall.library.roots import is_within, media_roots
-from framehall.media.commands import FfmpegProgress, build_subtitles_command, run_ffmpeg
+from framehall.media.commands import (
+    FfmpegCommand,
+    FfmpegProgress,
+    build_subtitles_command,
+    run_ffmpeg,
+)
 from framehall.media.decision import StreamAction
 from framehall.media.errors import MediaCommandError, MediaError, TranscodeError
 from framehall.media.hwaccel import VideoEncoder
@@ -58,6 +66,7 @@ from framehall.media.streaming.streams import (
     transcode_root,
 )
 from framehall.media.streaming.subtitles import (
+    MAX_SUBTITLE_BYTES,
     discard_work,
     publish_subtitles,
     remove_stale_subtitles,
@@ -71,6 +80,7 @@ from framehall.media.tools import MediaTools
 from framehall.playback.ending import end_sessions, end_stale_sessions
 from framehall.playback.models import EndedReason, PlaybackSession, PlaybackState
 from framehall.playback.service import set_run_starter
+from framehall.playback.tokens import IDLE_TIMEOUT
 
 __all__ = [
     "STREAM",
@@ -80,6 +90,8 @@ __all__ = [
     "RunStoppingError",
     "StreamPayload",
     "StreamResult",
+    "SubtitlesBusyError",
+    "SubtitlesFailedError",
     "SubtitlesPayload",
     "SubtitlesResult",
     "SweepPayload",
@@ -110,6 +122,18 @@ SUBTITLE_PREFETCH_SECONDS = 5.0
 SUBTITLE_TIME_LIMIT = 55 * 60.0
 # A work folder older than this belongs to a conversion that cannot be running.
 SUBTITLE_WORK_GRACE_SECONDS = 2 * 3600.0
+# Conversions queued or running at once (Security SB-1). Joining the one of
+# the same file is always possible; a new one past a limit is not queued.
+SUBTITLE_JOBS_PER_SERVER = 2
+SUBTITLE_JOBS_PER_ACCOUNT = 1
+# A failed conversion (a timeout, a missing file) is not repeated this soon.
+SUBTITLE_FAILURE_PAUSE = timedelta(hours=1)
+# How often a conversion checks that a live session still plays its file.
+SUBTITLE_CHECK_SECONDS = 10.0
+# Below the stream runs: a player waits for a run, it retries subtitles.
+SUBTITLE_PRIORITY = -10
+# pg_advisory_xact_lock key serialising the queueing of conversions ("FHMS").
+SUBTITLES_LOCK = 0x46484D53
 _STREAM_NAME = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 
 
@@ -167,20 +191,28 @@ class SubtitlesPayload(BaseModel):
 
 class SubtitlesResult(BaseModel):
     streams: list[int] = Field(default_factory=list)
-    # Why nothing ran: file_changed, no_text_subtitles, converted.
+    # Why nothing ran: file_changed, no_text_subtitles, converted, no_session.
     skipped: str | None = None
 
 
-# All text subtitles of one file to WebVTT, in one pass over the file. Players
-# wait for it, so it goes with the copy runs.
+# All text subtitles of one file to WebVTT, in one pass over the file. The
+# job's creator is the account it was queued for (the per-account limit).
 SUBTITLES = JobType(
     "media.subtitles",
     SubtitlesPayload,
     queue="transcode",
-    priority=COPY_PRIORITY,
+    priority=SUBTITLE_PRIORITY,
     max_attempts=2,
     timeout=timedelta(hours=1),
 )
+
+
+class SubtitlesBusyError(Exception):
+    """The server or the account has as many conversions as allowed: none is queued."""
+
+
+class SubtitlesFailedError(Exception):
+    """This state of the file failed to convert within :data:`SUBTITLE_FAILURE_PAUSE`."""
 
 
 # Core: queueing runs
@@ -227,38 +259,81 @@ async def start_first_run(db: AsyncSession, session: PlaybackSession) -> uuid.UU
     version, stream = found
     job = await _enqueue_run(db, session, stream.first_piece(session.start_seconds), stream.kind)
     await schedule_sweep(db)
-    await _prefetch_subtitles(db, version)
+    await _prefetch_subtitles(db, session, version)
     return job.id
 
 
 async def request_subtitles(
-    db: AsyncSession, version: MediaVersion, *, delay: float = 0.0
+    db: AsyncSession, version: MediaVersion, *, account_id: uuid.UUID, delay: float = 0.0
 ) -> uuid.UUID:
-    """Queue the conversion of the file's text subtitles, once per state of the file (Core).
+    """Queue the conversion of the file's text subtitles for an account (Core).
 
-    The caller commits and wakes the workers.
+    One conversion per state of the file: one that is queued or running is
+    returned. A new one raises :class:`SubtitlesFailedError` while a failed
+    one is recent, and :class:`SubtitlesBusyError` when the server or the
+    account has :data:`SUBTITLE_JOBS_PER_SERVER` or
+    :data:`SUBTITLE_JOBS_PER_ACCOUNT` conversions (Security SB-1). The caller
+    commits and wakes the workers.
     """
     key = subtitle_key(version.fingerprint)
+    idempotency_key = f"subtitles:{version.id}:{key}"
+    # Counting and queueing are one step for all of Core's processes.
+    await db.execute(select(func.pg_advisory_xact_lock(SUBTITLES_LOCK)))
+    ours = (Job.type == SUBTITLES.name) & (Job.idempotency_key == idempotency_key)
+    active = Job.state.in_(ACTIVE_STATES)
+    current = await db.scalar(select(Job.id).where(ours, active))
+    if current is not None:
+        return current
+    failed = exists().where(
+        ours,
+        Job.state == JobState.FAILED,
+        Job.finished_at > func.now() - SUBTITLE_FAILURE_PAUSE,
+    )
+    if await db.scalar(select(failed)):
+        raise SubtitlesFailedError
+    server, account = (
+        await db.execute(
+            select(func.count(), func.count().filter(Job.created_by_user_id == account_id)).where(
+                Job.type == SUBTITLES.name, active
+            )
+        )
+    ).one()
+    if server >= SUBTITLE_JOBS_PER_SERVER or account >= SUBTITLE_JOBS_PER_ACCOUNT:
+        raise SubtitlesBusyError
     job = await enqueue(
         db,
         SUBTITLES,
         SubtitlesPayload(version_id=version.id, key=key),
         delay=timedelta(seconds=delay) if delay > 0 else None,
-        idempotency_key=f"subtitles:{version.id}:{key}",
+        idempotency_key=idempotency_key,
+        created_by=account_id,
     )
     return job.id
 
 
-async def _prefetch_subtitles(db: AsyncSession, version: MediaVersion) -> None:
+async def _prefetch_subtitles(
+    db: AsyncSession, session: PlaybackSession, version: MediaVersion
+) -> None:
     """Convert the subtitles of a file a session plays, before a player asks for them.
 
     A file whose subtitles are converted already makes a job that only checks
-    that and ends.
+    that and ends. Past a limit, or after a failure, nothing is queued: the
+    player's request for the subtitles asks again.
     """
     if version.analysis is None:
         return
-    if text_subtitle_indexes(MediaAnalysis.model_validate(version.analysis)):
-        await request_subtitles(db, version, delay=SUBTITLE_PREFETCH_SECONDS)
+    if not text_subtitle_indexes(MediaAnalysis.model_validate(version.analysis)):
+        return
+    try:
+        await request_subtitles(
+            db, version, account_id=session.account_id, delay=SUBTITLE_PREFETCH_SECONDS
+        )
+    except (SubtitlesBusyError, SubtitlesFailedError) as exc:
+        log.info(
+            "media_subtitles_not_prefetched",
+            version_id=str(version.id),
+            reason="failed" if isinstance(exc, SubtitlesFailedError) else "busy",
+        )
 
 
 async def request_run(
@@ -525,6 +600,8 @@ async def convert_subtitles(payload: SubtitlesPayload, context: JobContext) -> S
     cache = transcode_root(settings)
     if await asyncio.to_thread(subtitles_converted, cache, payload.version_id, payload.key):
         return SubtitlesResult(skipped="converted")
+    if not await _version_played(context, payload.version_id):
+        return SubtitlesResult(skipped="no_session")
     allowed = await asyncio.to_thread(media_roots, settings)
     if not any(is_within(root_path, folder) for folder in allowed):
         msg = "The library folder of this file is not available."
@@ -533,9 +610,16 @@ async def convert_subtitles(payload: SubtitlesPayload, context: JobContext) -> S
     work = await asyncio.to_thread(work_directory, cache, payload.version_id, context.job_id)
     try:
         command = build_subtitles_command(
-            source, analysis, indexes, work, allowed_roots=[root_path], tools=MediaTools()
+            source,
+            analysis,
+            indexes,
+            work,
+            allowed_roots=[root_path],
+            # Larger than the published limit: an oversized file is left out.
+            max_file_bytes=MAX_SUBTITLE_BYTES + 1,
+            tools=MediaTools(),
         )
-        await run_ffmpeg(command, time_limit=SUBTITLE_TIME_LIMIT)
+        played = await _convert_while_played(context, payload.version_id, command)
     except (TranscodeError, MediaCommandError) as exc:
         # The file's subtitles cannot be read: none is offered until it changes.
         await asyncio.to_thread(
@@ -551,6 +635,10 @@ async def convert_subtitles(payload: SubtitlesPayload, context: JobContext) -> S
     except BaseException:
         await asyncio.to_thread(discard_work, cache, payload.version_id, context.job_id)
         raise
+    if not played:
+        await asyncio.to_thread(discard_work, cache, payload.version_id, context.job_id)
+        log.info("media_subtitles_abandoned", version_id=str(payload.version_id))
+        return SubtitlesResult(skipped="no_session")
     published = await asyncio.to_thread(
         publish_subtitles, cache, payload.version_id, payload.key, context.job_id, indexes
     )
@@ -561,6 +649,44 @@ async def convert_subtitles(payload: SubtitlesPayload, context: JobContext) -> S
         left_out=sorted(set(indexes) - set(published)),
     )
     return SubtitlesResult(streams=published)
+
+
+async def _version_played(context: JobContext, version_id: uuid.UUID) -> bool:
+    """Whether a live playback session plays the version."""
+    now = datetime.now(UTC)
+    async with context.sessions() as db:
+        played = await db.scalar(
+            select(
+                exists().where(
+                    PlaybackSession.version_id == version_id,
+                    PlaybackSession.state != PlaybackState.ENDED,
+                    PlaybackSession.expires_at > now,
+                    PlaybackSession.last_request_at > now - IDLE_TIMEOUT,
+                )
+            )
+        )
+    return bool(played)
+
+
+async def _convert_while_played(
+    context: JobContext, version_id: uuid.UUID, command: FfmpegCommand
+) -> bool:
+    """Run the conversion; stop FFmpeg and return ``False`` once no live session plays the file."""
+    conversion = asyncio.ensure_future(run_ffmpeg(command, time_limit=SUBTITLE_TIME_LIMIT))
+    try:
+        while True:
+            done, _ = await asyncio.wait({conversion}, timeout=SUBTITLE_CHECK_SECONDS)
+            if done:
+                conversion.result()
+                return True
+            if not await _version_played(context, version_id):
+                return False
+    finally:
+        if not conversion.done():
+            conversion.cancel()  # run_tool stops FFmpeg
+            await asyncio.wait({conversion})
+        if not conversion.cancelled():
+            conversion.exception()  # an outcome after the decision is dropped, not reported
 
 
 # Transcode worker: the sweep

@@ -27,6 +27,7 @@ Each session may have :data:`REQUESTS_PER_SESSION` requests open at once
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import os
 import re
 import time
@@ -77,7 +78,13 @@ from framehall.media.serving import (
     plan_file_reply,
     stream_headers,
 )
-from framehall.media.streaming.jobs import RunStoppingError, request_run, request_subtitles
+from framehall.media.streaming.jobs import (
+    RunStoppingError,
+    SubtitlesBusyError,
+    SubtitlesFailedError,
+    request_run,
+    request_subtitles,
+)
 from framehall.media.streaming.streams import (
     SessionStream,
     session_stream,
@@ -475,20 +482,29 @@ async def stream_subtitles(request: Request, session_id: str, token: str, name: 
             subtitle_key(version.fingerprint),
         )
         if not converted:
-            await _queue_subtitles(request, version)
+            # Past a limit or after a failure, the request for the file decides.
+            with contextlib.suppress(SubtitlesBusyError, SubtitlesFailedError):
+                await _queue_subtitles(request, resolved.session.account_id, version)
         duration = sum(resolved.stream.plan.durations)
         return _text_response(request, subtitle_playlist(duration, f"{index}.vtt"))
     release = SLOTS.take(resolved.session.id)
     try:
-        file = await _subtitle_file(request, resolved.version, index)
+        file = await _subtitle_file(request, resolved.session.account_id, resolved.version, index)
         return _file_response(request, file, _VTT_TYPE, release)
     except BaseException:
         release()
         raise
 
 
-async def _subtitle_file(request: Request, version: MediaVersion, index: int) -> OpenMediaFile:
-    """Wait at most :data:`MAX_WAIT_SECONDS` for the converted stream, queueing the conversion."""
+async def _subtitle_file(
+    request: Request, account_id: uuid.UUID, version: MediaVersion, index: int
+) -> OpenMediaFile:
+    """Wait at most :data:`MAX_WAIT_SECONDS` for the converted stream, queueing the conversion.
+
+    While the server or the account has as many conversions as allowed, the
+    request asks again at every check and answers ``503`` at the deadline. A
+    recent failure is ``404`` at once.
+    """
     cache = transcode_root(_settings(request))
     key = subtitle_key(version.fingerprint)
     deadline = time.monotonic() + MAX_WAIT_SECONDS
@@ -513,7 +529,12 @@ async def _subtitle_file(request: Request, version: MediaVersion, index: int) ->
         if now >= next_check:
             next_check = now + _CHECK_SECONDS
             if job_id is None:
-                job_id = await _queue_subtitles(request, version)
+                try:
+                    job_id = await _queue_subtitles(request, account_id, version)
+                except SubtitlesFailedError:
+                    raise StreamNotFoundError from None
+                except SubtitlesBusyError:
+                    pass  # other conversions go first: ask again at the next check
             else:
                 finished = await _job_finished(request, job_id)
                 if finished:
@@ -521,9 +542,11 @@ async def _subtitle_file(request: Request, version: MediaVersion, index: int) ->
         await asyncio.sleep(_SUBTITLE_POLL_SECONDS)
 
 
-async def _queue_subtitles(request: Request, version: MediaVersion) -> uuid.UUID:
+async def _queue_subtitles(
+    request: Request, account_id: uuid.UUID, version: MediaVersion
+) -> uuid.UUID:
     async with _sessionmaker(request)() as db:
-        job_id = await request_subtitles(db, version)
+        job_id = await request_subtitles(db, version, account_id=account_id)
         await db.commit()
         redis: Redis = request.app.state.redis
         await wake_workers(db, redis)

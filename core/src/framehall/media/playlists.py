@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import math
 import re
+import unicodedata
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 
@@ -31,7 +32,12 @@ __all__ = [
 ]
 
 _UNSAFE_URI = re.compile(r"[\x00-\x20\"\x7f]")
-_UNSAFE_TEXT = re.compile(r"[\x00-\x1f\"\x7f]")
+# Rendition names come from file tags. Players split playlists at more than
+# CR and LF, and some find tags anywhere in a line (Security SB-2), so a name
+# keeps none of: controls, format characters (bidi controls among them), line
+# and paragraph separators, private-use and surrogate code points, and "#".
+_DROPPED_CATEGORIES = frozenset({"Cc", "Cf", "Zl", "Zp", "Co", "Cs"})
+MAX_NAME_LENGTH = 128
 
 
 @dataclass(frozen=True, slots=True)
@@ -120,13 +126,13 @@ def master_playlist(
         msg = "a master playlist needs at least one variant"
         raise ValueError(msg)
     lines = ["#EXTM3U", "#EXT-X-VERSION:7", "#EXT-X-INDEPENDENT-SEGMENTS"]
-    names: set[str] = set()
+    names = _Names()
     for rendition in subtitles:
         _check_uri(rendition.uri)
         attributes = [
             "TYPE=SUBTITLES",
             'GROUP-ID="subs"',
-            f'NAME="{_unique(_text(rendition.name) or "Subtitles", names)}"',
+            f'NAME="{names.unique(_text(rendition.name) or "Subtitles")}"',
         ]
         language = language_tag(rendition.language)
         if language is not None:
@@ -164,15 +170,26 @@ def master_playlist(
     return "\n".join(lines) + "\n"
 
 
-def _unique(name: str, taken: set[str]) -> str:
-    """The renditions of a group need different names (RFC 8216 section 4.3.4.1.1)."""
-    candidate = name
-    number = 2
-    while candidate in taken:
-        candidate = f"{name} ({number})"
-        number += 1
-    taken.add(candidate)
-    return candidate
+class _Names:
+    """The renditions of a group need different names (RFC 8216 section 4.3.4.1.1).
+
+    Repeated names get " (2)", " (3)", ...; each name continues from its last
+    number, so many equal names take linear time (Security SB-4).
+    """
+
+    def __init__(self) -> None:
+        self._taken: set[str] = set()
+        self._next: dict[str, int] = {}
+
+    def unique(self, name: str) -> str:
+        candidate = name
+        number = self._next.get(name, 2)
+        while candidate in self._taken:
+            candidate = f"{name} ({number})"
+            number += 1
+        self._next[name] = number
+        self._taken.add(candidate)
+        return candidate
 
 
 def _video_range(dynamic_range: HdrFormat) -> str:
@@ -197,4 +214,14 @@ def _codec(codec: str) -> str:
 
 
 def _text(value: str) -> str:
-    return _UNSAFE_TEXT.sub("", value.replace('"', "'")).strip()
+    """``value`` for a quoted attribute: see :data:`_DROPPED_CATEGORIES`.
+
+    Double quotes become single ones, runs of white space one space, and the
+    result has at most :data:`MAX_NAME_LENGTH` characters.
+    """
+    kept = "".join(
+        "'" if char == '"' else char
+        for char in value
+        if char != "#" and unicodedata.category(char) not in _DROPPED_CATEGORIES
+    )
+    return " ".join(kept.split())[:MAX_NAME_LENGTH].rstrip()

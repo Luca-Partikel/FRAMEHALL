@@ -1212,7 +1212,7 @@ def test_subtitles_of_a_file_are_converted_in_one_pass(
     )
     analysis = media(videos=(video(),), subtitles=subtitles)
     command = build_subtitles_command(
-        source, analysis, [2, 4], output, allowed_roots=[library], tools=TOOLS
+        source, analysis, [2, 4], output, allowed_roots=[library], max_file_bytes=1000, tools=TOOLS
     )
     argv = list(command.argv)
     assert argv.count("-i") == 1
@@ -1221,15 +1221,22 @@ def test_subtitles_of_a_file_are_converted_in_one_pass(
     second = argv.index("-map", first + 1)
     assert argv[first : second] == [
         "-map", "0:2", "-c:s", "webvtt", "-map_metadata", "-1", "-map_chapters", "-1",
-        "-f", "webvtt", f"file:{output / '2.vtt'}",
+        "-fs", "1000", "-f", "webvtt", f"file:{output / '2.vtt'}",
     ]  # fmt: skip
+    assert argv.count("-fs") == 2  # an output option: one limit per file
     assert argv[second + 1] == "0:4"
     assert argv[-1] == f"file:{output / '4.vtt'}"
     assert command.output == output / "2.vtt"
 
-    def convert(indexes: list[int], directory: Path) -> FfmpegCommand:
+    def convert(indexes: list[int], directory: Path, limit: int = 1000) -> FfmpegCommand:
         return build_subtitles_command(
-            source, analysis, indexes, directory, allowed_roots=[library], tools=TOOLS
+            source,
+            analysis,
+            indexes,
+            directory,
+            allowed_roots=[library],
+            max_file_bytes=limit,
+            tools=TOOLS,
         )
 
     with pytest.raises(MediaCommandError, match="are pictures"):
@@ -1242,6 +1249,8 @@ def test_subtitles_of_a_file_are_converted_in_one_pass(
         convert([], output)
     with pytest.raises(MediaPathError, match="must not be written into a media library"):
         convert([2], library)
+    with pytest.raises(MediaCommandError, match="size limit"):
+        convert([2], output, limit=0)
 
 
 # --------------------------------------------------------------------------
