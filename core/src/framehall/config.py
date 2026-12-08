@@ -157,6 +157,9 @@ class Settings(BaseSettings):
     # whose certifications give age ratings.
     metadata_language: str = "en"
     metadata_country: str = "US"
+    # Search may look a title it cannot find up at the first metadata provider
+    # (only the typed text is sent) to suggest similar titles of the library.
+    search_lookups: bool = True
 
     @model_validator(mode="before")
     @classmethod

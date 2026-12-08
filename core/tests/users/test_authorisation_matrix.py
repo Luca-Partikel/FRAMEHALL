@@ -60,6 +60,7 @@ BACKEND_PREFIXES = (
     "/api/v1/watchlist",
     "/api/v1/people",
     "/api/v1/about",
+    "/api/v1/search",
 )
 
 # Endpoints that take no access token by design.
@@ -79,6 +80,7 @@ class Case:
     # Expected status for anonymous, child, user, admin, superadmin callers.
     expected: tuple[int, int, int, int, int]
     body: dict[str, Any] | None = field(default=None)
+    params: dict[str, Any] | None = field(default=None)
 
     @property
     def id(self) -> str:
@@ -190,6 +192,8 @@ MATRIX = (
     # The item has no artwork yet; {person_id} names nobody.
     Case("GET", "/api/v1/items/{item_id}/artwork/{kind}", (401, 409, 404, 404, 404)),
     Case("GET", "/api/v1/people/{person_id}/image", (401, 409, 404, 404, 404)),
+    Case("GET", "/api/v1/people/{person_id}", (401, 409, 404, 404, 404)),
+    Case("GET", "/api/v1/search", CONTENT, params={"q": "matrix"}),
     Case("GET", "/api/v1/about/attributions", SIGNED_IN),
     Case("GET", "/api/v1/items/{item_id}/match-candidates", ADMINS_ONLY_READ),
     Case(
@@ -340,7 +344,9 @@ async def test_authorisation_matrix(
         body = {**body, "roots": [root.format(media=media_dir) for root in body["roots"]]}
     if body is not None and body.get("item_id") == "{item_id}":
         body = {**body, "item_id": str(item)}
-    response = await client.request(case.method, path, json=body, headers=headers)
+    response = await client.request(
+        case.method, path, json=body, params=case.params, headers=headers
+    )
 
     expected = case.expected[ROLES.index(role)]
     assert response.status_code == expected, response.text

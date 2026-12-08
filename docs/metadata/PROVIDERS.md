@@ -73,8 +73,10 @@ scraping of any site (IMDb forbids it explicitly).
 - When a search on the server finds (almost) nothing, the text the user typed
   is sent to TMDB (or TVmaze) to find the title it names, so the server can
   suggest similar titles it has (`docs/metadata/SEARCH.md`). Only that text is
-  sent; lookups are cached per query and limited per account, and the
-  metadata settings can turn them off.
+  sent, and only when the app asks for suggestions (`suggest=true`, on
+  submit, never per keystroke); lookups are cached per query for a day and
+  limited per account and server, and `FRAMEHALL_SEARCH_LOOKUPS=false` turns
+  them off. Core makes these requests itself.
 - The IMDb import downloads one public file; nothing about the library is
   sent to IMDb.
 - Intro and credits detection (`framehall.markers`) compares audio

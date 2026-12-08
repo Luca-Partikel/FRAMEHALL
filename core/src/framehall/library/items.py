@@ -158,6 +158,11 @@ class ItemQuery:
     parent_id: uuid.UUID | None = None
     genre: str | None = None
     year: int | None = None
+    year_from: int | None = None
+    year_to: int | None = None
+    # Items a person is credited in (a show also for credits on its episodes).
+    person_id: uuid.UUID | None = None
+    role: PersonRole | None = None
     unwatched: bool = False
     q: str | None = None
     sort: SortKey = "title"
@@ -183,6 +188,12 @@ def _filtered(
         statement = statement.where(MediaItem.genres.contains([query.genre]))
     if query.year is not None:
         statement = statement.where(MediaItem.year == query.year)
+    if query.year_from is not None:
+        statement = statement.where(MediaItem.year >= query.year_from)
+    if query.year_to is not None:
+        statement = statement.where(MediaItem.year <= query.year_to)
+    if query.person_id is not None:
+        statement = statement.where(MediaItem.id.in_(credited_items(query.person_id, query.role)))
     if query.q:
         pattern = f"%{_escape_like(query.q.strip())}%"
         statement = statement.where(
@@ -211,6 +222,20 @@ def _filtered(
                 else_=open_children,
             )
         )
+    return statement
+
+
+def credited_items(person_id: uuid.UUID, role: PersonRole | None = None) -> Select[Any]:
+    """SQL: ids of the items a person is credited in; a credit on an episode or
+    season counts for its show."""
+    credited = aliased(MediaItem)
+    statement = (
+        select(func.coalesce(credited.show_id, credited.id))
+        .join(ItemPerson, ItemPerson.item_id == credited.id)
+        .where(ItemPerson.person_id == person_id)
+    )
+    if role is not None:
+        statement = statement.where(ItemPerson.role == role)
     return statement
 
 

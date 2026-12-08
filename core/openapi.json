@@ -3296,6 +3296,83 @@
             }
           },
           {
+            "name": "year_from",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "maximum": 2200,
+                  "minimum": 1800
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Released in or after this year.",
+              "title": "Year From"
+            },
+            "description": "Released in or after this year."
+          },
+          {
+            "name": "year_to",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "maximum": 2200,
+                  "minimum": 1800
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Released in or before this year.",
+              "title": "Year To"
+            },
+            "description": "Released in or before this year."
+          },
+          {
+            "name": "person_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Items the person is credited in; a show also for its episodes.",
+              "title": "Person Id"
+            },
+            "description": "Items the person is credited in; a show also for its episodes."
+          },
+          {
+            "name": "role",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/PersonRole"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "With `person_id`: only credits in this role.",
+              "title": "Role"
+            },
+            "description": "With `person_id`: only credits in this role."
+          },
+          {
             "name": "unwatched",
             "in": "query",
             "required": false,
@@ -4859,6 +4936,201 @@
         ]
       }
     },
+    "/api/v1/search": {
+      "get": {
+        "tags": [
+          "search"
+        ],
+        "summary": "Search titles, people, years and genres",
+        "description": "Sections for titles, people, a year or decade and a genre. With fewer than 3 titles, `suggestions`: with `suggest=true` (send it when the user submits or pauses, not per keystroke) the server may look the query up at its metadata provider and suggest similar titles of the library; otherwise titles spelled alike. The query is never logged.",
+        "operationId": "search",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "q",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 100,
+              "description": "What the user typed (1 to 100 characters).",
+              "title": "Q"
+            },
+            "description": "What the user typed (1 to 100 characters)."
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 50,
+              "minimum": 1,
+              "description": "Items per section (people: up to 5).",
+              "default": 20,
+              "title": "Limit"
+            },
+            "description": "Items per section (people: up to 5)."
+          },
+          {
+            "name": "suggest",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "description": "Allow a lookup at the metadata provider for suggestions.",
+              "default": false,
+              "title": "Suggest"
+            },
+            "description": "Allow a lookup at the metadata provider for suggestions."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SearchResults"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {},
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {},
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {},
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unprocessable Content"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {},
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        }
+      }
+    },
+    "/api/v1/people/{person_id}": {
+      "get": {
+        "tags": [
+          "search"
+        ],
+        "summary": "A person and their items",
+        "description": "Every movie, show and video the active profile may see that the person is credited in (a show also for its episodes), newest first, with the roles. 404 when the profile may see none.",
+        "operationId": "get_person",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "person_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Person Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PersonPage"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {},
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {},
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {},
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {},
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unprocessable Content"
+          }
+        }
+      }
+    },
     "/api/v1/playback/sessions": {
       "post": {
         "tags": [
@@ -5890,6 +6162,29 @@
         ],
         "title": "FrameRate",
         "description": "Exact frame rate as a fraction, for example 24000/1001."
+      },
+      "GenreResult": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "title": "Name",
+            "description": "The genre as the library spells it."
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ItemSummary"
+            },
+            "type": "array",
+            "title": "Items",
+            "description": "Newest first."
+          }
+        },
+        "type": "object",
+        "required": [
+          "name",
+          "items"
+        ],
+        "title": "GenreResult"
       },
       "HTTPValidationError": {
         "properties": {
@@ -6936,6 +7231,46 @@
         ],
         "title": "LoginRequest"
       },
+      "LookedUp": {
+        "properties": {
+          "title": {
+            "type": "string",
+            "title": "Title",
+            "description": "Plain text, from the provider."
+          },
+          "year": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Year"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "movie",
+              "show"
+            ],
+            "title": "Kind"
+          },
+          "provider": {
+            "type": "string",
+            "title": "Provider"
+          }
+        },
+        "type": "object",
+        "required": [
+          "title",
+          "year",
+          "kind",
+          "provider"
+        ],
+        "title": "LookedUp"
+      },
       "MatchCandidateOut": {
         "properties": {
           "provider": {
@@ -7273,6 +7608,137 @@
         ],
         "title": "PersonCredit"
       },
+      "PersonItem": {
+        "properties": {
+          "item": {
+            "$ref": "#/components/schemas/ItemSummary"
+          },
+          "roles": {
+            "items": {
+              "$ref": "#/components/schemas/PersonRole"
+            },
+            "type": "array",
+            "title": "Roles"
+          },
+          "character": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Character",
+            "description": "Cast only. Plain text."
+          }
+        },
+        "type": "object",
+        "required": [
+          "item",
+          "roles",
+          "character"
+        ],
+        "title": "PersonItem"
+      },
+      "PersonPage": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name",
+            "description": "Plain text."
+          },
+          "image": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Image"
+          },
+          "known_for": {
+            "$ref": "#/components/schemas/PersonRole"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/PersonItem"
+            },
+            "type": "array",
+            "title": "Items",
+            "description": "Every item the profile may see, newest first."
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "image",
+          "known_for",
+          "items"
+        ],
+        "title": "PersonPage"
+      },
+      "PersonResult": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name",
+            "description": "Plain text."
+          },
+          "image": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Image",
+            "description": "Photo URL on this server, or null."
+          },
+          "known_for": {
+            "$ref": "#/components/schemas/PersonRole",
+            "description": "The role with the most items in the library."
+          },
+          "item_count": {
+            "type": "integer",
+            "title": "Item Count",
+            "description": "Movies, shows and videos the profile may see."
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ItemSummary"
+            },
+            "type": "array",
+            "title": "Items",
+            "description": "Up to 12 of them, newest first."
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "image",
+          "known_for",
+          "item_count",
+          "items"
+        ],
+        "title": "PersonResult"
+      },
       "PersonRole": {
         "type": "string",
         "enum": [
@@ -7354,7 +7820,7 @@
           },
           "reasons": {
             "items": {
-              "$ref": "#/components/schemas/Reason"
+              "$ref": "#/components/schemas/framehall__media__decision__Reason"
             },
             "type": "array",
             "title": "Reasons",
@@ -7600,7 +8066,7 @@
           },
           "reasons": {
             "items": {
-              "$ref": "#/components/schemas/Reason"
+              "$ref": "#/components/schemas/framehall__media__decision__Reason"
             },
             "type": "array",
             "title": "Reasons"
@@ -8045,35 +8511,6 @@
         ],
         "title": "ReadyResponse"
       },
-      "Reason": {
-        "properties": {
-          "code": {
-            "$ref": "#/components/schemas/ReasonCode"
-          },
-          "stream_index": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Stream Index"
-          },
-          "message": {
-            "type": "string",
-            "title": "Message"
-          }
-        },
-        "additionalProperties": false,
-        "type": "object",
-        "required": [
-          "code",
-          "message"
-        ],
-        "title": "Reason"
-      },
       "ReasonCode": {
         "type": "string",
         "enum": [
@@ -8228,6 +8665,72 @@
           "failed"
         ],
         "title": "ScanState"
+      },
+      "SearchResults": {
+        "properties": {
+          "q": {
+            "type": "string",
+            "title": "Q"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ItemSummary"
+            },
+            "type": "array",
+            "title": "Items",
+            "description": "Movies, shows and videos by title, best first; episodes whose title matches exactly follow their show."
+          },
+          "people": {
+            "items": {
+              "$ref": "#/components/schemas/PersonResult"
+            },
+            "type": "array",
+            "title": "People"
+          },
+          "year": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/YearResult"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "When the query is a year or a decade."
+          },
+          "genre": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/GenreResult"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "When the query names a genre."
+          },
+          "suggestions": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Suggestions"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "When fewer than 3 items match, else null."
+          }
+        },
+        "type": "object",
+        "required": [
+          "q",
+          "items",
+          "people",
+          "year",
+          "genre",
+          "suggestions"
+        ],
+        "title": "SearchResults"
       },
       "SelectBody": {
         "properties": {
@@ -8473,6 +8976,55 @@
           "format"
         ],
         "title": "SubtitlePlan"
+      },
+      "Suggestion": {
+        "properties": {
+          "item": {
+            "$ref": "#/components/schemas/ItemSummary"
+          },
+          "because": {
+            "items": {
+              "$ref": "#/components/schemas/framehall__library__search_schemas__Reason"
+            },
+            "type": "array",
+            "title": "Because",
+            "description": "At most two, strongest first."
+          }
+        },
+        "type": "object",
+        "required": [
+          "item",
+          "because"
+        ],
+        "title": "Suggestion"
+      },
+      "Suggestions": {
+        "properties": {
+          "looked_up": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LookedUp"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The title the provider found for the query; null when suggestions are by spelling."
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/Suggestion"
+            },
+            "type": "array",
+            "title": "Items"
+          }
+        },
+        "type": "object",
+        "required": [
+          "looked_up",
+          "items"
+        ],
+        "title": "Suggestions"
       },
       "SystemInfo": {
         "properties": {
@@ -9239,6 +9791,33 @@
         ],
         "title": "VideoPlan"
       },
+      "YearResult": {
+        "properties": {
+          "from": {
+            "type": "integer",
+            "title": "From"
+          },
+          "to": {
+            "type": "integer",
+            "title": "To"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ItemSummary"
+            },
+            "type": "array",
+            "title": "Items",
+            "description": "Newest first."
+          }
+        },
+        "type": "object",
+        "required": [
+          "from",
+          "to",
+          "items"
+        ],
+        "title": "YearResult"
+      },
       "framehall__library__item_schemas__SubtitleOut": {
         "properties": {
           "index": {
@@ -9309,6 +9888,80 @@
           "external"
         ],
         "title": "SubtitleOut"
+      },
+      "framehall__library__search_schemas__Reason": {
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "same_title",
+              "person",
+              "genre",
+              "keyword",
+              "year",
+              "spelling"
+            ],
+            "title": "Kind",
+            "description": "Clients ignore kinds they do not know."
+          },
+          "role": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PersonRole"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "For `person`."
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name",
+            "description": "For `person` (the name), `genre` (in the server's metadata language) and `keyword`. Plain text."
+          }
+        },
+        "type": "object",
+        "required": [
+          "kind"
+        ],
+        "title": "Reason"
+      },
+      "framehall__media__decision__Reason": {
+        "properties": {
+          "code": {
+            "$ref": "#/components/schemas/ReasonCode"
+          },
+          "stream_index": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stream Index"
+          },
+          "message": {
+            "type": "string",
+            "title": "Message"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "code",
+          "message"
+        ],
+        "title": "Reason"
       },
       "framehall__playback__schemas__SubtitleOut": {
         "properties": {
