@@ -497,6 +497,23 @@ def test_ordinary_names_are_not_secret(name: str) -> None:
     assert not is_secret_field_name(name)
 
 
+@pytest.mark.parametrize("name", ["sort_key", "group_key", "cache_key", "dedupe_key", "Sort_Key"])
+def test_harmless_key_names_stay_harmless_with_broader_log_redaction(
+    name: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The log redaction may treat every ``*_key`` name as sensitive; the
+    exceptions for provider settings still apply."""
+    from framehall.sources import provider as provider_module
+
+    def broad(key: str) -> bool:
+        return key.lower().endswith(("_key", "-key", ".key")) or "password" in key.lower()
+
+    monkeypatch.setattr(provider_module, "is_sensitive_key", broad)
+    assert not provider_module.is_secret_field_name(name)
+    assert provider_module.is_secret_field_name("access_key")
+    assert provider_module.is_secret_field_name("password")
+
+
 def test_secrets_must_be_top_level_fields() -> None:
     """Security re-review R6: masking and keep-on-omit work on top-level fields only."""
     from pydantic import BaseModel, Field, SecretStr
