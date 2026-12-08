@@ -874,6 +874,9 @@ itself is served by the Media Engine under `/api/v1/stream/`.
   URL, history or storage and never show it. `subtitles` lists the file's
   text subtitles as WebVTT (`.../subtitles/{index}.vtt`); in HLS they are
   renditions of `master.m3u8` too, so changing one needs no new session.
+  Their `name` is the track title from the file without control, format
+  (bidi), separator, private-use or surrogate characters, on one line and
+  at most 128 characters (as in the HLS playlist), or `null`.
 - Copied video (remux, direct stream) is cut at the file's keyframes. Until
   they are read (job `library.keyframes`, queued after every analysis; the
   container index takes seconds), starting answers `503 playback_preparing`
