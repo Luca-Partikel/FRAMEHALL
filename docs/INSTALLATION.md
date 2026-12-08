@@ -33,14 +33,34 @@ backups by default.
 
 ### Planned distribution
 
-- **Inspect before running (always available):** download the installer
-  release, verify its signature and checksum, read it, then run it.
-- **One-line bootstrap (only after signed releases exist):**
-  `curl -fsSL https://get.framehall.de | bash`. This is an intended
-  distribution pattern, not a working command today. The bootstrap will
-  verify signatures and checksums before running anything.
+Decision: [ADR-0011](adr/0011-installer.md). Nothing below works yet: there is
+no release and no release key.
 
-The packaging format and signing tool are decided in WP-I1.
+- **Format:** one file, `framehall-installer-<version>.pyz`, for amd64 and
+  arm64. It runs with the system's `python3` (3.11 or newer) and is built
+  reproducibly, so anyone can rebuild a release and compare checksums.
+- **Signature:** every release has `SHA256SUMS` and `SHA256SUMS.minisig`, a
+  minisign signature made with the FRAMEHALL release key. The public key will
+  be published in the repository and on framehall.de. CI also attaches build
+  provenance (GitHub artifact attestations).
+- **Inspect before running (always available):**
+
+  ```sh
+  apt install minisign                        # Debian 12 and 13
+  # download framehall-installer-<version>.pyz, SHA256SUMS and
+  # SHA256SUMS.minisig from the release page, then:
+  minisign -Vm SHA256SUMS -P <release public key>
+  sha256sum --check --ignore-missing SHA256SUMS
+  unzip -l framehall-installer-<version>.pyz  # a zip archive: list or unpack it to read the code
+  sudo python3 framehall-installer-<version>.pyz
+  ```
+
+- **One-line bootstrap (only after the first signed release):**
+  `curl -fsSL https://get.framehall.de | sh`. The bootstrap installs
+  `python3` and `minisign` with `apt` if needed (after asking), verifies the
+  signature and checksum of the installer, and runs nothing it downloaded
+  before both checks pass. This is an intended distribution pattern, not a
+  working command today.
 
 ## After installation (planned)
 
