@@ -1,0 +1,136 @@
+"""Errors raised by the Source Manager.
+
+Every error has a stable machine-readable ``code``. Messages never contain
+the submitted URL or configuration values, because those can carry tokens
+or credentials; the API layer (WP-S9) maps the codes to problem details.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Sequence
+from dataclasses import dataclass
+from enum import StrEnum
+from typing import ClassVar
+
+from pydantic import ValidationError
+
+
+class SourceError(Exception):
+    """Base class of all Source Manager errors."""
+
+    code: ClassVar[str] = "source_error"
+
+    def __init__(self, message: str) -> None:
+        super().__init__(message)
+        self.message = message
+
+
+class UrlRejection(StrEnum):
+    """Why a URL was refused. The values are part of the API contract."""
+
+    INVALID = "invalid_url"
+    TOO_LONG = "url_too_long"
+    SCHEME_NOT_ALLOWED = "scheme_not_allowed"
+    CREDENTIALS = "credentials_in_url"
+    HOST_MISSING = "host_missing"
+    HOST_NOT_ALLOWED = "host_not_allowed"
+    INTERNAL_HOST = "internal_host"
+    AMBIGUOUS_HOST = "ambiguous_host"
+    PORT_NOT_ALLOWED = "port_not_allowed"
+    ADDRESS_NOT_ALLOWED = "address_not_allowed"
+    RESOLUTION_FAILED = "resolution_failed"
+    INSECURE_REDIRECT = "insecure_redirect"
+    TOO_MANY_REDIRECTS = "too_many_redirects"
+
+
+_REJECTION_MESSAGES = {
+    UrlRejection.INVALID: "The URL is not a valid absolute URL.",
+    UrlRejection.TOO_LONG: "The URL is too long.",
+    UrlRejection.SCHEME_NOT_ALLOWED: "The URL scheme is not allowed for this source.",
+    UrlRejection.CREDENTIALS: "URLs must not contain a user name or password.",
+    UrlRejection.HOST_MISSING: "The URL has no host.",
+    UrlRejection.HOST_NOT_ALLOWED: "The host is not supported by this source.",
+    UrlRejection.INTERNAL_HOST: "Internal host names are not allowed.",
+    UrlRejection.AMBIGUOUS_HOST: "The host is written in an ambiguous numeric form.",
+    UrlRejection.PORT_NOT_ALLOWED: "The port is not allowed for this source.",
+    UrlRejection.ADDRESS_NOT_ALLOWED: "The host points to a network address that is not allowed.",
+    UrlRejection.RESOLUTION_FAILED: "The host name could not be resolved.",
+    UrlRejection.INSECURE_REDIRECT: "A redirect from HTTPS to HTTP was refused.",
+    UrlRejection.TOO_MANY_REDIRECTS: "Too many redirects.",
+}
+
+
+class UrlRejectedError(SourceError):
+    """A URL failed validation or the server-side request forgery checks."""
+
+    code: ClassVar[str] = "url_rejected"
+
+    def __init__(self, reason: UrlRejection) -> None:
+        super().__init__(_REJECTION_MESSAGES[reason])
+        self.reason = reason
+
+
+class ProviderRegistrationError(SourceError):
+    """A provider class is inconsistent and cannot be registered."""
+
+    code: ClassVar[str] = "invalid_provider"
+
+
+class UnknownProviderError(SourceError):
+    code: ClassVar[str] = "unknown_provider"
+
+    def __init__(self, provider_id: str) -> None:
+        super().__init__(f"No provider with id {provider_id!r} is registered.")
+        self.provider_id = provider_id
+
+
+class ProviderDisabledError(SourceError):
+    code: ClassVar[str] = "provider_disabled"
+
+    def __init__(self, provider_id: str) -> None:
+        super().__init__(f"Provider {provider_id!r} is disabled.")
+        self.provider_id = provider_id
+
+
+class CapabilityNotSupportedError(SourceError):
+    code: ClassVar[str] = "capability_not_supported"
+
+    def __init__(self, provider_id: str, capability: str) -> None:
+        super().__init__(f"Provider {provider_id!r} does not support {capability!r}.")
+        self.provider_id = provider_id
+        self.capability = capability
+
+
+class NoProviderForUrlError(SourceError):
+    code: ClassVar[str] = "no_provider_for_url"
+
+    def __init__(self) -> None:
+        super().__init__("No enabled provider supports this URL.")
+
+
+@dataclass(frozen=True, slots=True)
+class ConfigFieldError:
+    """One invalid configuration field, without the submitted value."""
+
+    location: tuple[str | int, ...]
+    message: str
+    type: str
+
+
+class ProviderConfigError(SourceError):
+    """Provider configuration failed validation."""
+
+    code: ClassVar[str] = "invalid_provider_config"
+
+    def __init__(self, provider_id: str, errors: Sequence[ConfigFieldError]) -> None:
+        super().__init__(f"Invalid configuration for provider {provider_id!r}.")
+        self.provider_id = provider_id
+        self.errors = tuple(errors)
+
+    @classmethod
+    def from_validation_error(cls, provider_id: str, error: ValidationError) -> ProviderConfigError:
+        fields = [
+            ConfigFieldError(location=tuple(item["loc"]), message=item["msg"], type=item["type"])
+            for item in error.errors(include_input=False, include_url=False, include_context=False)
+        ]
+        return cls(provider_id, fields)
