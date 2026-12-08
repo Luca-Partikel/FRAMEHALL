@@ -13,6 +13,7 @@ from redis.asyncio import Redis
 from sqlalchemy import update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
+from framehall.config import Settings
 from framehall.db.session import create_sessionmaker
 from framehall.jobs import (
     JobContext,
@@ -30,6 +31,7 @@ from framehall.jobs.models import Job
 from framehall.jobs.service import WAKE_CHANNEL
 from framehall.jobs.types import JobTypeRegistry
 from framehall.jobs.worker import Worker, WorkerConfig
+from framehall.logging import configure_logging
 from tests.jobs.conftest import (
     Echo,
     Note,
@@ -579,8 +581,9 @@ async def test_workers_poll_when_redis_is_unavailable(
 
 
 async def test_a_worker_rides_out_a_database_outage(
-    registry: JobTypeRegistry, capsys: pytest.CaptureFixture[str]
+    registry: JobTypeRegistry, settings: Settings, capsys: pytest.CaptureFixture[str]
 ) -> None:
+    configure_logging(settings)  # log to the captured stderr of this test
     _ = JobType("test.note", Note, registry=registry)
     engine = create_async_engine(
         "postgresql+asyncpg://framehall:framehall@127.0.0.1:1/framehall",
