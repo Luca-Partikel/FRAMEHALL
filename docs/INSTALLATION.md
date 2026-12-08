@@ -4,9 +4,10 @@
 > yet, so there is no published image and no signed installer. From a source
 > checkout the installer checks the system, installs Docker when it is
 > missing and deploys FRAMEHALL with an image built locally (see
-> [Installing from source](#installing-from-source)). Update, repair, backup,
-> restore and uninstall follow with WP-I7 ([TASKS.md](TASKS.md)). The
-> production stack can also be set up by hand
+> [Installing from source](#installing-from-source)). Backups, restores,
+> updates with automatic rollback, repair, diagnostics and uninstall run on
+> the command line ([Maintaining an installation](#maintaining-an-installation)).
+> The production stack can also be set up by hand
 > ([DEPLOYMENT.md](DEPLOYMENT.md#manual-setup)).
 
 ## Checking a system
@@ -127,7 +128,8 @@ sudo .venv/bin/framehall-installer install --resume
 ```
 
 A finished installation is never installed over: a second installation into
-the same data directory is refused.
+the same data directory is refused. Change it with the
+[maintenance commands](#maintaining-an-installation) instead.
 
 ### Without the interface
 
@@ -161,6 +163,108 @@ changing anything; it needs no root:
 .venv/bin/framehall-installer install --preview
 ```
 
+## Maintaining an installation
+
+The maintenance commands act on the installation recorded in
+`/var/lib/framehall-installer/state.json`, with its saved settings. They need
+root, the deployment bundle (`--deploy-dir`, default `deploy/` of the
+checkout) and the same ownership as an installation: if another user could
+change the data directory or the bundle, they refuse. Every run is logged to
+`/var/log/framehall-installer.log`. Commands that stop FRAMEHALL or replace
+data first show what they will do; add `--yes` to go ahead (exit code 3
+means "shown, not run").
+
+| Command | What it does |
+| --- | --- |
+| `backup` | Backs up the database, `config/` and `metadata/` to `<data>/backups/` (FRAMEHALL keeps running) |
+| `backups` | Lists the backups with their reason, size and image |
+| `restore BACKUP` | Puts a backup's data back; the installed version stays |
+| `update [--image IMAGE]` | Updates to this bundle and image; backs up first and rolls back by itself if the new version does not become ready |
+| `rollback [BACKUP]` | Goes back to the version and data of a before-update backup (the latest by default) |
+| `repair` | Runs the installation again with the saved settings; keeps the data and the version |
+| `diagnose [--output FILE]` | Checks the installation and says what is wrong and what to do (read-only) |
+| `uninstall` | Removes the containers and forgets the installation; `--remove-data` also deletes the data except media, downloads and backups |
+
+```sh
+sudo .venv/bin/framehall-installer backup
+sudo .venv/bin/framehall-installer backups
+sudo .venv/bin/framehall-installer update --image ghcr.io/example/framehall-core:1.1.0 --yes
+sudo .venv/bin/framehall-installer diagnose --output /root/framehall-report.txt
+```
+
+### Backups and restores
+
+A backup is a directory `framehall-<time>-<reason>` in `<data>/backups/`
+(root only) with `database.dump` (`pg_dump`, custom format), `config.tar`
+(the Compose project, secrets, Core's configuration and Caddy's certificate
+authority, with owners and modes), `metadata.tar` and `manifest.json`
+(time, reason, settings, image, schema revision, PostgreSQL version and a
+SHA-256 for every file). Media and downloads are not included: back them up
+with your usual tools. The reasons are `manual`, `before-update`,
+`before-restore`, `before-uninstall`. A backup holds the database and
+Valkey passwords and the private key of FRAMEHALL's certificate authority:
+keep every copy as safe as the server itself.
+
+A backup is written under a hidden name and renamed when complete, so a
+listed backup is always whole. The backups directory shares a disk with the
+database, so a backup that would leave less than 2 GiB free is refused
+before it starts. Old backups are not deleted automatically: remove the
+ones you no longer need by hand.
+
+`restore` checks every checksum and that only root can change the backup,
+then makes a safety backup (`--no-safety-backup` skips it), stops
+FRAMEHALL, swaps `config/` and `metadata/` for the backup's (the current
+Compose project stays), replaces the database in one transaction and starts
+FRAMEHALL again. If any step fails, the previous directories and the safety
+backup's database come back. A restore keeps Caddy's certificate authority
+from the backup, so devices that trusted it keep working.
+
+To move FRAMEHALL to a new machine, or back after `uninstall --remove-data`:
+install with the same data directory (`--reuse-data` when a `backups/`
+directory is already there), copy the backup directory into
+`<data>/backups/` (owned by root, mode 700) and `restore` it.
+
+### Updates and rollback
+
+`update` writes the new Compose project next to the running one and
+downloads its images while FRAMEHALL keeps running. Then it stops
+FRAMEHALL, makes a `before-update` backup, switches to the new project,
+starts the new version (which migrates the database) and checks readiness.
+If the new version does not become ready, the update rolls back by itself:
+`config/`, `metadata/` and the database come back from the backup and the
+previous version starts again. Without `--image` the image stays and only
+the Compose files of the bundle change; if nothing would change, `update`
+says so and stops.
+
+`rollback` goes back later by hand, to the version and data of a
+`before-update` backup (the latest unless one is named). Changes made since
+that backup are replaced; the safety backup keeps them.
+
+### Repair and diagnostics
+
+`diagnose` reports the installation state, Docker, free space, the data
+directory, each container's health, readiness, backups and leftovers of
+earlier restores; it exits with 1 when it finds a problem. `--output FILE`
+also writes recent container and installer logs to a new root-only file for
+a bug report; it contains paths and addresses but no passwords.
+
+`repair` runs the installation's steps again with the saved settings:
+it installs Docker if it went missing, recreates missing directories,
+rewrites changed Compose files (keeping the edited version as
+`<file>.previous`), downloads missing images and recreates the containers.
+Data and version stay.
+
+### Uninstalling
+
+`uninstall` removes FRAMEHALL's containers and networks
+(`--remove-images` also its images) and forgets the installation. The data
+directory stays, and installing again with `install --yes --reuse-data`
+continues with it. `uninstall --remove-data` first makes a
+`before-uninstall` backup (`--no-backup` skips it), then deletes `config/`,
+`database/`, `metadata/`, `cache/`, `transcode/` and `logs/`. It keeps
+`media/`, `downloads/`, `backups/` and a media directory elsewhere. Docker
+stays installed.
+
 ### Testing the installer
 
 The installer changes the system, so its end-to-end test runs only on a
@@ -169,9 +273,15 @@ machine that can be thrown away: a fresh VM or a CI runner.
 installs FRAMEHALL with HTTPS and checks it with `curl` against the internal
 certificate authority, checks that a second installation is refused,
 interrupts and resumes an installation, installs again in direct mode with an
-existing media directory, and removes everything at the end. It refuses to
-run unless `FRAMEHALL_E2E_DISPOSABLE=yes` is set and stops if an installation
-already exists.
+existing media directory, and removes everything at the end.
+[`maintain-on-this-machine.sh`](../installer/tests/e2e/maintain-on-this-machine.sh)
+runs every maintenance command against a real installation: backup and
+restore, an update, an update to a version that cannot start (it rolls back
+by itself), a rollback by hand, diagnose and repair of a broken
+installation, uninstall and installing again on the kept data, and
+uninstall with data removal followed by a restore into a new installation.
+Both refuse to run unless `FRAMEHALL_E2E_DISPOSABLE=yes` is set and stop if
+an installation already exists.
 
 On a VM (Debian 12, Debian 13 or Ubuntu 24.04, amd64 or arm64, 2 GiB of
 memory, 20 GiB of disk; for example from the distribution's cloud image):
@@ -183,10 +293,11 @@ git clone https://github.com/Luca-Partikel/FRAMEHALL.git && cd FRAMEHALL
 # or install it from Docker's repository first. Then:
 sudo docker build --tag framehall-core:local core/
 sudo env FRAMEHALL_E2E_DISPOSABLE=yes installer/tests/e2e/install-on-this-machine.sh
+sudo env FRAMEHALL_E2E_DISPOSABLE=yes installer/tests/e2e/maintain-on-this-machine.sh
 ```
 
-Delete the VM afterwards. CI runs the same script on its runner in the
-`Installer` workflow (job "Install, resume and remove on the runner") and
+Delete the VM afterwards. CI runs the same scripts on its runner in the
+`Installer` workflow (job "Install, maintain and remove on the runner") and
 installs Docker with the installer's own steps in Debian 12, Debian 13 and
 Ubuntu 24.04 containers (job "Install Docker on ...").
 
@@ -202,7 +313,9 @@ terminal application (Python with Textual) for Debian stable.
    and Compose, Caddy, existing FRAMEHALL installations, port conflicts,
    hardware acceleration.
 2. Validate prerequisites and choose a mode: standard, advanced, existing
-   Docker server, update, repair, backup, restore, diagnostics, uninstall.
+   Docker server, update, repair, backup, restore, diagnostics, uninstall
+   (the maintenance modes run on the command line, WP-I7; in the interactive
+   installer they are planned).
 3. Configure storage: media, database, transcode cache, downloads and backups,
    with checks for free space, write permissions, filesystem and mount points.
 4. Configure networking: local network only, own domain, existing reverse

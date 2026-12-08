@@ -99,7 +99,8 @@ class WelcomeScreen(InstallerScreen):
             elif installed and existing is not None:
                 yield Static(
                     f"FRAMEHALL is already installed in {existing.data_root}. A new "
-                    "installation never overwrites it.",
+                    "installation never overwrites it: change it with update, repair or "
+                    "uninstall.",
                     classes="problem",
                 )
             with Vertical(id="modes"):
@@ -130,7 +131,8 @@ class WelcomeScreen(InstallerScreen):
                     "Show what the installer found. Changes nothing.", classes="choice-help"
                 )
             yield Static(
-                "Update, repair, backup, restore and uninstall follow in a later version.",
+                "Update, backup, restore, rollback, repair, diagnose and uninstall run on the "
+                "command line: sudo framehall-installer --help",
                 classes="muted",
             )
         yield Footer()

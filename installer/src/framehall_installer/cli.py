@@ -32,6 +32,7 @@ from framehall_installer.detect.host import Host, RecordingFormatError
 from framehall_installer.detect.installation import DEFAULT_DATA_ROOT
 from framehall_installer.detect.ports import DEFAULT_PORTS
 from framehall_installer.detect.storage import PathSpace, space_for_path
+from framehall_installer.manage import cli as manage_cli
 from framehall_installer.plan.executor import DeployRunner
 from framehall_installer.plan.ownership import bundle_problems, data_root_problems
 from framehall_installer.plan.project import BundleError, check_bundle
@@ -86,6 +87,11 @@ def build_parser() -> argparse.ArgumentParser:
         type=Path,
         metavar="FILE",
         help="use a recording from 'detect --record' instead of this system (preview only)",
+    )
+    install.add_argument(
+        "--reuse-data",
+        action="store_true",
+        help="with --yes: continue with the data an uninstall kept in the data directory",
     )
     install.add_argument(
         "--show-setup-token",
@@ -147,6 +153,7 @@ def build_parser() -> argparse.ArgumentParser:
     source.add_argument(
         "--replay", type=Path, metavar="FILE", help="read a recording instead of this system"
     )
+    manage_cli.add_parsers(sub)
     return parser
 
 
@@ -213,6 +220,8 @@ def _install(args: argparse.Namespace) -> int:
         return _fail("setting options need --yes (the interactive installer asks for them)")
     if args.resume and preview:
         return _fail("--resume continues a real installation; it cannot be a preview")
+    if args.reuse_data and not args.yes:
+        return _fail("--reuse-data is for --yes")
     if args.show_setup_token and not unattended:
         return _fail("--show-setup-token is for --yes and --resume (the screen shows the token)")
     if not preview and os.geteuid() != 0:
@@ -293,6 +302,7 @@ def _install(args: argparse.Namespace) -> int:
             measure=measure,
             runner=runner,
             resuming=args.resume,
+            reuse_data=args.reuse_data,
             ownership=ownership,
             show_setup_token=args.show_setup_token,
         )
@@ -363,4 +373,6 @@ def main(argv: Sequence[str] | None = None) -> int:
         return _detect(args)
     if args.command == "install":
         return _install(args)
+    if args.command in manage_cli.COMMANDS:
+        return manage_cli.COMMANDS[args.command](args, default_bundle)
     return 2

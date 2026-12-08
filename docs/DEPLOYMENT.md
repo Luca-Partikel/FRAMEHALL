@@ -56,11 +56,17 @@ disks):
 Media always lives outside container filesystems. FRAMEHALL never modifies or
 deletes original media files without explicit authorisation.
 
-### Backups (planned)
+### Backups and updates
 
-Backups cover the database dump plus `config/` and `metadata/`. Media is the
-user's responsibility unless they choose to include it. Updates take a backup
-first and keep a rollback path (WP-I7).
+Backups cover the database dump plus `config/` and `metadata/` (ADR-0014).
+Media and downloads are the user's responsibility. The installer makes and
+restores them, and every update takes a backup first and rolls back to it if
+the new version does not become ready:
+[INSTALLATION.md](INSTALLATION.md#maintaining-an-installation). A manual
+setup can do the same by hand: `docker compose exec -T postgres pg_dump
+--format=custom --username=framehall --dbname=framehall > database.dump`
+with the stack running, and an archive of `config/` and `metadata/` that
+keeps numeric owners.
 
 ## Core image
 

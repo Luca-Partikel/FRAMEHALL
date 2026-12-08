@@ -150,9 +150,11 @@ jobs:
 
   install:
     # A real installation on the runner, a disposable VM: HTTPS, refusal of a
-    # second installation, --resume, direct mode. The procedure for VMs is in
+    # second installation, --resume, direct mode; then every maintenance
+    # command: backup, restore, update with automatic rollback, rollback,
+    # diagnose, repair, uninstall. The procedure for VMs is in
     # docs/INSTALLATION.md ("Testing the installer").
-    name: Install, resume and remove on the runner
+    name: Install, maintain and remove on the runner
     needs: checks
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -162,8 +164,8 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Check the test script
-        run: docker run --rm -v "$PWD:/mnt:ro" -w /mnt "$SHELLCHECK_IMAGE" installer/tests/e2e/install-on-this-machine.sh
+      - name: Check the test scripts
+        run: docker run --rm -v "$PWD:/mnt:ro" -w /mnt "$SHELLCHECK_IMAGE" -x installer/tests/e2e/lib.sh installer/tests/e2e/install-on-this-machine.sh installer/tests/e2e/maintain-on-this-machine.sh
 
       - name: Tool versions
         run: |
@@ -176,3 +178,6 @@ jobs:
 
       - name: Install end to end
         run: sudo env FRAMEHALL_E2E_DISPOSABLE=yes installer/tests/e2e/install-on-this-machine.sh
+
+      - name: Maintain end to end
+        run: sudo env FRAMEHALL_E2E_DISPOSABLE=yes installer/tests/e2e/maintain-on-this-machine.sh
