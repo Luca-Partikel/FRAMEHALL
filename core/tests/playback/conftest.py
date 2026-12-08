@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
+import json
 import shutil
 import uuid
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -17,7 +18,8 @@ from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
 from framehall.config import Settings
 from framehall.db.session import create_sessionmaker
-from framehall.events.bus import PUBLISHER, Event
+from framehall.events.bus import PUBLISHER, Audience, Event
+from framehall.events.hints import HintResolver, hints_for
 from framehall.jobs.service import enqueue
 from framehall.jobs.types import JobContext, JobType, Progress
 from framehall.library.jobs import SCAN, ScanPayload
@@ -65,6 +67,26 @@ def publisher() -> RecordingPublisher:
 @pytest.fixture
 def sessions(db_engine: AsyncEngine, publisher: RecordingPublisher) -> Sessions:
     return create_sessionmaker(db_engine, info={PUBLISHER: publisher})
+
+
+async def from_hints(db_engine: AsyncEngine, queue: str, events: Iterable[Event]) -> list[Event]:
+    """The events Core makes from the hints that ``events`` become in a job of
+    ``queue`` (framehall.events.hints): job processes never publish events."""
+    delivered: list[Event] = []
+    resolver = HintResolver(create_sessionmaker(db_engine), delivered.append)
+    try:
+        for event in events:
+            for hint_queue, hint in hints_for(event, queue):
+                assert resolver.receive(hint_queue, json.dumps(hint))
+        await resolver.flush()
+    finally:
+        await resolver.close()
+    return delivered
+
+
+def news(event: Event) -> tuple[str, Any, Audience]:
+    """What a socket learns from ``event``: type, data and audience."""
+    return event.type, event.envelope()["data"], event.audience
 
 
 def job_context(sessions: Sessions, settings: Settings, job_type: JobType[Any]) -> JobContext:

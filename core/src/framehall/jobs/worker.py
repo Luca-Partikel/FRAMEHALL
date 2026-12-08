@@ -39,6 +39,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from framehall.api.errors import AppError
 from framehall.config import Settings, get_settings
+from framehall.events.hints import sessions_for_queue
 from framehall.jobs.health import Health, write_health
 from framehall.jobs.models import WAITING_STATES, Job, JobInterruption, JobState
 from framehall.jobs.service import (
@@ -163,6 +164,7 @@ class Worker:
         self._settings = settings
         self.name = (name or default_worker_name())[:_WORKER_NAME_MAX]
         self._sessionmaker = sessionmaker
+        self._job_sessionmakers: dict[str, async_sessionmaker[AsyncSession]] = {}
         self._registry = registry
         self._redis = redis
         self._running: dict[uuid.UUID, _Running] = {}
@@ -280,6 +282,13 @@ class Worker:
             self._running[running.job_id] = running
         return len(started)
 
+    def _job_sessions(self, queue: str) -> async_sessionmaker[AsyncSession]:
+        """Sessions for the jobs of ``queue``: what they announce goes out as
+        hints on that queue's channel (framehall.events.hints)."""
+        if queue not in self._job_sessionmakers:
+            self._job_sessionmakers[queue] = sessions_for_queue(self._sessionmaker, queue)
+        return self._job_sessionmakers[queue]
+
     async def _execute(self, running: _Running, payload: dict[str, Any], max_attempts: int) -> None:
         job_type = running.job_type
         context = JobContext(
@@ -287,7 +296,7 @@ class Worker:
             job_type=job_type.name,
             attempt=running.attempt,
             max_attempts=max_attempts,
-            sessions=self._sessionmaker,
+            sessions=self._job_sessions(running.queue),
             _report=lambda progress: self._report_progress(running, progress),
             _settings=lambda: self._settings or get_settings(),
         )

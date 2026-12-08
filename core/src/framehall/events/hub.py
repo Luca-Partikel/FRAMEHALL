@@ -31,7 +31,8 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from framehall.auth.dependencies import Principal
 from framehall.auth.models import AuthSession
 from framehall.auth.permissions import Permission, has_permission
-from framehall.events.bus import Audience, channel_for, parse_wire
+from framehall.events import hints
+from framehall.events.bus import Audience, Event, channel_for, parse_wire
 from framehall.profiles.restrictions import (
     ContentRestriction,
     ProfileRequiredError,
@@ -149,6 +150,13 @@ class EventHub:
         self._redis = redis
         self.sessionmaker = sessionmaker
         self._sockets: set[EventSocket] = set()
+        # What job processes announce: hints, turned into events from the
+        # database (framehall.events.hints, Security CONT-06).
+        self.hints = hints.HintResolver(sessionmaker, self.deliver)
+        database = hints.database_of(redis)
+        self._hint_queues = {
+            hints.channel(queue, database): queue for queue in sorted(hints.KINDS_BY_QUEUE)
+        }
         self.subscribed = asyncio.Event()
         # Sockets that have not authenticated yet, in total and per client
         # (THREAT_MODEL WS-03, Security B6-1).
@@ -187,13 +195,30 @@ class EventHub:
         for socket in list(self._sockets):
             socket.offer(envelope, audience)
 
+    def deliver(self, event: Event) -> None:
+        """An event Core made in this process, for this process's sockets."""
+        envelope = event.envelope()
+        for socket in list(self._sockets):
+            socket.offer(envelope, event.audience)
+
+    def _received(self, message: dict[str, Any]) -> None:
+        name = message.get("channel")
+        if isinstance(name, bytes):
+            name = name.decode("utf-8", "replace")
+        queue = self._hint_queues.get(name) if isinstance(name, str) else None
+        if queue is None:
+            self.dispatch(message["data"])
+        else:
+            self.hints.receive(queue, message["data"])
+
     async def run(self) -> None:
         """Listen until cancelled; reconnects after Redis failures."""
         failures = 0
         while True:
             pubsub = self._redis.pubsub()
             try:
-                await pubsub.subscribe(channel_for(self._redis))
+                # Exact channel names, never patterns (Security WR-3).
+                await pubsub.subscribe(channel_for(self._redis), *self._hint_queues)
                 self.subscribed.set()
                 if failures:
                     log.info("event_bus_reconnected")
@@ -201,7 +226,7 @@ class EventHub:
                 while True:
                     message = await pubsub.get_message(ignore_subscribe_messages=True, timeout=1.0)
                     if message is not None and message.get("type") == "message":
-                        self.dispatch(message["data"])
+                        self._received(message)
             except (RedisError, OSError) as exc:
                 self.subscribed.clear()
                 if failures == 0:

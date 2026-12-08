@@ -85,6 +85,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             hub_task.cancel()
             with contextlib.suppress(asyncio.CancelledError):
                 await hub_task
+            await app.state.event_hub.hints.close()
             await publisher.drain()
             await redis.aclose()
             await engine.dispose()

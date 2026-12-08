@@ -322,6 +322,13 @@ Sessions that end inside the host command `framehall users reset-password`
 are announced too when it reaches Redis; otherwise their sockets close at
 the next revalidation.
 
+Changes that jobs make (scans, metadata, streams, offline copies, the
+subscription cycle) reach sockets through Core: a job names what it changed,
+and Core reads it from the database up to a quarter of a second later and
+sends the event then. Such an event carries the state Core read, which may
+be newer than the change that caused it. `items.changed` with `removed`
+names only items that no longer exist.
+
 ## Implemented endpoints
 
 Status: Core skeleton, first-run setup and authentication (WP-B2), users,
