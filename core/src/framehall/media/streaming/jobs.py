@@ -61,6 +61,7 @@ __all__ = [
     "STREAM",
     "SWEEP",
     "SWEEP_SECONDS",
+    "RunStoppingError",
     "StreamPayload",
     "StreamResult",
     "SweepPayload",
@@ -79,10 +80,11 @@ SWEEP_SECONDS = 60
 SWEEP_GRACE_SECONDS = 120
 # Copied video is cut quickly; a waiting copy run goes before transcodes.
 COPY_PRIORITY = 10
-# How often a run checks that its session still wants it. Ending a session
-# cancels its run, but a deleted account or profile removes the row without
-# that (Security PB-5).
-SESSION_CHECK_SECONDS = 15.0
+# How often a run checks that its session still wants it. A replaced run
+# stops at the next check: it holds a worker slot until then (Security SR-1).
+# Ending a session cancels its run, but a deleted account or profile removes
+# the row without that (Security PB-5).
+SESSION_CHECK_SECONDS = 2.0
 _STREAM_NAME = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 
 
@@ -133,6 +135,14 @@ SWEEP = JobType(
 
 
 # Core: queueing runs
+
+
+class RunStoppingError(Exception):
+    """A run the session replaced is still stopping: no further run starts yet.
+
+    Each session then holds at most two worker slots, its run and one that is
+    stopping, however fast the player seeks (Security SR-1).
+    """
 
 
 async def _version_and_stream(
@@ -203,6 +213,8 @@ async def request_run(
             if current.payload.get("piece") == piece or (keep is not None and keep(current)):
                 return current.id
             if current.state == JobState.RUNNING:
+                if await _stopping_run(db, session.id, current.id):
+                    raise RunStoppingError
                 current.interruption = JobInterruption.CANCEL
             else:
                 transition(db, current, JobState.CANCELLED, now=await database_now(db))
@@ -210,6 +222,21 @@ async def request_run(
     session.transcode_job_id = job.id
     log.info("media_stream_run_requested", session_id=str(session.id), piece=piece)
     return job.id
+
+
+async def _stopping_run(db: AsyncSession, session_id: uuid.UUID, current: uuid.UUID) -> bool:
+    """Whether another run of the session is still running: one it replaced."""
+    found = await db.scalar(
+        select(
+            exists().where(
+                Job.type == STREAM.name,
+                Job.state == JobState.RUNNING,
+                Job.id != current,
+                Job.payload["session_id"].astext == str(session_id),
+            )
+        )
+    )
+    return bool(found)
 
 
 async def schedule_sweep(db: AsyncSession, *, delay: float = SWEEP_SECONDS) -> None:

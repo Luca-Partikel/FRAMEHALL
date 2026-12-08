@@ -426,6 +426,11 @@ left out of the OpenAPI document: players get the URLs from
     requests of one seek share a run.
   - A request asks at most twice, and never replaces a run that another
     request started.
+  - A replaced run keeps its worker slot until it notices and stops. While
+    one is still stopping, the session starts no further run: the request
+    asks again a second later, or answers `503 stream_not_ready`. Fast
+    seeking therefore holds at most two worker slots per session (Security
+    SR-1).
 - Core never writes the transcode cache (mounted read-only).
 
 The **transcode worker** owns the cache (`streaming/jobs.py`, queue
@@ -440,7 +445,7 @@ The **transcode worker** owns the cache (`streaming/jobs.py`, queue
   - It creates the stream folder without following links, and removes the
     run farthest from the seek when the stream has `MAX_RUNS`.
   - It marks the session `active` once the init segment is published.
-  - Every 15 s it checks that the session still wants the run, and stops
+  - Every 2 s it checks that the session still wants the run, and stops
     FFmpeg when the session ended, was deleted, or got another run (a
     deleted account removes the row without cancelling the job).
   - When FFmpeg fails, the session ends as `failed` with the error code.
