@@ -10,7 +10,7 @@ import httpx
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from framehall.db.session import create_sessionmaker
-from framehall.jobs.models import Job, JobState
+from framehall.jobs.models import JobState
 from framehall.library.jobs import SCAN
 from framehall.library.models import ItemKind, Library, MediaItem
 from tests.accounts import PASSWORD, execute, fetch_value
@@ -365,5 +365,3 @@ async def _add_movie(
         await db.commit()
         return item.id
 
-
-__all__ = ["Job"]
