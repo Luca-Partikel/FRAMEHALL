@@ -9,9 +9,17 @@ import { ProfilePickerPage } from "../pages/auth/ProfilePickerPage";
 import { SetupPage } from "../pages/auth/SetupPage";
 import { SignInPage } from "../pages/auth/SignInPage";
 import { HomePage } from "../pages/HomePage";
+import { LibrariesPage } from "../pages/libraries/LibrariesPage";
+import { LibraryPage } from "../pages/libraries/LibraryPage";
 import { NotFoundPage } from "../pages/NotFoundPage";
 import { RouteErrorPage } from "../pages/RouteErrorPage";
 import { SettingsPage } from "../pages/settings/SettingsPage";
+import { DownloadsPage } from "../pages/sources/DownloadsPage";
+import { FindPage } from "../pages/sources/FindPage";
+import { ProvidersPage } from "../pages/sources/ProvidersPage";
+import { SourcesLayout } from "../pages/sources/SourcesLayout";
+import { SubscriptionPage } from "../pages/sources/SubscriptionPage";
+import { SubscriptionsPage } from "../pages/sources/SubscriptionsPage";
 import { AppShell } from "../shell/AppShell";
 import { RootLayout } from "./RootLayout";
 import { RequirePermission, RequireProfile, RequireSession } from "./session-gate";
@@ -54,6 +62,32 @@ export const routes: RouteObject[] = [
                   {
                     element: <RequirePermission permission="sessions.own" />,
                     children: [{ path: "account/devices", element: <DevicesPage /> }],
+                  },
+                  {
+                    element: <RequirePermission permission="libraries.manage" />,
+                    children: [
+                      { path: "libraries", element: <LibrariesPage /> },
+                      { path: "libraries/:libraryId", element: <LibraryPage /> },
+                    ],
+                  },
+                  {
+                    element: <RequirePermission permission="sources.manage" />,
+                    children: [
+                      {
+                        path: "sources",
+                        element: <SourcesLayout />,
+                        children: [
+                          { index: true, element: <FindPage /> },
+                          { path: "downloads", element: <DownloadsPage /> },
+                          { path: "subscriptions", element: <SubscriptionsPage /> },
+                          {
+                            path: "subscriptions/:subscriptionId",
+                            element: <SubscriptionPage />,
+                          },
+                          { path: "providers", element: <ProvidersPage /> },
+                        ],
+                      },
+                    ],
                   },
                   {
                     element: <RequirePermission permission="users.read" />,

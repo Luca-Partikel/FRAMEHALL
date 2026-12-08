@@ -24,6 +24,10 @@ export class ApiProblem extends Error {
   readonly requestId: string | undefined;
   /** Seconds to wait before retrying, from `Retry-After` (429, 503). */
   readonly retryAfterSeconds: number | undefined;
+  /** Why, for codes that carry a reason (`download_not_permitted`, `url_rejected`, ...). */
+  readonly reason: string | undefined;
+  /** Invalid provider settings (`invalid_provider_config`). */
+  readonly configErrors: readonly FieldProblem[];
 
   constructor(init: {
     status: number;
@@ -33,6 +37,8 @@ export class ApiProblem extends Error {
     errors?: readonly FieldProblem[];
     requestId?: string | undefined;
     retryAfterSeconds?: number | undefined;
+    reason?: string | undefined;
+    configErrors?: readonly FieldProblem[];
   }) {
     super(`${init.status} ${init.code}: ${init.title}`);
     this.status = init.status;
@@ -42,6 +48,8 @@ export class ApiProblem extends Error {
     this.errors = init.errors ?? [];
     this.requestId = init.requestId;
     this.retryAfterSeconds = init.retryAfterSeconds;
+    this.reason = init.reason;
+    this.configErrors = init.configErrors ?? [];
   }
 }
 
@@ -111,6 +119,8 @@ export function problemFromResponse(response: Response, body: unknown): ApiProbl
     errors: fieldProblems(problem.errors),
     requestId: response.headers.get(REQUEST_ID_HEADER) ?? undefined,
     retryAfterSeconds: retryAfter(response.headers),
+    reason: typeof problem.reason === "string" ? problem.reason : undefined,
+    configErrors: fieldProblems(problem.config_errors),
   });
 }
 

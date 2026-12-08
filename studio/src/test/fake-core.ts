@@ -1,6 +1,7 @@
 /**
  * A stateful stand-in for FRAMEHALL Core's public, setup, authentication, account, session,
- * profile and server settings endpoints, following docs/API.md. Unit tests install it as `fetch`; Playwright tests
+ * profile and server settings endpoints, following docs/API.md, with libraries and the
+ * Source Manager in ./fake-media.ts. Unit tests install it as `fetch`; Playwright tests
  * answer intercepted requests with it. It has no test-runner dependencies.
  *
  * It models what Studio depends on (status codes, problem codes, response shapes), not
@@ -8,6 +9,9 @@
  * session cookies it sets only the readable CSRF cookie, which Studio checks before it
  * renews a session; the session itself is the fake's own state.
  */
+
+import { json, problem } from "./fake-http";
+import { FakeMedia } from "./fake-media";
 
 type Role = "superadmin" | "admin" | "user" | "child";
 
@@ -76,24 +80,7 @@ let nextId = 1;
 const id = (kind: string) =>
   `00000000-0000-4000-8000-${kind.repeat(4)}${String(nextId++).padStart(8, "0")}`;
 
-export function json(body: unknown, status = 200, headers: Record<string, string> = {}): Response {
-  return new Response(JSON.stringify(body), {
-    status,
-    headers: { "Content-Type": "application/json", ...headers },
-  });
-}
-
-export function problem(
-  status: number,
-  code: string,
-  extra: Record<string, unknown> = {},
-  headers: Record<string, string> = {},
-): Response {
-  return new Response(
-    JSON.stringify({ type: "about:blank", title: `Problem ${code}`, status, code, ...extra }),
-    { status, headers: { "Content-Type": "application/problem+json", ...headers } },
-  );
-}
+export { json, problem };
 
 export interface FakeCoreOptions {
   /** No administrator yet: setup is required and nobody is signed in. */
@@ -150,6 +137,8 @@ export class FakeCore {
     updatedBy: string | null;
     values: { server_name?: string; download_roles?: Role[] };
   } = { version: 1, updatedAt: NOW, updatedBy: null, values: {} };
+  /** Libraries and the Source Manager. */
+  readonly media = new FakeMedia();
 
   constructor(options: FakeCoreOptions = {}) {
     this.setupRequired = options.setupRequired ?? false;
@@ -318,6 +307,14 @@ export class FakeCore {
 
     const accountResponse = this.accounts(user, request, path, body, raw);
     if (accountResponse) return accountResponse;
+
+    const mediaResponse = this.media.handle(
+      { username: user.username, role: user.role, recentPassword: this.recentPassword },
+      request.method,
+      new URL(request.url),
+      body,
+    );
+    if (mediaResponse) return mediaResponse;
 
     if (key === "GET /api/v1/settings" || key === "PATCH /api/v1/settings") {
       if (user.role !== "superadmin" && user.role !== "admin") {

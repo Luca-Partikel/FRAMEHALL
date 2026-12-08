@@ -6,7 +6,7 @@ import { usePageTitle } from "../app/use-page-title";
 import { PageHeader } from "./PageHeader";
 import { ServerOverview } from "./ServerOverview";
 
-const planned = ["users", "dashboard"] as const;
+const planned = ["player", "dashboard"] as const;
 
 /** The start page: the connected server's health and what Studio does not do yet. */
 export function HomePage() {
