@@ -340,7 +340,7 @@ async def test_a_movie_gets_details_artwork_people_and_ratings(
     assert poster.content_type == "image/png"
     path = store.artwork_path(settings, poster.file_name)
     assert path.read_bytes() == PNG
-    assert path.stat().st_mode & 0o777 == 0o640
+    assert path.stat().st_mode & 0o777 == 0o600
 
     async with sessions() as db:
         credits = list(

@@ -57,7 +57,7 @@ def write_artwork(settings: Settings, data: bytes, content_type: str) -> str:
     path = artwork_path(settings, name)
     path.parent.mkdir(mode=0o750, parents=True, exist_ok=True)
     partial = path.with_name(f".{name}.partial")
-    descriptor = os.open(partial, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_CLOEXEC, 0o640)
+    descriptor = os.open(partial, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_CLOEXEC, 0o600)
     try:
         with os.fdopen(descriptor, "wb") as file:
             file.write(data)
