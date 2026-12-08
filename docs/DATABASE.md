@@ -94,8 +94,8 @@ the identity, session, server and audit tables described under
 ## Implemented schema
 
 Revisions `ae1695b47301` (WP-B1), `1bef4a907893` (WP-B2), `5c1e0a7d2f43`
-(WP-B3) and `cdc9598b6147` (WP-B5, jobs). All ids are UUIDv7, all
-timestamps `timestamptz`.
+(WP-B3), `cdc9598b6147` (WP-B5, jobs) and `249a384ddf87` (WP-B4). All ids
+are UUIDv7, all timestamps `timestamptz`.
 
 ### `server_instance`
 
@@ -137,10 +137,11 @@ under a transaction-level advisory lock (WP-B3).
 | `id` | uuid | |
 | `user_id` | uuid | `users.id`, `ON DELETE CASCADE` |
 | `display_name` | varchar(50) | 1–50 characters, unique per account (`uq_profiles_user_id_display_name`, which also indexes `user_id`) |
-| `is_child` | boolean | Default `false` |
+| `is_child` | boolean | Default `false`. Every profile of a CHILD account is a child profile (service rule; `249a384ddf87` converted existing ones) |
 | `max_age_rating` | smallint, null | Highest minimum viewer age (years, 0–21) the profile may see; `NULL` means unrestricted. A child profile must have one (`ck_profiles_child_age_rating`) |
 | `language` | varchar(35), null | BCP 47 tag such as `de` or `en-US` |
-| `pin_hash` | text, null | Argon2id hash of the PIN; `NULL` means no PIN |
+| `pin_hash` | text, null | Argon2id hash of HMAC-SHA256(pepper, PIN); `NULL` means no PIN. The pepper is the file `pin-pepper` in the configuration directory, not in the database (PIN-2) |
+| `pin_locked_at` | timestamptz, null | Set after 10 wrong PINs within 24 hours; cleared when the account password is entered or a new PIN is set (RL-4) |
 | `created_at`, `updated_at` | timestamptz | |
 
 ### `auth_sessions`
@@ -273,4 +274,6 @@ detail here when its migration lands.
 | Sources | `providers`, `sources`, `subscriptions`, `source_items`, `downloads`, `automation_rules` | S2–S7 |
 
 Content queries are filtered by the active profile's age restriction in the
-service layer, on the server.
+service layer, on the server: `framehall.profiles.restrictions.restriction_for()`
+gives a `ContentRestriction` whose `where(column)` and `allows(rating)` every
+content query uses. Child profiles never see unrated content.
