@@ -47,3 +47,7 @@ DOWNLOAD_UPDATED = "download.updated"
 # The server settings changed (to every signed-in socket); ``data``:
 # ``version``, ``settings`` (names of the settings whose value changed).
 SETTINGS_UPDATED = "settings.updated"
+# Background jobs changed (to every socket whose role has ``jobs.manage``);
+# ``data``: ``jobs``, at most 100 of ``{id, type, queue, state, progress,
+# cancel_requested, pause_requested}``.
+JOBS_CHANGED = "jobs.changed"
