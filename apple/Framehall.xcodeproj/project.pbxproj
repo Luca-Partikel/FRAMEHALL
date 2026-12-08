@@ -1,0 +1,821 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 77;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		5DD534B44CF52B17B2544FC7 /* FramehallKit in Frameworks */ = {isa = PBXBuildFile; productRef = AAF2B509F35E4F41435157DD /* FramehallKit */; };
+		86DE4BBB31677F0486235040 /* FramehallUI in Frameworks */ = {isa = PBXBuildFile; productRef = 5B950365497A2BCA9249E12D /* FramehallUI */; };
+		5CDE305DC1F1CDDBE9741898 /* FramehallKit in Frameworks */ = {isa = PBXBuildFile; productRef = A9F9D34498638A0FC43B8D9E /* FramehallKit */; };
+		54486FBEDE2C9109F622BA72 /* FramehallUI in Frameworks */ = {isa = PBXBuildFile; productRef = 13207E25C9957B8B1B67B6AF /* FramehallUI */; };
+		6DB6019F1798CBEF02BC314A /* FramehallKit in Frameworks */ = {isa = PBXBuildFile; productRef = E757B67BE668E5FC22BF927A /* FramehallKit */; };
+		B986FF6641F8EA660F944DFA /* FramehallTopShelf.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = C1CD22099053D7D72A917FB4 /* FramehallTopShelf.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+/* End PBXBuildFile section */
+
+/* Begin PBXContainerItemProxy section */
+		5F602B9B961FCDF5A173F8EF /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = ED8EC684FA047A270E63348E /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 563A32F84998BD02194D7070;
+			remoteInfo = FramehallApp;
+		};
+		1CE27242116BB71F325F05CC /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = ED8EC684FA047A270E63348E /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 9D7482177461EA9E9BF8CD6D;
+			remoteInfo = FramehallTV;
+		};
+		8E8D5F59D681CA1F7A0E986B /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = ED8EC684FA047A270E63348E /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 5E9580A31F5AF207E4EABA41;
+			remoteInfo = FramehallTopShelf;
+		};
+/* End PBXContainerItemProxy section */
+
+/* Begin PBXCopyFilesBuildPhase section */
+		BC4C9911225BD0645C7C2E40 /* Embed Foundation Extensions */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "";
+			dstSubfolderSpec = 13;
+			files = (
+				B986FF6641F8EA660F944DFA /* FramehallTopShelf.appex in Embed Foundation Extensions */,
+			);
+			name = "Embed Foundation Extensions";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXCopyFilesBuildPhase section */
+
+/* Begin PBXFileReference section */
+		323FD85C5B8F880F6BD81390 /* Base.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Base.xcconfig; sourceTree = "<group>"; };
+		F1CFC4984DF76E0667858691 /* FramehallApp.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = FramehallApp.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		58C3C7987B54490C0B9CCF13 /* FramehallTV.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = FramehallTV.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		86765FE2C8702C2E42AE411B /* FramehallAppUITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = FramehallAppUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		6EBAA902DE3D4101B85E5EFC /* FramehallTVUITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = FramehallTVUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		C1CD22099053D7D72A917FB4 /* FramehallTopShelf.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = FramehallTopShelf.appex; sourceTree = BUILT_PRODUCTS_DIR; };
+/* End PBXFileReference section */
+
+/* Begin PBXFileSystemSynchronizedRootGroup section */
+		186EA15CDD182460EBC44A96 /* FramehallApp */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			path = FramehallApp;
+			sourceTree = "<group>";
+		};
+		FFA7C9B36736BADEC6AB2BB4 /* FramehallTV */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			path = FramehallTV;
+			sourceTree = "<group>";
+		};
+		EB1C64B685C62EAC333AE65C /* Shared */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			path = Shared;
+			sourceTree = "<group>";
+		};
+		984A071FCB034C088B2B9512 /* FramehallAppUITests */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			path = FramehallAppUITests;
+			sourceTree = "<group>";
+		};
+		1BEAFCFB039BAAB2623F0696 /* FramehallTVUITests */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			path = FramehallTVUITests;
+			sourceTree = "<group>";
+		};
+		7A084D724C0B70C7B0AFF156 /* FramehallTopShelf */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			path = FramehallTopShelf;
+			sourceTree = "<group>";
+		};
+/* End PBXFileSystemSynchronizedRootGroup section */
+
+/* Begin PBXFrameworksBuildPhase section */
+		AD4D5AA945A18E630D09145A /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				5DD534B44CF52B17B2544FC7 /* FramehallKit in Frameworks */,
+				86DE4BBB31677F0486235040 /* FramehallUI in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		6E111EE361BD0162A8D6A6E0 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				5CDE305DC1F1CDDBE9741898 /* FramehallKit in Frameworks */,
+				54486FBEDE2C9109F622BA72 /* FramehallUI in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		F64E5FB9049F8021BB4D98EB /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		5F213A1B8C8F625EA71E76A8 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		7433144D568AEA3F3D32658F /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				6DB6019F1798CBEF02BC314A /* FramehallKit in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXFrameworksBuildPhase section */
+
+/* Begin PBXGroup section */
+		417D0A43E9950A49A7E2C972 = {
+			isa = PBXGroup;
+			children = (
+				186EA15CDD182460EBC44A96 /* FramehallApp */,
+				FFA7C9B36736BADEC6AB2BB4 /* FramehallTV */,
+				EB1C64B685C62EAC333AE65C /* Shared */,
+				984A071FCB034C088B2B9512 /* FramehallAppUITests */,
+				7A084D724C0B70C7B0AFF156 /* FramehallTopShelf */,
+				1BEAFCFB039BAAB2623F0696 /* FramehallTVUITests */,
+				C4ADC3EF5A72D544481D4742 /* Config */,
+				385846FBE8DF25522986217D /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		C4ADC3EF5A72D544481D4742 /* Config */ = {
+			isa = PBXGroup;
+			children = (
+				323FD85C5B8F880F6BD81390 /* Base.xcconfig */,
+			);
+			path = Config;
+			sourceTree = "<group>";
+		};
+		385846FBE8DF25522986217D /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				F1CFC4984DF76E0667858691 /* FramehallApp.app */,
+				58C3C7987B54490C0B9CCF13 /* FramehallTV.app */,
+				C1CD22099053D7D72A917FB4 /* FramehallTopShelf.appex */,
+				86765FE2C8702C2E42AE411B /* FramehallAppUITests.xctest */,
+				6EBAA902DE3D4101B85E5EFC /* FramehallTVUITests.xctest */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		563A32F84998BD02194D7070 /* FramehallApp */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = FAB2C6BDC98AD6E1C83EFDC9 /* Build configuration list for PBXNativeTarget "FramehallApp" */;
+			buildPhases = (
+				380C539FDC84259E31343146 /* Sources */,
+				AD4D5AA945A18E630D09145A /* Frameworks */,
+				C4F7712738325CB28409F279 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			fileSystemSynchronizedGroups = (
+				186EA15CDD182460EBC44A96 /* FramehallApp */,
+				EB1C64B685C62EAC333AE65C /* Shared */,
+			);
+			name = FramehallApp;
+			packageProductDependencies = (
+				AAF2B509F35E4F41435157DD /* FramehallKit */,
+				5B950365497A2BCA9249E12D /* FramehallUI */,
+			);
+			productName = FramehallApp;
+			productReference = F1CFC4984DF76E0667858691 /* FramehallApp.app */;
+			productType = "com.apple.product-type.application";
+		};
+		9D7482177461EA9E9BF8CD6D /* FramehallTV */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 8A2F1E1BAD9F5E295FB6DB48 /* Build configuration list for PBXNativeTarget "FramehallTV" */;
+			buildPhases = (
+				A13119BC110C92C828FCD81F /* Sources */,
+				6E111EE361BD0162A8D6A6E0 /* Frameworks */,
+				B5F1899D60AB016D9B7EFA83 /* Resources */,
+				BC4C9911225BD0645C7C2E40 /* Embed Foundation Extensions */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				336AEBB0CC9ED3F4EDAEB888 /* PBXTargetDependency */,
+			);
+			fileSystemSynchronizedGroups = (
+				FFA7C9B36736BADEC6AB2BB4 /* FramehallTV */,
+				EB1C64B685C62EAC333AE65C /* Shared */,
+			);
+			name = FramehallTV;
+			packageProductDependencies = (
+				A9F9D34498638A0FC43B8D9E /* FramehallKit */,
+				13207E25C9957B8B1B67B6AF /* FramehallUI */,
+			);
+			productName = FramehallTV;
+			productReference = 58C3C7987B54490C0B9CCF13 /* FramehallTV.app */;
+			productType = "com.apple.product-type.application";
+		};
+		71F9D70EB9894C617EBEF6A9 /* FramehallAppUITests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = C50EE54E7DF0E87069F03606 /* Build configuration list for PBXNativeTarget "FramehallAppUITests" */;
+			buildPhases = (
+				C19772A805F82E1C0C936983 /* Sources */,
+				F64E5FB9049F8021BB4D98EB /* Frameworks */,
+				A2344E0E882EE4EA5D2D842B /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				33017F57C04315516FA2D64C /* PBXTargetDependency */,
+			);
+			fileSystemSynchronizedGroups = (
+				984A071FCB034C088B2B9512 /* FramehallAppUITests */,
+			);
+			name = FramehallAppUITests;
+			packageProductDependencies = (
+			);
+			productName = FramehallAppUITests;
+			productReference = 86765FE2C8702C2E42AE411B /* FramehallAppUITests.xctest */;
+			productType = "com.apple.product-type.bundle.ui-testing";
+		};
+		5C24FE2873C38DAE7931E84D /* FramehallTVUITests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = B6C42EF38D078B4EE5538898 /* Build configuration list for PBXNativeTarget "FramehallTVUITests" */;
+			buildPhases = (
+				FD3E5A95E5F7305315C0E50E /* Sources */,
+				5F213A1B8C8F625EA71E76A8 /* Frameworks */,
+				22D640A9F77D6BF18759302D /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				066BCE18D7F9D01D43101A44 /* PBXTargetDependency */,
+			);
+			fileSystemSynchronizedGroups = (
+				1BEAFCFB039BAAB2623F0696 /* FramehallTVUITests */,
+			);
+			name = FramehallTVUITests;
+			packageProductDependencies = (
+			);
+			productName = FramehallTVUITests;
+			productReference = 6EBAA902DE3D4101B85E5EFC /* FramehallTVUITests.xctest */;
+			productType = "com.apple.product-type.bundle.ui-testing";
+		};
+		5E9580A31F5AF207E4EABA41 /* FramehallTopShelf */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = DC9BDF20A417995997F8E0B3 /* Build configuration list for PBXNativeTarget "FramehallTopShelf" */;
+			buildPhases = (
+				2A4CE7A9B73CE1933F1D173F /* Sources */,
+				7433144D568AEA3F3D32658F /* Frameworks */,
+				8F84CCB47B46263A671B307D /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			fileSystemSynchronizedGroups = (
+				7A084D724C0B70C7B0AFF156 /* FramehallTopShelf */,
+			);
+			name = FramehallTopShelf;
+			packageProductDependencies = (
+				E757B67BE668E5FC22BF927A /* FramehallKit */,
+			);
+			productName = FramehallTopShelf;
+			productReference = C1CD22099053D7D72A917FB4 /* FramehallTopShelf.appex */;
+			productType = "com.apple.product-type.app-extension";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		ED8EC684FA047A270E63348E /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = 1;
+				LastSwiftUpdateCheck = 2720;
+				LastUpgradeCheck = 2720;
+				TargetAttributes = {
+					563A32F84998BD02194D7070 = {
+						CreatedOnToolsVersion = 27.2;
+					};
+					9D7482177461EA9E9BF8CD6D = {
+						CreatedOnToolsVersion = 27.2;
+					};
+					71F9D70EB9894C617EBEF6A9 = {
+						CreatedOnToolsVersion = 27.2;
+						TestTargetID = 563A32F84998BD02194D7070;
+					};
+					5C24FE2873C38DAE7931E84D = {
+						CreatedOnToolsVersion = 27.2;
+						TestTargetID = 9D7482177461EA9E9BF8CD6D;
+					};
+					5E9580A31F5AF207E4EABA41 = {
+						CreatedOnToolsVersion = 27.2;
+					};
+				};
+			};
+			buildConfigurationList = C04D2EE385A82650C30EBBAC /* Build configuration list for PBXProject "Framehall" */;
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				en,
+				Base,
+			);
+			mainGroup = 417D0A43E9950A49A7E2C972;
+			minimizedProjectReferenceProxies = 1;
+			packageReferences = (
+				6A26D673366BE0270610717C /* XCLocalSwiftPackageReference "FramehallKit" */,
+			);
+			preferredProjectObjectVersion = 77;
+			productRefGroup = 385846FBE8DF25522986217D /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				563A32F84998BD02194D7070 /* FramehallApp */,
+				9D7482177461EA9E9BF8CD6D /* FramehallTV */,
+				71F9D70EB9894C617EBEF6A9 /* FramehallAppUITests */,
+				5C24FE2873C38DAE7931E84D /* FramehallTVUITests */,
+				5E9580A31F5AF207E4EABA41 /* FramehallTopShelf */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		C4F7712738325CB28409F279 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		B5F1899D60AB016D9B7EFA83 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		A2344E0E882EE4EA5D2D842B /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		22D640A9F77D6BF18759302D /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		8F84CCB47B46263A671B307D /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
+
+/* Begin PBXSourcesBuildPhase section */
+		380C539FDC84259E31343146 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		A13119BC110C92C828FCD81F /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		C19772A805F82E1C0C936983 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		FD3E5A95E5F7305315C0E50E /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		2A4CE7A9B73CE1933F1D173F /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin PBXTargetDependency section */
+		33017F57C04315516FA2D64C /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 563A32F84998BD02194D7070 /* FramehallApp */;
+			targetProxy = 5F602B9B961FCDF5A173F8EF /* PBXContainerItemProxy */;
+		};
+		066BCE18D7F9D01D43101A44 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 9D7482177461EA9E9BF8CD6D /* FramehallTV */;
+			targetProxy = 1CE27242116BB71F325F05CC /* PBXContainerItemProxy */;
+		};
+		336AEBB0CC9ED3F4EDAEB888 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 5E9580A31F5AF207E4EABA41 /* FramehallTopShelf */;
+			targetProxy = 8E8D5F59D681CA1F7A0E986B /* PBXContainerItemProxy */;
+		};
+/* End PBXTargetDependency section */
+
+/* Begin XCBuildConfiguration section */
+		1497DC2ADC28BF8D69550EE2 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = 323FD85C5B8F880F6BD81390 /* Base.xcconfig */;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				ASSETCATALOG_COMPILER_GENERATE_SWIFT_ASSET_SYMBOL_EXTENSIONS = NO;
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				COPY_PHASE_STRIP = NO;
+				DEAD_CODE_STRIPPING = YES;
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				ENABLE_TESTABILITY = YES;
+				ENABLE_USER_SCRIPT_SANDBOXING = YES;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_OPTIMIZATION_LEVEL = 0;
+				GCC_PREPROCESSOR_DEFINITIONS = (
+					"DEBUG=1",
+					"$(inherited)",
+				);
+				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
+				LOCALIZATION_PREFERS_STRING_CATALOGS = YES;
+				ONLY_ACTIVE_ARCH = YES;
+				STRING_CATALOG_GENERATE_SYMBOLS = NO;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "DEBUG $(inherited)";
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				SWIFT_VERSION = 6.0;
+				TVOS_DEPLOYMENT_TARGET = 26.0;
+			};
+			name = Debug;
+		};
+		780C9D414FBF3FE032E19074 /* Release */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = 323FD85C5B8F880F6BD81390 /* Base.xcconfig */;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				ASSETCATALOG_COMPILER_GENERATE_SWIFT_ASSET_SYMBOL_EXTENSIONS = NO;
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				COPY_PHASE_STRIP = NO;
+				DEAD_CODE_STRIPPING = YES;
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				ENABLE_NS_ASSERTIONS = NO;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				ENABLE_USER_SCRIPT_SANDBOXING = YES;
+				GCC_NO_COMMON_BLOCKS = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
+				LOCALIZATION_PREFERS_STRING_CATALOGS = YES;
+				STRING_CATALOG_GENERATE_SYMBOLS = NO;
+				SWIFT_COMPILATION_MODE = wholemodule;
+				SWIFT_VERSION = 6.0;
+				TVOS_DEPLOYMENT_TARGET = 26.0;
+				VALIDATE_PRODUCT = YES;
+			};
+			name = Release;
+		};
+		C2FD5C5AFF923D496F5FCD61 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				ENABLE_PREVIEWS = YES;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = "Config/FramehallApp-Info.plist";
+				INFOPLIST_KEY_CFBundleDisplayName = FRAMEHALL;
+				INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO;
+				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.entertainment";
+				INFOPLIST_KEY_NSLocalNetworkUsageDescription = "FRAMEHALL connects to your media server when it runs on your local network.";
+				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
+				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
+				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad = "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
+				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone = "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
+				INFOPLIST_KEY_UIUserInterfaceStyle = Dark;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = "$(PRODUCT_BUNDLE_IDENTIFIER_BASE)";
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SUPPORTS_MACCATALYST = NO;
+				SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = NO;
+				SUPPORTS_XR_DESIGNED_FOR_IPHONE_IPAD = NO;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		08202F9D324B6CE541FB9737 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				ENABLE_PREVIEWS = YES;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = "Config/FramehallApp-Info.plist";
+				INFOPLIST_KEY_CFBundleDisplayName = FRAMEHALL;
+				INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO;
+				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.entertainment";
+				INFOPLIST_KEY_NSLocalNetworkUsageDescription = "FRAMEHALL connects to your media server when it runs on your local network.";
+				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
+				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
+				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad = "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
+				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone = "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
+				INFOPLIST_KEY_UIUserInterfaceStyle = Dark;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = "$(PRODUCT_BUNDLE_IDENTIFIER_BASE)";
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SUPPORTS_MACCATALYST = NO;
+				SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = NO;
+				SUPPORTS_XR_DESIGNED_FOR_IPHONE_IPAD = NO;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
+		61D654B0E92D06EB6D116F16 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = "App Icon & Top Shelf Image";
+				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				CODE_SIGN_ENTITLEMENTS = "$(FRAMEHALL_TV_ENTITLEMENTS)";
+				ENABLE_PREVIEWS = YES;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = "Config/FramehallTV-Info.plist";
+				INFOPLIST_KEY_CFBundleDisplayName = FRAMEHALL;
+				INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO;
+				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.entertainment";
+				INFOPLIST_KEY_NSLocalNetworkUsageDescription = "FRAMEHALL connects to your media server when it runs on your local network.";
+				INFOPLIST_KEY_UIUserInterfaceStyle = Dark;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = "$(PRODUCT_BUNDLE_IDENTIFIER_BASE)";
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = appletvos;
+				SUPPORTED_PLATFORMS = "appletvos appletvsimulator";
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				TARGETED_DEVICE_FAMILY = 3;
+			};
+			name = Debug;
+		};
+		8D528C7572E87882472470EF /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = "App Icon & Top Shelf Image";
+				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				CODE_SIGN_ENTITLEMENTS = "$(FRAMEHALL_TV_ENTITLEMENTS)";
+				ENABLE_PREVIEWS = YES;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = "Config/FramehallTV-Info.plist";
+				INFOPLIST_KEY_CFBundleDisplayName = FRAMEHALL;
+				INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO;
+				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.entertainment";
+				INFOPLIST_KEY_NSLocalNetworkUsageDescription = "FRAMEHALL connects to your media server when it runs on your local network.";
+				INFOPLIST_KEY_UIUserInterfaceStyle = Dark;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = "$(PRODUCT_BUNDLE_IDENTIFIER_BASE)";
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = appletvos;
+				SUPPORTED_PLATFORMS = "appletvos appletvsimulator";
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				TARGETED_DEVICE_FAMILY = 3;
+			};
+			name = Release;
+		};
+		EE3AE29F275DA01832685DF3 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				GENERATE_INFOPLIST_FILE = YES;
+				PRODUCT_BUNDLE_IDENTIFIER = "$(PRODUCT_BUNDLE_IDENTIFIER_BASE).uitests";
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SWIFT_EMIT_LOC_STRINGS = NO;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_TARGET_NAME = FramehallApp;
+			};
+			name = Debug;
+		};
+		924F264270C44DEA474469F0 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				GENERATE_INFOPLIST_FILE = YES;
+				PRODUCT_BUNDLE_IDENTIFIER = "$(PRODUCT_BUNDLE_IDENTIFIER_BASE).uitests";
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SWIFT_EMIT_LOC_STRINGS = NO;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_TARGET_NAME = FramehallApp;
+			};
+			name = Release;
+		};
+		1AD53A7FB1266051AF49537C /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				GENERATE_INFOPLIST_FILE = YES;
+				PRODUCT_BUNDLE_IDENTIFIER = "$(PRODUCT_BUNDLE_IDENTIFIER_BASE).tv-uitests";
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = appletvos;
+				SUPPORTED_PLATFORMS = "appletvos appletvsimulator";
+				SWIFT_EMIT_LOC_STRINGS = NO;
+				TARGETED_DEVICE_FAMILY = 3;
+				TEST_TARGET_NAME = FramehallTV;
+			};
+			name = Debug;
+		};
+		6DE37E34401EB242187677D5 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				GENERATE_INFOPLIST_FILE = YES;
+				PRODUCT_BUNDLE_IDENTIFIER = "$(PRODUCT_BUNDLE_IDENTIFIER_BASE).tv-uitests";
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = appletvos;
+				SUPPORTED_PLATFORMS = "appletvos appletvsimulator";
+				SWIFT_EMIT_LOC_STRINGS = NO;
+				TARGETED_DEVICE_FAMILY = 3;
+				TEST_TARGET_NAME = FramehallTV;
+			};
+			name = Release;
+		};
+		14F11F6C93A118589A1B1B99 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_ENTITLEMENTS = "$(FRAMEHALL_TOP_SHELF_ENTITLEMENTS)";
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = "Config/FramehallTopShelf-Info.plist";
+				INFOPLIST_KEY_CFBundleDisplayName = FRAMEHALL;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = "$(PRODUCT_BUNDLE_IDENTIFIER_BASE).topshelf";
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = appletvos;
+				SKIP_INSTALL = YES;
+				SUPPORTED_PLATFORMS = "appletvos appletvsimulator";
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				TARGETED_DEVICE_FAMILY = 3;
+			};
+			name = Debug;
+		};
+		1AFCB40571966E613F48DC46 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_ENTITLEMENTS = "$(FRAMEHALL_TOP_SHELF_ENTITLEMENTS)";
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = "Config/FramehallTopShelf-Info.plist";
+				INFOPLIST_KEY_CFBundleDisplayName = FRAMEHALL;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = "$(PRODUCT_BUNDLE_IDENTIFIER_BASE).topshelf";
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = appletvos;
+				SKIP_INSTALL = YES;
+				SUPPORTED_PLATFORMS = "appletvos appletvsimulator";
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				TARGETED_DEVICE_FAMILY = 3;
+			};
+			name = Release;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		C04D2EE385A82650C30EBBAC /* Build configuration list for PBXProject "Framehall" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				1497DC2ADC28BF8D69550EE2 /* Debug */,
+				780C9D414FBF3FE032E19074 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		FAB2C6BDC98AD6E1C83EFDC9 /* Build configuration list for PBXNativeTarget "FramehallApp" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				C2FD5C5AFF923D496F5FCD61 /* Debug */,
+				08202F9D324B6CE541FB9737 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		8A2F1E1BAD9F5E295FB6DB48 /* Build configuration list for PBXNativeTarget "FramehallTV" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				61D654B0E92D06EB6D116F16 /* Debug */,
+				8D528C7572E87882472470EF /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		C50EE54E7DF0E87069F03606 /* Build configuration list for PBXNativeTarget "FramehallAppUITests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				EE3AE29F275DA01832685DF3 /* Debug */,
+				924F264270C44DEA474469F0 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		B6C42EF38D078B4EE5538898 /* Build configuration list for PBXNativeTarget "FramehallTVUITests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				1AD53A7FB1266051AF49537C /* Debug */,
+				6DE37E34401EB242187677D5 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		DC9BDF20A417995997F8E0B3 /* Build configuration list for PBXNativeTarget "FramehallTopShelf" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				14F11F6C93A118589A1B1B99 /* Debug */,
+				1AFCB40571966E613F48DC46 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+/* End XCConfigurationList section */
+
+/* Begin XCLocalSwiftPackageReference section */
+		6A26D673366BE0270610717C /* XCLocalSwiftPackageReference "FramehallKit" */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = FramehallKit;
+		};
+/* End XCLocalSwiftPackageReference section */
+
+/* Begin XCSwiftPackageProductDependency section */
+		AAF2B509F35E4F41435157DD /* FramehallKit */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 6A26D673366BE0270610717C /* XCLocalSwiftPackageReference "FramehallKit" */;
+			productName = FramehallKit;
+		};
+		5B950365497A2BCA9249E12D /* FramehallUI */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 6A26D673366BE0270610717C /* XCLocalSwiftPackageReference "FramehallKit" */;
+			productName = FramehallUI;
+		};
+		A9F9D34498638A0FC43B8D9E /* FramehallKit */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 6A26D673366BE0270610717C /* XCLocalSwiftPackageReference "FramehallKit" */;
+			productName = FramehallKit;
+		};
+		13207E25C9957B8B1B67B6AF /* FramehallUI */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 6A26D673366BE0270610717C /* XCLocalSwiftPackageReference "FramehallKit" */;
+			productName = FramehallUI;
+		};
+		E757B67BE668E5FC22BF927A /* FramehallKit */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 6A26D673366BE0270610717C /* XCLocalSwiftPackageReference "FramehallKit" */;
+			productName = FramehallKit;
+		};
+/* End XCSwiftPackageProductDependency section */
+	};
+	rootObject = ED8EC684FA047A270E63348E /* Project object */;
+}
