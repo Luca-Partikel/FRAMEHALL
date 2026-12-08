@@ -16,7 +16,9 @@
 #
 # Usage: deploy/tests/compose-stack-test.sh
 # Needs: docker with the compose plugin, curl, openssl, python3, root or sudo (the
-# data root is owned by the container users). Removes everything it created.
+# data root is owned by root and the container users; as another user, every
+# step inside it and every docker command runs under sudo, so membership in the
+# docker group is not needed). Removes everything it created.
 set -eu
 
 repo=$(cd "$(dirname "$0")/../.." && pwd)
@@ -37,7 +39,7 @@ free_port() {
 if [ -z "${FRAMEHALL_IMAGE:-}" ]; then
     FRAMEHALL_IMAGE=framehall-core:stack-test
     log "building $FRAMEHALL_IMAGE from core/Dockerfile"
-    docker build --tag "$FRAMEHALL_IMAGE" "$repo/core"
+    $sudo docker build --tag "$FRAMEHALL_IMAGE" "$repo/core"
 fi
 
 root=$(mktemp -d)
@@ -45,8 +47,13 @@ chmod 0755 "$root"
 compose_dir="$root/config/compose"
 
 # Like an administrator: run Compose inside the project directory, where it
-# reads .env and the COMPOSE_FILE list.
-compose() { (cd "$compose_dir" && $sudo docker compose -p "$project" "$@"); }
+# reads .env and the COMPOSE_FILE list. config/compose is root's (mode 0750),
+# so the change of directory runs under sudo too when the test is not root.
+compose() {
+    # shellcheck disable=SC2016 # $1 and $@ belong to the inner shell
+    $sudo sh -c 'cd "$1" && shift && exec docker compose "$@"' compose \
+        "$compose_dir" -p "$project" "$@"
+}
 
 cleanup() {
     status=$?
@@ -105,7 +112,7 @@ psql() { compose exec -T postgres psql -U framehall -d framehall -tAc "$1"; }
 # check_hardening SERVICE UID
 check_hardening() {
     container=$(compose ps --quiet "$1")
-    hardening=$(docker inspect --format \
+    hardening=$($sudo docker inspect --format \
         '{{.Config.User}} {{.HostConfig.ReadonlyRootfs}} {{.HostConfig.CapDrop}} {{.HostConfig.CapAdd}} {{.HostConfig.SecurityOpt}}' \
         "$container")
     printf '%-9s %s\n' "$1:" "$hardening"
@@ -118,7 +125,7 @@ check_hardening() {
 
 # check_unpublished SERVICE
 check_unpublished() {
-    ports=$(docker inspect --format '{{json .NetworkSettings.Ports}}' "$(compose ps --quiet "$1")")
+    ports=$($sudo docker inspect --format '{{json .NetworkSettings.Ports}}' "$(compose ps --quiet "$1")")
     case $ports in
         *HostPort*) fail "$1 publishes a port: $ports" ;;
     esac
@@ -133,7 +140,7 @@ compose config --quiet
 log "direct mode: starting the stack"
 compose up --detach --wait --wait-timeout 180
 
-[ "$(docker inspect --format '{{.State.ExitCode}}' "$(compose ps --all --quiet migrate)")" = 0 ] \
+[ "$($sudo docker inspect --format '{{.State.ExitCode}}' "$(compose ps --all --quiet migrate)")" = 0 ] \
     || fail "the migrate service did not exit with 0"
 check_ready "http://127.0.0.1:$core_port"
 
@@ -198,7 +205,7 @@ log "checking that X-Forwarded-For from a client is not trusted"
 probe="probe-$$-$(od -An -N4 -tx1 /dev/urandom | tr -d ' \n')"
 curl --fail --silent --show-error --max-time 10 --noproxy '*' --cacert "$ca" --output /dev/null \
     --header 'X-Forwarded-For: 203.0.113.7' "https://127.0.0.1:$https_port/health/live?$probe"
-caddy_ip=$(docker inspect --format '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' \
+caddy_ip=$($sudo docker inspect --format '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' \
     "$(compose ps --quiet caddy)")
 access=$(compose logs --no-color --no-log-prefix core | grep -F "$probe" || true)
 printf '%s\n' "$access"
