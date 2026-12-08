@@ -6,8 +6,8 @@ Python server and worker of FRAMEHALL (package `framehall`). Architecture:
 ## Status
 
 Foundation skeleton plus the database foundation (WP-B1), authentication
-(WP-B2), user administration (WP-B3) and the job framework (WP-B5). It
-contains:
+(WP-B2), user administration (WP-B3), profiles (WP-B4) and the job framework
+(WP-B5). It contains:
 
 - settings from `FRAMEHALL_*` environment variables (with `*_FILE` variants for secrets)
 - structured JSON logging with redaction of sensitive fields
@@ -26,13 +26,15 @@ contains:
 - user administration with roles and permissions, password change,
   temporary passwords, re-authentication for sensitive operations and the
   account recovery command (WP-B3)
+- profiles with PINs, profile selection per session, child profiles and the
+  content restriction helper every content query uses (WP-B4)
 - the persistent job framework (WP-B5): `jobs` and `job_events` tables,
   `framehall.jobs` (typed job types, scheduling, cancel, pause, resume,
   progress) and the worker with leases, retries and per-queue concurrency
 - a test suite that runs against real PostgreSQL and Redis
 
-It does **not** yet contain profile endpoints, job endpoints, events or any
-media functionality. Those are the Backend, Media Engine and Source
+It does **not** yet contain job endpoints, events or any media
+functionality. Those are the Backend, Media Engine and Source
 Manager work packages in [`docs/TASKS.md`](../docs/TASKS.md).
 
 ## Development setup
@@ -122,6 +124,11 @@ still open.
 
 `uv run framehall check-config` prints the effective settings with
 credentials masked.
+
+The first profile PIN creates `$FRAMEHALL_CONFIG_DIR/pin-pepper` (mode
+0600), a random server secret that PIN hashes depend on. Back it up with the
+configuration: without it every PIN stops working (profiles stay usable once
+a new PIN is set).
 
 ## Account recovery
 

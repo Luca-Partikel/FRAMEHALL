@@ -82,7 +82,7 @@ are kept in Redis; when Redis is unreachable, the limited endpoints answer
 | `POST /api/v1/auth/refresh` | 60 per client address per minute |
 | `POST /api/v1/setup` | 10 per client address per 15 minutes |
 | `POST /api/v1/auth/password`, `POST /api/v1/auth/reauthenticate` | 5 wrong passwords per account per 15 minutes, both endpoints together |
-| PIN entry | Planned with WP-B4 |
+| `POST /api/v1/profiles/{profile_id}/select` | 5 wrong PINs per profile and session per 15 minutes (`429`); 10 wrong PINs per profile within 24 hours lock the profile until the account password is entered again (`423 profile_locked`) |
 
 The client address is the TCP peer, or the forwarded address when the
 request came through a proxy listed in `FRAMEHALL_TRUSTED_PROXIES`. IPv6
@@ -176,8 +176,13 @@ every request, so a role change applies to running sessions at once.
 | `users.read`: list and read accounts | yes | yes | no | no |
 | `users.manage`: create, change, disable, delete accounts | yes | USER and CHILD accounts | no | no |
 | `sessions.manage`: list and sign out other accounts' sessions | yes | of USER and CHILD accounts | no | no |
+| `profiles.manage`: create, rename and delete own profiles, set their PINs | yes | yes | yes | no |
+| `profiles.restrict`: set `is_child` and `max_age_rating`; manage other accounts' profiles | yes | of USER and CHILD accounts | no | no |
 
 Only a SUPERADMIN creates, changes or assigns SUPERADMIN and ADMIN accounts.
+No permission applies while the session's active profile is a child
+profile: those requests answer `403 child_profile_active` until the session
+switches profiles.
 Missing permissions answer `403 permission_denied`; a permission without
 authority over the target account answers `403 cannot_manage_user` or
 `403 role_not_assignable`. The authorisation matrix test in
@@ -210,7 +215,7 @@ Planned in WP-B6:
 ## Implemented endpoints
 
 Status: Core skeleton, first-run setup and authentication (WP-B2), users,
-roles and permissions (WP-B3). Endpoints marked "authenticated" need a valid
+roles and permissions (WP-B3), profiles (WP-B4). Endpoints marked "authenticated" need a valid
 access token (bearer header or cookie).
 
 ### `GET /health/live`
@@ -425,6 +430,79 @@ over the account.
 Signs out one session of the account. `204`; `404 session_not_found` when
 the session does not belong to that account or has ended.
 
+### Profiles (WP-B4)
+
+An account has one to 20 profiles. The active profile belongs to the
+session: it decides the content restriction of every content request
+(AZ-5), and a CHILD account without one sees only content rated 0. Profile
+objects look like this (`active` is true for the requesting session's
+profile; `pin_locked` after 10 wrong PINs within 24 hours):
+
+```json
+{
+  "id": "...", "user_id": "...", "display_name": "Kids", "is_child": true,
+  "max_age_rating": 6, "language": "de", "has_pin": false, "pin_locked": false,
+  "active": false, "created_at": "...", "updated_at": "..."
+}
+```
+
+Rules (AUTH_REQUIREMENTS AZ-4):
+
+- `is_child` and `max_age_rating` are set only by ADMIN and SUPERADMIN
+  (`profiles.restrict`); the change is audited with old and new values. A
+  child profile needs a `max_age_rating`. Every profile of a CHILD account
+  is a child profile (rated 0 unless an administrator chose a limit), also
+  after a role change to CHILD.
+- While a child profile is active, the session manages no profiles and
+  uses no other permission (`403 child_profile_active`); it can only switch
+  profiles.
+- A profile of another account answers `404 profile_not_found` to callers
+  without `profiles.restrict`.
+
+#### `GET /api/v1/profiles`
+
+The profiles of the signed-in account, as one page. Any signed-in account.
+
+#### `POST /api/v1/profiles`
+
+Body: `display_name`, optional `language` (BCP 47), `is_child`,
+`max_age_rating`. `201` with the profile. `profiles.manage`; the last two
+need `profiles.restrict`. Errors: `409 profile_name_taken`,
+`409 too_many_profiles`, `422 invalid_restriction`.
+
+#### `PATCH /api/v1/profiles/{profile_id}`
+
+Any of `display_name`, `language` (`null` clears it), `is_child`,
+`max_age_rating` (`null` removes the limit of a profile that is not a child
+profile). `200` with the profile. Errors as above, plus
+`403 cannot_manage_user` for profiles of accounts the caller's role cannot
+manage.
+
+#### `DELETE /api/v1/profiles/{profile_id}`
+
+`204`. Sessions that used it have no active profile afterwards.
+`409 last_profile` for the only profile of an account.
+
+#### `PUT /api/v1/profiles/{profile_id}/pin`, `DELETE /api/v1/profiles/{profile_id}/pin`
+
+Body of `PUT`: `pin`, 4 to 8 digits (`422` otherwise). Sets or removes the
+PIN and lifts a PIN lock; `204`. Needs a recent password entry
+(`403 reauthentication_required`). The PIN only selects a profile inside a
+signed-in session; it is not a sign-in factor.
+
+#### `POST /api/v1/profiles/{profile_id}/select`
+
+Body: `pin` when the profile has one and is not already active. Makes the
+profile the session's active profile; `200` with the profile. Only own
+profiles; CHILD accounts select only child profiles. Errors:
+`403 pin_required`, `403 invalid_pin`, `403 profile_not_allowed`,
+`423 profile_locked`, `429 rate_limited` (see rate limits).
+
+#### `GET /api/v1/users/{user_id}/profiles`, `POST /api/v1/users/{user_id}/profiles`
+
+The profiles of an account, and a new profile for it (same body as
+`POST /profiles`). `profiles.restrict` and authority over the account.
+
 ### Account recovery
 
 When nobody who could reset a password can sign in, the host command
@@ -452,15 +530,25 @@ endpoint; shell access to the server is the authorisation).
 | 403 | `invalid_current_password` | The password entered in the session is wrong |
 | 403 | `reauthentication_required` | Confirm the password first (`POST /auth/reauthenticate`) |
 | 403 | `password_change_required` | The password is temporary: change it first |
+| 403 | `child_profile_active` | No permission applies while a child profile is active: switch profiles first |
+| 403 | `profile_not_allowed` | CHILD accounts select only child profiles |
+| 403 | `pin_required` | The profile has a PIN |
+| 403 | `invalid_pin` | Wrong PIN |
 | 404 | `user_not_found` | No such account |
 | 404 | `session_not_found` | No such active session for this account |
+| 404 | `profile_not_found` | No such profile, or one of another account |
 | 409 | `refresh_token_rotated` | Refresh raced with another request; retry with the newest token |
 | 409 | `setup_completed` | The server is already set up |
 | 409 | `username_taken` | Another account has this username |
 | 409 | `last_superadmin` | The change would leave no active SUPERADMIN |
 | 409 | `own_account` | Disabling one's own account or resetting one's own password through `/users` |
 | 409 | `cannot_delete_self` | Deleting one's own account |
+| 409 | `profile_name_taken` | The account already has a profile with this name |
+| 409 | `too_many_profiles` | The account has 20 profiles |
+| 409 | `last_profile` | An account keeps at least one profile |
 | 422 | `weak_password` | The password breaks the password policy |
+| 422 | `invalid_restriction` | A child profile needs a `max_age_rating`; profiles of CHILD accounts are child profiles |
+| 423 | `profile_locked` | 10 wrong PINs within 24 hours: enter the account password (sign in again or `POST /auth/reauthenticate`) |
 | 429 | `rate_limited` | See rate limits |
 | 503 | `rate_limiter_unavailable` | Redis unreachable |
 | 503 | `server_busy` | Too many password checks waiting; retry after `Retry-After` seconds |
@@ -473,8 +561,7 @@ Work package ids refer to [TASKS.md](TASKS.md).
 
 | Area | Work package |
 | --- | --- |
-| Profiles, PINs, profile selection, child restrictions | B4 |
-| Jobs (status, cancellation): the job framework is in place; the endpoints follow once B3 permissions are on `main` | B5 |
+| Jobs (status, cancellation): the job framework is in place; the endpoints follow | B5 |
 | Events WebSocket | B6 |
 | Server settings, audit log, diagnostics | B7 |
 | OpenAPI export | B8 |
