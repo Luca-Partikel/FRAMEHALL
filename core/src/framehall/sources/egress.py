@@ -71,6 +71,8 @@ DEFAULT_HEAD_TIMEOUT: Final = 10.0
 DEFAULT_CONNECT_TIMEOUT: Final = 10.0
 DEFAULT_IDLE_TIMEOUT: Final = 60.0
 HEALTH_PATH: Final = "/healthz"
+MAX_HEALTH_CHECKS: Final = 2
+"""Health checks from loopback peers outside the client networks, at a time."""
 GATEWAY_PORTS: Final = frozenset({80, 443})
 """The only ports the egress gateway connects to."""
 _CHUNK: Final = 64 * 1024
@@ -256,8 +258,10 @@ class EgressProxy:
     connection through the egress gateway (module documentation).
 
     The gateway uses the remaining options: ``host`` and ``port`` to listen
-    on, no password, ``clients`` (only peers in these networks are served;
-    loopback peers may also ask for ``GET /healthz``) and
+    on, no password, ``clients`` (only peers in these networks are served,
+    and they alone count against ``max_connections``; other peers are
+    disconnected without a reply, except loopback peers asking for
+    ``GET /healthz``) and
     ``refuse_mapped`` (no IPv4-mapped IPv6 destinations).
     """
 
@@ -297,6 +301,7 @@ class EgressProxy:
         self._server: asyncio.Server | None = None
         self._port: int | None = None
         self._active = 0
+        self._health_checks = 0
         self._tasks: set[asyncio.Task[None]] = set()
         self.stats = EgressStats()
 
@@ -350,12 +355,16 @@ class EgressProxy:
         if task is not None:
             self._tasks.add(task)
         try:
+            peer = self._peer(writer)
+            if not self._admitted(peer):
+                await self._outsider(reader, writer, peer)
+                return
             if self._active >= self._max_connections:
                 await self._refuse(writer, _RefusedError(EgressRefusal.BUSY))
                 return
             self._active += 1
             try:
-                await self._serve(reader, writer)
+                await self._serve(reader, writer, peer)
             except Exception as error:  # one broken connection must not end the proxy
                 log.warning("source_egress_error", error=type(error).__name__)
             finally:
@@ -392,8 +401,34 @@ class EgressProxy:
         with contextlib.suppress(ConnectionError):
             await writer.drain()
 
-    async def _serve(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
-        peer = self._peer(writer)
+    async def _outsider(
+        self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter, peer: IPAddress | None
+    ) -> None:
+        """A peer outside the client networks (review GW-1).
+
+        Nothing is read from it and it holds none of the clients' connection
+        slots: the connection is closed at once. Only the gateway's own
+        health check over loopback is answered, a few at a time.
+        """
+        if peer is None or not peer.is_loopback or self._health_checks >= MAX_HEALTH_CHECKS:
+            self._count_refusal(_RefusedError(EgressRefusal.CLIENT))
+            return
+        self._health_checks += 1
+        try:
+            request = await self._read_request(reader)
+            if request.target != HEALTH_PATH:
+                raise _RefusedError(EgressRefusal.CLIENT)
+            await self._health(request, writer)
+        except _RefusedError as refused:
+            await self._refuse(writer, refused)
+        except (ConnectionError, asyncio.IncompleteReadError):
+            return
+        finally:
+            self._health_checks -= 1
+
+    async def _serve(
+        self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter, peer: IPAddress | None
+    ) -> None:
         try:
             request = await self._read_request(reader)
             if (
@@ -404,8 +439,6 @@ class EgressProxy:
             ):
                 await self._health(request, writer)
                 return
-            if not self._admitted(peer):
-                raise _RefusedError(EgressRefusal.CLIENT)
             self._authenticate(request)
             tunnel = request.method == "CONNECT"
             if tunnel:
@@ -536,15 +569,18 @@ class EgressProxy:
                 continue
         raise _RefusedError(EgressRefusal.UNREACHABLE)
 
-    async def _refuse(self, writer: asyncio.StreamWriter, refused: _RefusedError) -> None:
+    def _count_refusal(self, refused: _RefusedError) -> None:
         self.stats.refused += 1
         self.stats.last_refusal = refused.detail or refused.refusal.value
-        status, phrase = _STATUS[refused.refusal]
         log.info(
             "source_egress_refused",
             reason=refused.refusal.value,
             detail=refused.detail or None,
         )
+
+    async def _refuse(self, writer: asyncio.StreamWriter, refused: _RefusedError) -> None:
+        self._count_refusal(refused)
+        status, phrase = _STATUS[refused.refusal]
         lines = [
             f"HTTP/1.1 {status} {phrase}",
             f"X-Framehall-Refusal: {refused.detail or refused.refusal.value}",

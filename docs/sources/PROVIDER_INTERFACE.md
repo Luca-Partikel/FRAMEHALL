@@ -315,9 +315,10 @@ internet.
 
 - The gateway is `EgressProxy` listening on its internal network, without
   a password (it holds no secrets, mounts nothing and has no database), and
-  serving only the client networks given with `--clients`
-  (`client_not_allowed` otherwise). `0.0.0.0/0` and `::/0` are refused as
-  client networks.
+  serving only the client networks given with `--clients`. Other peers are
+  disconnected at once, before anything is read, and hold none of the
+  clients' connection slots (review GW-1; logged as `client_not_allowed`).
+  `0.0.0.0/0` and `::/0` are refused as client networks.
 - It resolves every name itself and connects only to public addresses on
   ports 80 and 443 (`gateway_policy`): loopback, private, link-local,
   shared (CGNAT), multicast, unique local, reserved and documentation
@@ -332,7 +333,8 @@ internet.
   to the tool. `SafeHttpClient` uses the gateway as its proxy (above), and
   `ProviderRegistry.accept_url` skips its DNS check.
 - Health check: `python -m framehall.sources.gateway --check` asks
-  `GET /healthz` over loopback; only the gateway answers it.
+  `GET /healthz` over loopback; only the gateway answers it, two such
+  checks at a time from outside the client networks.
 - Logs name the refusal reason, never the host or URL. Up to 128
   connections at a time (`--max-connections`).
 

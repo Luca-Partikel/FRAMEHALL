@@ -29,7 +29,12 @@ from framehall.sources import (
     validate_url,
 )
 from framehall.sources.downloads.retry import classify
-from framehall.sources.egress import EgressProxy, EgressStats, GatewayAddress
+from framehall.sources.egress import (
+    MAX_HEALTH_CHECKS,
+    EgressProxy,
+    EgressStats,
+    GatewayAddress,
+)
 from framehall.sources.gateway import (
     check,
     create_gateway,
@@ -199,6 +204,109 @@ async def test_only_listed_clients_are_served(resolver: FakeResolver, internet: 
     # The container's own health check asks over loopback.
     assert health.startswith("HTTP/1.1 200 ")
     assert health.endswith("\r\n\r\nok\n")
+
+
+type Peers = dict[int, ipaddress.IPv4Address | ipaddress.IPv6Address]
+
+
+def pretend_peers(gateway: EgressProxy, monkeypatch: pytest.MonkeyPatch) -> Peers:
+    """Every test peer is on loopback: let the gateway see some by another address.
+
+    Keyed by the client's port; connections made with ``connect_as``.
+    """
+    peers: Peers = {}
+    real = gateway._peer
+
+    def peer(writer: asyncio.StreamWriter) -> ipaddress.IPv4Address | ipaddress.IPv6Address | None:
+        return peers.get(writer.get_extra_info("peername")[1]) or real(writer)
+
+    monkeypatch.setattr(gateway, "_peer", peer)
+    return peers
+
+
+async def connect_as(
+    gateway: EgressProxy, peers: Peers, address: str | None = None
+) -> tuple[asyncio.StreamReader, asyncio.StreamWriter]:
+    assert gateway.port is not None
+    sock = socket.socket()
+    sock.bind(("127.0.0.1", 0))
+    if address is not None:
+        peers[sock.getsockname()[1]] = ipaddress.ip_address(address)
+    sock.setblocking(False)
+    await asyncio.get_running_loop().sock_connect(sock, ("127.0.0.1", gateway.port))
+    return await asyncio.open_connection(sock=sock)
+
+
+async def closed_without_reply(reader: asyncio.StreamReader) -> bool:
+    try:
+        return await asyncio.wait_for(reader.read(), 5) == b""
+    except ConnectionResetError:  # the gateway closed with our request unread
+        return True
+
+
+async def test_outsiders_are_dropped_unread_and_hold_no_client_slot(
+    resolver: FakeResolver, internet: Internet, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """GW-1: peers outside the client networks cannot use up the clients' slots."""
+    async with create_gateway(
+        listen=GatewayAddress("127.0.0.1", 0),
+        clients=(ipaddress.ip_network("10.9.0.0/24"),),
+        rules=NetworkRules(),
+        resolver=resolver,
+        connector=internet.connect,
+        max_connections=1,
+    ) as gateway:
+        peers = pretend_peers(gateway, monkeypatch)
+        outsiders = [await connect_as(gateway, peers, "192.0.2.7") for _ in range(4)]
+        for _, writer in outsiders:
+            writer.write(b"CONNECT videos.example.com:443 HTTP/1.1\r\n")  # never finished
+            await writer.drain()
+        reader, writer = await connect_as(gateway, peers, "10.9.0.5")
+        writer.write(b"CONNECT videos.example.com:443 HTTP/1.1\r\nHost: x\r\n\r\n")
+        await writer.drain()
+        answer = await asyncio.wait_for(reader.readuntil(b"\r\n\r\n"), 5)
+        writer.close()
+        for outsider, _ in outsiders:
+            assert await closed_without_reply(outsider)
+        for _, outsider_writer in outsiders:
+            outsider_writer.close()
+    assert answer.startswith(b"HTTP/1.1 200 ")
+    assert internet.calls == [("93.184.215.14", 443)]
+    assert gateway.stats.refused == 4
+    assert gateway.stats.last_refusal == "client_not_allowed"
+
+
+async def test_health_checks_from_loopback_are_limited(
+    resolver: FakeResolver, internet: Internet, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async with create_gateway(
+        listen=GatewayAddress("127.0.0.1", 0),
+        clients=(ipaddress.ip_network("10.9.0.0/24"),),
+        rules=NetworkRules(),
+        resolver=resolver,
+        connector=internet.connect,
+        max_connections=1,
+    ) as gateway:
+        peers = pretend_peers(gateway, monkeypatch)
+        slow = [await connect_as(gateway, peers) for _ in range(MAX_HEALTH_CHECKS)]
+        for _, writer in slow:
+            writer.write(b"GET /healthz HTTP/1.1\r\n")  # never finished
+            await writer.drain()
+        await asyncio.sleep(0.1)
+        extra_reader, extra_writer = await connect_as(gateway, peers)
+        extra_writer.write(b"GET /healthz HTTP/1.1\r\nHost: x\r\n\r\n")
+        await extra_writer.drain()
+        dropped = await closed_without_reply(extra_reader)
+        extra_writer.close()
+        reader, writer = await connect_as(gateway, peers, "10.9.0.5")
+        writer.write(b"CONNECT videos.example.com:443 HTTP/1.1\r\nHost: x\r\n\r\n")
+        await writer.drain()
+        answer = await asyncio.wait_for(reader.readuntil(b"\r\n\r\n"), 5)
+        writer.close()
+        for _, slow_writer in slow:
+            slow_writer.close()
+    assert dropped
+    assert answer.startswith(b"HTTP/1.1 200 ")
 
 
 async def test_the_downloaders_proxy_has_no_health_path(
