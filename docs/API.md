@@ -714,7 +714,8 @@ signed-in account lists libraries; everything else needs `libraries.manage`.
   "language": "de",
   "item_count": 412,
   "scan": {"state": "idle", "job_id": "01a3...", "started_at": "...", "finished_at": "...", "error": null},
-  "roots": ["/srv/framehall/media/Filme"],
+  "roots": ["/srv/framehall/media/Filme", "/srv/framehall/nas/Filme"],
+  "root_problems": [{"path": "/srv/framehall/nas/Filme", "problem": "empty", "items": 37}],
   "created_at": "...",
   "updated_at": "..."
 }
@@ -722,6 +723,14 @@ signed-in account lists libraries; everything else needs `libraries.manage`.
 
 - `item_count` counts movies, shows, artists or videos the active profile
   may see. `roots` is `null` for callers without `libraries.manage`.
+- `root_problems` (`null` exactly when `roots` is): the roots the last scan
+  could not use, sorted by path; `[]` when every root was fine or before the
+  first scan. `problem` is `empty` (the folder is there but holds no media
+  files while the library still has entries from it, often a share that is
+  not mounted) or `unavailable` (missing, not a folder, a link or outside the
+  media folders). Both keep their entries. `items` counts the movies,
+  episodes, tracks and videos with a file in the root. Each scan writes it,
+  and the scan's end announces the library (`library.updated`).
 - `scan.state`: `idle`, `queued`, `running` or `failed`; `scan.error` is
   the error code of the last failed scan.
 - **Roots** must resolve, after symbolic links, to readable folders inside
@@ -739,11 +748,14 @@ signed-in account lists libraries; everything else needs `libraries.manage`.
 | `PATCH /api/v1/libraries/{library_id}` | `libraries.manage`; removing a root also needs the password confirmed within 10 minutes | `name`, `language`, `roots` (replaces them). Items of removed roots are removed from FRAMEHALL with their watch progress; added roots queue a scan |
 | `DELETE /api/v1/libraries/{library_id}` | `libraries.manage` and the password confirmed within 10 minutes | Removes its items, versions and watch progress; files are never touched. A queued or running scan is cancelled |
 | `POST /api/v1/libraries/{library_id}/scan?full=` | `libraries.manage` | `202 {"job_id"}`. One scan per library: while one is queued or running, the same job is returned; a running one then walks the library once more when it is done, so files added meanwhile are not missed. `full=true` analyses every file again |
+| `POST /api/v1/libraries/{library_id}/remove-empty-roots` | `libraries.manage` and the password confirmed within 10 minutes | `{roots: [path]}` (1 to 32 of the library's roots, as in `roots`) → `202 {"job_id"}` of a scan, shared as above. That scan job removes the entries of each of these roots that is reachable and still empty when it gets there; a root with files again, or one it cannot reach, keeps every entry. Only that job acts on the request: if it fails or ends before a root, the next scan keeps the root's entries, and the root shows up in `root_problems` again. Files are never touched. Audit entry `library.empty_roots_removal` |
 | `GET /api/v1/libraries/folders?path=&cursor=` | `libraries.manage` | Folder picker: `{"path", "parent", "folders": [{"name", "path"}], "next_cursor"}`. Without `path`, the media folders themselves. Folder names only, never files, at most 1,000 per page; hidden folders, links that leave the media folders and names that are not UTF-8 are left out |
 
 Errors: `404 library_not_found`, `409 library_name_taken` (names are unique
 ignoring case), `409 library_root_in_use`, `422 invalid_library_root`,
-`403 reauthentication_required` (delete, or a change that removes a root).
+`403 reauthentication_required` (delete, a change that removes a root, or
+removing the entries of empty roots), `422 not_a_library_root` (a path of
+`remove-empty-roots` is not a root of the library).
 
 **Scanning.** A scan (job type `library.scan`, queue `media`) walks every
 root, analyses new and changed files with the Media Engine and reads file
@@ -755,14 +767,17 @@ and every folder and `.nfo` file is checked again where it really is once it
 is open, so a folder swapped for a link in the meantime is skipped; FIFOs,
 sockets and devices are skipped; depth (32 folders), path length
 (4,096 bytes) and walk time are limited. A missing root, or an empty root
-that held files (an unmounted share), is skipped and keeps its items.
+that held files (an unmounted share), is skipped and keeps its items until
+an administrator removes them (`remove-empty-roots`); the scan records which
+(`root_problems`).
 Samples, trailers and other extras are not items. File names that are not
 valid UTF-8 are skipped. An `.nfo` file may set a missing age rating or raise
 one, never lower it (an episode's own `.nfo` may rate it above its show), and its `lockdata` does not lock the item: anyone who
 can write into a share can write an `.nfo`. Only an administrator's edit
 (`PATCH /items/{id}`) sets `metadata_state` to `manual`, after which scans
 leave the item's metadata alone. The job result counts `files`, `added`, `updated`,
-`removed`, `failed` (analysis), `skipped`, `unavailable_roots`, and
+`removed`, `failed` (analysis), `skipped`, `unavailable_roots`,
+`empty_roots` (kept), `emptied_roots` (entries removed on request), and
 `artwork_stored` / `artwork_removed` (images next to the files, below).
 
 **Images next to the files.** Every scan also takes artwork from image files

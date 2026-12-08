@@ -5,13 +5,13 @@ from __future__ import annotations
 import os
 import shutil
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
 import pytest
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
 from framehall.config import Settings
@@ -94,8 +94,14 @@ async def _library(
 
 
 async def _scan(
-    sessions: Sessions, settings: Settings, library_id: uuid.UUID, *, full: bool = False
+    sessions: Sessions,
+    settings: Settings,
+    library_id: uuid.UUID,
+    *,
+    full: bool = False,
+    marks: Sequence[str] = (),
 ) -> tuple[ScanResult, list[Progress]]:
+    """Run a scan; ``marks`` names roots marked for removal if empty for it."""
     progress: list[Progress] = []
 
     async def report(value: Progress) -> None:
@@ -115,9 +121,21 @@ async def _scan(
         job = await enqueue(db, SCAN, ScanPayload(library_id=library_id))
         await db.commit()
         context.job_id = job.id
+    for name in marks:
+        await _mark(sessions, library_id, name, job.id)
     result = await run_scan(ScanPayload(library_id=library_id, full=full), context)
     assert isinstance(result, ScanResult)
     return result, progress
+
+
+async def _mark(sessions: Sessions, library_id: uuid.UUID, name: str, job_id: uuid.UUID) -> None:
+    async with sessions() as db:
+        await db.execute(
+            update(LibraryRoot)
+            .where(LibraryRoot.library_id == library_id, LibraryRoot.path.endswith(f"/{name}"))
+            .values(remove_if_empty_job_id=job_id)
+        )
+        await db.commit()
 
 
 async def _items(sessions: Sessions, library_id: uuid.UUID) -> list[MediaItem]:
@@ -446,6 +464,19 @@ async def test_an_episode_keeps_its_own_higher_age_rating(
     assert own == 16
 
 
+async def _root_states(
+    sessions: Sessions, library_id: uuid.UUID
+) -> dict[str, tuple[str | None, bool]]:
+    """Each root's problem and whether it is still marked for removal."""
+    async with sessions() as db:
+        rows = await db.execute(
+            select(LibraryRoot.path, LibraryRoot.problem, LibraryRoot.remove_if_empty_job_id).where(
+                LibraryRoot.library_id == library_id
+            )
+        )
+        return {Path(path).name: (problem, mark is not None) for path, problem, mark in rows}
+
+
 async def test_an_unmounted_root_keeps_its_items(
     sessions: Sessions,
     settings: Settings,
@@ -457,19 +488,22 @@ async def test_an_unmounted_root_keeps_its_items(
     library_id = await _library(sessions, LibraryKind.MOVIES, root)
     await _scan(sessions, settings, library_id)
     assert len(await _items(sessions, library_id)) == 1
+    assert await _root_states(sessions, library_id) == {"NAS": (None, False)}
 
     # The share is not mounted: the mount point is an empty folder.
     hidden = media_dir / "unmounted"
     root.rename(hidden)
     root.mkdir()
     result, _ = await _scan(sessions, settings, library_id)
-    assert result.unavailable_roots == 1
+    assert (result.empty_roots, result.unavailable_roots, result.emptied_roots) == (1, 0, 0)
     assert len(await _items(sessions, library_id)) == 1
+    assert await _root_states(sessions, library_id) == {"NAS": ("empty", False)}
     # The folder is gone entirely.
     root.rmdir()
     result, _ = await _scan(sessions, settings, library_id)
-    assert result.unavailable_roots == 1
+    assert (result.empty_roots, result.unavailable_roots) == (0, 1)
     assert len(await _items(sessions, library_id)) == 1
+    assert await _root_states(sessions, library_id) == {"NAS": ("unavailable", False)}
     # A root that is no longer inside the media folders is not scanned either.
     hidden.rename(root)
     narrowed = settings.model_copy(update={"media_roots": [media_dir / "elsewhere"]})
@@ -477,6 +511,67 @@ async def test_an_unmounted_root_keeps_its_items(
     result, _ = await _scan(sessions, narrowed, library_id)
     assert result.unavailable_roots == 1
     assert len(await _items(sessions, library_id)) == 1
+    assert await _root_states(sessions, library_id) == {"NAS": ("unavailable", False)}
+    # Back again: the problem is cleared.
+    result, _ = await _scan(sessions, settings, library_id)
+    assert (result.empty_roots, result.unavailable_roots) == (0, 0)
+    assert await _root_states(sessions, library_id) == {"NAS": (None, False)}
+
+
+async def test_a_marked_empty_root_loses_its_entries_once(
+    sessions: Sessions,
+    settings: Settings,
+    media_dir: Path,
+    sample: Callable[[str, Path], Path],
+) -> None:
+    nas, local = media_dir / "NAS", media_dir / "Local"
+    sample("h264_aac_mp4", nas / "Alpha (2001).mp4")
+    sample("h264_aac_mp4", local / "Beta (2002).mp4")
+    library_id = await _library(sessions, LibraryKind.MOVIES, nas, local)
+    await _scan(sessions, settings, library_id)
+    assert [item.title for item in await _items(sessions, library_id)] == ["Alpha", "Beta"]
+
+    # An administrator confirmed the empty NAS folder for this scan: its entry goes.
+    (nas / "Alpha (2001).mp4").unlink()
+    result, _ = await _scan(sessions, settings, library_id)
+    assert result.empty_roots == 1
+    result, _ = await _scan(sessions, settings, library_id, marks=["NAS"])
+    assert (result.emptied_roots, result.empty_roots, result.removed) == (1, 0, 1)
+    assert [item.title for item in await _items(sessions, library_id)] == ["Beta"]
+    assert await _root_states(sessions, library_id) == {
+        "NAS": (None, False),
+        "Local": (None, False),
+    }
+
+    # A marked root that has files keeps them; the mark is used up.
+    result, _ = await _scan(sessions, settings, library_id, marks=["Local"])
+    assert (result.emptied_roots, result.removed) == (0, 0)
+    assert [item.title for item in await _items(sessions, library_id)] == ["Beta"]
+    assert await _root_states(sessions, library_id) == {
+        "NAS": (None, False),
+        "Local": (None, False),
+    }
+
+    # A marked root the scan cannot reach keeps everything.
+    local.rename(media_dir / "away")
+    result, _ = await _scan(sessions, settings, library_id, marks=["Local"])
+    assert (result.unavailable_roots, result.emptied_roots) == (1, 0)
+    assert await _root_states(sessions, library_id) == {
+        "NAS": (None, False),
+        "Local": ("unavailable", False),
+    }
+
+    # A mark left for another scan job (one that failed before this root) is
+    # cleared unused, even though the root is empty now.
+    local.mkdir()
+    await _mark(sessions, library_id, "Local", uuid.uuid4())
+    result, _ = await _scan(sessions, settings, library_id)
+    assert (result.empty_roots, result.emptied_roots) == (1, 0)
+    assert [item.title for item in await _items(sessions, library_id)] == ["Beta"]
+    assert await _root_states(sessions, library_id) == {
+        "NAS": (None, False),
+        "Local": ("empty", False),
+    }
 
 
 async def test_a_show_library_scan(

@@ -110,7 +110,8 @@ EXPECTED_COLUMNS = {
         "scan_started_at",
         "scan_finished_at",
         "updated_at",
-    ),
+    )
+    | _columns("library_roots", U, "problem", "remove_if_empty_job_id"),
     TRANSCODER_ROLE: _columns("jobs", U, *JOB_COLUMNS)
     | _columns("playback_sessions", U, "state", "ended_reason", "ended_at", "error_code")
     | _columns("playback_sessions", U, "video_encoder")

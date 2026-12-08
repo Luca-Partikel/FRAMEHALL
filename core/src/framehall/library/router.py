@@ -32,11 +32,13 @@ from framehall.library import service
 from framehall.library.models import Library
 from framehall.library.roots import FOLDER_PAGE_MAX, list_folders
 from framehall.library.schemas import (
+    EmptyRootsRemoval,
     FolderOut,
     FolderPageOut,
     LibraryCreate,
     LibraryOut,
     LibraryUpdate,
+    RootProblem,
     ScanAccepted,
 )
 from framehall.profiles.restrictions import restriction_for
@@ -71,6 +73,7 @@ async def _render(
     counts = await service.item_counts(db, restriction, ids)
     manager = has_permission(principal.role, Permission.LIBRARIES_MANAGE)
     paths = await service.root_paths(db, ids) if manager else {}
+    problems = await service.root_problems(db, ids) if manager else {}
     job_states = await service.scan_job_states(db, libraries)
     rendered = []
     for library in libraries:
@@ -78,6 +81,12 @@ async def _render(
             library,
             item_count=counts.get(library.id, 0),
             roots=paths.get(library.id, []) if manager else None,
+            root_problems=[
+                RootProblem(path=path, problem=problem, items=items)
+                for path, problem, items in problems.get(library.id, [])
+            ]
+            if manager
+            else None,
         )
         out.scan.state = service.effective_scan_state(library, job_states)
         rendered.append(out)
@@ -220,5 +229,30 @@ async def scan_library(
     full: bool = False,
 ) -> ScanAccepted:
     job = await service.start_scan(db, principal, library_id, full=full)
+    await _wake(db, request)
+    return ScanAccepted(job_id=job.id)
+
+
+@router.post(
+    "/{library_id}/remove-empty-roots",
+    status_code=status.HTTP_202_ACCEPTED,
+    summary="Remove the entries of empty roots",
+    description="For roots that `root_problems` lists as `empty`: queues a scan (or returns "
+    "the scan already queued or running, which walks the library once more) that removes "
+    "the entries of these roots if they are still empty then. A root with files again or "
+    "one the scan cannot reach keeps every entry; the request applies to the next scan of "
+    "each root only. Files are never touched. Needs the password confirmed within the last "
+    "10 minutes (`POST /api/v1/auth/reauthenticate`). 422 `not_a_library_root` when a path "
+    "is not a root of this library.",
+    responses=_problems(401, 403, 404, 422),
+)
+async def remove_empty_roots(
+    library_id: uuid.UUID,
+    body: EmptyRootsRemoval,
+    principal: LibrariesManager,
+    request: Request,
+    db: DbSession,
+) -> ScanAccepted:
+    job = await service.remove_empty_roots(db, principal, _origin(request), library_id, body.roots)
     await _wake(db, request)
     return ScanAccepted(job_id=job.id)

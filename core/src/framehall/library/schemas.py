@@ -13,6 +13,7 @@ from framehall.library.models import (
     MAX_PATH_LENGTH,
     Library,
     LibraryKind,
+    RootProblemKind,
     ScanState,
 )
 from framehall.profiles.models import LANGUAGE_MAX_LENGTH, LANGUAGE_PATTERN
@@ -55,6 +56,20 @@ class ScanOut(BaseModel):
     error: str | None = Field(description="Error code of the last failed scan.")
 
 
+class RootProblem(BaseModel):
+    path: str = Field(description="The library root, as in `roots`.")
+    problem: RootProblemKind = Field(
+        description="What the last scan of the root found. `empty`: the folder is there "
+        "but holds no media files, while the library still has entries from it (often a "
+        "share that is not mounted); the entries are kept. `unavailable`: the folder is "
+        "missing, not a folder, a link or outside the media folders; the entries are kept."
+    )
+    items: int = Field(
+        description="Movies, episodes, tracks and videos with a file in this root: what "
+        "removing the root's entries would take."
+    )
+
+
 class LibraryOut(BaseModel):
     id: uuid.UUID
     name: str
@@ -67,11 +82,23 @@ class LibraryOut(BaseModel):
     roots: list[str] | None = Field(
         description="Server folders; only for holders of `libraries.manage`, otherwise null."
     )
+    root_problems: list[RootProblem] | None = Field(
+        description="Roots the last scan could not use, sorted by path; empty when every "
+        "root was fine or before the first scan. Only for holders of `libraries.manage`, "
+        "otherwise null.",
+    )
     created_at: datetime
     updated_at: datetime
 
     @classmethod
-    def of(cls, library: Library, *, item_count: int, roots: list[str] | None) -> LibraryOut:
+    def of(
+        cls,
+        library: Library,
+        *,
+        item_count: int,
+        roots: list[str] | None,
+        root_problems: list[RootProblem] | None,
+    ) -> LibraryOut:
         return cls(
             id=library.id,
             name=library.name,
@@ -86,6 +113,7 @@ class LibraryOut(BaseModel):
                 error=library.scan_error,
             ),
             roots=roots,
+            root_problems=root_problems,
             created_at=library.created_at,
             updated_at=library.updated_at,
         )
@@ -119,6 +147,17 @@ class LibraryUpdate(BaseModel):
     @classmethod
     def _check_name(cls, value: str | None) -> str | None:
         return None if value is None else _no_control_characters(value)
+
+
+class EmptyRootsRemoval(BaseModel):
+    model_config = {"extra": "forbid"}
+
+    roots: list[RootPath] = Field(
+        min_length=1,
+        max_length=MAX_ROOTS_PER_LIBRARY,
+        description="Roots of the library, as in `roots`, whose entries go if the scan "
+        "finds the root empty.",
+    )
 
 
 class ScanAccepted(BaseModel):

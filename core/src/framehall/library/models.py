@@ -65,6 +65,15 @@ class ScanState(enum.StrEnum):
     FAILED = "failed"
 
 
+class RootProblemKind(enum.StrEnum):
+    """What the last scan found wrong with a library root."""
+
+    # Reachable, but no media files, while the library still has files of it.
+    EMPTY = "empty"
+    # Missing, not a folder, a link or outside the media folders.
+    UNAVAILABLE = "unavailable"
+
+
 class ItemKind(enum.StrEnum):
     MOVIE = "movie"
     SHOW = "show"
@@ -163,6 +172,14 @@ class LibraryRoot(UUIDPrimaryKey, CreatedAt, Base):
         ForeignKey(Library.id, ondelete="CASCADE"), index=True
     )
     path: Mapped[str] = mapped_column(Text, unique=True)
+    # Written by every scan of the root; null when it was fine.
+    problem: Mapped[RootProblemKind | None] = mapped_column(
+        text_enum(RootProblemKind, name="problem")
+    )
+    # An administrator confirmed removing the entries of this root if it is
+    # empty: the scan job the request returned. Only that job acts on it, once;
+    # any scan of the root clears it.
+    remove_if_empty_job_id: Mapped[uuid.UUID | None]
 
 
 class MediaItem(UUIDPrimaryKey, Timestamps, Base):

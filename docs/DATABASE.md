@@ -319,6 +319,8 @@ shows neither `payload` text, `result` nor the progress message.
 | `id` | uuid | |
 | `library_id` | uuid | FK `libraries`, `ON DELETE CASCADE`. Indexed |
 | `path` | text | Resolved absolute path, unique; at most 4,096 characters. That no root lies inside another is checked by the service under a transaction-scoped advisory lock |
+| `problem` | varchar(32) null | What the last scan of the root found: `empty` (no media files, while the library has files of it; entries kept) or `unavailable` (missing, not a folder, a link, outside the media folders); null when it was fine (`ck_library_roots_problem`) |
+| `remove_if_empty_job_id` | uuid null | An administrator confirmed removing the root's entries if it is empty (`POST /libraries/{id}/remove-empty-roots`): the scan job the request returned. Every scan of the root clears it first; only that job removes the entries, and only if the root is reachable and empty. A mark left by a failed scan never acts later |
 | `created_at` | timestamptz | |
 
 ### `media_items`
@@ -724,7 +726,7 @@ role and table.
 | Table | Privileges | Why |
 | --- | --- | --- |
 | `libraries` | `SELECT`; `UPDATE` of `scan_state`, `scan_job_id`, `scan_again`, `scan_started_at`, `scan_finished_at`, `updated_at` | Run a library's scan and record its state |
-| `library_roots` | `SELECT` | The folders to scan |
+| `library_roots` | `SELECT`; `UPDATE` of `problem`, `remove_if_empty_job_id` | The folders to scan; record what is wrong with one and use an administrator's removal mark. Never a root's path or library |
 | `media_items`, `media_versions`, `media_version_keyframes`, `item_artwork` | `SELECT`, `INSERT`, `UPDATE`, `DELETE` | What a scan finds, removes and analyses; artwork next to the files |
 
 **`framehall_transcoder`** (`transcode`, `copies`):
