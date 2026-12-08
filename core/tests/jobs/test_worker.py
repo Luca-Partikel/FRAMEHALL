@@ -659,6 +659,34 @@ async def test_redis_wakes_an_idle_worker(
         await wait_for_state(sessionmaker, job.id, JobState.SUCCEEDED, within=3)
 
 
+async def test_an_odd_wake_message_does_not_stop_wakeups(
+    sessionmaker: Sessions, registry: JobTypeRegistry, redis: Redis
+) -> None:
+    """Security DC-1: anyone who may publish on the channel can send any bytes."""
+    note = JobType("test.note", Note, registry=registry)
+
+    @note.handler
+    async def handle(payload: Note, context: JobContext) -> None:
+        return None
+
+    config = fast_config(poll_interval=30.0)
+    async with running(Worker(sessionmaker, config, registry=registry, redis=redis)):
+
+        async def subscribed() -> bool:
+            counts = await redis.pubsub_numsub(WAKE_CHANNEL)
+            return bool(counts and counts[0][1] >= 1)
+
+        await wait_until(subscribed)
+        for odd in (b"\xff\xfe\xfd", b"", "x" * 10_000):
+            await redis.publish(WAKE_CHANNEL, odd)
+        await asyncio.sleep(0.1)
+        async with sessionmaker() as db:
+            job = await enqueue(db, note, Note())
+            await db.commit()
+            await wake_workers(db, redis)
+        await wait_for_state(sessionmaker, job.id, JobState.SUCCEEDED, within=3)
+
+
 async def test_workers_poll_when_redis_is_unavailable(
     sessionmaker: Sessions, registry: JobTypeRegistry
 ) -> None:

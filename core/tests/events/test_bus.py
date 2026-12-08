@@ -123,6 +123,38 @@ async def test_publishing_survives_a_redis_outage(
     assert capsys.readouterr().err.count("event_publish_failed") == 1  # once per outage
 
 
+async def test_a_process_that_may_not_publish_stops_trying_quietly(
+    settings: Settings, redis_url: str, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The downloader's Valkey user may not publish events (Security DR-5)."""
+    configure_logging(settings.model_copy(update={"log_level": "INFO"}))
+    admin = Redis.from_url(redis_url)
+    user, password = "framehall-test-no-events", uuid.uuid4().hex
+    await admin.acl_setuser(
+        user,
+        enabled=True,
+        reset=True,
+        passwords=[f"+{password}"],
+        keys=["~*"],
+        channels=["&*"],
+        commands=["+@all", "-publish"],
+    )
+    limited = Redis.from_url(redis_url, username=user, password=password)
+    publisher = EventPublisher(limited)
+    try:
+        for _ in range(3):
+            publisher.submit([Event("test.refused", {}, Audience())])
+            await publisher.drain()
+        assert not publisher._tasks  # nothing more is attempted
+    finally:
+        await limited.aclose()
+        await admin.acl_deluser(user)
+        await admin.aclose()
+    err = capsys.readouterr().err
+    assert err.count("event_publishing_not_permitted") == 1
+    assert "event_publish_failed" not in err
+
+
 async def test_drain_returns_once_every_publish_is_done() -> None:
     """A finished task whose done callback has not run yet must not keep drain busy."""
     publisher = EventPublisher(Redis.from_url("redis://127.0.0.1:1/0"))

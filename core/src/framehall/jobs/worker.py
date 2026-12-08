@@ -26,6 +26,7 @@ import uuid
 from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import timedelta
+from pathlib import Path
 from typing import Any
 
 import structlog
@@ -38,6 +39,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from framehall.api.errors import AppError
 from framehall.config import Settings, get_settings
+from framehall.jobs.health import Health, write_health
 from framehall.jobs.models import WAITING_STATES, Job, JobInterruption, JobState
 from framehall.jobs.service import (
     WAKE_CHANNEL,
@@ -66,6 +68,7 @@ INTERNAL_ERROR_MESSAGE = (
     "The job failed because of an internal error. The server log has the details."
 )
 _RECOVERY_BATCH = 100
+HEALTH_REPORT_INTERVAL = 1.0
 _WORKER_NAME_MAX = 200
 # Losing the database (or Redis) is an outage to ride out, not a bug.
 _DATABASE_ERRORS = (DBAPIError, OSError)
@@ -82,6 +85,8 @@ class WorkerConfig:
     retention: timedelta | None = timedelta(days=30)
     purge_interval: float = 3600.0
     progress_interval: float = 1.0
+    # Rewritten after every loop pass for `framehall worker --check` (framehall.jobs.health).
+    health_file: Path | None = None
 
     def __post_init__(self) -> None:
         if not self.queues:
@@ -157,6 +162,8 @@ class Worker:
         self._running: dict[uuid.UUID, _Running] = {}
         self._wake = asyncio.Event()
         self._log = log.bind(worker=self.name)
+        self._health_reported = -HEALTH_REPORT_INTERVAL
+        self._health_failing = False
 
     @property
     def running_jobs(self) -> int:
@@ -200,6 +207,7 @@ class Worker:
                         database_down = False
                 if burst and claimed == 0 and not self._running:
                     break
+                await self._report_health(database_available=not database_down)
                 with contextlib.suppress(TimeoutError):
                     await asyncio.wait_for(self._wake.wait(), self.config.poll_interval)
         finally:
@@ -544,8 +552,10 @@ class Worker:
                 async for message in pubsub.listen():
                     if message.get("type") != "message":
                         continue
+                    # Anyone allowed to publish on the channel (the downloader)
+                    # could send any bytes: an odd message is no queue name.
                     data = message.get("data")
-                    queue = data.decode() if isinstance(data, bytes) else str(data)
+                    queue = data.decode(errors="replace") if isinstance(data, bytes) else str(data)
                     if queue in self.config.queues:
                         self._wake.set()
             except (RedisError, OSError) as exc:
@@ -553,9 +563,35 @@ class Worker:
                     self._log.warning("job_wakeups_unavailable", error=type(exc).__name__)
                     unavailable = True
                 await asyncio.sleep(self.config.poll_interval)
+            except Exception as exc:
+                # The listener must outlive any message. Polling still finds
+                # jobs meanwhile; listen again after a pause.
+                self._log.warning("job_wakeups_failed", error=type(exc).__name__)
+                await asyncio.sleep(self.config.poll_interval)
             finally:
                 with contextlib.suppress(RedisError, OSError):
                     await pubsub.aclose()
+
+    async def _report_health(self, *, database_available: bool) -> None:
+        path = self.config.health_file
+        now = time.monotonic()
+        if path is None or now - self._health_reported < HEALTH_REPORT_INTERVAL:
+            return
+        self._health_reported = now
+        health = Health(
+            at=time.time(),
+            pid=os.getpid(),
+            database_available=database_available,
+            running_jobs=len(self._running),
+        )
+        try:
+            await asyncio.to_thread(write_health, path, health)
+        except OSError as exc:
+            if not self._health_failing:
+                self._log.warning("worker_health_not_written", error=exc.strerror)
+            self._health_failing = True
+        else:
+            self._health_failing = False
 
     async def _purge(self, retention: timedelta) -> None:
         async with self._sessionmaker() as db:

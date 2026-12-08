@@ -127,6 +127,19 @@ def _reset_password(settings: Settings, username: str, *, enable: bool) -> int:
     return 0
 
 
+def _worker_check(settings: Settings, max_age: float | None) -> int:
+    from framehall.jobs.health import check_health, default_max_age
+
+    if max_age is not None and max_age <= 0:
+        print("--max-age must be positive", file=sys.stderr)
+        return 2
+    healthy, message = check_health(
+        settings.worker_health_file, max_age or default_max_age(settings.job_poll_seconds)
+    )
+    print(message, file=sys.stdout if healthy else sys.stderr)
+    return 0 if healthy else 1
+
+
 def _worker(settings: Settings, queues_spec: str | None, *, burst: bool) -> int:
     from datetime import timedelta
 
@@ -153,6 +166,7 @@ def _worker(settings: Settings, queues_spec: str | None, *, burst: bool) -> int:
         poll_interval=settings.job_poll_seconds,
         shutdown_grace=settings.worker_shutdown_grace_seconds,
         retention=timedelta(days=settings.job_retention_days),
+        health_file=settings.worker_health_file,
     )
 
     async def work() -> None:
@@ -218,6 +232,17 @@ def build_parser() -> argparse.ArgumentParser:
         "(default: FRAMEHALL_WORKER_QUEUES)",
     )
     worker.add_argument("--burst", action="store_true", help="exit when no job is ready")
+    worker.add_argument(
+        "--check",
+        action="store_true",
+        help="health check: exit 0 if the worker on this host reported recently and "
+        "reaches its database (reads FRAMEHALL_WORKER_HEALTH_FILE only)",
+    )
+    worker.add_argument(
+        "--max-age",
+        type=float,
+        help="with --check: seconds a report stays valid (default: 60, or 4 poll intervals)",
+    )
 
     sub.add_parser("migrate", help="apply database migrations up to the latest revision")
     sub.add_parser("check-config", help="print the effective settings with secrets masked")
@@ -255,6 +280,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 2
     if args.command == "serve":
         return _serve(settings, args.host, args.port)
+    if args.command == "worker" and args.check:
+        return _worker_check(settings, args.max_age)
     if args.command == "worker":
         return _worker(settings, args.queues, burst=args.burst)
     if args.command == "migrate":
