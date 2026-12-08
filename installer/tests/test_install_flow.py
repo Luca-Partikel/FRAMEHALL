@@ -364,7 +364,7 @@ def test_unattended_install_from_the_command_line(
     assert plan.settings.site_addresses == ("framehall.test",)
     assert plan.settings.https_port == 8443
     assert plan.settings.core_image == "example/core:1"
-    assert "https://framehall.test:8443/" in out
+    assert any(line.strip() == "https://framehall.test:8443/" for line in out.splitlines()), out
     assert "Setup token: in /srv/fh/config/core/setup-token (root only)" in out
     assert TOKEN not in out
 
