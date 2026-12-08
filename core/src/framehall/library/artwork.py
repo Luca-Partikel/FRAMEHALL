@@ -60,7 +60,7 @@ def open_artwork(settings: Settings, file_name: str) -> OpenMediaFile | None:
     """Open a stored image for serving, following no link below the data folder
     (Security MA-2): the worker that writes the store talks to the internet,
     while Core can read its configuration. ``None`` if it is not a regular file
-    there (blocking)."""
+    with one name there (blocking)."""
     path = artwork_path(settings, file_name)
     try:
         # <data>/metadata is a mount point; below it, nothing may be a link.
@@ -84,7 +84,9 @@ def open_artwork(settings: Settings, file_name: str) -> OpenMediaFile | None:
     except OSError:
         os.close(fd)
         return None
-    if not stat.S_ISREG(info.st_mode):
+    # The store writes every file once under a new name: a second name is a
+    # hard link someone made to a file elsewhere (Security MA-5).
+    if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
         os.close(fd)
         return None
     return OpenMediaFile(fd=fd, path=path, size=info.st_size, mtime_ns=info.st_mtime_ns)

@@ -840,6 +840,10 @@ async def test_images_are_served_only_as_regular_files_in_the_store(
     path.unlink()
     path.symlink_to(secret)
     assert (await client.get(poster, headers=viewer)).status_code == 404
+    # Or by a hard link to it (Security MA-5).
+    path.unlink()
+    os.link(secret, path)
+    assert (await client.get(poster, headers=viewer)).status_code == 404
     # A shard folder replaced by a link to another folder holding the same name.
     backdrop = store.artwork_path(settings, artwork[ArtworkKind.BACKDROP].file_name)
     elsewhere = tmp_path / "elsewhere"
