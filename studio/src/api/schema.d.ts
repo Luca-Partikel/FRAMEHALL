@@ -55,6 +55,130 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/v1/system/diagnostics": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Diagnostics for administrators
+     * @description Database schema, Valkey, profile picture sandbox, job queues and free space in the data folders Core can see. ADMIN and SUPERADMIN. A check that fails says `error` and nothing else; the server log has the reason.
+     */
+    get: operations["system_diagnostics"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/settings": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * The server settings
+     * @description Every setting with the value in effect, the defaults and which settings an administrator set. ADMIN and SUPERADMIN.
+     */
+    get: operations["get_settings"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    /**
+     * Change server settings
+     * @description Send the `version` you loaded and only the settings to change; `null` returns a setting to its default. `409 settings_version_conflict` (with the current `version`) when someone changed them in the meantime. Audited as `settings.changed`; signed-in clients get `settings.updated`. A change that changes nothing keeps the version.
+     */
+    patch: operations["change_settings"];
+    trace?: never;
+  };
+  "/api/v1/audit": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * The audit log
+     * @description Newest first. Filters: `action` (exact, or a group such as `auth.*`), `actor_user_id`, `target_type` with `target_id`, `since` and `until` (RFC 3339 with a time zone; `since` inclusive, `until` exclusive). SUPERADMIN only.
+     */
+    get: operations["list_audit_events"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/jobs": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Background jobs
+     * @description Newest first. Filters: `state` (repeat it for several), `queue`, `type`. ADMIN and SUPERADMIN.
+     */
+    get: operations["list_jobs"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/jobs/{job_id}": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * A background job and its state changes
+     * @description ADMIN and SUPERADMIN.
+     */
+    get: operations["get_job"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/jobs/{job_id}/cancel": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Cancel a background job
+     * @description A waiting or paused job is `cancelled` at once; a running one keeps running with `cancel_requested` until its worker stops it, within seconds. `409 job_not_cancellable` for types that are not cancelled here (`cancellable`), `409 job_state_conflict` for a finished job. Audited as `job.cancelled`. ADMIN and SUPERADMIN.
+     */
+    post: operations["cancel_job"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/v1/setup": {
     parameters: {
       query?: never;
@@ -1433,7 +1557,7 @@ export interface paths {
     put?: never;
     /**
      * Download an item for offline use
-     * @description `original` is the library file itself and is `ready` at once. The same item, version, quality and device name again answer `200` with the existing download. `409 profile_required` without an active profile; `409 download_limit_reached` beyond 500 per profile; `501 not_implemented` for transcoded qualities until the server makes download copies.
+     * @description `original` is the library file itself and is `ready` at once. The same item, version, quality and device name again answer `200` with the existing download. `403 downloads_not_allowed` when the server settings turn downloads off for the caller's role; `409 profile_required` without an active profile; `409 download_limit_reached` beyond 500 per profile; `501 not_implemented` for transcoded qualities until the server makes download copies.
      */
     post: operations["create_offline_download"];
     delete?: never;
@@ -1472,7 +1596,7 @@ export interface paths {
     };
     /**
      * The file of a download
-     * @description Send the bearer header. One `Range` per request (several ranges get the whole file) and `If-Range` with the `ETag` resume an interrupted download; `Content-Disposition: attachment` names the file. `HEAD` answers the same headers. `429 download_busy` beyond 4 files at once per account.
+     * @description Send the bearer header. One `Range` per request (several ranges get the whole file) and `If-Range` with the `ETag` resume an interrupted download; `Content-Disposition: attachment` names the file. `HEAD` answers the same headers. `429 download_busy` beyond 4 files at once per account; `403 downloads_not_allowed` as for creating.
      */
     get: operations["get_offline_download_file"];
     put?: never;
@@ -1573,6 +1697,40 @@ export interface components {
       /** Bitrate */
       bitrate?: number | null;
     };
+    /** AuditEventOut */
+    AuditEventOut: {
+      /**
+       * Id
+       * Format: uuid
+       */
+      id: string;
+      /** Action */
+      action: string;
+      /**
+       * Created At
+       * Format: date-time
+       */
+      created_at: string;
+      /** Actor User Id */
+      actor_user_id: string | null;
+      /**
+       * Actor Username
+       * @description The actor's username now; `null` without an actor or once the account is deleted.
+       */
+      actor_username: string | null;
+      /** Target Type */
+      target_type: string | null;
+      /** Target Id */
+      target_id: string | null;
+      /** Ip Address */
+      ip_address: string | null;
+      /** Request Id */
+      request_id: string | null;
+      /** Details */
+      details: {
+        [key: string]: unknown;
+      };
+    };
     /** CheckResult */
     CheckResult: {
       /**
@@ -1641,11 +1799,56 @@ export interface components {
      * @enum {string}
      */
     ClientPlatform: "web" | "ios" | "ipados" | "tvos" | "other";
+    /** DatabaseCheck */
+    DatabaseCheck: {
+      /**
+       * Status
+       * @enum {string}
+       */
+      status: "ok" | "error";
+      /**
+       * Server Version
+       * @description PostgreSQL's version, when reachable.
+       */
+      server_version: string | null;
+      /**
+       * Revisions
+       * @description Migration revisions of the database.
+       */
+      revisions: string[];
+      /**
+       * Expected Revisions
+       * @description Revisions this Core version needs.
+       */
+      expected_revisions: string[];
+    };
     /**
      * Delivery
      * @enum {string}
      */
     Delivery: "file" | "hls";
+    /** Diagnostics */
+    Diagnostics: {
+      /** Version */
+      version: string;
+      /** Server Id */
+      server_id: string | null;
+      /**
+       * Checked At
+       * Format: date-time
+       */
+      checked_at: string;
+      database: components["schemas"]["DatabaseCheck"];
+      valkey: components["schemas"]["ServiceCheck"];
+      profile_pictures: components["schemas"]["PictureCheck"];
+      /**
+       * Jobs
+       * @description Queues with unfinished or recently failed jobs.
+       */
+      jobs: components["schemas"]["QueueCount"][];
+      /** Storage */
+      storage: components["schemas"]["StorageSpace"][];
+    };
     /** DownloadCreate */
     DownloadCreate: {
       /**
@@ -2186,6 +2389,200 @@ export interface components {
       /** Genres */
       genres?: string[] | null;
     };
+    /** JobDetailOut */
+    JobDetailOut: {
+      /**
+       * Id
+       * Format: uuid
+       */
+      id: string;
+      /** Type */
+      type: string;
+      /** Queue */
+      queue: string;
+      state: components["schemas"]["JobState"];
+      /** Priority */
+      priority: number;
+      /** Attempts */
+      attempts: number;
+      /** Max Attempts */
+      max_attempts: number;
+      /**
+       * References
+       * @description The payload's ids, flags and whole numbers, such as `library_id`; no text.
+       */
+      references: {
+        [key: string]: string | boolean | number;
+      };
+      progress: components["schemas"]["JobProgressOut"] | null;
+      /** @description The last failure, also after a retry. */
+      error: components["schemas"]["JobErrorOut"] | null;
+      /**
+       * Cancellable
+       * @description Administrators may cancel jobs of this type here.
+       */
+      cancellable: boolean;
+      /**
+       * Periodic
+       * @description Workers keep one job of this type waiting.
+       */
+      periodic: boolean;
+      /**
+       * Cancel Requested
+       * @description Running, and its worker stops it soon.
+       */
+      cancel_requested: boolean;
+      /** Pause Requested */
+      pause_requested: boolean;
+      /**
+       * Worker
+       * @description The worker running it.
+       */
+      worker: string | null;
+      /** Created By User Id */
+      created_by_user_id: string | null;
+      /**
+       * Created At
+       * Format: date-time
+       */
+      created_at: string;
+      /**
+       * Updated At
+       * Format: date-time
+       */
+      updated_at: string;
+      /**
+       * Run After
+       * Format: date-time
+       * @description When a waiting job may start.
+       */
+      run_after: string;
+      /** Started At */
+      started_at: string | null;
+      /** Finished At */
+      finished_at: string | null;
+      /**
+       * Events
+       * @description State changes, oldest first; the newest 50.
+       */
+      events: components["schemas"]["JobEventOut"][];
+    };
+    /** JobErrorOut */
+    JobErrorOut: {
+      /** Code */
+      code: string;
+      /** Message */
+      message: string;
+    };
+    /** JobEventOut */
+    JobEventOut: {
+      /**
+       * Id
+       * Format: uuid
+       */
+      id: string;
+      from_state: components["schemas"]["JobState"] | null;
+      to_state: components["schemas"]["JobState"];
+      /** Attempt */
+      attempt: number;
+      /** Worker */
+      worker: string | null;
+      /** Details */
+      details: {
+        [key: string]: unknown;
+      };
+      /**
+       * Created At
+       * Format: date-time
+       */
+      created_at: string;
+    };
+    /** JobOut */
+    JobOut: {
+      /**
+       * Id
+       * Format: uuid
+       */
+      id: string;
+      /** Type */
+      type: string;
+      /** Queue */
+      queue: string;
+      state: components["schemas"]["JobState"];
+      /** Priority */
+      priority: number;
+      /** Attempts */
+      attempts: number;
+      /** Max Attempts */
+      max_attempts: number;
+      /**
+       * References
+       * @description The payload's ids, flags and whole numbers, such as `library_id`; no text.
+       */
+      references: {
+        [key: string]: string | boolean | number;
+      };
+      progress: components["schemas"]["JobProgressOut"] | null;
+      /** @description The last failure, also after a retry. */
+      error: components["schemas"]["JobErrorOut"] | null;
+      /**
+       * Cancellable
+       * @description Administrators may cancel jobs of this type here.
+       */
+      cancellable: boolean;
+      /**
+       * Periodic
+       * @description Workers keep one job of this type waiting.
+       */
+      periodic: boolean;
+      /**
+       * Cancel Requested
+       * @description Running, and its worker stops it soon.
+       */
+      cancel_requested: boolean;
+      /** Pause Requested */
+      pause_requested: boolean;
+      /**
+       * Worker
+       * @description The worker running it.
+       */
+      worker: string | null;
+      /** Created By User Id */
+      created_by_user_id: string | null;
+      /**
+       * Created At
+       * Format: date-time
+       */
+      created_at: string;
+      /**
+       * Updated At
+       * Format: date-time
+       */
+      updated_at: string;
+      /**
+       * Run After
+       * Format: date-time
+       * @description When a waiting job may start.
+       */
+      run_after: string;
+      /** Started At */
+      started_at: string | null;
+      /** Finished At */
+      finished_at: string | null;
+    };
+    /** JobProgressOut */
+    JobProgressOut: {
+      /** Current */
+      current: number;
+      /** Total */
+      total: number | null;
+    };
+    /**
+     * JobState
+     * @enum {string}
+     */
+    JobState:
+      "queued" | "running" | "paused" | "retry_scheduled" | "succeeded" | "failed" | "cancelled";
     /** LibraryCreate */
     LibraryCreate: {
       /** Name */
@@ -2380,10 +2777,24 @@ export interface components {
      * @enum {string}
      */
     MetadataState: "unmatched" | "matched" | "needs_confirmation" | "manual";
+    /** Page[AuditEventOut] */
+    Page_AuditEventOut_: {
+      /** Items */
+      items: components["schemas"]["AuditEventOut"][];
+      /** Next Cursor */
+      next_cursor: string | null;
+    };
     /** Page[DownloadOut] */
     Page_DownloadOut_: {
       /** Items */
       items: components["schemas"]["DownloadOut"][];
+      /** Next Cursor */
+      next_cursor: string | null;
+    };
+    /** Page[JobOut] */
+    Page_JobOut_: {
+      /** Items */
+      items: components["schemas"]["JobOut"][];
       /** Next Cursor */
       next_cursor: string | null;
     };
@@ -2527,6 +2938,22 @@ export interface components {
      * @enum {string}
      */
     PersonRole: "cast" | "director" | "writer" | "creator";
+    /** PictureCheck */
+    PictureCheck: {
+      /**
+       * Status
+       * @description `unavailable`: profile picture uploads answer 503 on this machine.
+       * @enum {string}
+       */
+      status: "ok" | "unavailable";
+      /**
+       * Landlock Abi
+       * @description 0 when the kernel has no Landlock.
+       */
+      landlock_abi: number;
+      /** Machine */
+      machine: string;
+    };
     /** PinBody */
     PinBody: {
       /**
@@ -2819,6 +3246,22 @@ export interface components {
        */
       played_at?: string | null;
     };
+    /** QueueCount */
+    QueueCount: {
+      /** Queue */
+      queue: string;
+      /**
+       * Queued
+       * @description Waiting, including retries that are due later.
+       */
+      queued: number;
+      /** Running */
+      running: number;
+      /** Paused */
+      paused: number;
+      /** Failed Last Day */
+      failed_last_day: number;
+    };
     /** RatingOut */
     RatingOut: {
       /**
@@ -2975,6 +3418,14 @@ export interface components {
        */
       pin?: string | null;
     };
+    /** ServiceCheck */
+    ServiceCheck: {
+      /**
+       * Status
+       * @enum {string}
+       */
+      status: "ok" | "error";
+    };
     /** SessionInfo */
     SessionInfo: {
       /**
@@ -3017,6 +3468,67 @@ export interface components {
        * @description True for the session that made this request.
        */
       current: boolean;
+    };
+    /**
+     * SettingsChanges
+     * @description Settings to change; a setting left out stays, ``null`` returns it to its default.
+     */
+    SettingsChanges: {
+      /** Server Name */
+      server_name?: string | null;
+      /** Download Roles */
+      download_roles?: components["schemas"]["UserRole"][] | null;
+    };
+    /** SettingsOut */
+    SettingsOut: {
+      /**
+       * Version
+       * @description Grows by one with every change.
+       */
+      version: number;
+      /**
+       * Updated At
+       * Format: date-time
+       */
+      updated_at: string;
+      /**
+       * Updated By
+       * @description Who changed them last; `null` if nobody.
+       */
+      updated_by: string | null;
+      settings: components["schemas"]["SettingsValues"];
+      /** @description What each setting is when it is not set. */
+      defaults: components["schemas"]["SettingsValues"];
+      /**
+       * Customised
+       * @description Settings set by an administrator.
+       */
+      customised: string[];
+    };
+    /** SettingsUpdate */
+    SettingsUpdate: {
+      /**
+       * Version
+       * @description The `version` the change is based on.
+       */
+      version: number;
+      settings: components["schemas"]["SettingsChanges"];
+    };
+    /**
+     * SettingsValues
+     * @description Every setting with the value in effect.
+     */
+    SettingsValues: {
+      /**
+       * Server Name
+       * @description Shown by every client and the setup.
+       */
+      server_name: string;
+      /**
+       * Download Roles
+       * @description Roles whose accounts may download items for offline use.
+       */
+      download_roles: components["schemas"]["UserRole"][];
     };
     /** SetupRequest */
     SetupRequest: {
@@ -3688,6 +4200,18 @@ export interface components {
       /** Url */
       url: string;
     };
+    /** StorageSpace */
+    StorageSpace: {
+      /**
+       * Folder
+       * @description A folder of the data directory, by name.
+       */
+      folder: string;
+      /** Free Bytes */
+      free_bytes: number;
+      /** Total Bytes */
+      total_bytes: number;
+    };
     /**
      * StreamAction
      * @enum {string}
@@ -4157,6 +4681,421 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["SystemInfo"];
+        };
+      };
+    };
+  };
+  system_diagnostics: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["Diagnostics"];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": unknown;
+          "application/json": components["schemas"]["ProblemDetails"];
+        };
+      };
+      /** @description Forbidden */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": unknown;
+          "application/json": components["schemas"]["ProblemDetails"];
+        };
+      };
+    };
+  };
+  get_settings: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["SettingsOut"];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": unknown;
+          "application/json": components["schemas"]["ProblemDetails"];
+        };
+      };
+      /** @description Forbidden */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": unknown;
+          "application/json": components["schemas"]["ProblemDetails"];
+        };
+      };
+    };
+  };
+  change_settings: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["SettingsUpdate"];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["SettingsOut"];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": unknown;
+          "application/json": components["schemas"]["ProblemDetails"];
+        };
+      };
+      /** @description Forbidden */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": unknown;
+          "application/json": components["schemas"]["ProblemDetails"];
+        };
+      };
+      /** @description Conflict */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": unknown;
+          "application/json": components["schemas"]["ProblemDetails"];
+        };
+      };
+      /** @description Unprocessable Content */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": unknown;
+          "application/json": components["schemas"]["ProblemDetails"];
+        };
+      };
+    };
+  };
+  list_audit_events: {
+    parameters: {
+      query?: {
+        action?: string | null;
+        actor_user_id?: string | null;
+        target_type?: string | null;
+        target_id?: string | null;
+        since?: string | null;
+        until?: string | null;
+        /** @description The `next_cursor` of the previous page. */
+        cursor?: string | null;
+        /** @description Page size (default 50). */
+        limit?: number;
+      };
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["Page_AuditEventOut_"];
+        };
+      };
+      /** @description Bad Request */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": unknown;
+          "application/json": components["schemas"]["ProblemDetails"];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": unknown;
+          "application/json": components["schemas"]["ProblemDetails"];
+        };
+      };
+      /** @description Forbidden */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": unknown;
+          "application/json": components["schemas"]["ProblemDetails"];
+        };
+      };
+      /** @description Unprocessable Content */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": unknown;
+          "application/json": components["schemas"]["ProblemDetails"];
+        };
+      };
+    };
+  };
+  list_jobs: {
+    parameters: {
+      query?: {
+        state?: components["schemas"]["JobState"][] | null;
+        queue?: string | null;
+        type?: string | null;
+        /** @description The `next_cursor` of the previous page. */
+        cursor?: string | null;
+        /** @description Page size (default 50). */
+        limit?: number;
+      };
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["Page_JobOut_"];
+        };
+      };
+      /** @description Bad Request */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": unknown;
+          "application/json": components["schemas"]["ProblemDetails"];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": unknown;
+          "application/json": components["schemas"]["ProblemDetails"];
+        };
+      };
+      /** @description Forbidden */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": unknown;
+          "application/json": components["schemas"]["ProblemDetails"];
+        };
+      };
+      /** @description Unprocessable Content */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": unknown;
+          "application/json": components["schemas"]["ProblemDetails"];
+        };
+      };
+    };
+  };
+  get_job: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        job_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["JobDetailOut"];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": unknown;
+          "application/json": components["schemas"]["ProblemDetails"];
+        };
+      };
+      /** @description Forbidden */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": unknown;
+          "application/json": components["schemas"]["ProblemDetails"];
+        };
+      };
+      /** @description Not Found */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": unknown;
+          "application/json": components["schemas"]["ProblemDetails"];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  cancel_job: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        job_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["JobDetailOut"];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": unknown;
+          "application/json": components["schemas"]["ProblemDetails"];
+        };
+      };
+      /** @description Forbidden */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": unknown;
+          "application/json": components["schemas"]["ProblemDetails"];
+        };
+      };
+      /** @description Not Found */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": unknown;
+          "application/json": components["schemas"]["ProblemDetails"];
+        };
+      };
+      /** @description Conflict */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": unknown;
+          "application/json": components["schemas"]["ProblemDetails"];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
         };
       };
     };
@@ -9956,6 +10895,16 @@ export interface operations {
           "application/json": components["schemas"]["ProblemDetails"];
         };
       };
+      /** @description Forbidden */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": unknown;
+          "application/json": components["schemas"]["ProblemDetails"];
+        };
+      };
       /** @description Not Found */
       404: {
         headers: {
@@ -10147,6 +11096,16 @@ export interface operations {
       };
       /** @description Unauthorized */
       401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": unknown;
+          "application/json": components["schemas"]["ProblemDetails"];
+        };
+      };
+      /** @description Forbidden */
+      403: {
         headers: {
           [name: string]: unknown;
         };
