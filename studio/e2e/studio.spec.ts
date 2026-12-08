@@ -3,7 +3,7 @@ import { type Page } from "@playwright/test";
 import { expectNoAxeViolations, expectNoHorizontalOverflow } from "./checks";
 import { expect, test } from "./fixtures";
 
-const FOCUS_COLOUR = "rgb(240, 215, 166)"; // --color-focus
+const FOCUS_COLOUR = "rgb(213, 190, 249)"; // --color-focus
 
 async function expectVisibleFocusRing(page: Page) {
   // Polls because colours transition briefly when focus arrives.
@@ -22,9 +22,7 @@ async function expectVisibleFocusRing(page: Page) {
 test.describe("overview", () => {
   test("renders in the shell without accessibility violations or overflow", async ({ page }) => {
     await page.goto("/");
-    await expect(
-      page.getByRole("heading", { level: 1, name: "Your Personal Cinema." }),
-    ).toBeVisible();
+    await expect(page.getByRole("heading", { level: 1, name: "Living room" })).toBeVisible();
     await expect(page).toHaveTitle("Overview · FRAMEHALL Studio");
     await expectNoAxeViolations(page);
     await expectNoHorizontalOverflow(page);
@@ -47,7 +45,7 @@ test.describe("overview", () => {
   test("does not show the focus ring after a mouse click", async ({ page, isMobile }) => {
     test.skip(isMobile, "pointer-only check");
     await page.goto("/");
-    await page.getByRole("link", { name: "Open the gallery" }).hover();
+    await page.getByRole("main").getByRole("link", { name: "design system" }).hover();
     await page.mouse.down();
     const outline = await page.evaluate(
       () => getComputedStyle(document.activeElement ?? document.body).outlineStyle,
@@ -60,9 +58,7 @@ test.describe("overview", () => {
 test.describe("design-system gallery", () => {
   test("renders every section without accessibility violations or overflow", async ({ page }) => {
     await page.goto("/design-system");
-    await expect(
-      page.getByRole("heading", { level: 1, name: "The FRAMEHALL design language" }),
-    ).toBeVisible();
+    await expect(page.getByRole("heading", { level: 1, name: "Design system" })).toBeVisible();
     for (const section of [
       "Colour",
       "Typography",
@@ -123,9 +119,7 @@ test.describe("navigation", () => {
     }
 
     await expect(page).toHaveURL(/\/design-system$/);
-    await expect(
-      page.getByRole("heading", { level: 1, name: "The FRAMEHALL design language" }),
-    ).toBeVisible();
+    await expect(page.getByRole("heading", { level: 1, name: "Design system" })).toBeVisible();
     await expect(page.getByRole("main")).toBeFocused();
   });
 

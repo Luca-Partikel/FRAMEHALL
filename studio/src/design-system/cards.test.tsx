@@ -93,7 +93,7 @@ describe("Hero", () => {
     const { container } = renderWithRouter(
       <Hero
         title="Meridian"
-        eyebrow="Featured"
+        context="Featured"
         description="A lighthouse keeper records the last summer."
         headingLevel={2}
         actions={<button type="button">Play</button>}

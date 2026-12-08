@@ -14,7 +14,7 @@ import { cx } from "./cx";
 export { DialogTrigger } from "react-aria-components";
 
 const overlay =
-  "fixed inset-0 z-(--z-overlay) flex min-h-dvh items-end justify-center bg-scrim p-0 backdrop-blur-sm sm:items-center sm:p-6 " +
+  "fixed inset-0 z-(--z-overlay) flex min-h-dvh items-end justify-center bg-scrim p-0 sm:items-center sm:p-6 " +
   "data-entering:animate-fade-in data-exiting:animate-fade-out";
 
 const panel =

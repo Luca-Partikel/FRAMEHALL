@@ -33,26 +33,28 @@ function StatePanel({
     <div
       role={role}
       className={cx(
-        "flex flex-col items-center gap-4 rounded-lg px-6 py-12 text-center ring-1 ring-line ring-inset",
+        "flex items-start gap-4 rounded-lg px-5 py-6 sm:px-6",
         tone === "danger" ? "bg-danger-subtle" : "bg-surface",
         className,
       )}
     >
-      <div
+      <span
         aria-hidden="true"
         className={cx(
-          "grid size-12 place-items-center rounded-full [&_svg]:size-6",
-          tone === "danger" ? "bg-danger-subtle text-danger" : "bg-fill text-fg-muted",
+          "mt-0.5 shrink-0 [&_svg]:size-5",
+          tone === "danger" ? "text-danger" : "text-fg-muted",
         )}
       >
         {icon}
-      </div>
-      <div className="max-w-md">
+      </span>
+      <div className="min-w-0 flex-1">
         <Heading className="text-title-3 font-semibold text-fg">{title}</Heading>
-        {description && <div className="mt-1.5 text-body text-fg-muted">{description}</div>}
+        {description && (
+          <div className="mt-1 max-w-prose text-body text-fg-muted">{description}</div>
+        )}
         {detail && <div className="mt-3 font-mono text-caption text-fg-subtle">{detail}</div>}
+        {actions && <div className="mt-5 flex flex-wrap gap-3">{actions}</div>}
       </div>
-      {actions && <div className="flex flex-wrap justify-center gap-3">{actions}</div>}
     </div>
   );
 }

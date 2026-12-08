@@ -1,4 +1,4 @@
-import { CircleCheck, CircleX, Server } from "lucide-react";
+import { CircleCheck, CircleX } from "lucide-react";
 
 import { describeError } from "../api/problem";
 import { useReadiness, useSystemInfo } from "../api/system";
@@ -14,7 +14,14 @@ const readinessBadge: Record<"ready" | "not_ready", { tone: BadgeTone; label: st
   not_ready: { tone: "warning", label: "Needs attention" },
 };
 
-/** The connected server's identity and readiness, from Core's public endpoints. */
+/** One sentence on the checks, in words, next to the readiness badge. */
+function summary(total: number, failing: number, stale: boolean): string {
+  if (stale) return "Last known state.";
+  if (failing === 0) return total === 1 ? "Its one check passes." : `All ${total} checks pass.`;
+  return failing === 1 ? "One check fails." : `${failing} of ${total} checks fail.`;
+}
+
+/** The connected server's readiness, from Core's public endpoints. */
 export function ServerOverview() {
   const info = useSystemInfo();
   const readiness = useReadiness();
@@ -44,14 +51,11 @@ export function ServerOverview() {
 
   if (!serverInfo || !status) {
     return (
-      <LoadingRegion label="Loading server status" className="flex flex-col gap-4">
-        <Skeleton shape="text" className="w-40 text-title-2" />
-        <Skeleton shape="text" className="w-64" />
-        <div className="mt-2 grid gap-3 sm:grid-cols-3">
-          <Skeleton className="h-16" />
-          <Skeleton className="h-16" />
-          <Skeleton className="h-16" />
-        </div>
+      <LoadingRegion label="Loading server status" className="flex flex-col gap-3">
+        <Skeleton shape="text" className="w-48" />
+        <Skeleton className="h-12" />
+        <Skeleton className="h-12" />
+        <Skeleton className="h-12" />
       </LoadingRegion>
     );
   }
@@ -62,50 +66,38 @@ export function ServerOverview() {
     ? { tone: "danger" as const, label: "Unreachable" }
     : readinessBadge[status.status];
   const checks = Object.entries(status.checks);
+  const failing = checks.filter(([, check]) => check.status !== "ok").length;
 
   return (
-    <div className="flex flex-col gap-6">
-      <div className="flex flex-wrap items-start justify-between gap-4">
-        <div className="flex items-center gap-4">
-          <div className="grid size-11 place-items-center rounded-lg bg-fill text-fg-muted">
-            <Server aria-hidden="true" className="size-5" />
-          </div>
-          <div>
-            <h3 className="text-title-2 font-semibold text-fg">{serverInfo.server_name}</h3>
-            <p className="text-body-sm text-fg-muted">
-              {serverInfo.product} Core {serverInfo.version} · API {serverInfo.api_version}
-            </p>
-          </div>
-        </div>
+    <div className="flex flex-col gap-4">
+      <p className="flex flex-wrap items-center gap-3 text-body-sm text-fg-muted">
         <Badge tone={badge.tone}>{badge.label}</Badge>
-      </div>
+        {summary(checks.length, failing, Boolean(stale))}
+      </p>
       {stale && (
         <p role="alert" className="rounded-md bg-danger-subtle px-4 py-3 text-body-sm text-danger">
           {stale.title}. The details below are from the last successful check.
         </p>
       )}
-      <ul aria-label="Readiness checks" className="grid gap-3 sm:grid-cols-3">
+      <ul aria-label="Readiness checks" className="border-t border-line">
         {checks.map(([name, check]) => {
           const ok = check.status === "ok";
           const Icon = ok ? CircleCheck : CircleX;
           return (
             <li
               key={name}
-              className={cx(
-                "flex items-start gap-3 rounded-lg px-4 py-3 ring-1 ring-inset",
-                ok ? "bg-fill ring-line" : "bg-danger-subtle ring-danger/30",
-              )}
+              className="flex items-baseline justify-between gap-4 border-b border-line py-3"
             >
-              <Icon
-                aria-hidden="true"
-                className={cx("mt-0.5 size-4 shrink-0", ok ? "text-success" : "text-danger")}
-              />
-              <div className="min-w-0">
-                <p className="text-body-sm font-medium text-fg">{checkLabel(name)}</p>
-                <p className="text-caption text-fg-muted">
-                  {ok ? "Working" : `Not working${check.detail ? ` (${check.detail})` : ""}`}
-                </p>
-              </div>
+              <span className="flex min-w-0 items-center gap-3 text-body font-medium text-fg">
+                <Icon
+                  aria-hidden="true"
+                  className={cx("size-4 shrink-0", ok ? "text-success" : "text-danger")}
+                />
+                {checkLabel(name)}
+              </span>
+              <span className={cx("text-right text-body-sm", ok ? "text-fg-muted" : "text-danger")}>
+                {ok ? "Working" : `Not working${check.detail ? ` (${check.detail})` : ""}`}
+              </span>
             </li>
           );
         })}

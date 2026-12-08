@@ -36,7 +36,7 @@ export interface SpecimenProps {
 export function Specimen({ title, note, children }: SpecimenProps) {
   return (
     <div>
-      <h3 className="eyebrow text-fg-subtle">{title}</h3>
+      <h3 className="text-body font-semibold text-fg">{title}</h3>
       {note && <p className="mt-1 max-w-3xl text-body-sm text-fg-muted">{note}</p>}
       <div className="mt-4">{children}</div>
     </div>

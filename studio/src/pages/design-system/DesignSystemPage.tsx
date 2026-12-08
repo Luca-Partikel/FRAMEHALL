@@ -48,13 +48,13 @@ const typeScale = [
     token: "display-1",
     family: "font-display",
     className: "text-display-1",
-    sample: "Your Personal Cinema.",
+    sample: "Living room",
   },
   {
     token: "display-2",
     family: "font-display",
     className: "text-display-2",
-    sample: "Tonight's double feature",
+    sample: "Who is watching?",
   },
   {
     token: "display-3",
@@ -104,7 +104,6 @@ const typeScale = [
     className: "text-caption",
     sample: "Captions, timestamps, field descriptions.",
   },
-  { token: "eyebrow", family: "font-sans", className: "eyebrow", sample: "Section label" },
 ] as const;
 
 const spacingSteps = [1, 2, 3, 4, 6, 8, 10, 12, 16, 24] as const;
@@ -119,13 +118,13 @@ export function DesignSystemPage() {
   return (
     <>
       <PageHeader
-        eyebrow="Design system"
-        title="The FRAMEHALL design language"
+        title="Design system"
         description={
           <p>
-            Dark-first, cinematic and quiet, so artwork carries the colour. Every value below comes
-            from <code className="font-mono text-body text-fg">tokens.css</code>; the full reference
-            is in <code className="font-mono text-body text-fg">docs/design/DESIGN_SYSTEM.md</code>.
+            Graphite surfaces, one amethyst accent and one typeface in two widths, so artwork
+            carries the colour. Every value below comes from{" "}
+            <code className="font-mono text-body text-fg">tokens.css</code>; the reference is{" "}
+            <code className="font-mono text-body text-fg">docs/design/DESIGN_SYSTEM.md</code>.
           </p>
         }
       />
@@ -148,24 +147,24 @@ export function DesignSystemPage() {
       <Section
         id="colour"
         title="Colour"
-        description="Near-black surfaces with a warm white for text and one accent, projector light. Status colours are for meaning only."
+        description="Surfaces are graphite with a trace of violet, and amethyst is the one accent: solid under white text for primary controls, light for links, icons and progress. Status colours are for meaning only; the five tones tell profiles apart."
       >
-        <ul className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-4 2xl:grid-cols-6">
+        <ul className="grid gap-x-10 sm:grid-cols-2 xl:grid-cols-3">
           {byGroup("color").map((token) => (
-            <li
-              key={token.name}
-              className="overflow-hidden rounded-lg bg-surface ring-1 ring-line ring-inset"
-            >
-              <div
-                className="h-16 ring-1 ring-line ring-inset"
+            <li key={token.name} className="flex items-center gap-3 border-b border-line py-2.5">
+              <span
+                aria-hidden="true"
+                className="size-9 shrink-0 rounded-md ring-1 ring-line-strong ring-inset"
                 style={{ background: `var(${token.name})` }}
               />
-              <div className="p-3">
-                <p className="truncate font-mono text-caption text-fg">
+              <span className="min-w-0">
+                <span className="block truncate font-mono text-caption text-fg">
                   {token.name.replace("--color-", "")}
-                </p>
-                <p className="truncate font-mono text-caption text-fg-subtle">{token.value}</p>
-              </div>
+                </span>
+                <span className="block truncate font-mono text-caption text-fg-subtle">
+                  {token.value}
+                </span>
+              </span>
             </li>
           ))}
         </ul>
@@ -174,7 +173,7 @@ export function DesignSystemPage() {
       <Section
         id="typography"
         title="Typography"
-        description="Instrument Serif for titles that set the mood; Mona Sans for everything you read and operate. Both are bundled with Studio, no font service is contacted."
+        description="Mona Sans throughout: its wide cut for display titles, its normal width for everything you read and operate. Bundled with Studio, so no font service is contacted."
       >
         <ul className="flex flex-col divide-y divide-line">
           {typeScale.map((row) => (
@@ -185,7 +184,7 @@ export function DesignSystemPage() {
               <p className="font-mono text-caption text-fg-subtle">
                 {row.token}
                 <span className="block">
-                  {row.family === "font-display" ? "Instrument Serif" : "Mona Sans"}
+                  {row.family === "font-display" ? "Mona Sans, wide" : "Mona Sans"}
                 </span>
               </p>
               <p className={`${row.family} ${row.className} min-w-0 text-fg`}>{row.sample}</p>
@@ -197,7 +196,7 @@ export function DesignSystemPage() {
       <Section
         id="space"
         title="Space, radius and elevation"
-        description="A 4-pixel base unit, generous gutters that grow with the screen, soft radii, and shadows that read on black."
+        description="A 4-pixel base unit, gutters that grow with the screen, small radii, and shadows only for layers that float."
       >
         <Specimen title="Spacing (multiples of --spacing)">
           <ul className="flex flex-col gap-2">

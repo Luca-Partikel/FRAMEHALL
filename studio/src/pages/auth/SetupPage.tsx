@@ -16,43 +16,6 @@ import { AuthLayout, FormAlert } from "./AuthLayout";
 const USERNAME = /^[\p{L}\p{N}._-]{3,32}$/u;
 const ADMIN_PASSWORD_MIN = 15;
 
-const steps = ["Setup token", "Administrator"] as const;
-
-function StepIndicator({ current }: { current: 0 | 1 }) {
-  return (
-    <ol aria-label="Setup steps" className="mb-6 flex items-center gap-3">
-      {steps.map((label, index) => (
-        <li
-          key={label}
-          aria-current={index === current ? "step" : undefined}
-          className="flex items-center gap-3"
-        >
-          {index > 0 && <span aria-hidden="true" className="h-px w-6 bg-line-strong" />}
-          <span
-            className={
-              index === current
-                ? "flex items-center gap-2 text-body-sm font-medium text-fg"
-                : "flex items-center gap-2 text-body-sm text-fg-subtle"
-            }
-          >
-            <span
-              aria-hidden="true"
-              className={
-                index <= current
-                  ? "grid size-6 place-items-center rounded-full bg-accent text-caption font-semibold text-accent-fg"
-                  : "grid size-6 place-items-center rounded-full bg-fill text-caption font-semibold text-fg-muted"
-              }
-            >
-              {index + 1}
-            </span>
-            {label}
-          </span>
-        </li>
-      ))}
-    </ol>
-  );
-}
-
 /**
  * First-run setup (WP-F4): the one-time setup token proves the person runs this server,
  * then they create the first administrator, who is signed in right away.
@@ -75,7 +38,7 @@ export function SetupPage() {
   if (status.error && !status.data) {
     const message = describeError(status.error);
     return (
-      <AuthLayout title="Set up your server." card={false}>
+      <AuthLayout title="Set up your server.">
         <ErrorState
           title={message.title}
           description={message.description}
@@ -148,11 +111,10 @@ export function SetupPage() {
   if (step === 0) {
     return (
       <AuthLayout
-        eyebrow="First-run setup"
+        context="First-run setup, step 1 of 2"
         title="Set up your server."
         description="Your server created a one-time setup token when it started. Entering it proves that you run this server."
       >
-        <StepIndicator current={0} />
         <Form
           onSubmit={continueToAccount}
           validationErrors={tokenError ? { setup_token: tokenError } : {}}
@@ -188,11 +150,10 @@ export function SetupPage() {
 
   return (
     <AuthLayout
-      eyebrow="First-run setup"
+      context="First-run setup, step 2 of 2"
       title="Create the administrator."
       description="This account manages the server, its users and its libraries. You can add more accounts later."
     >
-      <StepIndicator current={1} />
       <Form
         onSubmit={createAccount}
         validationErrors={serverErrors}

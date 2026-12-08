@@ -16,14 +16,13 @@ const labelTones: Record<ServerState, string> = {
   unreachable: "text-danger",
 };
 
-function StatusDot({ state }: { state: ServerState }) {
+/** The dot repeats the state in colour; the text next to it (or for assistive technology) says it. */
+function StatusDot({ state, className }: { state: ServerState; className?: string }) {
   return (
-    <span aria-hidden="true" className="relative flex size-2.5 shrink-0">
-      {state === "online" && (
-        <span className="absolute inset-0 rounded-full bg-success opacity-40 motion-safe:animate-pulse-ring" />
-      )}
-      <span className={cx("relative size-2.5 rounded-full", dotTones[state])} />
-    </span>
+    <span
+      aria-hidden="true"
+      className={cx("size-2 shrink-0 rounded-full", dotTones[state], className)}
+    />
   );
 }
 
@@ -52,20 +51,18 @@ export function ServerStatus({ compact = false }: ServerStatusProps) {
   }
 
   return (
-    <div className="rounded-lg bg-fill px-3 py-3 ring-1 ring-line ring-inset">
-      <p className="eyebrow text-fg-subtle">Server</p>
-      {name === undefined && state !== "unreachable" ? (
-        <Skeleton shape="text" className="mt-2 w-28" />
-      ) : (
-        <p className="mt-1 truncate text-body font-medium text-fg">{name ?? "Not connected"}</p>
-      )}
-      <p
-        role="status"
-        className={cx("mt-1 flex items-center gap-2 text-body-sm", labelTones[state])}
-      >
-        <StatusDot state={state} />
-        {label}
-      </p>
+    <div className="flex items-start gap-3 px-3 py-2">
+      <StatusDot state={state} className="mt-1.5" />
+      <div className="min-w-0">
+        {name === undefined && state !== "unreachable" ? (
+          <Skeleton shape="text" className="w-28 text-body-sm" />
+        ) : (
+          <p className="truncate text-body-sm font-medium text-fg">{name ?? "Not connected"}</p>
+        )}
+        <p role="status" className={cx("text-caption", labelTones[state])}>
+          {label}
+        </p>
+      </div>
     </div>
   );
 }

@@ -1,6 +1,4 @@
 @import "@fontsource-variable/mona-sans/standard.css";
-@import "@fontsource/instrument-serif/latin-400.css";
-@import "@fontsource/instrument-serif/latin-400-italic.css";
 @import "tailwindcss";
 @import "../design-system/tokens.css";
 
@@ -23,8 +21,13 @@
     line-height: var(--text-body--line-height);
   }
 
+  /* Display type is Mona Sans in its wide cut. The utility sets the family; this sets the width. */
+  .font-display {
+    font-stretch: 125%;
+  }
+
   ::selection {
-    background-color: var(--color-accent);
+    background-color: var(--color-accent-solid);
     color: var(--color-accent-fg);
   }
 
@@ -63,16 +66,6 @@
   :where([data-focus-visible], :focus-visible) & {
     outline-color: var(--color-focus);
   }
-}
-
-/* Overline labels: small, wide, uppercase section labels. */
-@utility eyebrow {
-  font-size: var(--text-eyebrow);
-  line-height: var(--text-eyebrow--line-height);
-  letter-spacing: var(--text-eyebrow--letter-spacing);
-  font-weight: 600;
-  font-stretch: 112%;
-  text-transform: uppercase;
 }
 
 /* Shimmer surface for skeletons. */

@@ -27,7 +27,7 @@
 | Router | React Router 8 in data mode (`createBrowserRouter`) | Mature, small API, route-level error elements, nested layouts for the shell, works without a framework runtime |
 | Primitives | React Aria Components | Strong accessibility (focus management, keyboard interaction, screen reader semantics, internationalisation), unstyled with `data-*` state attributes that map directly to Tailwind variants, actively maintained, includes toasts, menus, tables and date fields the later screens need |
 | Styling | Tailwind CSS 4 (`@tailwindcss/vite`), tokens in `@theme` | CSS-first configuration: every token is a CSS custom property and a utility at the same time |
-| Fonts | Self-hosted through Fontsource (Mona Sans variable, Instrument Serif; both SIL OFL 1.1) | No requests to third-party font CDNs from a self-hosted product; works offline |
+| Fonts | Self-hosted through Fontsource (Mona Sans variable, SIL OFL 1.1; Instrument Serif until the visual rework below) | No requests to third-party font CDNs from a self-hosted product; works offline |
 | Icons | `lucide-react` (ISC) | Consistent stroke icon set, tree-shaken per icon |
 | Lint and format | ESLint 10 flat config with `typescript-eslint` (strict and stylistic, type-aware), `eslint-plugin-react-hooks`, `eslint-plugin-react-refresh`, `eslint-plugin-jsx-a11y-x`; Prettier with the Tailwind class sorter | `eslint-plugin-jsx-a11y` does not support ESLint 10; `jsx-a11y-x` is the eslint-community fork with the same rules |
 | Unit and component tests | Vitest 5, jsdom, Testing Library, `axe-core` called directly | No wrapper package needed for axe; the matcher is one helper in `src/test/` |
@@ -63,6 +63,23 @@
 | Return path (`next`) | Resolved with `new URL(next, origin)` and kept only on Studio's own origin; control characters and backslashes are refused first | The URL parser drops tabs and line breaks, so a check on the first characters alone lets `/\t/evil.example` through (security review F4-2) |
 | PIN rate limit | After `429 rate_limited`, "Open profile" stays disabled until `Retry-After` has passed, with the time to try again | Core counts tries made while rate limited toward the lock; sending them would lock the profile after a few real guesses (F4-3) |
 | PIN field autofill | `type="password"`, `autocomplete="off"`, kept as it is | `one-time-code` would stop some password managers from offering to save the PIN, but makes iOS offer codes from text messages, and each accidental fill costs a try toward the lock. Revisit with a real password manager test (F4-4) |
+
+## Visual rework: amethyst and one typeface (2026-12-08)
+
+The product owner asked for a purple design system that does not look generated.
+Research into what makes interfaces read as generated (gradient text, glows and glass,
+saturated indigo-violet accents, a serif or italic display accent, uppercase eyebrow
+labels, icon tiles above headings, nested and identical cards, side stripes, centred
+layouts, looping pulses, filler copy) became section 8 of `docs/design/DESIGN_SYSTEM.md`.
+
+| Topic | Choice | Reason |
+| --- | --- | --- |
+| Palette | Graphite surfaces with a trace of violet (`#0b0b0d` to `#232226`), one amethyst accent: solid `#7c49b8` under white text for primary controls, light `#c2a1f4` for accent text, icons and progress. The product owner chose it from three rendered directions (lilac, amethyst, mauve) | A deep, slightly red amethyst picked for FRAMEHALL rather than a framework default; neutral surfaces keep artwork in front; the solid and light tones each meet WCAG AA where they are used |
+| Type | Mona Sans only: width 125 for display titles, width 100 for everything else. Instrument Serif removed | One family keeps the system coherent; the wide cut gives titles character without a serif accent, and drops a font download |
+| Labels | Sentence case everywhere; the `eyebrow` style and token removed | Uppercase tracked labels above headings are one of the most common generated patterns |
+| Structure | Rows and hairlines instead of cards; radii 3 to 12 px; shadows only for floating layers; no `backdrop-filter` | Fewer boxes, clearer hierarchy, nothing glassy |
+| Status | Static status dot next to its words; the online pulse removed | Nothing loops without a reason |
+| Profiles | Five muted identity tones (violet, mauve, indigo, teal, clay) instead of status colours | Status colours keep their meaning |
 
 ## Alternatives considered
 

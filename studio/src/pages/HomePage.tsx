@@ -1,12 +1,11 @@
-import { ArrowRight, SwatchBook } from "lucide-react";
+import { Link } from "react-router";
 
+import { useSystemInfo } from "../api/system";
 import { usePageTitle } from "../app/use-page-title";
-import { Badge } from "../design-system/Badge";
-import { LinkButton } from "../design-system/Button";
 import { PageHeader } from "./PageHeader";
 import { ServerOverview } from "./ServerOverview";
 
-const upcoming = [
+const planned = [
   {
     title: "Users, profiles and sessions",
     text: "Invite people, manage their profiles and PINs, and sign out devices you no longer use.",
@@ -17,83 +16,62 @@ const upcoming = [
   },
   {
     title: "Server dashboard",
-    text: "Health, streams, jobs and downloads, shown only from live server data.",
+    text: "Streams, jobs and downloads, shown only from live server data.",
   },
 ];
 
+/** The start page: the connected server's health and what Studio does not do yet. */
 export function HomePage() {
   usePageTitle("Overview");
+  const info = useSystemInfo();
+  const server = info.data;
+
   return (
     <>
       <PageHeader
-        eyebrow="FRAMEHALL Studio"
-        title="Your Personal Cinema."
+        title={server?.server_name ?? "Your server"}
         description={
-          <p>
-            Studio is in early development. It signs you in with your profile, shows your
-            server&rsquo;s status and presents the design system that every FRAMEHALL screen is
-            built from. More appears here as Core provides it.
-          </p>
+          server ? (
+            <p>
+              {server.product} Core {server.version}, API {server.api_version}
+            </p>
+          ) : undefined
         }
       />
 
-      <section
-        aria-labelledby="server-heading"
-        className="mb-6 rounded-xl bg-surface p-6 ring-1 ring-line ring-inset"
-      >
-        <h2 id="server-heading" className="mb-5 eyebrow text-fg-subtle">
-          Your server
-        </h2>
-        <ServerOverview />
-      </section>
-
-      <div className="grid gap-6 lg:grid-cols-5">
-        <section
-          aria-labelledby="available-heading"
-          className="flex flex-col gap-4 rounded-xl bg-surface p-6 ring-1 ring-line ring-inset lg:col-span-2"
-        >
-          <div className="grid size-11 place-items-center rounded-lg bg-accent-subtle text-accent">
-            <SwatchBook aria-hidden="true" className="size-5" />
-          </div>
-          <div>
-            <h2 id="available-heading" className="text-title-2 font-semibold text-fg">
-              Design system
-            </h2>
-            <p className="mt-1.5 text-body text-fg-muted">
-              Colour, type, spacing and motion tokens, and the components for buttons, fields,
-              artwork, dialogs, navigation and feedback, with their states.
-            </p>
-          </div>
-          <LinkButton
-            href="/design-system"
-            variant="primary"
-            className="mt-auto self-start"
-            icon={<ArrowRight aria-hidden="true" />}
-          >
-            Open the gallery
-          </LinkButton>
+      <div className="grid gap-12 lg:grid-cols-[minmax(0,7fr)_minmax(0,5fr)] lg:gap-16">
+        <section aria-labelledby="health-heading">
+          <h2 id="health-heading" className="mb-4 text-title-3 font-semibold text-fg">
+            Health
+          </h2>
+          <ServerOverview />
         </section>
 
-        <section
-          aria-labelledby="upcoming-heading"
-          className="rounded-xl bg-surface p-6 ring-1 ring-line ring-inset lg:col-span-3"
-        >
-          <h2 id="upcoming-heading" className="text-title-2 font-semibold text-fg">
-            Coming next
+        <section aria-labelledby="planned-heading">
+          <h2 id="planned-heading" className="text-title-3 font-semibold text-fg">
+            Not in Studio yet
           </h2>
-          <ul className="mt-4 divide-y divide-line">
-            {upcoming.map((item) => (
-              <li key={item.title} className="flex items-start justify-between gap-4 py-4">
-                <div>
-                  <p className="text-body font-medium text-fg">{item.title}</p>
-                  <p className="mt-0.5 text-body-sm text-fg-muted">{item.text}</p>
-                </div>
-                <Badge tone="neutral" className="mt-0.5 shrink-0">
-                  Planned
-                </Badge>
+          <p className="mt-1 text-body-sm text-fg-muted">
+            Each arrives when Core provides what it needs.
+          </p>
+          <ul className="mt-4 border-t border-line">
+            {planned.map((item) => (
+              <li key={item.title} className="border-b border-line py-3.5">
+                <p className="text-body font-medium text-fg">{item.title}</p>
+                <p className="mt-0.5 text-body-sm text-fg-muted">{item.text}</p>
               </li>
             ))}
           </ul>
+          <p className="mt-6 text-body-sm text-fg-muted">
+            Colours, type and components are in the{" "}
+            <Link
+              to="/design-system"
+              className="rounded-xs font-medium text-accent underline decoration-accent/40 underline-offset-4 focus-ring hover:decoration-accent"
+            >
+              design system
+            </Link>
+            .
+          </p>
         </section>
       </div>
     </>

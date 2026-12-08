@@ -6,7 +6,7 @@ import { cx } from "./cx";
 export interface HeroProps {
   title: string;
   /** Small line above the title, e.g. a library name or "Continue watching". */
-  eyebrow?: string;
+  context?: string;
   /** Metadata line under the title, e.g. year, runtime, rating. */
   meta?: ReactNode;
   description?: string;
@@ -24,7 +24,7 @@ export interface HeroProps {
  */
 export function Hero({
   title,
-  eyebrow,
+  context,
   meta,
   description,
   imageSrc,
@@ -42,7 +42,7 @@ export function Hero({
       <div aria-hidden="true" className="absolute inset-0 -z-10 bg-(image:--scrim-start)" />
       <div aria-hidden="true" className="absolute inset-0 -z-10 bg-(image:--scrim-bottom)" />
       <div className="flex min-h-96 flex-col justify-end gap-4 p-6 sm:p-10 lg:min-h-[32rem] lg:max-w-3xl lg:p-14">
-        {eyebrow && <p className="eyebrow text-accent">{eyebrow}</p>}
+        {context && <p className="text-body-sm font-semibold text-accent">{context}</p>}
         <Heading className="font-display text-display-3 text-balance text-fg sm:text-display-2 lg:text-display-1">
           {title}
         </Heading>

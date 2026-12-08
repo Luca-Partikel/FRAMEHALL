@@ -10,9 +10,7 @@ import { routes } from "./routes";
 describe("routes", () => {
   it("renders the overview inside the shell at /", async () => {
     const { container } = renderRoutes(routes, "/");
-    expect(
-      await screen.findByRole("heading", { level: 1, name: "Your Personal Cinema." }),
-    ).toBeVisible();
+    expect(await screen.findByRole("heading", { level: 1, name: "Living room" })).toBeVisible();
     const nav = screen.getByRole("navigation", { name: "Main" });
     expect(within(nav).getByRole("link", { name: "Overview" })).toHaveAttribute(
       "aria-current",
@@ -25,11 +23,7 @@ describe("routes", () => {
   it("loads the design-system gallery on demand", async () => {
     const { container } = renderRoutes(routes, "/design-system");
     expect(
-      await screen.findByRole(
-        "heading",
-        { level: 1, name: "The FRAMEHALL design language" },
-        { timeout: 5000 },
-      ),
+      await screen.findByRole("heading", { level: 1, name: "Design system" }, { timeout: 5000 }),
     ).toBeVisible();
     const nav = screen.getByRole("navigation", { name: "Main" });
     expect(within(nav).getByRole("link", { name: "Design system" })).toHaveAttribute(
@@ -41,7 +35,7 @@ describe("routes", () => {
 
   it("shows the connected server in the sidebar and on the overview", async () => {
     renderRoutes(routes, "/");
-    expect(await screen.findByRole("heading", { level: 3, name: "Living room" })).toBeVisible();
+    expect(await screen.findByRole("heading", { level: 1, name: "Living room" })).toBeVisible();
     const sidebar = screen.getByRole("complementary");
     expect(within(sidebar).getByText("Living room")).toBeVisible();
     expect(within(sidebar).getByRole("status")).toHaveTextContent("Online");
@@ -93,11 +87,7 @@ describe("app shell", () => {
     expect(router.state.location.pathname).toBe("/design-system");
     expect(screen.queryByRole("dialog", { name: "Navigation" })).not.toBeInTheDocument();
     expect(
-      await screen.findByRole(
-        "heading",
-        { level: 1, name: "The FRAMEHALL design language" },
-        { timeout: 5000 },
-      ),
+      await screen.findByRole("heading", { level: 1, name: "Design system" }, { timeout: 5000 }),
     ).toBeVisible();
   });
 
@@ -105,10 +95,10 @@ describe("app shell", () => {
     const user = userEvent.setup();
     renderRoutes(routes, "/");
     await screen.findByRole("heading", { level: 1 });
-    await user.click(screen.getByRole("link", { name: "Open the gallery" }));
+    await user.click(screen.getByRole("link", { name: "design system" }));
     await screen.findByRole(
       "heading",
-      { level: 1, name: "The FRAMEHALL design language" },
+      { level: 1, name: "Design system" },
       {
         timeout: 5000,
       },

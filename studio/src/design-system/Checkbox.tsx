@@ -22,8 +22,8 @@ export function Checkbox({ children, className, ...props }: CheckboxProps) {
                 "grid size-5 shrink-0 place-items-center rounded-xs bg-surface-raised ring-1 ring-line-strong focus-ring-target ring-inset",
                 "transition-colors duration-(--duration-fast) ease-standard group-hover:ring-fg-muted",
                 "group-data-invalid:ring-danger",
-                "group-data-indeterminate:bg-accent group-data-indeterminate:text-accent-fg group-data-indeterminate:ring-transparent",
-                "group-data-selected:bg-accent group-data-selected:text-accent-fg group-data-selected:ring-transparent",
+                "group-data-indeterminate:bg-accent-solid group-data-indeterminate:text-accent-fg group-data-indeterminate:ring-transparent",
+                "group-data-selected:bg-accent-solid group-data-selected:text-accent-fg group-data-selected:ring-transparent",
               )}
             >
               {isIndeterminate ? (

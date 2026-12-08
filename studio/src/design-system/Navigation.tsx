@@ -31,17 +31,10 @@ export function NavItem({
         "transition-colors duration-(--duration-fast) ease-standard [&_svg]:size-5 [&_svg]:shrink-0",
         compact ? "mx-auto size-12 justify-center" : "h-10 px-3 pointer-coarse:h-12",
         isCurrent
-          ? "bg-fill-hover text-fg"
+          ? "bg-accent-subtle font-semibold text-fg"
           : "text-fg-muted hover:bg-fill hover:text-fg data-pressed:bg-fill-pressed",
       )}
     >
-      <span
-        aria-hidden="true"
-        className={cx(
-          "absolute top-1/2 left-0 h-5 w-0.5 -translate-y-1/2 rounded-full bg-accent transition-opacity duration-(--duration-fast)",
-          isCurrent ? "opacity-100" : "opacity-0",
-        )}
-      />
       <span aria-hidden="true" className={isCurrent ? "text-accent" : undefined}>
         {icon}
       </span>
@@ -69,7 +62,9 @@ export interface NavSectionProps {
 export function NavSection({ label, compact = false, children }: NavSectionProps) {
   return (
     <div className="flex flex-col gap-1">
-      <p className={compact ? "sr-only" : "px-3 pb-1 eyebrow text-fg-subtle"}>{label}</p>
+      <p className={compact ? "sr-only" : "px-3 pb-1 text-caption font-medium text-fg-subtle"}>
+        {label}
+      </p>
       <ul className="flex flex-col gap-1" aria-label={label}>
         {children}
       </ul>
