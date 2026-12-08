@@ -42,6 +42,13 @@ GENRE_MAX_LENGTH = 100
 STUDIO_MAX_LENGTH = 200
 MATCH_KEY_MAX_LENGTH = 1200
 MAX_PATH_LENGTH = 4096
+CERTIFICATION_MAX_LENGTH = 20
+PROVIDER_MAX_LENGTH = 20
+PROVIDER_ID_MAX_LENGTH = 40
+MAX_MATCH_CANDIDATES = 10
+# Stored image files: a random hex name and the extension of the content type.
+ARTWORK_FILE_PATTERN = r"^[0-9a-f]{32}\.(jpg|png|webp)$"
+ARTWORK_CONTENT_TYPES = ("image/jpeg", "image/png", "image/webp")
 
 
 class LibraryKind(enum.StrEnum):
@@ -74,11 +81,28 @@ PLAYABLE_KINDS = frozenset({ItemKind.MOVIE, ItemKind.EPISODE, ItemKind.TRACK, It
 
 
 class MetadataState(enum.StrEnum):
+    """Where an item's title, overview, artwork and people come from."""
+
     UNMATCHED = "unmatched"
     MATCHED = "matched"
     NEEDS_CONFIRMATION = "needs_confirmation"
     # Edited by an administrator; scans no longer change title, year or rating.
     MANUAL = "manual"
+
+
+class ArtworkKind(enum.StrEnum):
+    POSTER = "poster"
+    BACKDROP = "backdrop"
+    LOGO = "logo"
+    # Episode stills.
+    THUMB = "thumb"
+
+
+class PersonRole(enum.StrEnum):
+    CAST = "cast"
+    DIRECTOR = "director"
+    WRITER = "writer"
+    CREATOR = "creator"
 
 
 class AnalysisState(enum.StrEnum):
@@ -173,6 +197,15 @@ class MediaItem(UUIDPrimaryKey, Timestamps, Base):
         CheckConstraint("duration_seconds >= 0", name="duration_not_negative"),
         CheckConstraint("jsonb_typeof(external_ids) = 'object'", name="external_ids_object"),
         CheckConstraint("(kind IN ('season', 'episode')) = (show_id IS NOT NULL)", name="show_id"),
+        CheckConstraint("runtime_minutes >= 0", name="runtime_not_negative"),
+        CheckConstraint(
+            "(metadata_provider IS NULL) = (metadata_provider_id IS NULL)",
+            name="metadata_provider_complete",
+        ),
+        CheckConstraint(
+            "match_candidates IS NULL OR jsonb_typeof(match_candidates) = 'array'",
+            name="match_candidates_array",
+        ),
         Index("ix_media_items_library_id_kind_sort_title", "library_id", "kind", "sort_title"),
         Index("ix_media_items_library_id_created_at", "library_id", "created_at"),
     )
@@ -216,6 +249,22 @@ class MediaItem(UUIDPrimaryKey, Timestamps, Base):
     disc_number: Mapped[int | None] = mapped_column(Integer)
     track_number: Mapped[int | None] = mapped_column(Integer)
     duration_seconds: Mapped[float | None] = mapped_column(Float)
+    tagline: Mapped[str | None] = mapped_column(String(TITLE_MAX_LENGTH))
+    runtime_minutes: Mapped[int | None] = mapped_column(SmallInteger)
+    # The certification in the server's metadata country, as the provider spells it.
+    certification: Mapped[str | None] = mapped_column(String(CERTIFICATION_MAX_LENGTH))
+    # The provider entry a movie or show is matched to (seasons and episodes follow it).
+    metadata_provider: Mapped[str | None] = mapped_column(String(PROVIDER_MAX_LENGTH))
+    metadata_provider_id: Mapped[str | None] = mapped_column(String(PROVIDER_ID_MAX_LENGTH))
+    # The item's own .nfo says <lockdata>true</lockdata>: its text wins over the
+    # provider's. It never protects the age rating (Security MN-5).
+    metadata_locked: Mapped[bool] = mapped_column(default=False, server_default=false())
+    # Last identification attempt, and last time the provider's details were applied.
+    metadata_checked_at: Mapped[datetime | None]
+    metadata_refreshed_at: Mapped[datetime | None]
+    # Scored candidates while ``needs_confirmation`` (at most MAX_MATCH_CANDIDATES).
+    # none_as_null: None is SQL NULL, not a JSON null (match_candidates_array).
+    match_candidates: Mapped[list[dict[str, Any]] | None] = mapped_column(JSONB(none_as_null=True))
 
 
 class MediaVersion(UUIDPrimaryKey, Timestamps, Base):
@@ -349,3 +398,96 @@ class WatchlistEntry(Base):
         ForeignKey(MediaItem.id, ondelete="CASCADE"), primary_key=True, index=True
     )
     added_at: Mapped[datetime] = mapped_column(server_default=func.now())
+
+
+class ItemArtwork(Base):
+    """An image of an item, downloaded from a metadata provider.
+
+    Files live in ``<data>/metadata/artwork/<first two characters>/<file_name>``
+    with a random name; a new image gets a new file and a higher ``version``,
+    which is in the image's URL so clients can cache it for good.
+    """
+
+    __tablename__ = "item_artwork"
+    __table_args__ = (
+        CheckConstraint("version >= 1", name="version_positive"),
+        CheckConstraint(f"file_name ~ '{ARTWORK_FILE_PATTERN}'", name="file_name_format"),
+        CheckConstraint(
+            "content_type IN ('image/jpeg', 'image/png', 'image/webp')", name="content_type"
+        ),
+        CheckConstraint("size_bytes > 0", name="size_positive"),
+        CheckConstraint(f"char_length(source_url) <= {MAX_PATH_LENGTH}", name="source_url_length"),
+    )
+
+    item_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey(MediaItem.id, ondelete="CASCADE"), primary_key=True
+    )
+    kind: Mapped[ArtworkKind] = mapped_column(text_enum(ArtworkKind, name="kind"), primary_key=True)
+    version: Mapped[int] = mapped_column(Integer)
+    source: Mapped[str] = mapped_column(String(PROVIDER_MAX_LENGTH))
+    source_url: Mapped[str] = mapped_column(Text)
+    file_name: Mapped[str] = mapped_column(String(64), unique=True)
+    content_type: Mapped[str] = mapped_column(String(20))
+    size_bytes: Mapped[int] = mapped_column(Integer)
+    updated_at: Mapped[datetime] = mapped_column(server_default=func.now(), onupdate=func.now())
+
+
+class Person(UUIDPrimaryKey, Timestamps, Base):
+    """Someone in the cast or crew of an item, as one provider knows them."""
+
+    __tablename__ = "people"
+    __table_args__ = (
+        UniqueConstraint("provider", "provider_id"),
+        CheckConstraint(f"char_length(name) BETWEEN 1 AND {TITLE_MAX_LENGTH}", name="name_length"),
+        CheckConstraint("image_version >= 0", name="image_version_not_negative"),
+        CheckConstraint(
+            f"image_file IS NULL OR image_file ~ '{ARTWORK_FILE_PATTERN}'",
+            name="image_file_format",
+        ),
+        CheckConstraint(
+            "(image_file IS NULL) = (image_content_type IS NULL)", name="image_complete"
+        ),
+    )
+
+    name: Mapped[str] = mapped_column(String(TITLE_MAX_LENGTH))
+    provider: Mapped[str] = mapped_column(String(PROVIDER_MAX_LENGTH))
+    provider_id: Mapped[str] = mapped_column(String(PROVIDER_ID_MAX_LENGTH))
+    image_file: Mapped[str | None] = mapped_column(String(64), unique=True)
+    image_content_type: Mapped[str | None] = mapped_column(String(20))
+    image_source_url: Mapped[str | None] = mapped_column(Text)
+    image_version: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+
+
+class ItemPerson(Base):
+    """A person's part in an item: cast (with the character) or crew."""
+
+    __tablename__ = "item_people"
+    __table_args__ = (
+        CheckConstraint("position >= 0", name="position_not_negative"),
+        Index("ix_item_people_person_id", "person_id"),
+    )
+
+    item_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey(MediaItem.id, ondelete="CASCADE"), primary_key=True
+    )
+    role: Mapped[PersonRole] = mapped_column(text_enum(PersonRole, name="role"), primary_key=True)
+    position: Mapped[int] = mapped_column(SmallInteger, primary_key=True)
+    person_id: Mapped[uuid.UUID] = mapped_column(ForeignKey(Person.id, ondelete="CASCADE"))
+    character: Mapped[str | None] = mapped_column(String(TITLE_MAX_LENGTH))
+
+
+class ItemRating(Base):
+    """A community rating of an item at a provider (0 to 10)."""
+
+    __tablename__ = "item_ratings"
+    __table_args__ = (
+        CheckConstraint("value BETWEEN 0 AND 10", name="value_range"),
+        CheckConstraint("votes >= 0", name="votes_not_negative"),
+    )
+
+    item_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey(MediaItem.id, ondelete="CASCADE"), primary_key=True
+    )
+    source: Mapped[str] = mapped_column(String(PROVIDER_MAX_LENGTH), primary_key=True)
+    value: Mapped[float] = mapped_column(Float)
+    votes: Mapped[int | None] = mapped_column(Integer)

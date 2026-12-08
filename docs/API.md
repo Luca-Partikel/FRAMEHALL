@@ -699,7 +699,7 @@ Summary (lists):
   "season_number": 1, "episode_number": 1, "episode_number_end": null,
   "disc_number": null, "track_number": null,
   "age_rating": 12, "duration_seconds": 2712.4,
-  "artwork": {"poster": null, "backdrop": null, "thumb": null},
+  "artwork": {"poster": "/api/v1/items/01a5.../artwork/poster?v=1", "backdrop": "/api/v1/items/01a4.../artwork/backdrop?v=2", "logo": null, "thumb": "/api/v1/items/01a2.../artwork/thumb?v=1"},
   "progress": {"position_seconds": 1210.0, "completed": false, "play_count": 0, "last_played_at": "..."},
   "child_count": null, "unwatched_count": null, "on_watchlist": false,
   "added_at": "..."
@@ -708,14 +708,33 @@ Summary (lists):
 
 `child_count` (visible children) and `unwatched_count` (episodes or tracks
 the active profile has not completed) are set for shows, seasons, artists
-(children only) and albums. `artwork` stays empty until artwork arrives
-with the metadata providers (B12). `progress` and `on_watchlist` are the
-active profile's (`null` and `false` without one).
+(children only) and albums. `artwork` holds image URLs on this server
+(see [Metadata and artwork](#metadata-and-artwork-wp-b11)); a season or
+episode without its own poster or backdrop shows its season's or show's.
+`progress` and `on_watchlist` are the active profile's (`null` and `false`
+without one).
 
-The detail adds `original_title`, `overview`, `genres`, `studios`,
-`release_date`, `external_ids` (`tmdb`, `tvdb`, `imdb`, `musicbrainz`),
-`metadata_state` (`unmatched`, `matched`, `needs_confirmation`, `manual`)
-and `versions`:
+The detail adds `original_title`, `overview`, `tagline`, `runtime_minutes`,
+`certification` (the provider's for the server's country, for display;
+`age_rating` is what restricts), `genres`, `studios`, `release_date`,
+`external_ids` (`tmdb`, `tvdb`, `imdb`, `musicbrainz`), `links` (provider
+pages built from those ids), `people`, `ratings`, `metadata_state`
+(`unmatched`, `matched`, `needs_confirmation`, `manual`) and `versions`.
+All text is plain text:
+
+```json
+{
+  "people": [
+    {"id": "01c0...", "name": "Robin Williams", "role": "cast", "character": "Peter Banning", "image": "/api/v1/people/01c0.../image?v=1"},
+    {"id": "01c1...", "name": "Steven Spielberg", "role": "director", "character": null, "image": null}
+  ],
+  "ratings": [{"source": "tmdb", "value": 6.8, "votes": 5000}],
+  "links": [{"source": "imdb", "url": "https://www.imdb.com/title/tt0102057/"}, {"source": "tmdb", "url": "https://www.themoviedb.org/movie/879"}]
+}
+```
+
+`people` lists cast in billing order, then directors, creators and writers.
+A version:
 
 ```json
 {
@@ -754,6 +773,46 @@ see). Sources with fewer entries leave room to the next. Within a source
 the order is stable for a profile for a UTC day, so the row does not change
 on every visit. A show needs at least one episode the profile may see.
 Without an active profile only `new` and `pick` apply.
+
+### Metadata and artwork (WP-B11)
+
+After every scan of a movie or show library, the `library.metadata` job
+(queue `metadata`, run by the one worker that may reach the internet)
+identifies new movies and shows at the configured providers
+(`FRAMEHALL_METADATA_PROVIDERS`, default `tmdb,tvmaze`; TMDB only with
+`FRAMEHALL_TMDB_API_KEY_FILE`, TVmaze has shows only) and applies title,
+overview, tagline, runtime, genres, studios, certification, cast and crew,
+ratings and artwork: poster, backdrop and logo of the movie or show, season
+posters and episode stills, plus photos of the leading cast and the
+directors. It also fills seasons and episodes, and asks again for matched
+shows that have new episodes. Unmatched items are searched again after 7
+days.
+
+- An age rating is only ever raised by a provider, never lowered (MN-5).
+- Text an administrator edited (`metadata_state` `manual`) is left alone by
+  automatic runs; an `.nfo` with `<lockdata>true` keeps its text, but not a
+  lower age rating. Once a provider filled an item, scans keep the
+  provider's text unless the `.nfo` is locked.
+- A result found while someone picked a match for the same item is dropped.
+- Images are downloaded and served by Core; clients never contact a
+  provider. Every URL carries `v`, which changes with the image: cache by
+  URL for good. Send the same `Authorization` (or cookies) as for the API.
+
+| Endpoint | Notes |
+| --- | --- |
+| `GET /api/v1/items/{item_id}/artwork/{kind}` | `kind`: `poster`, `backdrop`, `logo`, `thumb`. The JPEG, PNG or WebP file (`X-Content-Type-Options: nosniff`). With the current `v`: `Cache-Control: private, max-age=31536000, immutable`; otherwise `private, no-cache`. An item the profile may not see: `404 item_not_found`; no such image: `404 artwork_not_found` |
+| `GET /api/v1/people/{person_id}/image` | The person's photo, for profiles that may see at least one item crediting them; otherwise `404 artwork_not_found` |
+| `GET /api/v1/items/{item_id}/match-candidates` | `libraries.manage`. `{"metadata_state", "provider", "provider_id", "candidates": [{"provider", "provider_id", "media_type", "title", "original_title", "year", "overview", "score"}]}`; candidates are kept while the match is uncertain (`needs_confirmation`), up to 10 |
+| `POST /api/v1/items/{item_id}/match` | `libraries.manage`. `{"provider": "tmdb", "provider_id": "879"}` → `202 {"job_id"}`. Applies that entry, also to an edited item. A waiting match takes the newest pick; one already running answers `409 metadata_match_in_progress`. A provider that is not set up or has no such kind of entry (TVmaze and movies): `422 metadata_provider_unsupported` |
+| `POST /api/v1/items/{item_id}/metadata/refresh` | `libraries.manage`. `202 {"job_id"}`: details and artwork again (only changed images are downloaded); identifies an unmatched item again |
+| `POST /api/v1/libraries/{library_id}/metadata/refresh` | `libraries.manage`. `202 {"job_id"}`: the same for the whole library. Music libraries: `422 item_not_matchable` |
+| `GET /api/v1/about/attributions` | Signed in. `[{"provider", "text", "url", "license"}]` of the active providers; their terms require showing these on About screens (plain text) |
+
+Movies and shows are matched; seasons, episodes and music answer
+`422 item_not_matchable`. Without any usable provider the three `POST`s
+answer `409 metadata_providers_disabled`. Every request is recorded in the
+audit log (`item.match_requested`, `item.metadata_refresh_requested`,
+`library.metadata_refresh_requested`).
 
 ### Watchlist
 

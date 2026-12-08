@@ -99,8 +99,9 @@ Revisions `ae1695b47301` (WP-B1), `1bef4a907893` (WP-B2), `5c1e0a7d2f43`
 sessions and keyframes), `68ed4bc18a2d` (episodes' own age rating),
 `7079a1db8054` (watchlists), `b3f1c2a9d0e4` (scans asked for during a
 scan), `b19017ef7648` (the downloader's database role, see
-[Database roles](#database-roles)) and `20a8d612299a` (WP-S5, source
-providers, downloads and import roots). All ids are UUIDv7, all
+[Database roles](#database-roles)), `20a8d612299a` (WP-S5, source
+providers, downloads and import roots) and `138ee0200c0d` (WP-B11:
+metadata, artwork, people and ratings). All ids are UUIDv7, all
 timestamps `timestamptz`.
 
 ### `server_instance`
@@ -311,6 +312,14 @@ library.
 | `genres`, `studios` | varchar[] | Empty by default |
 | `external_ids` | jsonb | Object with `tmdb`, `tvdb`, `imdb`, `musicbrainz` keys when known |
 | `metadata_state` | varchar(32) | `unmatched`, `matched`, `needs_confirmation`, `manual` (edited; scans keep it) |
+| `tagline` | varchar(500), null | From the metadata provider |
+| `runtime_minutes` | smallint, null | From the metadata provider; ≥ 0 |
+| `certification` | varchar(20), null | The provider's certification for `FRAMEHALL_METADATA_COUNTRY` (`16`, `PG-13`), as shown; `age_rating` is what restricts |
+| `metadata_provider`, `metadata_provider_id` | varchar(20), varchar(40), null | The matched entry (`tmdb`/`tvmaze` and its id); both or neither (`ck_media_items_metadata_provider_complete`) |
+| `metadata_locked` | boolean | The `.nfo` says `<lockdata>true`: its text wins over the provider's (never its age rating, MN-5) |
+| `metadata_checked_at` | timestamptz, null | Last time the metadata job looked at the item; unmatched items are searched again after 7 days |
+| `metadata_refreshed_at` | timestamptz, null | Last time provider details were applied (seasons and episodes: by their show). `NULL` = due. Once set, scans keep the provider's text unless the `.nfo` is locked |
+| `match_candidates` | jsonb, null | Array of up to 10 candidates when the match is uncertain (`ck_media_items_match_candidates_array`) |
 | `season_number`, `episode_number`, `episode_number_end` | integer, null | `episode_number_end` for multi-episode files |
 | `disc_number`, `track_number` | integer, null | |
 | `duration_seconds` | double, null | Longest version |
@@ -318,6 +327,57 @@ library.
 
 Indexes: `(library_id, match_key)` unique, `(library_id, kind, sort_title)`
 for lists, `(library_id, created_at)` for recently added.
+
+### `item_artwork`
+
+Images of an item, downloaded by the metadata job into
+`<data>/metadata/artwork/<first two characters>/<file_name>` and served by
+Core (`GET /items/{id}/artwork/{kind}`); clients never load provider URLs.
+
+| Column | Type | Notes |
+| --- | --- | --- |
+| `item_id`, `kind` | uuid, varchar(16) | Primary key. FK `media_items`, `ON DELETE CASCADE`. `poster`, `backdrop`, `logo`, `thumb` (episode still) |
+| `version` | integer | ≥ 1; raised with every new image, part of the URL (`?v=`) so clients may cache for good |
+| `source`, `source_url` | varchar(20), text | Provider and the (sized) URL, at most 4096 characters; an unchanged URL is not downloaded again |
+| `file_name` | varchar(64) | Unique; random hex name with `.jpg`/`.png`/`.webp` (`ck_item_artwork_file_name_format`) |
+| `content_type` | varchar(20) | `image/jpeg`, `image/png` or `image/webp`, from the file's first bytes |
+| `size_bytes` | integer | > 0 |
+| `updated_at` | timestamptz | |
+
+A replaced image's file is deleted right away; files no row refers to any
+more (deleted items) are deleted by the next library-wide metadata run once
+they are a day old.
+
+### `people`
+
+Cast and crew from a provider, shared by all items that credit them.
+
+| Column | Type | Notes |
+| --- | --- | --- |
+| `id` | uuid | |
+| `name` | varchar(500) | Plain text |
+| `provider`, `provider_id` | varchar(20), varchar(40) | Unique together |
+| `image_file`, `image_content_type`, `image_source_url`, `image_version` | varchar(64) unique, varchar(20), text, integer | Photo, kept for the leading 12 cast members and directors/creators; served by `GET /people/{id}/image` to profiles that may see one item the person is credited in. File and type are set together (`ck_people_image_complete`) |
+| `created_at`, `updated_at` | timestamptz | |
+
+### `item_people`
+
+| Column | Type | Notes |
+| --- | --- | --- |
+| `item_id`, `role`, `position` | uuid, varchar(16), smallint | Primary key. FK `media_items`, `ON DELETE CASCADE`. `cast`, `director`, `writer`, `creator`; position from 0 in billing order |
+| `person_id` | uuid | FK `people`, `ON DELETE CASCADE`. Indexed |
+| `character` | varchar(500), null | Cast only |
+
+Replaced as a whole each time the item's details are applied (up to 50 cast
+members and 20 crew).
+
+### `item_ratings`
+
+| Column | Type | Notes |
+| --- | --- | --- |
+| `item_id`, `source` | uuid, varchar(20) | Primary key. FK `media_items`, `ON DELETE CASCADE`. `tmdb`, `tvmaze`, `imdb` |
+| `value` | double precision | 0–10 |
+| `votes` | integer, null | |
 
 ### `media_versions`
 
@@ -529,7 +589,7 @@ detail here when its migration lands.
 | Identity | `users`, `profiles`, `auth_sessions`, `auth_rotated_refresh_tokens`, `audit_events` (implemented), `devices` | B1–B4 |
 | Server | `server_instance` (implemented), `server_settings` | B1, B7 |
 | Jobs | `jobs`, `job_events` (implemented) | B5 |
-| Library | `libraries`, `library_roots`, `media_items`, `media_versions` (implemented), `artwork`, `collections` | B9–B14, M6 |
+| Library | `libraries`, `library_roots`, `media_items`, `media_versions`, `item_artwork`, `people`, `item_people`, `item_ratings` (implemented), `collections` | B9–B14, M6 |
 | Playback | `watch_progress`, `playback_sessions`, `media_version_keyframes`, `watchlist_entries` (implemented) | B10, M7 |
 | Sources | `source_providers`, `source_downloads`, `source_import_roots` (implemented), `sources`, `subscriptions`, `source_items`, `automation_rules` | S2–S7 |
 
