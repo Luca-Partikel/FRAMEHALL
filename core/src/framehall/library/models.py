@@ -28,6 +28,7 @@ from sqlalchemy.orm import Mapped, mapped_column
 
 from framehall.db.base import Base, CreatedAt, Timestamps, UUIDPrimaryKey, text_enum
 from framehall.jobs.models import Job
+from framehall.media import KeyframeSource
 from framehall.profiles.models import (
     LANGUAGE_MAX_LENGTH,
     LANGUAGE_PATTERN,
@@ -273,6 +274,34 @@ class MediaVersion(UUIDPrimaryKey, Timestamps, Base):
     def fingerprint(self) -> str:
         """Changes when the file is replaced or rewritten (size and modification time)."""
         return f"{self.size_bytes}:{self.mtime_ns}"
+
+
+class MediaVersionKeyframes(Base):
+    """Keyframe times of a version's video stream, for copied (remuxed) HLS.
+
+    Separate from ``media_versions`` so that browse queries never load the
+    list (about 11,000 values for three hours at one-second GOPs). Valid only
+    for the file it was read from: ``file_fingerprint`` must equal the
+    version's fingerprint.
+    """
+
+    __tablename__ = "media_version_keyframes"
+    __table_args__ = (
+        CheckConstraint("stream_index >= 0", name="stream_index_not_negative"),
+        CheckConstraint("cardinality(times) >= 1", name="times_not_empty"),
+        CheckConstraint("jsonb_typeof(stream_starts) = 'object'", name="stream_starts_object"),
+    )
+
+    version_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey(MediaVersion.id, ondelete="CASCADE"), primary_key=True
+    )
+    stream_index: Mapped[int] = mapped_column(Integer)
+    file_fingerprint: Mapped[str] = mapped_column(String(64))
+    times: Mapped[list[float]] = mapped_column(ARRAY(Float(precision=53)))
+    # First timestamp of every stream of the file: {"0": 0.0, "1": 0.021}.
+    stream_starts: Mapped[dict[str, float]] = mapped_column(JSONB)
+    source: Mapped[KeyframeSource] = mapped_column(text_enum(KeyframeSource, name="source"))
+    created_at: Mapped[datetime] = mapped_column(server_default=func.now())
 
 
 class WatchProgress(Base):

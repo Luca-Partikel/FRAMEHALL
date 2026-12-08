@@ -33,3 +33,6 @@ ITEMS_CHANGED = "items.changed"
 # A profile's watch progress changed (to the account); ``data``:
 # ``profile_id``, ``item_id``, ``position_seconds``, ``completed``.
 PROGRESS_UPDATED = "progress.updated"
+# A playback session ended other than by its own player's stop (to the
+# sign-in session that started it); ``data``: ``session_id``, ``reason``.
+PLAYBACK_SESSION_ENDED = "playback.session.ended"

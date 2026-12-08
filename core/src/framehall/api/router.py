@@ -10,6 +10,7 @@ from framehall.auth.router import router as auth_router
 from framehall.events.router import router as events_router
 from framehall.library.items_router import router as items_router
 from framehall.library.router import router as library_router
+from framehall.playback.router import router as playback_router
 from framehall.profiles.router import router as profiles_router
 from framehall.server.system import router as system_router
 from framehall.users.router import router as users_router
@@ -22,3 +23,4 @@ api_router.include_router(profiles_router)
 api_router.include_router(events_router)
 api_router.include_router(library_router)
 api_router.include_router(items_router)
+api_router.include_router(playback_router)

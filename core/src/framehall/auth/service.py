@@ -56,6 +56,7 @@ from framehall.db.base import IPAddress
 from framehall.db.ids import uuid7
 from framehall.events import Audience, Event, publish_after_commit
 from framehall.events.types import SESSION_REVOKED
+from framehall.playback.ending import end_for_auth_sessions
 from framehall.profiles.hooks import unlock_profiles
 from framehall.profiles.models import Profile
 from framehall.server.audit import record_audit_event
@@ -513,6 +514,7 @@ async def _handle_unknown_refresh_token(
     auth_session = await db.get(AuthSession, rotated.session_id, with_for_update=True)
     if auth_session is not None and not auth_session.is_revoked:
         _revoke(db, auth_session, SessionRevocationReason.REFRESH_TOKEN_REUSE)
+        await end_for_auth_sessions(db, [auth_session.id])
         record_audit_event(
             db,
             "auth.refresh_token.reused",
@@ -583,6 +585,7 @@ async def revoke_session(
     if auth_session.is_revoked:
         return
     _revoke(db, auth_session, reason)
+    await end_for_auth_sessions(db, [auth_session.id])
     record_audit_event(
         db,
         "auth.session.revoked",
@@ -651,6 +654,7 @@ async def revoke_user_sessions(
         statement = statement.where(AuthSession.id != except_session_id)
     revoked = (await db.execute(statement)).scalars().all()
     announce_sessions_ended(db, revoked, reason)
+    await end_for_auth_sessions(db, revoked)
     return len(revoked)
 
 

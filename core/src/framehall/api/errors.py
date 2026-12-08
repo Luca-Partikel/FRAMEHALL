@@ -15,7 +15,7 @@ import structlog
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from framehall.api.middleware import REQUEST_ID_HEADER, request_id_from_scope
@@ -46,6 +46,10 @@ class FieldError(BaseModel):
 
 
 class ProblemDetails(BaseModel):
+    """RFC 9457 problem details; ``AppError.extensions`` add members (e.g. ``reasons``)."""
+
+    model_config = ConfigDict(extra="allow")
+
     type: str = "about:blank"
     title: str
     status: int
@@ -66,6 +70,7 @@ class AppError(Exception):
         *,
         title: str | None = None,
         headers: Mapping[str, str] | None = None,
+        extensions: Mapping[str, Any] | None = None,
     ) -> None:
         super().__init__(detail or code)
         self.status = status
@@ -73,6 +78,11 @@ class AppError(Exception):
         self.detail = detail
         self.title = title or HTTPStatus(status).phrase
         self.headers = dict(headers or {})
+        self.extensions = {
+            key: value
+            for key, value in (extensions or {}).items()
+            if key not in ProblemDetails.model_fields
+        }
 
 
 def code_for_status(status: int) -> str:
@@ -98,7 +108,9 @@ def problem_response(
 
 async def _app_error_handler(request: Request, exc: Exception) -> JSONResponse:
     assert isinstance(exc, AppError)  # noqa: S101 - registered for AppError only
-    problem = ProblemDetails(title=exc.title, status=exc.status, code=exc.code, detail=exc.detail)
+    problem = ProblemDetails(
+        title=exc.title, status=exc.status, code=exc.code, detail=exc.detail, **exc.extensions
+    )
     return problem_response(request, problem, exc.headers)
 
 
