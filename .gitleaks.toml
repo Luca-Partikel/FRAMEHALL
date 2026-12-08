@@ -10,8 +10,14 @@ condition = "AND"
 paths = [
   '''^core/tests/test_config\.py$''',
   '''^installer/tests/test_executor\.py$''',
+  '''^installer/tests/test_tmdb\.py$''',
+  '''^installer/tests/test_tui_flow\.py$''',
+  '''^installer/tests/test_install_flow\.py$''',
+  '''^installer/tests/e2e/install-on-this-machine\.sh$''',
 ]
 regexes = [
   '''^0123456789abcdef0123456789abcdef$''',
   '''^eyJhbGciOiJIUzI1NiJ9\.eyJhdWQiOiIwMTIzNDU2Nzg5In0\.c2lnbmF0dXJlLXNpZ25hdHVyZQ$''',
+  '''^eyJhbGciOiJIUzI1NiJ9\.eyJhdWQiOiJmcmFtZWhhbGwtZTJlIn0\.ZTJlLXNpZ25hdHVyZS1vbmx5$''',
+  '''^eyJhbGciOiJIUzI1NiJ9\.eyJhdWQiOiJmcmFtZWhhbGwtdGVzdCJ9\.c2lnbmF0dXJlLWZvci10ZXN0cw$''',
 ]
