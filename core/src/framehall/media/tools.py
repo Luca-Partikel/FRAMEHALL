@@ -157,7 +157,7 @@ async def _read_stdout(stream: asyncio.StreamReader, limit: int) -> bytes:
     return b"".join(chunks)
 
 
-async def _read_stderr(stream: asyncio.StreamReader, limit: int) -> tuple[bytes, bool]:
+async def read_stderr(stream: asyncio.StreamReader, limit: int) -> tuple[bytes, bool]:
     """Keep the first ``limit`` bytes and drain the rest so the tool never blocks."""
     chunks: list[bytes] = []
     kept = 0
@@ -173,7 +173,8 @@ async def _read_stderr(stream: asyncio.StreamReader, limit: int) -> tuple[bytes,
     return b"".join(chunks), truncated
 
 
-async def _stop(process: asyncio.subprocess.Process) -> None:
+async def stop_process(process: asyncio.subprocess.Process) -> None:
+    """Kill a tool started by this module (if it still runs) and reap it."""
     if process.returncode is None:
         # The process may exit between the check and kill(); that is the goal anyway.
         with contextlib.suppress(ProcessLookupError):
@@ -223,23 +224,23 @@ async def run_tool(
         raise MediaToolError(msg) from exc
 
     if process.stdout is None or process.stderr is None:  # pragma: no cover - PIPE always set
-        await _stop(process)
+        await stop_process(process)
         msg = "media tool output pipes are not available"
         raise MediaToolError(msg)
     try:
         async with asyncio.timeout(time_limit):
             stdout, (stderr, stderr_truncated), returncode = await asyncio.gather(
                 _read_stdout(process.stdout, max_stdout_bytes),
-                _read_stderr(process.stderr, max_stderr_bytes),
+                read_stderr(process.stderr, max_stderr_bytes),
                 process.wait(),
             )
     except TimeoutError as exc:
-        await _stop(process)
+        await stop_process(process)
         msg = f"{Path(argv[0]).name} did not finish within {time_limit:g} seconds"
         raise MediaToolTimeoutError(msg) from exc
     finally:
         # Covers cancellation and output errors: never leave the tool running.
-        await _stop(process)
+        await stop_process(process)
 
     elapsed = time.monotonic() - started
     log.debug(
