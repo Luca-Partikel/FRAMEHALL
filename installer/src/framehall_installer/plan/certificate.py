@@ -3,7 +3,9 @@
 Devices trust FRAMEHALL's HTTPS on a local network once they trust this
 root. FRAMEHALL's apps download it from ROOT_CA_URL_PATH (Caddy serves the
 public certificate there, never its key) and show its SHA-256 fingerprint,
-which the administrator compares with the one the installer prints.
+which the administrator compares with the one the installer prints. On a TV
+the apps show the short form, the first 64 bits: a shorter prefix could be
+matched by creating certificates until one fits.
 """
 
 from __future__ import annotations
@@ -17,6 +19,8 @@ import re
 ROOT_CA_URL_PATH = "/.well-known/framehall/root-ca.crt"
 _PEM = re.compile(r"-----BEGIN CERTIFICATE-----(.+?)-----END CERTIFICATE-----", re.DOTALL)
 MAX_BYTES = 64 * 1024
+SHORT_DIGITS = 16  # hex digits of the short form: 64 bits
+_FINGERPRINT = re.compile(r"[0-9A-F]{2}(?::[0-9A-F]{2}){31}")
 
 
 def fingerprint(pem: str) -> str:
@@ -34,6 +38,14 @@ def fingerprint(pem: str) -> str:
     if not der.startswith(b"\x30"):  # a certificate is a DER SEQUENCE
         raise ValueError("not a DER certificate")
     return ":".join(f"{byte:02X}" for byte in hashlib.sha256(der).digest())
+
+
+def short_fingerprint(full: str) -> str:
+    """The short form of a fingerprint from fingerprint(), like ``E87D 050C D078 2259``."""
+    if _FINGERPRINT.fullmatch(full) is None:
+        raise ValueError("not a SHA-256 fingerprint")
+    digits = full.replace(":", "")[:SHORT_DIGITS]
+    return " ".join(digits[start : start + 4] for start in range(0, SHORT_DIGITS, 4))
 
 
 def file_fingerprint(path: str) -> str | None:
