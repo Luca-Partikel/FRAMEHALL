@@ -1,13 +1,14 @@
 # FRAMEHALL Media Engine
 
-Package `framehall.media`: media analysis now; playback decisions, streaming,
-HLS and transcoding follow ([ADR-0009](../../../../docs/adr/0009-media-engine.md),
+Package `framehall.media`: media analysis and playback decisions now;
+streaming, HLS and transcoding follow ([ADR-0009](../../../../docs/adr/0009-media-engine.md),
 work packages M1–M9 in [TASKS.md](../../../../docs/TASKS.md)).
 
 | Work package | State | Maturity |
 | --- | --- | --- |
 | M1 test media generator | IN_REVIEW | tested |
-| M2 FFprobe analysis | IN_REVIEW | tested (not yet wired into library import, which is M6) |
+| M2 FFprobe analysis | IN_REVIEW | tested (not yet wired into library import; that is M6) |
+| M3 playback decision | IN_REVIEW | tested (no API endpoint yet; that comes with M6–M9) |
 
 Other modules import only from `framehall.media`, never from submodules.
 
@@ -54,6 +55,59 @@ For video signalled as PQ, a second FFprobe call reads only the first frame to
 get mastering display, content light level and HDR10+ metadata. If that call
 fails, the analysis still succeeds with a warning.
 
+## Playback decision
+
+`decide_playback(analysis, client, request, settings)` is a pure function
+(`decision.py`) that picks the cheapest way to deliver a file and says why
+cheaper ways were ruled out:
+
+| Mode | Delivery | What happens |
+| --- | --- | --- |
+| `direct_play` | `file` | The original file over HTTP range requests |
+| `remux` | `hls` | Every selected stream copied into HLS fMP4 segments (ADR-0009: "Direct Stream (remux)") |
+| `direct_stream` | `hls` | Video copied, audio re-encoded |
+| `transcode` | `hls` | Video re-encoded (for audio-only files: the audio) |
+
+Inputs (`capabilities.py`):
+
+- `ClientCapabilities`, sent by the client: containers it plays as files;
+  video codecs with profiles, level, size, bit depth, frame rate, dynamic
+  ranges, interlacing and accepted MP4 sample entries (`hvc1`); audio codecs
+  with channels and sample rate; separate subtitle formats (`webvtt`, `ass`)
+  and subtitle codecs it renders from inside a file; HLS support; whether it
+  can switch audio tracks; a bitrate limit. `BASELINE_CAPABILITIES` is the
+  conservative profile for clients that send none.
+- `PlaybackRequest`, the user's choice: audio stream or preferred languages
+  (commentary tracks are skipped), subtitle stream, bitrate and quality limit
+  (`max_height=720` means "fits a 1280x720 frame", so a 1920x800 film counts
+  as 1080p), and whether direct play is allowed.
+- `TranscodeSettings`, the server's side: video and audio encoders in order
+  of preference (M5 hardware detection will fill these in) and whether this
+  user may transcode at all.
+
+Rules worth knowing:
+
+- Dolby Vision plays directly on clients without it when the base layer is
+  compatible (profile 8.1 and 7 as HDR10, 8.4 as HLG, 8.2 as SDR); profile 5
+  and HDR on SDR clients are tone mapped to SDR. HDR10+ falls back to HDR10.
+- A transcode keeps HDR only with an HEVC, VP9 or AV1 encoder and a client
+  that shows that HDR format at 10 bits; otherwise the output is 8-bit SDR.
+- Text subtitles are sent as separate WebVTT (or ASS) files and never force a
+  transcode; image subtitles (PGS, VobSub, DVB) are shown embedded only during
+  direct play on clients that render them, otherwise burned in.
+- A wrong MP4 sample entry (`hev1` for Apple) or an audio track the client
+  cannot switch to is fixed by a remux, not a transcode.
+- Bitrate limits pick a resolution from a ladder (720p from about 2.4 Mbit/s
+  for H.264; HEVC/VP9 need 60 %, AV1 50 %) and never exceed the source
+  bitrate.
+
+`PlaybackDecision` lists the stream plans (codec, size, bitrate, frame rate,
+tone mapping, deinterlacing, subtitle delivery) for the command builder (M4)
+and `reasons`, each with a stable `ReasonCode`, the stream it concerns and a
+message. When nothing works (no HLS on the client, transcoding not allowed,
+no encoder the client can decode, a subtitle file on its own),
+`PlaybackNotPossibleError.reasons` explains why.
+
 ## Safety
 
 - **Paths:** `resolve_media_file()` resolves every symbolic link and accepts
@@ -87,6 +141,8 @@ fails, the analysis still succeeds with a warning.
 | `MediaToolError` | `media_tool_error` | The tool could not be started for another reason |
 | `MediaProbeError` | `media_unreadable` | Corrupt, truncated or not a media file |
 | `UnsupportedMediaError` | `media_unsupported` | Format not accepted, or no playable stream |
+| `PlaybackStreamNotFoundError` | `playback_stream_not_found` | The requested audio or subtitle stream does not exist |
+| `PlaybackNotPossibleError` | `playback_not_possible` | No mode works; `reasons` says why |
 
 All derive from `MediaError` and carry `message` and an optional `detail`.
 
