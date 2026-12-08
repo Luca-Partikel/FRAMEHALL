@@ -1,0 +1,14 @@
+# Secret scanning configuration (gitleaks, run by .github/workflows/security.yml over the whole
+# git history): the default rules, plus an allowance for test values that only look like secrets.
+# Keep every allowance narrow: one file and the exact made-up values.
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "Made-up TMDB API key and read access token in Core's settings tests"
+condition = "AND"
+paths = ['''^core/tests/test_config\.py$''']
+regexes = [
+  '''^0123456789abcdef0123456789abcdef$''',
+  '''^eyJhbGciOiJIUzI1NiJ9\.eyJhdWQiOiIwMTIzNDU2Nzg5In0\.c2lnbmF0dXJlLXNpZ25hdHVyZQ$''',
+]
