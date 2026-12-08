@@ -6,6 +6,7 @@ import os
 import shutil
 import uuid
 from collections.abc import Callable
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -16,11 +17,18 @@ from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 from framehall.config import Settings
 from framehall.db.session import create_sessionmaker
 from framehall.events.bus import PUBLISHER, Event
+from framehall.jobs.models import Job
 from framehall.jobs.service import enqueue
 from framehall.jobs.types import JOB_TYPES, JobContext, Progress
 from framehall.jobs.worker import Worker, WorkerConfig
 from framehall.library import roots, scan
-from framehall.library.jobs import SCAN, ScanPayload, ScanResult, scan_idempotency_key
+from framehall.library.jobs import (
+    METADATA,
+    SCAN,
+    ScanPayload,
+    ScanResult,
+    scan_idempotency_key,
+)
 from framehall.library.models import (
     AnalysisState,
     ItemKind,
@@ -33,6 +41,7 @@ from framehall.library.models import (
     ScanState,
 )
 from framehall.library.scan import MAX_DEPTH, read_small_file, run_scan, sort_title, walk_root
+from tests.conftest import SettingsFactory
 from tests.fixtures.media import CATALOG, MediaFixtureCache
 
 Sessions = async_sessionmaker[AsyncSession]
@@ -326,6 +335,70 @@ async def test_nfo_files_raise_age_ratings_but_never_lower_or_lock_them(
     nfo.write_bytes(_nfo("DE:18"))
     await _scan(sessions, settings, library_id, full=True)
     assert (await alpha()).age_rating == 18
+
+
+async def test_a_provider_filled_item_keeps_its_text_unless_the_nfo_is_locked(
+    sessions: Sessions,
+    settings: Settings,
+    media_dir: Path,
+    sample: Callable[[str, Path], Path],
+) -> None:
+    folder = media_dir / "Filme" / "Alpha (2001)"
+    sample("h264_aac_mp4", folder / "Alpha (2001).mp4")
+    nfo = folder / "Alpha (2001).nfo"
+    nfo.write_bytes(_nfo("DE:12"))
+    library_id = await _library(sessions, LibraryKind.MOVIES, media_dir / "Filme")
+    await _scan(sessions, settings, library_id)
+    async with sessions() as db:
+        item = await db.scalar(select(MediaItem).where(MediaItem.library_id == library_id))
+        assert item is not None
+        assert not item.metadata_locked
+        # What the metadata job does once it has matched the film.
+        item.title, item.metadata_refreshed_at = "Alpha: The Film", datetime.now(UTC)
+        await db.commit()
+
+    # Without <lockdata>, the provider's text stays; the rating still rises.
+    nfo.write_bytes(_nfo("DE:16"))
+    await _scan(sessions, settings, library_id, full=True)
+    [item] = await _items(sessions, library_id)
+    assert (item.title, item.age_rating, item.metadata_locked) == ("Alpha: The Film", 16, False)
+
+    # With it, the file's text wins and the provider must leave the text alone.
+    nfo.write_bytes(_nfo("DE:16", locked=True))
+    await _scan(sessions, settings, library_id, full=True)
+    [item] = await _items(sessions, library_id)
+    assert (item.title, item.metadata_locked) == ("Alpha", True)
+
+
+async def test_a_scan_queues_metadata_matching(
+    sessions: Sessions,
+    make_settings: SettingsFactory,
+    media_dir: Path,
+    sample: Callable[[str, Path], Path],
+) -> None:
+    sample("h264_aac_mp4", media_dir / "Filme" / "Alpha (2001).mp4")
+    sample("h264_aac_mp4", media_dir / "Musik" / "Band" / "Album" / "01 Song.mp4")
+    movies = await _library(sessions, LibraryKind.MOVIES, media_dir / "Filme")
+    music = await _library(sessions, LibraryKind.MUSIC, media_dir / "Musik", name="Musik")
+
+    async def queued() -> list[dict[str, Any]]:
+        async with sessions() as db:
+            jobs = await db.scalars(select(Job).where(Job.type == METADATA.name))
+            return [job.payload for job in jobs]
+
+    disabled = make_settings(media_roots=[media_dir], metadata_providers="")
+    await _scan(sessions, disabled, movies)
+    assert await queued() == []
+
+    enabled = make_settings(media_roots=[media_dir])
+    await _scan(sessions, enabled, music)
+    assert await queued() == []
+    await _scan(sessions, enabled, movies)
+    await _scan(sessions, enabled, movies)
+    # One unfinished job per library.
+    assert await queued() == [
+        {"library_id": str(movies), "item_id": None, "refresh": False, "match": None}
+    ]
 
 
 async def test_an_episode_keeps_its_own_higher_age_rating(

@@ -6,6 +6,8 @@ from pathlib import Path
 
 import httpx
 import pytest
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import AsyncEngine
 
 from framehall.config import Settings
 from framehall.users.models import UserRole
@@ -15,6 +17,13 @@ from tests.accounts import create_user as create_user
 from tests.conftest import SettingsFactory
 from tests.media.conftest import media_cache as media_cache
 from tests.media.conftest import media_tools as media_tools
+
+
+@pytest.fixture(autouse=True)
+async def no_people(db_engine: AsyncEngine) -> None:
+    """People are shared across libraries, so no test's library removes them."""
+    async with db_engine.begin() as connection:
+        await connection.execute(text("TRUNCATE people CASCADE"))
 
 
 @pytest.fixture

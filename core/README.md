@@ -115,13 +115,21 @@ PostgreSQL advisory lock so concurrent starts do not race.
 | `FRAMEHALL_SESSION_MAX_AGE_WEB_DAYS` | `90` | Absolute lifetime of browser sessions in days (1–3650), however often they refresh |
 | `FRAMEHALL_SESSION_MAX_AGE_APP_DAYS` | `365` | Absolute lifetime of app sessions (iOS, iPadOS, tvOS, other) in days |
 | `FRAMEHALL_COOKIE_SECURE` | `always` in production, else `auto` | `Secure` flag of session cookies: `always`, `auto` (when the request used HTTPS) or `never`. In production, `auto` or `never` is the explicit opt-in to browser sessions over plain HTTP and logs a warning at every start |
-| `FRAMEHALL_WORKER_QUEUES` | `default=2,media=1,transcode=1,sources=2` | Queues of `framehall worker` with how many of their jobs run at once |
+| `FRAMEHALL_WORKER_QUEUES` | `default=2,media=1,transcode=1,sources=2,metadata=1` | Queues of `framehall worker` with how many of their jobs run at once |
 | `FRAMEHALL_JOB_LEASE_SECONDS` | `60` | Lease of a running job (10–3600); renewed every third of it |
 | `FRAMEHALL_JOB_POLL_SECONDS` | `5` | How often an idle worker looks for jobs when no wake-up arrives |
 | `FRAMEHALL_JOB_RETENTION_DAYS` | `30` | Finished jobs are deleted after this many days |
 | `FRAMEHALL_WORKER_SHUTDOWN_GRACE_SECONDS` | `30` | On SIGTERM, how long running jobs may finish before they are returned to the queue |
 | `FRAMEHALL_EVENTS_REVALIDATE_SECONDS` | `60` | How often an open event socket reads its session, role and profile again, also without an event (up to 3600) |
 | `FRAMEHALL_MEDIA_ROOTS` | `/srv/framehall/media` | Comma-separated absolute folders that libraries may use (at most 64). Library roots must lie inside one of them after resolving symbolic links. A folder that contains or lies inside FRAMEHALL's own data folders is ignored with a warning. Mount them read-only |
+| `FRAMEHALL_METADATA_PROVIDERS` | `tmdb,tvmaze` | Metadata providers asked for titles, artwork and people, in this order (comma-separated: `tmdb`, `tvmaze`); empty turns matching off. TMDB is used only with a key; TVmaze has shows only and needs none. Only the worker running the `metadata` queue contacts them |
+| `FRAMEHALL_TMDB_API_KEY_FILE` | – | File with a TMDB API key (32 hex characters) or API read access token; never logged or shown. Or `FRAMEHALL_TMDB_API_KEY` |
+| `FRAMEHALL_METADATA_LANGUAGE` | `en` | Language of titles, overviews and posters (`de` or `de-DE`) |
+| `FRAMEHALL_METADATA_COUNTRY` | `US` | Country whose certification becomes the age rating (`DE`: FSK) |
+
+Artwork and photos are stored under `$FRAMEHALL_DATA_DIR/metadata/artwork/`
+(about 0.5 MB per movie or show, plus episode stills): the worker running
+the `metadata` queue writes there, Core reads it.
 
 ## First run
 

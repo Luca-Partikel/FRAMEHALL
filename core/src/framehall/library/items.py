@@ -41,19 +41,29 @@ from framehall.auth.dependencies import Principal
 from framehall.auth.service import RequestOrigin
 from framehall.events.bus import Audience, Event, publish_after_commit
 from framehall.events.types import ITEMS_CHANGED, PROGRESS_UPDATED
+from framehall.library.artwork import item_artwork_url, person_image_url
 from framehall.library.item_schemas import (
+    ArtworkOut,
     ItemDetail,
     ItemSummary,
+    PersonCredit,
     ProgressUpdate,
+    RatingOut,
     VersionOut,
 )
 from framehall.library.models import (
     PLAYABLE_KINDS,
+    ArtworkKind,
+    ItemArtwork,
     ItemKind,
+    ItemPerson,
+    ItemRating,
     LibraryRoot,
     MediaItem,
     MediaVersion,
     MetadataState,
+    Person,
+    PersonRole,
     WatchlistEntry,
     WatchProgress,
 )
@@ -296,6 +306,7 @@ async def summaries(
             if item.kind in (ItemKind.SHOW, ItemKind.SEASON, ItemKind.ALBUM)
             else None,
             on_watchlist=item.id in found.watchlist,
+            artwork=found.artwork.get(item.id),
         )
         for item in items
     ]
@@ -309,6 +320,40 @@ class _Decorations:
     child_counts: dict[uuid.UUID, int]
     unwatched: dict[uuid.UUID, int]
     watchlist: set[uuid.UUID]
+    artwork: dict[uuid.UUID, ArtworkOut]
+
+
+async def _artwork(db: AsyncSession, items: Sequence[MediaItem]) -> dict[uuid.UUID, ArtworkOut]:
+    """Image URLs of items; seasons and episodes fall back to their season's or show's."""
+    if not items:
+        return {}
+    ids = {item.id for item in items}
+    ids |= {item.show_id for item in items if item.show_id is not None}
+    ids |= {item.parent_id for item in items if item.kind == ItemKind.EPISODE and item.parent_id}
+    versions: dict[uuid.UUID, dict[ArtworkKind, int]] = {}
+    for item_id, kind, version in await db.execute(
+        select(ItemArtwork.item_id, ItemArtwork.kind, ItemArtwork.version).where(
+            ItemArtwork.item_id.in_(ids)
+        )
+    ):
+        versions.setdefault(item_id, {})[kind] = version
+
+    def first(kind: ArtworkKind, *owners: uuid.UUID | None) -> str | None:
+        for owner in owners:
+            if owner is not None and kind in versions.get(owner, {}):
+                return item_artwork_url(owner, kind, versions[owner][kind])
+        return None
+
+    found: dict[uuid.UUID, ArtworkOut] = {}
+    for item in items:
+        season = item.parent_id if item.kind == ItemKind.EPISODE else None
+        found[item.id] = ArtworkOut(
+            poster=first(ArtworkKind.POSTER, item.id, season, item.show_id),
+            backdrop=first(ArtworkKind.BACKDROP, item.id, item.show_id),
+            logo=first(ArtworkKind.LOGO, item.id, item.show_id),
+            thumb=first(ArtworkKind.THUMB, item.id),
+        )
+    return found
 
 
 async def _decorations(
@@ -369,7 +414,7 @@ async def _decorations(
                 .group_by(MediaItem.parent_id)
             )
             unwatched.update({parent: count for parent, count in rows if parent is not None})
-    return _Decorations(progress, child_counts, unwatched, watchlist)
+    return _Decorations(progress, child_counts, unwatched, watchlist, await _artwork(db, items))
 
 
 async def detail(
@@ -404,7 +449,39 @@ async def detail(
         if item.kind in (ItemKind.SHOW, ItemKind.SEASON, ItemKind.ALBUM)
         else None,
         on_watchlist=item.id in found.watchlist,
+        artwork=found.artwork.get(item.id),
+        people=await _credits(db, item.id),
+        ratings=[
+            RatingOut(source=rating.source, value=rating.value, votes=rating.votes)
+            for rating in await db.scalars(
+                select(ItemRating).where(ItemRating.item_id == item.id).order_by(ItemRating.source)
+            )
+        ],
     )
+
+
+_ROLE_ORDER = (PersonRole.CAST, PersonRole.DIRECTOR, PersonRole.CREATOR, PersonRole.WRITER)
+
+
+async def _credits(db: AsyncSession, item_id: uuid.UUID) -> list[PersonCredit]:
+    rows = await db.execute(
+        select(ItemPerson, Person)
+        .join(Person, Person.id == ItemPerson.person_id)
+        .where(ItemPerson.item_id == item_id)
+    )
+    credits = sorted(list(rows), key=lambda row: (_ROLE_ORDER.index(row[0].role), row[0].position))
+    return [
+        PersonCredit(
+            id=person.id,
+            name=person.name,
+            role=credit.role,
+            character=credit.character,
+            image=person_image_url(person.id, person.image_version)
+            if person.image_file is not None
+            else None,
+        )
+        for credit, person in credits
+    ]
 
 
 async def home(
@@ -509,7 +586,7 @@ async def _next_up(
     return found
 
 
-def _announce_items(
+def announce_items(
     db: AsyncSession, library_id: uuid.UUID, item_ids: list[uuid.UUID], ratings: set[int | None]
 ) -> None:
     for rating in ratings:
@@ -553,7 +630,7 @@ async def update_item(
         return item
     item.metadata_state = MetadataState.MANUAL
     if "age_rating" in audit:
-        await _propagate_rating(db, item)
+        await propagate_rating(db, item)
     record_audit_event(
         db,
         "item.updated",
@@ -564,13 +641,13 @@ async def update_item(
         request_id=origin.request_id,
         details={key: value for key, value in audit.items() if key != "overview"},
     )
-    _announce_items(db, item.library_id, [item.id], {old_rating, item.age_rating})
+    announce_items(db, item.library_id, [item.id], {old_rating, item.age_rating})
     await db.commit()
     await db.refresh(item)
     return item
 
 
-async def _propagate_rating(db: AsyncSession, item: MediaItem) -> None:
+async def propagate_rating(db: AsyncSession, item: MediaItem) -> None:
     """Seasons and episodes follow their show; tracks their album; albums and
     tracks their artist. An episode whose own ``.nfo`` rates it higher keeps
     that rating (``library.scan.inherited_rating``)."""

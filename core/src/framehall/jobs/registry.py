@@ -19,6 +19,7 @@ JOB_MODULES: tuple[str, ...] = (
     "framehall.library.keyframes",
     "framehall.media.streaming.jobs",
     "framehall.sources.jobs",
+    "framehall.library.matching",
 )
 
 

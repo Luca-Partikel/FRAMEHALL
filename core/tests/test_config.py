@@ -24,6 +24,11 @@ def _clean_env(monkeypatch: pytest.MonkeyPatch) -> None:
         "FRAMEHALL_TRUSTED_PROXIES",
         "FRAMEHALL_ENVIRONMENT",
         "FRAMEHALL_COOKIE_SECURE",
+        "FRAMEHALL_METADATA_PROVIDERS",
+        "FRAMEHALL_TMDB_API_KEY",
+        "FRAMEHALL_TMDB_API_KEY_FILE",
+        "FRAMEHALL_METADATA_LANGUAGE",
+        "FRAMEHALL_METADATA_COUNTRY",
     ):
         monkeypatch.delenv(name, raising=False)
 
@@ -171,3 +176,59 @@ def test_production_refuses_proxies_that_trust_everyone(value: str) -> None:
     Settings.model_validate(values)  # fine outside production
     with pytest.raises(ValidationError, match="reverse proxy"):
         Settings.model_validate({**values, "environment": "production"})
+
+
+TMDB_KEY = "0123456789abcdef0123456789abcdef"
+
+
+def test_metadata_settings(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    defaults = Settings(database_url=DB_URL)
+    assert defaults.metadata_providers == ["tmdb", "tvmaze"]
+    # TMDB answers only with a key; TVmaze needs none.
+    assert defaults.active_metadata_providers == ["tvmaze"]
+    assert (defaults.metadata_language, defaults.metadata_country) == ("en", "US")
+
+    key_file = tmp_path / "tmdb_api_key"
+    key_file.write_text(f"{TMDB_KEY}\n", encoding="utf-8")
+    monkeypatch.setenv("FRAMEHALL_DATABASE_URL", DB_URL)
+    monkeypatch.setenv("FRAMEHALL_METADATA_PROVIDERS", " TVmaze , tmdb,tvmaze")
+    monkeypatch.setenv("FRAMEHALL_TMDB_API_KEY_FILE", str(key_file))
+    monkeypatch.setenv("FRAMEHALL_METADATA_LANGUAGE", "de-DE")
+    monkeypatch.setenv("FRAMEHALL_METADATA_COUNTRY", "de")
+    settings = Settings()
+    assert settings.metadata_providers == ["tvmaze", "tmdb"]
+    assert settings.active_metadata_providers == ["tvmaze", "tmdb"]
+    assert settings.tmdb_api_key is not None
+    assert settings.tmdb_api_key.get_secret_value() == TMDB_KEY
+    assert (settings.metadata_language, settings.metadata_country) == ("de-DE", "DE")
+    redacted = settings.redacted()
+    assert redacted["tmdb_api_key"] == "***"
+    assert "tmdb_api_key_file" not in redacted
+    assert TMDB_KEY not in repr(settings)
+    assert TMDB_KEY not in json.dumps(redacted, default=str)
+
+    monkeypatch.setenv("FRAMEHALL_METADATA_PROVIDERS", "")
+    assert Settings().active_metadata_providers == []
+
+
+@pytest.mark.parametrize(
+    "values",
+    [
+        {"metadata_providers": "tmdb,imdb"},
+        {"tmdb_api_key": "not-a-key"},
+        {"metadata_language": "deu"},
+        {"metadata_language": "de_DE"},
+        {"metadata_country": "DEU"},
+    ],
+)
+def test_metadata_settings_are_checked(values: dict[str, str]) -> None:
+    with pytest.raises(ValidationError) as raised:
+        Settings.model_validate({"database_url": DB_URL, **values})
+    # What `framehall` prints (the messages) never repeats a refused key.
+    assert all("not-a-key" not in str(error["msg"]) for error in raised.value.errors())
+
+
+def test_a_tmdb_read_access_token_is_accepted() -> None:
+    token = "eyJhbGciOiJIUzI1NiJ9.eyJhdWQiOiIwMTIzNDU2Nzg5In0.c2lnbmF0dXJlLXNpZ25hdHVyZQ"
+    settings = Settings(database_url=DB_URL, tmdb_api_key=token)
+    assert settings.active_metadata_providers == ["tmdb", "tvmaze"]

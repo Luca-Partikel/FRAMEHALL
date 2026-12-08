@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
+import re
 import uuid
 from datetime import date, datetime
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, Field, StringConstraints, field_validator
 
@@ -17,6 +18,7 @@ from framehall.library.models import (
     MediaItem,
     MediaVersion,
     MetadataState,
+    PersonRole,
     WatchProgress,
 )
 from framehall.profiles.models import MAX_AGE_RATING_LIMIT
@@ -32,9 +34,17 @@ Genre = Annotated[
 
 
 class ArtworkOut(BaseModel):
+    """Image URLs on this server (send the same Authorization as for the API).
+
+    The ``v`` in a URL changes when the image does: cache by URL for good.
+    Seasons and episodes without their own poster or backdrop show their
+    season's or show's.
+    """
+
     poster: str | None = None
     backdrop: str | None = None
-    thumb: str | None = None
+    logo: str | None = None
+    thumb: str | None = Field(default=None, description="Episode still.")
 
 
 class ProgressOut(BaseModel):
@@ -72,7 +82,7 @@ class ItemSummary(BaseModel):
     age_rating: int | None
     duration_seconds: float | None
     artwork: ArtworkOut = Field(
-        description="Image URLs; null until artwork is available (metadata providers, B12)."
+        description="Image URLs; each null until the metadata providers have one."
     )
     progress: ProgressOut | None = Field(description="The active profile's progress.")
     on_watchlist: bool = Field(
@@ -97,8 +107,11 @@ class ItemSummary(BaseModel):
         child_count: int | None = None,
         unwatched_count: int | None = None,
         on_watchlist: bool = False,
+        artwork: ArtworkOut | None = None,
     ) -> ItemSummary:
-        return cls(**_summary_fields(item, progress, child_count, unwatched_count, on_watchlist))
+        return cls(
+            **_summary_fields(item, progress, child_count, unwatched_count, on_watchlist, artwork)
+        )
 
 
 def _summary_fields(
@@ -107,6 +120,7 @@ def _summary_fields(
     child_count: int | None,
     unwatched_count: int | None,
     on_watchlist: bool,
+    artwork: ArtworkOut | None = None,
 ) -> dict[str, Any]:
     return {
         "id": item.id,
@@ -124,7 +138,7 @@ def _summary_fields(
         "track_number": item.track_number,
         "age_rating": item.age_rating,
         "duration_seconds": item.duration_seconds,
-        "artwork": ArtworkOut(),
+        "artwork": artwork or ArtworkOut(),
         "progress": ProgressOut.of(progress),
         "child_count": child_count,
         "unwatched_count": unwatched_count,
@@ -251,14 +265,45 @@ class VersionOut(BaseModel):
         )
 
 
+class PersonCredit(BaseModel):
+    id: uuid.UUID
+    name: str = Field(description="Plain text.")
+    role: PersonRole
+    character: str | None = Field(description="Cast only. Plain text.")
+    image: str | None = Field(description="Photo URL on this server, or null.")
+
+
+class RatingOut(BaseModel):
+    source: str = Field(description="tmdb, tvmaze or imdb.")
+    value: float = Field(ge=0, le=10)
+    votes: int | None
+
+
+class LinkOut(BaseModel):
+    source: str
+    url: str
+
+
 class ItemDetail(ItemSummary):
     original_title: str | None
-    overview: str | None
+    overview: str | None = Field(description="Plain text.")
+    tagline: str | None = Field(description="Plain text.")
+    runtime_minutes: int | None = Field(description="As the metadata provider gives it.")
+    certification: str | None = Field(
+        description="Certification in the server's metadata country, as the provider spells "
+        'it (FSK 12 is "12"); `age_rating` is what restrictions use.'
+    )
     genres: list[str]
     studios: list[str]
     release_date: date | None
     external_ids: dict[str, str]
     metadata_state: MetadataState
+    people: list[PersonCredit] = Field(
+        description="Cast in billing order, then directors, creators and writers. Movies and "
+        "shows only."
+    )
+    ratings: list[RatingOut]
+    links: list[LinkOut] = Field(description="The item's pages at the metadata providers.")
     versions: list[VersionOut]
 
     @classmethod
@@ -271,18 +316,82 @@ class ItemDetail(ItemSummary):
         child_count: int | None,
         unwatched_count: int | None,
         on_watchlist: bool,
+        artwork: ArtworkOut | None = None,
+        people: list[PersonCredit] | None = None,
+        ratings: list[RatingOut] | None = None,
     ) -> ItemDetail:
         return cls(
-            **_summary_fields(item, progress, child_count, unwatched_count, on_watchlist),
+            **_summary_fields(item, progress, child_count, unwatched_count, on_watchlist, artwork),
             original_title=item.original_title,
             overview=item.overview,
+            tagline=item.tagline,
+            runtime_minutes=item.runtime_minutes,
+            certification=item.certification,
             genres=list(item.genres),
             studios=list(item.studios),
             release_date=item.release_date,
             external_ids={str(key): str(value) for key, value in item.external_ids.items()},
             metadata_state=item.metadata_state,
+            people=people or [],
+            ratings=ratings or [],
+            links=links_of(item),
             versions=versions,
         )
+
+
+def links_of(item: MediaItem) -> list[LinkOut]:
+    """Provider pages of a movie or show, from ids that passed validation."""
+    if item.kind not in (ItemKind.MOVIE, ItemKind.SHOW):
+        return []
+    ids = {str(key): str(value) for key, value in item.external_ids.items()}
+    links: list[LinkOut] = []
+    imdb = ids.get("imdb", "")
+    if re.fullmatch(r"tt[0-9]{5,10}", imdb):
+        links.append(LinkOut(source="imdb", url=f"https://www.imdb.com/title/{imdb}/"))
+    tmdb = ids.get("tmdb", "")
+    if re.fullmatch(r"[0-9]{1,12}", tmdb):
+        path = "movie" if item.kind == ItemKind.MOVIE else "tv"
+        links.append(LinkOut(source="tmdb", url=f"https://www.themoviedb.org/{path}/{tmdb}"))
+    tvmaze = ids.get("tvmaze", "")
+    if item.kind == ItemKind.SHOW and re.fullmatch(r"[0-9]{1,12}", tvmaze):
+        links.append(LinkOut(source="tvmaze", url=f"https://www.tvmaze.com/shows/{tvmaze}"))
+    return links
+
+
+class MatchCandidateOut(BaseModel):
+    provider: str
+    provider_id: str
+    media_type: str
+    title: str = Field(description="Plain text.")
+    original_title: str | None
+    year: int | None
+    overview: str | None = Field(description="Plain text, shortened.")
+    score: float
+
+
+class MatchCandidatesOut(BaseModel):
+    metadata_state: MetadataState
+    provider: str | None = Field(description="The matched entry's provider, if matched.")
+    provider_id: str | None
+    candidates: list[MatchCandidateOut] = Field(
+        description="What the last search found when no candidate was certain enough."
+    )
+
+
+class MatchRequest(BaseModel):
+    provider: Literal["tmdb", "tvmaze"]
+    provider_id: str = Field(pattern=r"^[0-9]{1,12}$")
+
+
+class MetadataAccepted(BaseModel):
+    job_id: uuid.UUID
+
+
+class AttributionOut(BaseModel):
+    provider: str
+    text: str
+    url: str
+    license: str | None
 
 
 class ItemPage(BaseModel):

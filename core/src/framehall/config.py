@@ -26,12 +26,18 @@ LogLevel = Literal["DEBUG", "INFO", "WARNING", "ERROR"]
 LogFormat = Literal["json", "console"]
 CookieSecure = Literal["auto", "always", "never"]
 
-_FILE_BACKED = ("database_url", "redis_url", "downloader_db_password")
+_FILE_BACKED = ("database_url", "redis_url", "downloader_db_password", "tmdb_api_key")
 
 # Same rule as ``framehall.jobs.models.QUEUE_PATTERN``.
 _QUEUE_NAME = re.compile(r"^[a-z][a-z0-9_]{0,31}$")
 MAX_QUEUE_CONCURRENCY = 64
-DEFAULT_WORKER_QUEUES = {"default": 2, "media": 1, "transcode": 1, "sources": 2}
+DEFAULT_WORKER_QUEUES = {"default": 2, "media": 1, "transcode": 1, "sources": 2, "metadata": 1}
+METADATA_PROVIDERS = ("tmdb", "tvmaze")
+_LANGUAGE_TAG = re.compile(r"^[a-z]{2}(?:-[A-Z]{2})?$")
+_COUNTRY = re.compile(r"^[A-Z]{2}$")
+_TMDB_KEY = re.compile(
+    r"^(?:[0-9a-f]{32}|eyJ[A-Za-z0-9_-]{10,600}\.[A-Za-z0-9_-]{10,600}\.[A-Za-z0-9_-]{10,600})$"
+)
 # Folders of the data directory that hold FRAMEHALL's own state (docs/ARCHITECTURE.md
 # storage layout). Libraries never use them, nor anything above or below them.
 DATA_FOLDERS = (
@@ -126,6 +132,18 @@ class Settings(BaseSettings):
     media_roots: Annotated[list[Path], NoDecode] = Field(
         default_factory=lambda: [Path("/srv/framehall/media")]
     )
+    # Metadata providers asked for titles, artwork and people, in this order
+    # (comma-separated; empty turns matching off). TMDB is used only with a
+    # key (an API key or a read access token); TVmaze (shows) needs none.
+    metadata_providers: Annotated[list[str], NoDecode] = Field(
+        default_factory=lambda: list(METADATA_PROVIDERS)
+    )
+    tmdb_api_key: SecretStr | None = None
+    tmdb_api_key_file: Path | None = Field(default=None, repr=False)
+    # Language of titles and overviews (``de`` or ``de-DE``), and the country
+    # whose certifications give age ratings.
+    metadata_language: str = "en"
+    metadata_country: str = "US"
 
     @model_validator(mode="before")
     @classmethod
@@ -142,6 +160,58 @@ class Settings(BaseSettings):
                 raise ValueError(msg)
             data[name] = Path(file_value).read_text(encoding="utf-8").strip()
         return data
+
+    @field_validator("metadata_providers", mode="before")
+    @classmethod
+    def _split_providers(cls, value: Any) -> Any:
+        if isinstance(value, str):
+            return [item.strip().lower() for item in value.split(",") if item.strip()]
+        return value
+
+    @field_validator("metadata_providers")
+    @classmethod
+    def _check_providers(cls, value: list[str]) -> list[str]:
+        unknown = sorted(set(value) - set(METADATA_PROVIDERS))
+        if unknown:
+            msg = f"unknown metadata providers {unknown}; known: {list(METADATA_PROVIDERS)}"
+            raise ValueError(msg)
+        return list(dict.fromkeys(value))
+
+    @property
+    def active_metadata_providers(self) -> list[str]:
+        """The configured providers that can answer: TMDB needs its key."""
+        return [
+            name
+            for name in self.metadata_providers
+            if name != "tmdb" or self.tmdb_api_key is not None
+        ]
+
+    @field_validator("tmdb_api_key")
+    @classmethod
+    def _check_tmdb_key(cls, value: SecretStr | None) -> SecretStr | None:
+        # The message never repeats the value.
+        if value is not None and not _TMDB_KEY.fullmatch(value.get_secret_value().strip()):
+            msg = "must be a TMDB API key (32 hex characters) or a read access token"
+            raise ValueError(msg)
+        return value
+
+    @field_validator("metadata_language")
+    @classmethod
+    def _check_language(cls, value: str) -> str:
+        if not _LANGUAGE_TAG.fullmatch(value):
+            msg = "must be a language like de or de-DE"
+            raise ValueError(msg)
+        return value
+
+    @field_validator("metadata_country", mode="before")
+    @classmethod
+    def _check_country(cls, value: Any) -> Any:
+        if isinstance(value, str):
+            value = value.strip().upper()
+            if not _COUNTRY.fullmatch(value):
+                msg = "must be a two-letter country code like DE"
+                raise ValueError(msg)
+        return value
 
     @field_validator("downloader_db_password")
     @classmethod
@@ -278,9 +348,15 @@ class Settings(BaseSettings):
         """Settings as JSON-compatible data with credentials masked."""
         data = self.model_dump(
             mode="json",
-            exclude={"database_url_file", "redis_url_file", "downloader_db_password_file"},
+            exclude={
+                "database_url_file",
+                "redis_url_file",
+                "downloader_db_password_file",
+                "tmdb_api_key_file",
+            },
         )
         data["downloader_db_password"] = "***" if self.downloader_db_password else None
+        data["tmdb_api_key"] = "***" if self.tmdb_api_key else None
         data["database_url"] = self.database_url_redacted()
         data["redis_url"] = self.redis_url_redacted()
         data["cookie_secure"] = self.effective_cookie_secure

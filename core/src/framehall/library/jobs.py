@@ -4,8 +4,9 @@ from __future__ import annotations
 
 import uuid
 from datetime import timedelta
+from typing import Literal
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from framehall.jobs.types import JobType
 
@@ -72,3 +73,54 @@ KEYFRAMES = JobType(
 
 def keyframes_idempotency_key(version_id: uuid.UUID, fingerprint: str) -> str:
     return f"keyframes:{version_id}:{fingerprint}"
+
+
+class ManualMatch(BaseModel):
+    """An administrator's choice of provider entry for one movie or show."""
+
+    provider: Literal["tmdb", "tvmaze"]
+    provider_id: str = Field(pattern=r"^[0-9]{1,12}$")
+
+
+class MetadataPayload(BaseModel):
+    library_id: uuid.UUID
+    # One movie or show; otherwise every item of the library that needs it.
+    item_id: uuid.UUID | None = None
+    # Fetch the details of matched items again (new artwork, cast, ratings).
+    refresh: bool = False
+    match: ManualMatch | None = None
+
+
+class MetadataResult(BaseModel):
+    identified: int = 0
+    matched: int = 0
+    needs_confirmation: int = 0
+    unmatched: int = 0
+    refreshed: int = 0
+    images: int = 0
+    # Why nothing ran: no_providers.
+    skipped: str | None = None
+
+
+# Identify movies and shows at TMDB and TVmaze and keep their details and
+# artwork (framehall.library.matching). The metadata queue runs in the one
+# worker that may reach the providers; provider limits make it slow, so one
+# unfinished job per kind of request at a time (metadata_idempotency_key).
+METADATA = JobType(
+    "library.metadata",
+    MetadataPayload,
+    queue="metadata",
+    max_attempts=4,
+    timeout=timedelta(hours=12),
+    retry_delay=timedelta(minutes=10),
+    max_retry_delay=timedelta(hours=2),
+)
+
+
+def metadata_idempotency_key(payload: MetadataPayload) -> str:
+    """One unfinished job per request kind: after a scan, a refresh, or a manual match."""
+    if payload.item_id is None:
+        prefix = "metadata-refresh" if payload.refresh else "metadata"
+        return f"{prefix}:{payload.library_id}"
+    prefix = "metadata-match" if payload.match is not None else "metadata-item"
+    return f"{prefix}:{payload.item_id}"

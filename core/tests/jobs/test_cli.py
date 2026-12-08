@@ -70,7 +70,13 @@ def test_worker_settings(monkeypatch: pytest.MonkeyPatch) -> None:
     for name in ("FRAMEHALL_WORKER_QUEUES", "FRAMEHALL_JOB_LEASE_SECONDS"):
         monkeypatch.delenv(name, raising=False)
     defaults = Settings.model_validate({"database_url": DB_URL})
-    assert defaults.worker_queues == {"default": 2, "media": 1, "transcode": 1, "sources": 2}
+    assert defaults.worker_queues == {
+        "default": 2,
+        "media": 1,
+        "transcode": 1,
+        "sources": 2,
+        "metadata": 1,
+    }
     assert defaults.job_lease_seconds == 60
     assert defaults.job_retention_days == 30
 

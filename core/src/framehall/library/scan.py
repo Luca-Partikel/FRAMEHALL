@@ -44,10 +44,19 @@ import structlog
 from sqlalchemy import delete, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from framehall.config import Settings
 from framehall.events.bus import Audience, Event, publish_after_commit
 from framehall.events.types import ITEMS_CHANGED
+from framehall.jobs.service import enqueue
 from framehall.jobs.types import JobContext, JobError
-from framehall.library.jobs import SCAN, ScanPayload, ScanResult
+from framehall.library.jobs import (
+    METADATA,
+    SCAN,
+    MetadataPayload,
+    ScanPayload,
+    ScanResult,
+    metadata_idempotency_key,
+)
 from framehall.library.keyframes import schedule_keyframes
 from framehall.library.models import (
     MAX_PATH_LENGTH,
@@ -397,12 +406,30 @@ class _Upserter:
 
         Anyone who can write into a library can write an ``.nfo``, and age
         ratings decide what a child profile may play. So an ``.nfo`` may set a
-        missing age rating or raise one, never lower it, and its ``lockdata``
-        does not lock the item: only an administrator's edit does.
+        missing age rating or raise one, never lower it. Its ``lockdata``
+        keeps a metadata provider from changing the text, never the age
+        rating; only an administrator's edit locks an item for scans.
         """
         if nfo is None or item.metadata_state == MetadataState.MANUAL:
             return
         before = (item.title, item.year, item.age_rating, item.own_age_rating, item.overview)
+        # With <lockdata>, the file's text wins over a metadata provider's;
+        # without, an item the provider filled keeps its text (framehall.library.matching).
+        item.metadata_locked = nfo.locked
+        if nfo.locked or item.metadata_refreshed_at is None:
+            self._apply_nfo_text(item, nfo)
+        if item.kind == ItemKind.EPISODE:
+            # An episode's rating follows its show; its own only ever raises it.
+            item.own_age_rating = _raised(item.own_age_rating, nfo.age_rating)
+        else:
+            item.age_rating = _raised(item.age_rating, nfo.age_rating)
+        if nfo.external_ids:
+            item.external_ids = {**item.external_ids, **nfo.external_ids}
+        if before != (item.title, item.year, item.age_rating, item.own_age_rating, item.overview):
+            self.changes.updated.add(item.id)
+
+    @staticmethod
+    def _apply_nfo_text(item: MediaItem, nfo: NfoData) -> None:
         if nfo.title:
             item.title = _title(nfo.title, item.title)
             item.sort_title = sort_title(nfo.sort_title or item.title)
@@ -414,19 +441,10 @@ class _Upserter:
             item.release_date = nfo.release_date
         if nfo.overview:
             item.overview = nfo.overview
-        if item.kind == ItemKind.EPISODE:
-            # An episode's rating follows its show; its own only ever raises it.
-            item.own_age_rating = _raised(item.own_age_rating, nfo.age_rating)
-        else:
-            item.age_rating = _raised(item.age_rating, nfo.age_rating)
         if nfo.genres:
             item.genres = [genre[:100] for genre in nfo.genres][:50]
         if nfo.studios:
             item.studios = [studio[:200] for studio in nfo.studios][:50]
-        if nfo.external_ids:
-            item.external_ids = {**item.external_ids, **nfo.external_ids}
-        if before != (item.title, item.year, item.age_rating, item.own_age_rating, item.overview):
-            self.changes.updated.add(item.id)
 
     async def for_file(self, parsed: ParsedMedia, relative: str, nfos: _NfoReader) -> MediaItem:
         """The playable item a file belongs to, creating its show, season,
@@ -649,7 +667,23 @@ async def run_scan(payload: ScanPayload, context: JobContext) -> ScanResult:
         await _finish(sessions, payload.library_id, ScanState.FAILED, code)
         raise
     await _finish(sessions, payload.library_id, ScanState.IDLE, None)
+    await _queue_metadata(sessions, context.settings, payload.library_id)
     return result
+
+
+async def _queue_metadata(
+    sessions: async_sessionmaker[AsyncSession], settings: Settings, library_id: uuid.UUID
+) -> None:
+    """Match what the scan found at the metadata providers (``library.metadata``)."""
+    if not settings.active_metadata_providers:
+        return
+    async with sessions() as db:
+        library = await db.get(Library, library_id)
+        if library is None or library.kind == LibraryKind.MUSIC:
+            return
+        payload = MetadataPayload(library_id=library_id)
+        await enqueue(db, METADATA, payload, idempotency_key=metadata_idempotency_key(payload))
+        await db.commit()
 
 
 async def _take_scan_again(

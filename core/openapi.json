@@ -3938,6 +3938,631 @@
         }
       }
     },
+    "/api/v1/items/{item_id}/artwork/{kind}": {
+      "get": {
+        "tags": [
+          "metadata"
+        ],
+        "summary": "An item's image",
+        "description": "JPEG, PNG or WebP as downloaded from the metadata provider. URLs come from `artwork` in item responses; their `v` changes with the image.",
+        "operationId": "get_artwork",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "item_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Item Id"
+            }
+          },
+          {
+            "name": "kind",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/ArtworkKind"
+            }
+          },
+          {
+            "name": "v",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Version from the URL.",
+              "title": "V"
+            },
+            "description": "Version from the URL."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The image; cache it by URL.",
+            "content": {
+              "image/jpeg": {},
+              "image/png": {},
+              "image/webp": {}
+            }
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {},
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {},
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {},
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {},
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unprocessable Content"
+          }
+        }
+      }
+    },
+    "/api/v1/people/{person_id}/image": {
+      "get": {
+        "tags": [
+          "metadata"
+        ],
+        "summary": "A person's photo",
+        "description": "Shown to profiles that may see at least one item the person is credited in.",
+        "operationId": "get_person_image",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "person_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Person Id"
+            }
+          },
+          {
+            "name": "v",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Version from the URL.",
+              "title": "V"
+            },
+            "description": "Version from the URL."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The image; cache it by URL.",
+            "content": {
+              "image/jpeg": {},
+              "image/png": {},
+              "image/webp": {}
+            }
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {},
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {},
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {},
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {},
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unprocessable Content"
+          }
+        }
+      }
+    },
+    "/api/v1/items/{item_id}/match-candidates": {
+      "get": {
+        "tags": [
+          "metadata"
+        ],
+        "summary": "Candidates of an uncertain match",
+        "description": "What the last search found for a movie or show when no candidate was certain enough (`metadata_state` `needs_confirmation`). Needs `libraries.manage`.",
+        "operationId": "get_match_candidates",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "item_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Item Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MatchCandidatesOut"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {},
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {},
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {},
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {},
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unprocessable Content"
+          }
+        }
+      }
+    },
+    "/api/v1/items/{item_id}/match": {
+      "post": {
+        "tags": [
+          "metadata"
+        ],
+        "summary": "Match a movie or show to a provider entry",
+        "description": "Queues a job that applies the entry's details and artwork, also to an item an administrator edited. Needs `libraries.manage`.",
+        "operationId": "post_match",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "item_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Item Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MatchRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MetadataAccepted"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {},
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {},
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {},
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {},
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {},
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unprocessable Content"
+          }
+        }
+      }
+    },
+    "/api/v1/items/{item_id}/metadata/refresh": {
+      "post": {
+        "tags": [
+          "metadata"
+        ],
+        "summary": "Fetch a movie's or show's metadata again",
+        "description": "Identifies it again when it is not matched. Items an administrator edited are left alone. Needs `libraries.manage`.",
+        "operationId": "post_item_refresh",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "item_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Item Id"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MetadataAccepted"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {},
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {},
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {},
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {},
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {},
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unprocessable Content"
+          }
+        }
+      }
+    },
+    "/api/v1/libraries/{library_id}/metadata/refresh": {
+      "post": {
+        "tags": [
+          "metadata"
+        ],
+        "summary": "Fetch the metadata of a library's movies and shows again",
+        "description": "Also searches again for every unmatched item. Needs `libraries.manage`.",
+        "operationId": "post_library_refresh",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "library_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Library Id"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MetadataAccepted"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {},
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {},
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {},
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {},
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {},
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unprocessable Content"
+          }
+        }
+      }
+    },
+    "/api/v1/about/attributions": {
+      "get": {
+        "tags": [
+          "metadata"
+        ],
+        "summary": "Credits of the metadata providers in use",
+        "description": "Show them on About screens: the providers' terms require it. Plain text.",
+        "operationId": "get_attributions",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/AttributionOut"
+                  },
+                  "type": "array",
+                  "title": "Response Get Attributions"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/problem+json": {},
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
     "/api/v1/playback/sessions": {
       "post": {
         "tags": [
@@ -4214,6 +4839,16 @@
         ],
         "title": "AnalysisState"
       },
+      "ArtworkKind": {
+        "type": "string",
+        "enum": [
+          "poster",
+          "backdrop",
+          "logo",
+          "thumb"
+        ],
+        "title": "ArtworkKind"
+      },
       "ArtworkOut": {
         "properties": {
           "poster": {
@@ -4238,6 +4873,17 @@
             ],
             "title": "Backdrop"
           },
+          "logo": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Logo"
+          },
           "thumb": {
             "anyOf": [
               {
@@ -4247,11 +4893,48 @@
                 "type": "null"
               }
             ],
-            "title": "Thumb"
+            "title": "Thumb",
+            "description": "Episode still."
           }
         },
         "type": "object",
-        "title": "ArtworkOut"
+        "title": "ArtworkOut",
+        "description": "Image URLs on this server (send the same Authorization as for the API).\n\nThe ``v`` in a URL changes when the image does: cache by URL for good.\nSeasons and episodes without their own poster or backdrop show their\nseason's or show's."
+      },
+      "AttributionOut": {
+        "properties": {
+          "provider": {
+            "type": "string",
+            "title": "Provider"
+          },
+          "text": {
+            "type": "string",
+            "title": "Text"
+          },
+          "url": {
+            "type": "string",
+            "title": "Url"
+          },
+          "license": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "License"
+          }
+        },
+        "type": "object",
+        "required": [
+          "provider",
+          "text",
+          "url",
+          "license"
+        ],
+        "title": "AttributionOut"
       },
       "AudioCodecSupport": {
         "properties": {
@@ -4688,7 +5371,7 @@
           },
           "artwork": {
             "$ref": "#/components/schemas/ArtworkOut",
-            "description": "Image URLs; null until artwork is available (metadata providers, B12)."
+            "description": "Image URLs; each null until the metadata providers have one."
           },
           "progress": {
             "anyOf": [
@@ -5120,7 +5803,7 @@
           },
           "artwork": {
             "$ref": "#/components/schemas/ArtworkOut",
-            "description": "Image URLs; null until artwork is available (metadata providers, B12)."
+            "description": "Image URLs; each null until the metadata providers have one."
           },
           "progress": {
             "anyOf": [
@@ -5188,7 +5871,44 @@
                 "type": "null"
               }
             ],
-            "title": "Overview"
+            "title": "Overview",
+            "description": "Plain text."
+          },
+          "tagline": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tagline",
+            "description": "Plain text."
+          },
+          "runtime_minutes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Runtime Minutes",
+            "description": "As the metadata provider gives it."
+          },
+          "certification": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Certification",
+            "description": "Certification in the server's metadata country, as the provider spells it (FSK 12 is \"12\"); `age_rating` is what restrictions use."
           },
           "genres": {
             "items": {
@@ -5226,6 +5946,29 @@
           "metadata_state": {
             "$ref": "#/components/schemas/MetadataState"
           },
+          "people": {
+            "items": {
+              "$ref": "#/components/schemas/PersonCredit"
+            },
+            "type": "array",
+            "title": "People",
+            "description": "Cast in billing order, then directors, creators and writers. Movies and shows only."
+          },
+          "ratings": {
+            "items": {
+              "$ref": "#/components/schemas/RatingOut"
+            },
+            "type": "array",
+            "title": "Ratings"
+          },
+          "links": {
+            "items": {
+              "$ref": "#/components/schemas/LinkOut"
+            },
+            "type": "array",
+            "title": "Links",
+            "description": "The item's pages at the metadata providers."
+          },
           "versions": {
             "items": {
               "$ref": "#/components/schemas/VersionOut"
@@ -5258,11 +6001,17 @@
           "added_at",
           "original_title",
           "overview",
+          "tagline",
+          "runtime_minutes",
+          "certification",
           "genres",
           "studios",
           "release_date",
           "external_ids",
           "metadata_state",
+          "people",
+          "ratings",
+          "links",
           "versions"
         ],
         "title": "ItemDetail"
@@ -5447,7 +6196,7 @@
           },
           "artwork": {
             "$ref": "#/components/schemas/ArtworkOut",
-            "description": "Image URLs; null until artwork is available (metadata providers, B12)."
+            "description": "Image URLs; each null until the metadata providers have one."
           },
           "progress": {
             "anyOf": [
@@ -5807,6 +6556,24 @@
         "type": "object",
         "title": "LibraryUpdate"
       },
+      "LinkOut": {
+        "properties": {
+          "source": {
+            "type": "string",
+            "title": "Source"
+          },
+          "url": {
+            "type": "string",
+            "title": "Url"
+          }
+        },
+        "type": "object",
+        "required": [
+          "source",
+          "url"
+        ],
+        "title": "LinkOut"
+      },
       "LiveResponse": {
         "properties": {
           "status": {
@@ -5873,6 +6640,146 @@
         ],
         "title": "LoginRequest"
       },
+      "MatchCandidateOut": {
+        "properties": {
+          "provider": {
+            "type": "string",
+            "title": "Provider"
+          },
+          "provider_id": {
+            "type": "string",
+            "title": "Provider Id"
+          },
+          "media_type": {
+            "type": "string",
+            "title": "Media Type"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title",
+            "description": "Plain text."
+          },
+          "original_title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Original Title"
+          },
+          "year": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Year"
+          },
+          "overview": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Overview",
+            "description": "Plain text, shortened."
+          },
+          "score": {
+            "type": "number",
+            "title": "Score"
+          }
+        },
+        "type": "object",
+        "required": [
+          "provider",
+          "provider_id",
+          "media_type",
+          "title",
+          "original_title",
+          "year",
+          "overview",
+          "score"
+        ],
+        "title": "MatchCandidateOut"
+      },
+      "MatchCandidatesOut": {
+        "properties": {
+          "metadata_state": {
+            "$ref": "#/components/schemas/MetadataState"
+          },
+          "provider": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Provider",
+            "description": "The matched entry's provider, if matched."
+          },
+          "provider_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Provider Id"
+          },
+          "candidates": {
+            "items": {
+              "$ref": "#/components/schemas/MatchCandidateOut"
+            },
+            "type": "array",
+            "title": "Candidates",
+            "description": "What the last search found when no candidate was certain enough."
+          }
+        },
+        "type": "object",
+        "required": [
+          "metadata_state",
+          "provider",
+          "provider_id",
+          "candidates"
+        ],
+        "title": "MatchCandidatesOut"
+      },
+      "MatchRequest": {
+        "properties": {
+          "provider": {
+            "type": "string",
+            "enum": [
+              "tmdb",
+              "tvmaze"
+            ],
+            "title": "Provider"
+          },
+          "provider_id": {
+            "type": "string",
+            "pattern": "^[0-9]{1,12}$",
+            "title": "Provider Id"
+          }
+        },
+        "type": "object",
+        "required": [
+          "provider",
+          "provider_id"
+        ],
+        "title": "MatchRequest"
+      },
       "MeResponse": {
         "properties": {
           "user": {
@@ -5889,6 +6796,20 @@
         ],
         "title": "MeResponse"
       },
+      "MetadataAccepted": {
+        "properties": {
+          "job_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Job Id"
+          }
+        },
+        "type": "object",
+        "required": [
+          "job_id"
+        ],
+        "title": "MetadataAccepted"
+      },
       "MetadataState": {
         "type": "string",
         "enum": [
@@ -5897,7 +6818,8 @@
           "needs_confirmation",
           "manual"
         ],
-        "title": "MetadataState"
+        "title": "MetadataState",
+        "description": "Where an item's title, overview, artwork and people come from."
       },
       "Page_ProfileOut_": {
         "properties": {
@@ -6004,6 +6926,66 @@
           "new_password"
         ],
         "title": "PasswordChangeRequest"
+      },
+      "PersonCredit": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name",
+            "description": "Plain text."
+          },
+          "role": {
+            "$ref": "#/components/schemas/PersonRole"
+          },
+          "character": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Character",
+            "description": "Cast only. Plain text."
+          },
+          "image": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Image",
+            "description": "Photo URL on this server, or null."
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "role",
+          "character",
+          "image"
+        ],
+        "title": "PersonCredit"
+      },
+      "PersonRole": {
+        "type": "string",
+        "enum": [
+          "cast",
+          "director",
+          "writer",
+          "creator"
+        ],
+        "title": "PersonRole"
       },
       "PinBody": {
         "properties": {
@@ -6695,6 +7677,39 @@
           "position_seconds"
         ],
         "title": "ProgressUpdate"
+      },
+      "RatingOut": {
+        "properties": {
+          "source": {
+            "type": "string",
+            "title": "Source",
+            "description": "tmdb, tvmaze or imdb."
+          },
+          "value": {
+            "type": "number",
+            "maximum": 10.0,
+            "minimum": 0.0,
+            "title": "Value"
+          },
+          "votes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Votes"
+          }
+        },
+        "type": "object",
+        "required": [
+          "source",
+          "value",
+          "votes"
+        ],
+        "title": "RatingOut"
       },
       "ReadyResponse": {
         "properties": {

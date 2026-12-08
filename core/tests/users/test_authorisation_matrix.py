@@ -58,6 +58,8 @@ BACKEND_PREFIXES = (
     "/api/v1/home",
     "/api/v1/playback",
     "/api/v1/watchlist",
+    "/api/v1/people",
+    "/api/v1/about",
 )
 
 # Endpoints that take no access token by design.
@@ -180,6 +182,19 @@ MATRIX = (
     Case("GET", "/api/v1/watchlist", CONTENT),
     Case("PUT", "/api/v1/watchlist/{item_id}", PROGRESS),
     Case("DELETE", "/api/v1/watchlist/{item_id}", PROGRESS),
+    # The item has no artwork yet; {person_id} names nobody.
+    Case("GET", "/api/v1/items/{item_id}/artwork/{kind}", (401, 409, 404, 404, 404)),
+    Case("GET", "/api/v1/people/{person_id}/image", (401, 409, 404, 404, 404)),
+    Case("GET", "/api/v1/about/attributions", SIGNED_IN),
+    Case("GET", "/api/v1/items/{item_id}/match-candidates", ADMINS_ONLY_READ),
+    Case(
+        "POST",
+        "/api/v1/items/{item_id}/match",
+        (401, 403, 403, 202, 202),
+        body={"provider": "tmdb", "provider_id": "10020"},
+    ),
+    Case("POST", "/api/v1/items/{item_id}/metadata/refresh", (401, 403, 403, 202, 202)),
+    Case("POST", "/api/v1/libraries/{library_id}/metadata/refresh", (401, 403, 403, 202, 202)),
 )
 
 CALLERS = {
@@ -200,7 +215,8 @@ def media_dir(tmp_path: Path) -> Path:
 
 @pytest.fixture
 def settings(make_settings: SettingsFactory, media_dir: Path) -> Settings:
-    return make_settings(media_roots=[media_dir])
+    # TMDB counts as set up, so movies can be matched by hand; no job runs here.
+    return make_settings(media_roots=[media_dir], tmdb_api_key="0" * 32)
 
 
 @pytest.fixture
@@ -311,6 +327,8 @@ async def test_authorisation_matrix(
         profile_id=profile_id,
         library_id=library,
         item_id=item,
+        kind="poster",
+        person_id=uuid.uuid4(),
     )
     body = case.body
     if body is not None and "roots" in body:
