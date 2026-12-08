@@ -1,10 +1,93 @@
+import { ArrowRight, SwatchBook } from "lucide-react";
+
+import { usePageTitle } from "../app/use-page-title";
+import { Badge } from "../design-system/Badge";
+import { LinkButton } from "../design-system/Button";
+import { PageHeader } from "./PageHeader";
+
+const upcoming = [
+  {
+    title: "Connect to your server",
+    text: "Studio reads its data from FRAMEHALL Core through the documented API.",
+  },
+  {
+    title: "First-run setup",
+    text: "Create the administrator with the one-time setup token and name your server.",
+  },
+  {
+    title: "Sign-in and profiles",
+    text: "Accounts, profile selection with PIN, sessions and devices.",
+  },
+  {
+    title: "Server dashboard",
+    text: "Health, streams, jobs and downloads, shown only from live server data.",
+  },
+];
+
 export function HomePage() {
+  usePageTitle("Overview");
   return (
-    <main className="grid min-h-dvh place-items-center bg-neutral-950 p-8 text-neutral-100">
-      <div className="text-center">
-        <h1 className="text-4xl font-semibold tracking-[0.3em]">FRAMEHALL</h1>
-        <p className="mt-3 text-neutral-400">Your Personal Cinema.</p>
+    <>
+      <PageHeader
+        eyebrow="FRAMEHALL Studio"
+        title="Your Personal Cinema."
+        description={
+          <p>
+            Studio is in early development. This preview contains the design system that every
+            FRAMEHALL screen is built from. Server features appear here as Core provides them.
+          </p>
+        }
+      />
+
+      <div className="grid gap-6 lg:grid-cols-5">
+        <section
+          aria-labelledby="available-heading"
+          className="flex flex-col gap-4 rounded-xl bg-surface p-6 ring-1 ring-line ring-inset lg:col-span-2"
+        >
+          <div className="grid size-11 place-items-center rounded-lg bg-accent-subtle text-accent">
+            <SwatchBook aria-hidden="true" className="size-5" />
+          </div>
+          <div>
+            <h2 id="available-heading" className="text-title-2 font-semibold text-fg">
+              Design system
+            </h2>
+            <p className="mt-1.5 text-body text-fg-muted">
+              Colour, type, spacing and motion tokens, and the components for buttons, fields,
+              artwork, dialogs, navigation and feedback, with their states.
+            </p>
+          </div>
+          <LinkButton
+            href="/design-system"
+            variant="primary"
+            className="mt-auto self-start"
+            icon={<ArrowRight aria-hidden="true" />}
+          >
+            Open the gallery
+          </LinkButton>
+        </section>
+
+        <section
+          aria-labelledby="upcoming-heading"
+          className="rounded-xl bg-surface p-6 ring-1 ring-line ring-inset lg:col-span-3"
+        >
+          <h2 id="upcoming-heading" className="text-title-2 font-semibold text-fg">
+            Coming next
+          </h2>
+          <ul className="mt-4 divide-y divide-line">
+            {upcoming.map((item) => (
+              <li key={item.title} className="flex items-start justify-between gap-4 py-4">
+                <div>
+                  <p className="text-body font-medium text-fg">{item.title}</p>
+                  <p className="mt-0.5 text-body-sm text-fg-muted">{item.text}</p>
+                </div>
+                <Badge tone="neutral" className="mt-0.5 shrink-0">
+                  Planned
+                </Badge>
+              </li>
+            ))}
+          </ul>
+        </section>
       </div>
-    </main>
+    </>
   );
 }

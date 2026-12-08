@@ -1,1 +1,88 @@
+@import "@fontsource-variable/mona-sans/standard.css";
+@import "@fontsource/instrument-serif/latin-400.css";
+@import "@fontsource/instrument-serif/latin-400-italic.css";
 @import "tailwindcss";
+@import "../design-system/tokens.css";
+
+@layer base {
+  html {
+    color-scheme: dark;
+    background-color: var(--color-canvas);
+    color: var(--color-fg);
+    font-family: var(--font-sans);
+    font-size: 100%;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    text-rendering: optimizeLegibility;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  body {
+    min-height: 100dvh;
+    font-size: var(--text-body);
+    line-height: var(--text-body--line-height);
+  }
+
+  ::selection {
+    background-color: var(--color-accent);
+    color: var(--color-accent-fg);
+  }
+
+  /* Native focusable elements; React Aria components use the focus-ring utility. */
+  :focus-visible {
+    outline: var(--focus-ring-width) solid var(--color-focus);
+    outline-offset: var(--focus-ring-offset);
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    *,
+    ::before,
+    ::after {
+      animation-iteration-count: 1 !important;
+      scroll-behavior: auto !important;
+    }
+  }
+}
+
+/* Keyboard focus for React Aria components (data-focus-visible) and native elements. */
+@utility focus-ring {
+  outline: none;
+
+  &[data-focus-visible],
+  &:focus-visible {
+    outline: var(--focus-ring-width) solid var(--color-focus);
+    outline-offset: var(--focus-ring-offset);
+  }
+}
+
+/* Focus ring drawn on a descendant (for cards whose artwork carries the ring). */
+@utility focus-ring-target {
+  outline: var(--focus-ring-width) solid transparent;
+  outline-offset: var(--focus-ring-offset);
+
+  :where([data-focus-visible], :focus-visible) & {
+    outline-color: var(--color-focus);
+  }
+}
+
+/* Overline labels: small, wide, uppercase section labels. */
+@utility eyebrow {
+  font-size: var(--text-eyebrow);
+  line-height: var(--text-eyebrow--line-height);
+  letter-spacing: var(--text-eyebrow--letter-spacing);
+  font-weight: 600;
+  font-stretch: 112%;
+  text-transform: uppercase;
+}
+
+/* Shimmer surface for skeletons. */
+@utility skeleton-surface {
+  background-color: var(--color-fill);
+  background-image: linear-gradient(
+    100deg,
+    transparent 30%,
+    var(--color-fill) 50%,
+    transparent 70%
+  );
+  background-size: 200% 100%;
+}
