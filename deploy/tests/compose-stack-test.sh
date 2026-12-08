@@ -248,10 +248,12 @@ done
 echo "import root shared at /srv/framehall/media/Downloads"
 
 log "checking the downloader's limits and minimal environment"
-limits=$($sudo docker inspect --format '{{.HostConfig.PidsLimit}} {{.HostConfig.Memory}}' \
+limits=$($sudo docker inspect \
+    --format '{{.HostConfig.PidsLimit}} {{.HostConfig.Memory}} {{.HostConfig.MemorySwap}}' \
     "$(compose ps --quiet downloader)")
-printf 'downloader pids and memory limits: %s\n' "$limits"
-[ "$limits" = "512 2147483648" ] || fail "the downloader is not limited to 512 processes and 2 GiB"
+printf 'downloader pids, memory and memory+swap limits: %s\n' "$limits"
+[ "$limits" = "512 2147483648 2147483648" ] \
+    || fail "the downloader is not limited to 512 processes and 2 GiB without swap"
 for variable in FRAMEHALL_TRUSTED_PROXIES FRAMEHALL_COOKIE_SECURE; do
     if compose exec -T downloader printenv "$variable" >/dev/null; then
         fail "the downloader has $variable"
@@ -260,10 +262,12 @@ done
 echo "no proxy or cookie settings in the downloader"
 
 log "checking the transcoder's limits"
-limits=$($sudo docker inspect --format '{{.HostConfig.PidsLimit}} {{.HostConfig.Memory}}' \
+limits=$($sudo docker inspect \
+    --format '{{.HostConfig.PidsLimit}} {{.HostConfig.Memory}} {{.HostConfig.MemorySwap}}' \
     "$(compose ps --quiet transcoder)")
-printf 'transcoder pids and memory limits: %s\n' "$limits"
-[ "$limits" = "1024 8589934592" ] || fail "the transcoder is not limited to 1024 processes and 8 GiB"
+printf 'transcoder pids, memory and memory+swap limits: %s\n' "$limits"
+[ "$limits" = "1024 8589934592 8589934592" ] \
+    || fail "the transcoder is not limited to 1024 processes and 8 GiB without swap"
 
 log "checking that the transcoder writes transcode/ and Core can only read it"
 compose exec -T transcoder sh -c 'printf "segment\n" > /srv/framehall/transcode/stack-test-segment'

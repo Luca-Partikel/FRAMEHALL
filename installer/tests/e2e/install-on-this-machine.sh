@@ -61,6 +61,16 @@ curl --fail --silent --show-error --noproxy '*' --cacert "$ca" -o "$work/served-
     https://127.0.0.1/.well-known/framehall/root-ca.crt
 cmp -s "$work/served-root.crt" "$ca" || fail "Caddy serves another root certificate"
 echo "root certificate served and printed, SHA-256 $fingerprint, short form $short"
+# The transcoder gets half of this machine's memory, from 2 to 8 GiB, and no swap.
+expected_mib=$(awk '/^MemTotal:/ { print int($2 / 2048) }' /proc/meminfo)
+if [ "$expected_mib" -lt 2048 ]; then expected_mib=2048; fi
+if [ "$expected_mib" -gt 8192 ]; then expected_mib=8192; fi
+grep -qx "FRAMEHALL_TRANSCODER_MEMORY_LIMIT='${expected_mib}m'" "$data_root/config/compose/.env" ||
+    fail "the .env does not give the transcoder ${expected_mib}m"
+limits=$(docker inspect framehall-transcoder-1 --format '{{.HostConfig.Memory}} {{.HostConfig.MemorySwap}}')
+[ "$limits" = "$((expected_mib * 1048576)) $((expected_mib * 1048576))" ] ||
+    fail "the transcoder's memory and memory+swap limits are $limits, not ${expected_mib}m"
+echo "transcoder memory limit ${expected_mib}m without swap"
 
 log "2. a second installation is refused"
 if installer --yes --data-root "$data_root" --image "$image" >"$work/again.out" 2>&1; then

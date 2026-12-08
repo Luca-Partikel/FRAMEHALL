@@ -14,7 +14,7 @@
                   █                                                              █
   Findings        █  The installer creates what is missing in /srv/framehall,    █
   ! The installer █  starts FRAMEHALL's containers on ports 80, 443. The log is  █
-    Install FRAMEH█  /var/log/framehall-installer.log; an interrupted run can    █              ▅▅
+    Install FRAMEH█  /var/log/framehall-installer.log; an interrupted run can    █              ▇▇
   i Certificates c█  continue later.                                             █
     Each device tr█                                                              █d it.
                   █                          ▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔  ▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔  █
