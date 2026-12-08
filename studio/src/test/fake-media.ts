@@ -101,6 +101,8 @@ export interface FakeTask {
   state: "queued" | "running" | "succeeded" | "failed";
   createdBy: string;
   errorCode: string | null;
+  /** Core's reason for an `item_unavailable` failure (`sign_in_required`, ...). */
+  errorReason: string | null;
   items: FakeItem[] | null;
   selfTest: { passed: boolean; checks: { name: string; passed: boolean; detail: string }[] } | null;
   refresh: { updated: boolean; entries: number | null; skipped_entries: number } | null;
@@ -372,11 +374,12 @@ export class FakeMedia {
   }
 
   /** Ends a lookup, test or refresh: with its items, or failed with `errorCode`. */
-  finishTask(taskId: string, errorCode?: string) {
+  finishTask(taskId: string, errorCode?: string, errorReason?: string) {
     const task = this.tasks.find((t) => t.id === taskId);
     if (!task) throw new Error("no such task");
     task.state = errorCode ? "failed" : "succeeded";
     task.errorCode = errorCode ?? null;
+    task.errorReason = errorReason ?? null;
   }
 
   progress(downloadId: string, done: number, total: number | null) {
@@ -411,7 +414,8 @@ export class FakeMedia {
       itemOrder: "listing",
       intervalMinutes: 360,
       maxEntries: 1000,
-      destination: this.downloadsFolder,
+      // Core stores null for the downloads folder.
+      destination: null,
       priority: "normal",
       filenameTemplate: "{title} [{id}]",
       rightsBasis: null,
@@ -807,6 +811,7 @@ export class FakeMedia {
       state: "queued",
       createdBy: actor.username,
       errorCode: null,
+      errorReason: null,
       items: null,
       selfTest: null,
       refresh: null,
@@ -837,7 +842,9 @@ export class FakeMedia {
       if (!youtube && !/\.(mp4|mkv|mp3|m4a|webm)$/i.test(parsed.pathname)) {
         return problem(422, "no_provider_for_url");
       }
-      if (!provider.enabled) return problem(409, "provider_disabled");
+      if (!provider.enabled) {
+        return problem(409, "provider_disabled", { provider_id: provider.id });
+      }
       const title = youtube
         ? "Building a cabin, part 1"
         : decodeURIComponent(parsed.pathname.split("/").pop() ?? "");
@@ -862,7 +869,9 @@ export class FakeMedia {
       if (!provider.capabilities.includes("search")) {
         return problem(409, "capability_not_supported");
       }
-      if (!provider.enabled) return problem(409, "provider_disabled");
+      if (!provider.enabled) {
+        return problem(409, "provider_disabled", { provider_id: provider.id });
+      }
       const query = (body.query ?? {}) as Record<string, unknown>;
       const text = typeof query.text === "string" ? query.text.toLowerCase() : "";
       const channel = typeof query.channel === "string" ? query.channel : null;
@@ -913,7 +922,13 @@ export class FakeMedia {
       state: task.state,
       created_at: NOW,
       created_by: task.createdBy,
-      error: task.state === "failed" ? { code: task.errorCode ?? "internal_error" } : null,
+      error:
+        task.state === "failed"
+          ? {
+              code: task.errorCode ?? "internal_error",
+              ...(task.errorReason && { reason: task.errorReason }),
+            }
+          : null,
       items:
         done && task.items
           ? task.items.map((found) => ({ ...found, download: this.checkFor(task, found) }))
@@ -949,6 +964,22 @@ export class FakeMedia {
     ];
   }
 
+  /**
+   * Core's check_destination: `null` (or left out) is the downloads folder; anything else
+   * must be a configured import root, so the downloads folder's own path is refused too.
+   */
+  private checkDestination(
+    requested: unknown,
+  ): { root: string; libraryId: string | null } | Response {
+    if (requested === undefined || requested === null) {
+      return { root: this.downloadsFolder, libraryId: null };
+    }
+    const target = this.destinations().find((d) => d.kind === "library" && d.path === requested);
+    if (!target) return problem(422, "invalid_destination", { reason: "not_configured" });
+    if (!target.usable) return problem(422, "invalid_destination", { reason: target.problem });
+    return { root: target.path, libraryId: target.library_id };
+  }
+
   private download(downloadId: string): FakeDownload {
     const download = this.downloads.find((d) => d.id === downloadId);
     if (!download) throw new Error("no such download");
@@ -963,11 +994,9 @@ export class FakeMedia {
     }
     const found = task.items?.find((i) => i.external_id === body.external_id);
     if (!found) return problem(409, "lookup_not_usable", { reason: "item_not_in_lookup" });
-    const destination =
-      typeof body.destination === "string" ? body.destination : this.downloadsFolder;
-    const target = this.destinations().find((d) => d.path === destination);
-    if (!target) return problem(422, "invalid_destination", { reason: "not_configured" });
-    if (!target.usable) return problem(422, "invalid_destination", { reason: target.problem });
+    const target = this.checkDestination(body.destination);
+    if (target instanceof Response) return target;
+    const destination = target.root;
     const check = this.checkFor(task, found);
     const rightsBasis = typeof body.rights_basis === "string" ? body.rights_basis : null;
     if (!check.permitted) {
@@ -990,7 +1019,7 @@ export class FakeMedia {
       state: "queued",
       priority: (body.priority as FakeDownload["priority"] | undefined) ?? "normal",
       destination,
-      libraryId: target.library_id,
+      libraryId: target.libraryId,
       relativePath: null,
       bytesDone: 0,
       bytesTotal: found.size_bytes,
@@ -1095,7 +1124,9 @@ export class FakeMedia {
   private createSubscription(actor: MediaActor, body: Record<string, unknown>): Response {
     const provider = this.providers.find((p) => p.id === body.provider_id);
     if (!provider) return problem(404, "unknown_provider");
-    if (!provider.enabled) return problem(409, "provider_disabled");
+    if (!provider.enabled) {
+      return problem(409, "provider_disabled", { provider_id: provider.id });
+    }
     const kind = body.kind as FakeSubscription["kind"];
     const needed =
       kind === "search" ? "search" : kind === "channel" ? "list_channel" : "list_playlist";
@@ -1111,12 +1142,10 @@ export class FakeMedia {
     const name = typeof body.name === "string" ? body.name.trim() : "";
     if (!name)
       return problem(422, "validation_error", { errors: [{ field: "name", message: "" }] });
-    const destination =
-      typeof body.destination === "string" ? body.destination : this.downloadsFolder;
-    const target = this.destinations().find((d) => d.path === destination);
-    if (!target?.usable) {
-      return problem(422, "invalid_destination", { reason: target?.problem ?? "not_configured" });
-    }
+    const target = this.checkDestination(body.destination);
+    if (target instanceof Response) return target;
+    // Core keeps null for the downloads folder (the subscription follows it if it moves).
+    const destination = typeof body.destination === "string" ? target.root : null;
     const rightsBasis = typeof body.rights_basis === "string" ? body.rights_basis : null;
     const subscription = this.addSubscription({
       providerId: provider.id,
@@ -1214,12 +1243,9 @@ export class FakeMedia {
       }
       if ("since" in body) subscription.since = typeof body.since === "string" ? body.since : null;
       if ("destination" in body) {
-        const destination =
-          typeof body.destination === "string" ? body.destination : this.downloadsFolder;
-        if (!this.destinations().find((d) => d.path === destination)?.usable) {
-          return problem(422, "invalid_destination", { reason: "not_configured" });
-        }
-        subscription.destination = destination;
+        const target = this.checkDestination(body.destination);
+        if (target instanceof Response) return target;
+        subscription.destination = typeof body.destination === "string" ? target.root : null;
       }
       if ("rights_basis" in body) {
         subscription.rightsBasis = typeof body.rights_basis === "string" ? body.rights_basis : null;

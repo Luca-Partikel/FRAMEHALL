@@ -33,6 +33,25 @@ describe("problemFromResponse", () => {
     expect(problem.errors).toEqual([{ field: "body.username", message: "Required" }]);
   });
 
+  it("reads the reason and the provider of Source Manager problems", () => {
+    const response = new Response(null, { status: 409 });
+    expect(
+      problemFromResponse(response, {
+        status: 409,
+        code: "provider_disabled",
+        provider_id: "youtube",
+      }),
+    ).toMatchObject({ code: "provider_disabled", providerId: "youtube", reason: undefined });
+    expect(
+      problemFromResponse(response, {
+        status: 409,
+        code: "item_unavailable",
+        reason: "sign_in_required",
+        provider_id: 7,
+      }),
+    ).toMatchObject({ reason: "sign_in_required", providerId: undefined });
+  });
+
   it("derives a code from the status when the body is not a problem document", () => {
     const response = new Response("<html>Bad gateway</html>", {
       status: 502,

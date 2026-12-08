@@ -75,6 +75,59 @@ describe("finding and downloading", () => {
     });
   });
 
+  it("names a provider that is off and why a provider refuses a link", async () => {
+    const user = userEvent.setup();
+    const core = installFakeCore();
+    const { container } = renderRoutes(routes, "/sources");
+
+    // YouTube is off by default: Core names it, and the owner gets a way to turn it on.
+    const link = await screen.findByLabelText("Link");
+    await user.type(link, "https://www.youtube.com/watch?v=cabin1");
+    await user.click(screen.getByRole("button", { name: "Look up" }));
+    expect(
+      await screen.findByText("YouTube is turned off. Turn it on under Providers."),
+    ).toBeVisible();
+    expect(screen.getByRole("link", { name: "Open providers" })).toHaveAttribute(
+      "href",
+      "/sources/providers",
+    );
+    await expectNoAxeViolations(container);
+
+    // YouTube's bot check is a lasting answer: no retry button.
+    core.media.provider("youtube").enabled = true;
+    core.media.holdTasks = true;
+    await user.click(screen.getByRole("button", { name: "Look up" }));
+    const blocked = await waitFor(() => {
+      const task = core.media.tasks.at(-1);
+      if (!task) throw new Error("no lookup yet");
+      return task;
+    });
+    core.media.finishTask(blocked.id, "item_unavailable", "sign_in_required");
+    expect(
+      await screen.findByText(
+        "YouTube is blocking this server right now and asks for a sign-in to prove the server is not a bot. FRAMEHALL never signs in to providers.",
+        {},
+        { timeout: 3000 },
+      ),
+    ).toBeVisible();
+    expect(screen.getByRole("heading", { name: "The lookup didn't work" })).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+    await expectNoAxeViolations(container);
+
+    // Other failures can be tried again.
+    await user.click(screen.getByRole("button", { name: "Look up" }));
+    const slow = await waitFor(() => {
+      const task = core.media.tasks.at(-1);
+      if (!task || task.id === blocked.id) throw new Error("no new lookup yet");
+      return task;
+    });
+    core.media.finishTask(slow.id, "timeout");
+    // Lookups are polled every second.
+    expect(
+      await screen.findByRole("button", { name: "Try again" }, { timeout: 3000 }),
+    ).toBeVisible();
+  }, 15_000);
+
   it("offers broadcasters' programmes only once private copies are confirmed", async () => {
     const user = userEvent.setup();
     const core = installFakeCore();
@@ -130,6 +183,7 @@ describe("finding and downloading", () => {
       ),
     ).toBeVisible();
     await user.click(within(dialog).getByRole("button", { name: "Start download" }));
+    // Studio sends no destination for the downloads folder: Core refuses its path.
     expect(await screen.findByText("Downloading Tatort: Borowski und der Schatten")).toBeVisible();
     expect(core.media.downloads[0]).toMatchObject({
       destination: "/srv/framehall/downloads",
@@ -322,6 +376,7 @@ describe("subscriptions", () => {
       importMode: "future",
       intervalMinutes: 360,
       rightsBasis: "rights_holder",
+      destination: null,
     });
     expect(router.state.location.pathname).toBe(`/sources/subscriptions/${subscription.id}`);
     expect(await screen.findByRole("heading", { level: 2, name: "Cabin" })).toBeVisible();
@@ -361,8 +416,14 @@ describe("subscriptions", () => {
     const user = userEvent.setup();
     const core = installFakeCore();
     core.media.provider("youtube").enabled = true;
+    core.media.addLibrary({
+      name: "YouTube",
+      kind: "videos",
+      roots: ["/srv/framehall/media/YouTube"],
+    });
     const subscription = core.media.addSubscription({
       name: "Lectures",
+      destination: "/srv/framehall/media/YouTube",
       rightsBasis: "written_permission",
       rightsRecordedBy: "anna",
       lastError: "check_lost",
@@ -385,9 +446,12 @@ describe("subscriptions", () => {
     await user.click(screen.getByRole("button", { name: "Edit subscription" }));
     const dialog = await screen.findByRole("dialog", { name: "Edit Lectures" });
     await choose(user, dialog, "Check", "Once a day");
+    await choose(user, dialog, "Save to", "Downloads folder");
     await user.click(within(dialog).getByRole("button", { name: "Save changes" }));
     expect(await screen.findByText("Lectures saved")).toBeVisible();
     expect(subscription.intervalMinutes).toBe(1440);
+    // The downloads folder is "no destination" for Core.
+    expect(subscription.destination).toBeNull();
     expect(subscription.rightsBasis).toBe("written_permission");
 
     await user.click(screen.getByRole("button", { name: "Delete subscription" }));

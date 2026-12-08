@@ -650,6 +650,17 @@
       "private_copy_not_confirmed": "Privatkopien sind für diesen Server noch nicht bestätigt.",
       "not_permitted_by_operator": "Downloads aus dieser Quelle sind auf diesem Server ausgeschaltet."
     },
+    "unavailable": {
+      "someProvider": "Der Anbieter",
+      "sign_in_required": "{{provider}} blockiert diesen Server gerade und verlangt eine Anmeldung als Beweis, dass er kein Bot ist. FRAMEHALL meldet sich nie bei Anbietern an.",
+      "private": "{{provider}} meldet, dass das privat ist.",
+      "members_only": "{{provider}} zeigt das nur Kanalmitgliedern.",
+      "age_restricted": "{{provider}} zeigt das nur nach einer Altersprüfung mit Anmeldung. FRAMEHALL meldet sich nie bei Anbietern an.",
+      "geo_blocked": "{{provider}} bietet das im Land des Servers nicht an.",
+      "removed": "{{provider}} bietet das nicht mehr an.",
+      "not_yet_available": "{{provider}} bietet das noch nicht an. Premieren und Livestreams werden nicht heruntergeladen.",
+      "unsupported": "{{provider}} kann diesen Link nicht öffnen."
+    },
     "errors": {
       "url_rejected": "Dieser Link geht nicht. FRAMEHALL nimmt nur http- und https-Links zu öffentlichen Adressen.",
       "no_provider_for_url": "Kein Anbieter kennt diesen Link. Versuch einen YouTube-Link oder einen direkten Link zu einer Video- oder Audiodatei.",

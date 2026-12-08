@@ -18,7 +18,7 @@ import { Radio, RadioGroup } from "../../design-system/RadioGroup";
 import { Select, SelectItem } from "../../design-system/Select";
 import { Skeleton } from "../../design-system/Skeleton";
 import { toast } from "../../design-system/toast-queue";
-import { destinationName } from "./destinations";
+import { destinationName, requestedDestination } from "./destinations";
 import { isDownloadReason, sourceProblem } from "./problems";
 
 export interface DownloadDialogProps {
@@ -49,7 +49,7 @@ export function DownloadDialog({ taskId, item, provider, onClose }: DownloadDial
       {
         task_id: taskId,
         external_id: item.external_id,
-        destination: chosen,
+        destination: requestedDestination(destinations.data, chosen),
         priority: "normal",
         options: {},
         filename_template: "{title}",
@@ -64,7 +64,7 @@ export function DownloadDialog({ taskId, item, provider, onClose }: DownloadDial
     );
   };
 
-  const failure = create.error ? sourceProblem(create.error) : undefined;
+  const failure = create.error ? sourceProblem(create.error, { provider }) : undefined;
   const refusal =
     create.error instanceof ApiProblem && create.error.code === "download_not_permitted"
       ? create.error.reason
