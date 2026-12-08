@@ -332,7 +332,7 @@ async def complete_setup(
         user,
         client,
         use_cookies=use_cookies,
-        max_age=settings.session_max_age(client.platform.value),
+        max_age=settings.session_max_age(client.platform.value, cookies=use_cookies),
     )
     record_audit_event(
         db,

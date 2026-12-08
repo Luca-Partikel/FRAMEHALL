@@ -140,8 +140,15 @@ async def test_the_new_password_must_differ_from_the_current_one(
     ("method", "path", "body"),
     [
         ("POST", "/api/v1/users", {"username": "deputy", "password": OWN, "role": "admin"}),
-        ("POST", "/api/v1/users", {"username": "heir", "password": OWN, "role": "superadmin"}),
+        ("POST", "/api/v1/users", {"username": "heiress", "password": OWN, "role": "superadmin"}),
         ("PATCH", "/api/v1/users/{anna}", {"role": "admin"}),
+        ("PATCH", "/api/v1/users/{anna}", {"role": "admin", "password": OWN}),
+        # Taking over an administrator account: a password the actor knows,
+        # or enabling it again.
+        ("PATCH", "/api/v1/users/{admin}", {"password": OWN}),
+        ("PATCH", "/api/v1/users/{heir}", {"password": OWN}),
+        ("PATCH", "/api/v1/users/{dormant}", {"disabled": False}),
+        ("PATCH", "/api/v1/users/{dormant}", {"disabled": False, "role": "user"}),
     ],
 )
 async def test_creating_or_promoting_administrators_needs_a_recent_password(
@@ -154,10 +161,13 @@ async def test_creating_or_promoting_administrators_needs_a_recent_password(
 ) -> None:
     await create_user("root", role=UserRole.SUPERADMIN)
     anna = await create_user("anna")
+    admin = await create_user("admin", role=UserRole.ADMIN)
+    heir = await create_user("heir", role=UserRole.SUPERADMIN)
+    dormant = await create_user("dormant", role=UserRole.ADMIN, disabled=True)
     signed_in = await login(client, "root")
     headers = bearer(signed_in["access_token"])
     await _make_stale(db_engine, signed_in["session"]["id"])
-    url = path.format(anna=anna.id)
+    url = path.format(anna=anna.id, admin=admin.id, heir=heir.id, dormant=dormant.id)
 
     refused = await client.request(method, url, json=body, headers=headers)
     assert refused.status_code == 403
@@ -196,6 +206,20 @@ async def test_ordinary_administration_needs_no_reauthentication(
         f"/api/v1/users/{anna.id}", json={"disabled": True}, headers=headers
     )
     assert disabled.status_code == 200
+    enabled = await client.patch(
+        f"/api/v1/users/{anna.id}", json={"disabled": False}, headers=headers
+    )
+    assert enabled.status_code == 200
+    reset = await client.patch(
+        f"/api/v1/users/{anna.id}", json={"password": TEMPORARY}, headers=headers
+    )
+    assert reset.status_code == 200
+    # Disabling or demoting an administrator takes power away: no re-authentication.
+    admin = await create_user("admin", role=UserRole.ADMIN)
+    demoted = await client.patch(
+        f"/api/v1/users/{admin.id}", json={"role": "user", "disabled": True}, headers=headers
+    )
+    assert demoted.status_code == 200, demoted.text
 
 
 async def test_refreshing_does_not_renew_the_password_confirmation(
@@ -238,13 +262,27 @@ async def test_password_confirmations_share_one_failure_limit(
 # Absolute session lifetime
 
 
-@pytest.mark.parametrize(("platform", "days"), [("web", 90), ("ios", 365), ("tvos", 365)])
+@pytest.mark.parametrize(
+    ("platform", "use_cookies", "days"),
+    [
+        ("web", False, 90),
+        ("ios", False, 365),
+        ("tvos", False, 365),
+        ("web", True, 90),
+        # A browser session claiming to be an app still gets the web lifetime.
+        ("ios", True, 90),
+    ],
+)
 async def test_sessions_have_an_absolute_lifetime(
-    client: httpx.AsyncClient, create_user: UserFactory, platform: str, days: int
+    client: httpx.AsyncClient,
+    create_user: UserFactory,
+    platform: str,
+    use_cookies: bool,
+    days: int,
 ) -> None:
     await create_user()
     before = datetime.now(UTC)
-    session = (await login(client, platform=platform))["session"]
+    session = (await login(client, platform=platform, use_cookies=use_cookies))["session"]
     after = datetime.now(UTC)
     expires = _parse(session["expires_at"])
     assert before + timedelta(days=days) <= expires <= after + timedelta(days=days)
@@ -300,8 +338,9 @@ def test_session_lifetimes_are_configurable() -> None:
             "session_max_age_app_days": 30,
         }
     )
-    assert settings.session_max_age("web") == timedelta(days=7)
-    assert settings.session_max_age("ios") == timedelta(days=30)
+    assert settings.session_max_age("web", cookies=False) == timedelta(days=7)
+    assert settings.session_max_age("ios", cookies=False) == timedelta(days=30)
+    assert settings.session_max_age("ios", cookies=True) == timedelta(days=7)
 
 
 # Recovery from the server host

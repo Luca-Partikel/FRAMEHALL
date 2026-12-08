@@ -91,7 +91,10 @@ def _now() -> datetime:
 
 
 async def get_user(db: AsyncSession, user_id: uuid.UUID, *, for_update: bool = False) -> User:
-    user = await db.get(User, user_id, with_for_update=for_update)
+    """Load an account; ``for_update`` locks the row and reloads it from the database."""
+    user = await db.get(
+        User, user_id, with_for_update=for_update or None, populate_existing=for_update
+    )
     if user is None:
         raise UserNotFoundError
     return user
@@ -182,6 +185,34 @@ async def create_user(
     return user
 
 
+def _check_update(
+    actor: Principal,
+    user: User,
+    *,
+    new_role: UserRole | None,
+    disable: bool | None,
+    password: str | None,
+    server_name: str | None,
+) -> None:
+    """Raise if ``actor`` may not apply the change to ``user``."""
+    ensure_can_manage(actor, user)
+    if new_role is not None and not can_manage(actor.role, new_role):
+        raise RoleNotAssignableError
+    if user.id == actor.user_id and (password is not None or disable is True):
+        raise OwnAccountError
+    promotes = new_role in ADMIN_ROLES and new_role != user.role
+    administrator = user.role in ADMIN_ROLES or new_role in ADMIN_ROLES
+    enables = disable is False and user.is_disabled
+    # Taking over an administrator account (a password the actor knows, or
+    # re-enabling it) is as powerful as creating one: it needs a recent password.
+    if promotes or (administrator and (password is not None or enables)):
+        require_recent_password(actor.session)
+    if password is not None:
+        check_password_policy(
+            password, username=user.username, role=new_role or user.role, server_name=server_name
+        )
+
+
 async def update_user(
     db: AsyncSession,
     actor: Principal,
@@ -191,23 +222,33 @@ async def update_user(
     origin: RequestOrigin,
     server_name: str | None = None,
 ) -> User:
-    """Apply ``changes`` (keys ``role``, ``disabled``, ``password``) to an account."""
-    user = await get_user(db, user_id, for_update=True)
-    ensure_can_manage(actor, user)
+    """Apply ``changes`` (keys ``role``, ``disabled``, ``password``) to an account.
 
+    A new password is checked and hashed before the row is locked, without a
+    pooled connection held while Argon2 runs; the checks then run again on
+    the locked row, in case the account changed in the meantime.
+    """
     new_role: UserRole | None = changes.get("role")
     disable: bool | None = changes.get("disabled")
     password: str | None = changes.get("password")
-    if new_role is not None and not can_manage(actor.role, new_role):
-        raise RoleNotAssignableError
-    if user.id == actor.user_id and (password is not None or disable is True):
-        raise OwnAccountError
-    if new_role in ADMIN_ROLES and new_role != user.role:
-        require_recent_password(actor.session)
-    if password is not None:
-        check_password_policy(
-            password, username=user.username, role=new_role or user.role, server_name=server_name
+
+    def check(user: User) -> None:
+        _check_update(
+            actor,
+            user,
+            new_role=new_role,
+            disable=disable,
+            password=password,
+            server_name=server_name,
         )
+
+    check(await get_user(db, user_id))
+    password_hash: str | None = None
+    if password is not None:
+        await db.commit()  # no pooled connection is held while Argon2 runs
+        password_hash = await hash_password(password)
+    user = await get_user(db, user_id, for_update=True)
+    check(user)
 
     loses_superadmin = _is_active_superadmin(user) and (
         (new_role is not None and new_role != UserRole.SUPERADMIN) or disable is True
@@ -227,8 +268,8 @@ async def update_user(
     elif disable is False and user.is_disabled:
         user.disabled_at = None
         audit["disabled"] = False
-    if password is not None:
-        user.password_hash = await hash_password(password)
+    if password_hash is not None:
+        user.password_hash = password_hash
         user.password_change_required = True
         revoke_reason = revoke_reason or SessionRevocationReason.PASSWORD_CHANGED
 
@@ -239,7 +280,7 @@ async def update_user(
         if audit.get("disabled") is True:
             audit["sessions_revoked"] = revoked
         _audit(db, "user.updated", actor, user, origin, audit)
-    if password is not None:
+    if password_hash is not None:
         # A separate action: audit details mask keys that mention passwords.
         _audit(db, "user.password.reset", actor, user, origin, {"sessions_revoked": revoked})
     await db.commit()

@@ -166,7 +166,7 @@ async def post_login(
         password=body.password,
         client=_client(request, body),
         use_cookies=body.use_cookies,
-        max_age=settings.session_max_age(body.platform.value),
+        max_age=settings.session_max_age(body.platform.value, cookies=body.use_cookies),
     )
     return _token_response(
         issued, request=request, response=response, settings=settings, use_cookies=body.use_cookies

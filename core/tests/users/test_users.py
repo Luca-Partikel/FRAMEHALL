@@ -9,7 +9,8 @@ from typing import Any
 
 import httpx
 import pytest
-from sqlalchemy import text
+from fastapi import FastAPI
+from sqlalchemy import text, update
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from framehall.auth.passwords import hash_secret
@@ -156,6 +157,9 @@ async def test_equivalent_usernames_are_the_same_account(
         ({"username": "bob", "password": "bob-the-builder-1"}, 422, "weak_password"),
         ({"username": "bob", "password": "my framehall pw!"}, 422, "weak_password"),
         ({"username": "bob", "password": "Unbelievable"}, 422, "weak_password"),
+        ({"username": "bob", "password": "Password1234!"}, 422, "weak_password"),
+        ({"username": "bob", "password": "abcabcabcabcabc"}, 422, "weak_password"),
+        ({"username": "bob", "password": "123456789012345"}, 422, "weak_password"),
         # 12 characters are enough for a USER, not for an ADMIN.
         ({"username": "bob", "password": "twelve chars"}, 201, None),
         ({"username": "bob", "password": "twelve chars", "role": "admin"}, 422, "weak_password"),
@@ -375,6 +379,40 @@ async def test_password_reset_signs_the_account_out(
     assert await _audit(db_engine, "user.updated") == []
     stored = await fetch_value(db_engine, "SELECT details::text FROM audit_events")
     assert NEW_PASSWORD not in str(stored)
+
+
+async def test_password_reset_hashes_without_holding_the_account(
+    app: FastAPI,
+    client: httpx.AsyncClient,
+    create_user: UserFactory,
+    db_engine: AsyncEngine,
+    admin: dict[str, str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from framehall.auth.passwords import hash_password
+
+    anna = await _make(create_user, "anna")
+    checked_out: list[int] = []
+
+    async def observed(password: str) -> str:
+        checked_out.append(app.state.engine.pool.checkedout())
+        # The row is not locked while Argon2 runs: another request promotes anna.
+        async with db_engine.begin() as connection:
+            await connection.execute(text("SET LOCAL lock_timeout = '2s'"))
+            await connection.execute(
+                update(User).where(User.id == anna.id).values(role=UserRole.ADMIN)
+            )
+        return await hash_password(password)
+
+    monkeypatch.setattr("framehall.users.service.hash_password", observed)
+    response = await client.patch(
+        f"/api/v1/users/{anna.id}", json={"password": NEW_PASSWORD}, headers=admin
+    )
+    assert checked_out == [0]
+    # The checks run again on the locked row: an ADMIN cannot manage an ADMIN.
+    assert response.status_code == 403
+    assert response.json()["code"] == "cannot_manage_user"
+    await login(client, "anna")  # the old password still works
 
 
 async def test_password_reset_follows_the_policy_of_the_role(
