@@ -27,6 +27,7 @@ from pathlib import Path
 from typing import Final
 
 from framehall.sources.http import FetchError, FetchFailure, SafeHttpClient, SafeResponse
+from framehall.sources.numbers import parse_decimal
 from framehall.sources.paths import MAX_NAME_BYTES, PathRejectedError, PathRejection, safe_filename
 from framehall.sources.urls import UrlPolicy, ValidatedUrl
 
@@ -56,7 +57,7 @@ class DownloadOutcome:
 
 def content_length(response: SafeResponse) -> int | None:
     value = response.headers.get("content-length", "")
-    return int(value) if value.isdigit() else None
+    return parse_decimal(value)
 
 
 def content_range_total(value: str | None) -> int | None:
@@ -64,14 +65,14 @@ def content_range_total(value: str | None) -> int | None:
     if not value or "/" not in value:
         return None
     total = value.rsplit("/", 1)[1].strip()
-    return int(total) if total.isdigit() else None
+    return parse_decimal(total)
 
 
 def content_range_start(value: str | None) -> int | None:
     if not value or not value.startswith("bytes "):
         return None
     start = value[6:].split("-", 1)[0].strip()
-    return int(start) if start.isdigit() else None
+    return parse_decimal(start)
 
 
 def validator_of(response: SafeResponse) -> str | None:

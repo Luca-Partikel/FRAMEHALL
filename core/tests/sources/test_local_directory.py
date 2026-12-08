@@ -78,7 +78,7 @@ async def test_lists_a_subdirectory_with_paging(media: Path) -> None:
     assert third.next_cursor is None
 
 
-@pytest.mark.parametrize("cursor", ["-1", "abc", "99", "1e3", "9" * 20])
+@pytest.mark.parametrize("cursor", ["-1", "abc", "99", "1e3", "9" * 20, "\u00b2", "1_0", "\u0661"])
 async def test_invalid_cursors(media: Path, cursor: str) -> None:
     provider = await make_provider(media)
     with pytest.raises(InvalidCursorError):

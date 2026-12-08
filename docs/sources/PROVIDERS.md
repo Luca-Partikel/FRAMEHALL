@@ -1,9 +1,10 @@
 # Source providers: research and download permissions
 
-Status: **research (WP-S1), 2026-12-08.** This document records what each
+Status: **research (WP-S1), 2026-12-08; owner decision on Q3 added the
+same day.** This document records what each
 planned Source Manager provider can do, what its operator's terms say about
 downloading, and what FRAMEHALL will and will not offer. It is technical
-research, not legal advice. Every "Open legal question" in section 9 needs
+research, not legal advice. Every open legal question in section 10 needs
 the owner's decision, ideally after a legal review, before the matching
 download feature is enabled by default.
 
@@ -52,6 +53,8 @@ Rules that apply to every provider (ADR-0010):
 | ZDF Mediathek | Clips published under CC BY 4.0 or CC BY-SA 4.0 (Terra X and other science clips) | yt-dlp `zdf`; ZDF offers a download button for them | **Yes** (licence) | Download offered, licence and attribution stored with the item |
 | 3sat | Programmes | yt-dlp extractor `3sat` (built on the ZDF extractor) | **Unclear**; treated like ZDF (3sat is led by ZDF) | Metadata, monitoring and external link |
 | ARTE | Programmes, playlists, categories | yt-dlp extractors `ArteTV`, `ArteTVPlaylist`, `ArteTVCategory` | **Unclear**; official app downloads exist only for rights-cleared programmes, with expiry | Metadata, monitoring and external link |
+| ARD, ZDF, ARTE, 3sat via MediathekView | Programmes listed in the MediathekView film list | MediathekView film list or MediathekViewWeb API ([MEDIATHEKVIEW.md](MEDIATHEKVIEW.md)) | **Private copy after the administrator's confirmation** (owner decision on Q3, 2026-12-08) | Search, subscriptions and links; download only after the administrator confirmed private use; never past geo-blocking or DRM |
+| Other channels of the film list (KiKA, PHOENIX, funk, DW, ORF, SRF, ...) | Programmes | As above | **Not decided** (Q6) | Search, subscriptions and links only |
 | Direct URL | Single video or audio file over HTTP(S) | HTTP client (WP-S4) | **Rights holder only**: depends entirely on the file | Download after the administrator records the rights basis; strict SSRF checks |
 | Local directory | Files already on the server or a mounted share | Filesystem, read-only (WP-S4) | **Yes** (the administrator's own storage) | Import; originals are never modified, moved or deleted |
 
@@ -153,8 +156,11 @@ several resolutions and, for many programmes, subtitles; exact formats are
 recorded in the provider fixtures (WP-S8).
 
 **Decision for FRAMEHALL.** Metadata, monitoring (new episodes of a
-programme), availability tracking and external links. Download stays
-disabled until the owner decides Q3.
+programme), availability tracking and external links. Owner decision on Q3
+(2026-12-08): through the MediathekView provider, ARD programmes may be
+downloaded as private copies once the installation's administrator has
+confirmed private use; geo-blocking and DRM are never bypassed
+([MEDIATHEKVIEW.md](MEDIATHEKVIEW.md)).
 
 ## 5. ZDF Mediathek
 
@@ -186,8 +192,11 @@ Germany "Aufgrund der Rechtelage". [S5]
   the author attribution and the source URL with the item and shows them in
   the item details (required by the licence).
 - All other ZDF content: metadata, monitoring, availability tracking and an
-  external link to zdf.de. No download, because ZDF's terms require prior
-  written consent.
+  external link to zdf.de. The owner decided on Q3 (2026-12-08) that ZDF
+  programmes may be downloaded through the MediathekView provider as private
+  copies after the administrator's confirmation, like ARD, ARTE and 3sat,
+  although ZDF's terms ask for prior written consent to storage (above).
+  The confirmation is recorded with name and time in the provider settings.
 
 ## 6. 3sat
 
@@ -195,8 +204,9 @@ Germany "Aufgrund der Rechtelage". [S5]
 for its online offering [S13]; the yt-dlp `3sat` extractor is built on the
 ZDF extractor. [S3] 3sat's own terms of use were not reviewed for this
 document (open item O2). FRAMEHALL treats 3sat like ZDF: metadata,
-monitoring and external links; download only for content that carries an
-explicit open licence.
+monitoring and external links; download for content that carries an
+explicit open licence, and as a private copy through the MediathekView
+provider after the administrator's confirmation (Q3).
 
 ## 7. ARTE
 
@@ -208,8 +218,10 @@ programme pages where the rights allow it, and such downloads expired after
 [S12] ARTE's general conditions of use were not reviewed for this document
 (open item O3); availability differs by country and language version.
 
-Decision for FRAMEHALL: metadata, monitoring and external links; no download
-until Q3 is decided for ARTE as well.
+Decision for FRAMEHALL: metadata, monitoring and external links; private
+copies through the MediathekView provider after the administrator's
+confirmation (owner decision on Q3, 2026-12-08), for all ARTE language
+editions in the film list.
 
 ## 8. Direct URLs and local directories
 
@@ -258,9 +270,10 @@ Legal questions for the owner (decide, ideally after legal review):
 | --- | --- | --- |
 | Q1 | May FRAMEHALL offer YouTube downloads at all, given that the Terms forbid downloads not "expressly authorized by the Service"? Is a recorded rights basis (own uploads, written permission) enough to ship the feature? | Download only with a recorded rights basis; provider disabled by default |
 | Q2 | Does a Creative Commons licence on a YouTube video count as a rights basis, given that the Terms restrict the means of access independently of the licence? | Not counted |
-| Q3 | May FRAMEHALL download ARD, ARTE and 3sat programmes for private use under § 53 UrhG (private copy of a lawfully published work, no technical protection circumvented), given that the operators offer offline saving only in their own apps and ZDF's terms require written consent for storage? | No download; link only |
+| Q3 | May FRAMEHALL download ARD, ARTE and 3sat programmes for private use under § 53 UrhG (private copy of a lawfully published work, no technical protection circumvented), given that the operators offer offline saving only in their own apps and ZDF's terms require written consent for storage? | **Decided by the owner, 2026-12-08:** yes for ARD, ZDF, ARTE and 3sat through MediathekView, after the installation's administrator confirms private use; off until then; never past geo-blocking or DRM |
 | Q4 | Which jurisdiction's rules are the reference for the default configuration? FRAMEHALL is international, the broadcasters are German, French and Austrian/Swiss partners. | German law for the broadcaster providers |
 | Q5 | Should FRAMEHALL ask the broadcasters (ARD, ZDF, ARTE) for written permission or an official API for self-hosted private use? | Not contacted |
+| Q6 | Should the private copy option also cover the other channels in the MediathekView film list: KiKA, PHOENIX and funk (run jointly by ARD and ZDF), DW, ORF and SRF? | Link only |
 
 Research items still to complete (WP-S8 starts with these):
 
@@ -270,6 +283,7 @@ Research items still to complete (WP-S8 starts with these):
 | O2 | Retrieve and quote 3sat's terms of use |
 | O3 | Retrieve and quote ARTE's general conditions of use and its current offline-download limits |
 | O4 | Record the exact geo-restriction and availability fields each broadcaster's data exposes, from fixtures |
+| O5 | Before a public release, tell the MediathekView team (info@mediathekview.de) that FRAMEHALL uses the film list and how it credits it (MEDIATHEKVIEW.md section 5) |
 
 ## 11. Sources
 
