@@ -472,4 +472,3 @@ async def test_a_deleted_library_ends_its_scan(sessions: Sessions, settings: Set
 
 async def _ignore(progress: Progress) -> None:
     return None
-
