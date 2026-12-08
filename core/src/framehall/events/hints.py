@@ -12,9 +12,13 @@ Each API process's event hub reads the hint channels of the queues below,
 checks every hint strictly (:func:`parse_hint`), collects ids for a moment,
 then reads the rows itself and builds each event's data and audience from
 them (:class:`HintResolver`). A hint can make Core look again at rows of its
-queue, nothing more. Two values cannot be read back and come from the hint:
-the earlier rating of an updated item, so that a profile that saw it hears it
-changed, and the rating of a removed item. Only the queues whose roles write
+queue, nothing more. A job that queues jobs on another queue announces them
+on its own queue's channel, and Core accepts there only the types its role
+may queue elsewhere (:data:`JOBS_QUEUED_ELSEWHERE`).
+
+Two values cannot be read back and come from the hint: the earlier rating of
+an updated item, so that a profile that saw it hears it changed, and the
+rating of a removed item. Only the queues whose roles write
 ratings themselves may send items, and such an event carries ids only.
 """
 
@@ -34,7 +38,7 @@ import structlog
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError
 from redis.asyncio import Redis
 from redis.exceptions import NoPermissionError, RedisError
-from sqlalchemy import select
+from sqlalchemy import and_, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from framehall.events.bus import PUBLISHER, Audience, Event
@@ -75,6 +79,15 @@ KINDS_BY_QUEUE: Final[Mapping[str, frozenset[HintKind]]] = {
     "metadata": frozenset({HintKind.JOBS, HintKind.ITEMS}),
     "transcode": frozenset({HintKind.JOBS, HintKind.DOWNLOADS, HintKind.PLAYBACK_SESSIONS}),
     "copies": frozenset({HintKind.JOBS, HintKind.DOWNLOADS}),
+}
+
+# The job types a queue's jobs queue on other queues: the same list as the
+# roles' row rules (migration 5e1d7c0b9a42, docs/DATABASE.md; Security WR-4).
+# A job announces them on its own queue's channel, the only one its Valkey
+# user may publish on.
+JOBS_QUEUED_ELSEWHERE: Final[Mapping[str, Mapping[str, frozenset[str]]]] = {
+    "media": {"metadata": frozenset({"library.metadata"})},
+    "default": {"sources": frozenset({"sources.download", "sources.monitor", "sources.tick"})},
 }
 
 _Ids = Annotated[list[uuid.UUID], Field(min_length=1, max_length=MAX_HINT_IDS)]
@@ -132,12 +145,16 @@ def parse_hint(raw: str | bytes) -> IdsHint | ItemsHint | None:
 
 
 def hints_for(event: Event, queue: str | None) -> list[tuple[str, dict[str, Any]]]:
-    """``(queue, hint)`` pairs for an event a job made; none for other events."""
+    """``(queue, hint)`` pairs for an event made in a session of ``queue``'s job
+    (``None`` outside a job); none for other events."""
     data = event.data
     if event.type == JOBS_CHANGED:
+        # A job announces every job on its own queue's channel, also the jobs
+        # it queued elsewhere; the worker itself (claiming, finishing,
+        # recovering) each job on the channel of the job's queue.
         by_queue: dict[str, list[str]] = defaultdict(list)
         for summary in data.get("jobs", ()):
-            by_queue[str(summary["queue"])].append(str(summary["id"]))
+            by_queue[queue or str(summary["queue"])].append(str(summary["id"]))
         return [
             (job_queue, {"kind": HintKind.JOBS.value, "ids": ids[first : first + MAX_HINT_IDS]})
             for job_queue, ids in by_queue.items()
@@ -195,7 +212,13 @@ class HintPublisher:
     def _submit(self, events: Iterable[Event], queue: str | None) -> None:
         hints: list[tuple[str, str]] = []
         for event in events:
-            found = hints_for(event, queue)
+            # Only what Core takes from that queue: the downloader's queue and
+            # kinds another queue's jobs change stay unsent.
+            found = [
+                (job_queue, hint)
+                for job_queue, hint in hints_for(event, queue)
+                if hint["kind"] in KINDS_BY_QUEUE.get(job_queue, ())
+            ]
             if not found:
                 log.debug("event_without_hint", type=event.type, queue=queue)
             hints.extend((job_queue, json.dumps(hint)) for job_queue, hint in found)
@@ -380,13 +403,25 @@ async def _job_events(db: AsyncSession, jobs: Mapping[str, set[uuid.UUID]]) -> l
     from framehall.jobs.service import ANNOUNCE_BATCH, JOBS_PERMISSION, job_summary
 
     summaries: list[dict[str, Any]] = []
+    seen: set[uuid.UUID] = set()
     for queue, ids in sorted(jobs.items()):
+        # Jobs of the hint's queue, and of the types it queues elsewhere.
+        announced = or_(
+            Job.queue == queue,
+            *(
+                and_(Job.queue == other, Job.type.in_(sorted(types)))
+                for other, types in sorted(JOBS_QUEUED_ELSEWHERE.get(queue, {}).items())
+            ),
+        )
         rows = await db.execute(
             select(Job.id, Job.type, Job.queue, Job.state, Job.progress, Job.interruption)
-            .where(Job.id.in_(sorted(ids)), Job.queue == queue)
+            .where(Job.id.in_(sorted(ids)), announced)
             .order_by(Job.id)
         )
-        summaries.extend(job_summary(*row) for row in rows)
+        for row in rows:
+            if row.id not in seen:
+                seen.add(row.id)
+                summaries.append(job_summary(*row))
     return [
         Event(
             JOBS_CHANGED,

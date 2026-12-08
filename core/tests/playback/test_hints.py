@@ -6,7 +6,8 @@ from __future__ import annotations
 import asyncio
 import json
 import uuid
-from typing import Any
+from types import SimpleNamespace
+from typing import Any, cast
 
 import pytest
 from redis.asyncio import Redis
@@ -197,6 +198,40 @@ async def test_job_hints_announce_only_jobs_of_their_queue(db_engine: AsyncEngin
     ]
 
 
+async def test_jobs_queued_elsewhere_are_announced_by_the_queue_that_queued_them(
+    db_engine: AsyncEngine,
+) -> None:
+    """A scan's metadata job comes on the media channel, the cycle's download
+    jobs on the default channel; no other queue may announce them (WR-4)."""
+    metadata = await _job(db_engine, "metadata", "library.metadata")
+    download = await _job(db_engine, "sources", "sources.download")
+    lookup = await _job(db_engine, "sources", "sources.lookup")
+    stream = await _job(db_engine, "transcode", "media.stream")
+    everything = [metadata, download, lookup, stream]
+
+    async def announced(queue: str) -> set[uuid.UUID]:
+        events = await _resolve(db_engine, queue, _hint(kind="jobs", ids=everything))
+        return {uuid.UUID(job["id"]) for event in events for job in event.data["jobs"]}
+
+    assert await announced("media") == {metadata}
+    assert await announced("default") == {download}
+    assert await announced("metadata") == {metadata}
+    assert await announced("transcode") == {stream}
+    assert await announced("copies") == set()
+
+
+async def test_a_job_named_on_two_channels_is_announced_once(db_engine: AsyncEngine) -> None:
+    metadata = await _job(db_engine, "metadata", "library.metadata")
+    resolver, delivered = _resolver(db_engine)
+    try:
+        assert resolver.receive("media", _hint(kind="jobs", ids=[metadata]))
+        assert resolver.receive("metadata", _hint(kind="jobs", ids=[metadata]))
+        await resolver.flush()
+    finally:
+        await resolver.close()
+    assert [[job["id"] for job in event.data["jobs"]] for event in delivered] == [[str(metadata)]]
+
+
 async def test_library_hints_take_the_change_from_the_scan_state(
     db_engine: AsyncEngine, movies: Movies
 ) -> None:
@@ -296,9 +331,14 @@ def test_job_events_become_hints_on_their_own_queues() -> None:
         {"jobs": [{"id": media, "queue": "media"}, {"id": transcode, "queue": "transcode"}]},
         Audience.with_permission(JOBS_PERMISSION),
     )
+    # The worker itself announces each job on its queue's channel ...
     assert hints.hints_for(event, None) == [
         ("media", {"kind": "jobs", "ids": [media]}),
         ("transcode", {"kind": "jobs", "ids": [transcode]}),
+    ]
+    # ... a job every job on its own: the only channel its Valkey user may use.
+    assert hints.hints_for(event, "media") == [
+        ("media", {"kind": "jobs", "ids": [media, transcode]}),
     ]
     items = Event(
         ITEMS_CHANGED,
@@ -314,6 +354,38 @@ def test_job_events_become_hints_on_their_own_queues() -> None:
     # Outside a job (no queue) only job announcements leave.
     assert hints.hints_for(items, None) == []
     assert hints.hints_for(Event("settings.updated", {}, Audience(signed_in=True)), "media") == []
+
+
+class _Recorder:
+    """Enough of a Redis client for :class:`HintPublisher`."""
+
+    def __init__(self) -> None:
+        self.connection_pool = SimpleNamespace(connection_kwargs={"db": 3})
+        self.published: list[tuple[str, dict[str, Any]]] = []
+
+    async def publish(self, name: str, message: str) -> int:
+        self.published.append((name, json.loads(message)))
+        return 1
+
+
+async def test_a_worker_sends_only_what_core_takes_from_its_queue() -> None:
+    redis = _Recorder()
+    publisher = HintPublisher(cast("Redis", redis))
+    sources_job = Event(
+        JOBS_CHANGED,
+        {"jobs": [{"id": ID, "queue": "sources"}]},
+        Audience.with_permission(JOBS_PERMISSION),
+    )
+    library = Event(LIBRARY_UPDATED, {"library_id": ID}, Audience(signed_in=True))
+    publisher.submit([sources_job])  # the downloader's own jobs
+    publisher.for_queue("sources").submit([sources_job, library])
+    publisher.for_queue("metadata").submit([library])  # not a metadata kind
+    publisher.for_queue("media").submit([library, sources_job])
+    await publisher.drain()
+    assert redis.published == [
+        ("framehall:hints:media:3", {"kind": "library", "ids": [ID]}),
+        ("framehall:hints:media:3", {"kind": "jobs", "ids": [ID]}),
+    ]
 
 
 async def test_a_worker_s_valkey_user_reaches_core_only_through_its_hint_channels(
