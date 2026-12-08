@@ -129,6 +129,13 @@ CI runs the same script in the `Deploy` workflow
 amd64 and arm64 runners, after linting the Dockerfile (hadolint), the shell
 scripts (ShellCheck) and the Compose files.
 
+Before the smoke test, the same CI job runs the Media Engine tests
+(`core/tests/media`) inside the built image, as uid 10001 with a read-only
+root filesystem and no network, with
+[`deploy/tests/media-tests.Dockerfile`](../deploy/tests/media-tests.Dockerfile).
+The runner's FFmpeg comes from Ubuntu and the image's from Debian, so this is
+where the Media Engine is tested against the FFmpeg version it ships with.
+
 ### Updating base images
 
 `PYTHON_IMAGE` and `UV_IMAGE` at the top of the Dockerfile name a tag and a
