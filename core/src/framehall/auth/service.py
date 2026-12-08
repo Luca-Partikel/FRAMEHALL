@@ -49,7 +49,7 @@ from framehall.db.base import IPAddress
 from framehall.db.ids import uuid7
 from framehall.profiles.models import Profile
 from framehall.server.audit import record_audit_event
-from framehall.users.models import User, UserRole
+from framehall.users.models import User, UserRole, normalize_username
 
 log = structlog.get_logger(__name__)
 
@@ -212,10 +212,6 @@ class IssuedTokens:
     access_token: str
     refresh_token: str
     csrf_token: str | None
-
-
-def normalize_username(username: str) -> str:
-    return username.strip().lower()
 
 
 def _now() -> datetime:

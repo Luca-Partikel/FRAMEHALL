@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import enum
+import re
+import unicodedata
 from datetime import datetime
 
 from sqlalchemy import CheckConstraint, String, Text
@@ -13,9 +15,27 @@ from framehall.db.base import Base, Timestamps, UUIDPrimaryKey, text_enum
 # Usernames are login identifiers: 3-32 characters, lowercase ASCII letters,
 # digits, ".", "_" and "-", starting with a letter or digit. Display names with
 # any characters live on profiles. Restricting the alphabet avoids look-alike
-# and Unicode normalisation problems; the API lowercases input before lookup.
+# problems; input is NFKC-normalised and case-folded before validation and
+# lookup (``normalize_username``), so full-width or upper-case input finds "anna".
 USERNAME_PATTERN = r"^[a-z0-9][a-z0-9._-]{2,31}$"
 USERNAME_MAX_LENGTH = 32
+_USERNAME = re.compile(USERNAME_PATTERN)
+USERNAME_RULE = (
+    "must be 3-32 characters: letters, digits, '.', '_' or '-', starting with a letter or digit"
+)
+
+
+def normalize_username(value: str) -> str:
+    """Canonical form of a username: NFKC, case-folded, surrounding spaces removed."""
+    return unicodedata.normalize("NFKC", value).strip().casefold()
+
+
+def validate_username(value: str) -> str:
+    """Normalise ``value`` and check it against the username rule (``ValueError``)."""
+    normalized = normalize_username(value)
+    if not _USERNAME.fullmatch(normalized):
+        raise ValueError(USERNAME_RULE)
+    return normalized
 
 
 class UserRole(enum.StrEnum):

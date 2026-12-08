@@ -13,7 +13,7 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from framehall.auth.passwords import hash_secret
-from framehall.users.models import User, UserRole
+from framehall.users.models import User, UserRole, validate_username
 from tests.accounts import PASSWORD, UserFactory, bearer, fetch_value, login, login_body
 
 NEW_PASSWORD = "another long passphrase 7"
@@ -108,6 +108,39 @@ async def test_usernames_are_unique_regardless_of_case(
     )
     assert response.status_code == 409
     assert response.json()["code"] == "username_taken"
+
+
+@pytest.mark.parametrize(
+    ("raw", "normalized"),
+    [
+        ("Anna", "anna"),
+        ("  anna  ", "anna"),
+        ("\uff21\uff2e\uff2e\uff21", "anna"),  # full-width letters
+        ("\u212aim", "kim"),  # Kelvin sign
+        ("Stra\u00dfe", "strasse"),  # case folding, not just lower()
+    ],
+)
+def test_usernames_are_nfkc_normalised_and_case_folded(raw: str, normalized: str) -> None:
+    assert validate_username(raw) == normalized
+
+
+@pytest.mark.parametrize("raw", ["an", "anna!", "\u00e4nna", "-anna", "a" * 33])
+def test_usernames_outside_the_rule_are_rejected(raw: str) -> None:
+    with pytest.raises(ValueError, match="3-32 characters"):
+        validate_username(raw)
+
+
+async def test_equivalent_usernames_are_the_same_account(
+    client: httpx.AsyncClient, create_user: UserFactory, admin: dict[str, str]
+) -> None:
+    await _make(create_user, "anna")
+    full_width = "\uff21\uff2e\uff2e\uff21"
+    response = await client.post(
+        "/api/v1/users", json={"username": full_width, "password": PASSWORD}, headers=admin
+    )
+    assert response.status_code == 409
+    assert response.json()["code"] == "username_taken"
+    await login(client, full_width)
 
 
 @pytest.mark.parametrize(
