@@ -120,6 +120,8 @@ def parse_hint(raw: str | bytes) -> IdsHint | ItemsHint | None:
     The length is checked before the JSON is read (Security WR-3)."""
     if len(raw) > MAX_HINT_BYTES:
         return None
+    if isinstance(raw, str) and len(raw.encode("utf-8", "surrogatepass")) > MAX_HINT_BYTES:
+        return None
     try:
         return _HINT.validate_json(raw)
     except ValidationError:
