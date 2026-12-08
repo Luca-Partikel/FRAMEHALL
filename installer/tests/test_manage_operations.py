@@ -5,6 +5,7 @@ from __future__ import annotations
 import glob
 import json
 import os
+import shutil
 import stat
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, replace
@@ -587,6 +588,42 @@ def test_repair_runs_every_installation_step_with_the_saved_settings(tmp_path: P
     ]
     ok, _ = run(operation, tmp_path)
     assert ok
+    assert steps.kinds() == [step.kind for step in installation.plan.steps]
+
+
+STOP_METADATA = ("docker", "compose", "--progress", "plain", "stop", "metadata")
+
+
+def test_repair_stops_the_metadata_worker_while_profile_pictures_move(tmp_path: Path) -> None:
+    # Security MV-1: with the worker stopped, nothing swaps a folder in
+    # metadata/avatars while init-data-root.sh renames pictures out of it.
+    commands = make_commands()
+    installation = make_installation(tmp_path, commands=commands)
+    root = root_of(installation)
+    shutil.rmtree(root / "profiles/avatars")
+    (root / "metadata/avatars/ab").mkdir(parents=True)
+    ok, events = run(repair_operation(installation), tmp_path)
+    assert ok, events
+    assert isinstance(commands, FakeCommands)
+    assert STOP_METADATA in commands.argvs()
+    assert any("stopped the metadata worker" in event.message for event in events)
+    # Once profiles/avatars exists, no move is pending: the worker keeps running.
+    (root / "profiles/avatars").mkdir()
+    commands.calls.clear()
+    ok, _ = run(repair_operation(installation), tmp_path)
+    assert ok
+    assert STOP_METADATA not in commands.argvs()
+
+
+def test_repair_goes_on_when_the_metadata_worker_cannot_be_stopped(tmp_path: Path) -> None:
+    commands = make_commands(fail={STOP_METADATA: "no such service: metadata"})
+    steps = FakeSteps()
+    installation = make_installation(tmp_path, commands=commands, steps=steps)
+    shutil.rmtree(root_of(installation) / "profiles/avatars")
+    (root_of(installation) / "metadata/avatars").mkdir(parents=True)
+    ok, events = run(repair_operation(installation), tmp_path)
+    assert ok, events
+    assert any("was not stopped (" in event.message for event in events)
     assert steps.kinds() == [step.kind for step in installation.plan.steps]
 
 
