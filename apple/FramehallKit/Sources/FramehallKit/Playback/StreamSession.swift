@@ -148,9 +148,13 @@ public final class StreamSession {
                 trackChange = .idle
                 return true
             } catch {
+                trackChange = .idle
+                guard !stopped else {
+                    await endUnused(session)
+                    return false
+                }
                 // The server already ended the old session for the new one.
                 playback = session
-                trackChange = .idle
                 state = .failed(error)
                 return false
             }
