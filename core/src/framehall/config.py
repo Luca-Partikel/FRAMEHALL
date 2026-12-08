@@ -38,6 +38,7 @@ DATA_FOLDERS = (
     "config",
     "database",
     "downloads",
+    "sources",
     "transcode",
     "metadata",
     "cache",
