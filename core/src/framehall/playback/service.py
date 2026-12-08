@@ -12,7 +12,7 @@ from __future__ import annotations
 import re
 import uuid
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from pathlib import PurePosixPath
 
@@ -34,6 +34,7 @@ from framehall.library.keyframes import keyframes_failed, schedule_keyframes, st
 from framehall.library.models import PLAYABLE_KINDS, AnalysisState, MediaItem, MediaVersion
 from framehall.media import (
     BASELINE_CAPABILITIES,
+    MAX_PIECES_PER_SEGMENT,
     ClientCapabilities,
     Delivery,
     MediaAnalysis,
@@ -45,6 +46,7 @@ from framehall.media import (
     SegmentPlan,
     StreamAction,
     decide_playback,
+    densest_segment,
     fixed_segment_plan,
     keyframe_segment_plan,
 )
@@ -261,16 +263,22 @@ async def _versions(
 
 
 async def _plan(
-    db: AsyncSession, candidate: _Candidate, duration: float | None
-) -> SegmentPlan | None:
-    """The frozen segment plan of an HLS session; ``None`` for a file."""
+    db: AsyncSession,
+    candidate: _Candidate,
+    duration: float | None,
+    capabilities: ClientCapabilities,
+    request: PlaybackRequest,
+) -> tuple[_Candidate, SegmentPlan | None]:
+    """The frozen segment plan of an HLS session (``None`` for a file), and the
+    candidate it plays: copied video whose keyframes are too dense is planned
+    as a transcode of the same version instead (Security RN-1)."""
     decision = candidate.decision
     if decision.delivery != Delivery.HLS:
-        return None
+        return candidate, None
     if duration is None or duration <= 0:
         raise PlaybackImpossibleError(PlaybackNotPossibleError("unknown duration", reasons=()))
     if decision.video is None or decision.video.action != StreamAction.COPY:
-        return fixed_segment_plan(duration, SEGMENT_SECONDS)
+        return candidate, fixed_segment_plan(duration, SEGMENT_SECONDS)
     keyframes = await stored_keyframes(db, candidate.version)
     if keyframes is None:
         # Copied video is cut at keyframes; never fall back to a silent transcode.
@@ -280,7 +288,18 @@ async def _plan(
         await db.commit()
         raise PlaybackPreparingError
     start = candidate.analysis.start_time_seconds or 0.0
-    return keyframe_segment_plan(keyframes, end=start + duration, segment_seconds=SEGMENT_SECONDS)
+    plan = keyframe_segment_plan(keyframes, end=start + duration, segment_seconds=SEGMENT_SECONDS)
+    if densest_segment(plan, keyframes.times) <= MAX_PIECES_PER_SEGMENT:
+        return candidate, plan
+    # A copied segment is served as one open file per keyframe piece; past the
+    # cap the stream refuses the segment, so convert the video instead.
+    try:
+        transcoded = decide_playback(candidate.analysis, capabilities, request, copy_video=False)
+    except PlaybackNotPossibleError as exc:  # transcoding turned off
+        raise PlaybackImpossibleError(exc) from exc
+    except PlaybackStreamNotFoundError as exc:  # same request as before: not expected
+        raise PlaybackTrackNotFoundError from exc
+    return replace(candidate, decision=transcoded), fixed_segment_plan(duration, SEGMENT_SECONDS)
 
 
 def _extension(version: MediaVersion, analysis: MediaAnalysis) -> str:
@@ -356,10 +375,11 @@ async def start_session(
         raise NotPlayableError
     versions = await _versions(db, item, body.version_id)
     request = body.request or PlaybackRequest()
-    candidate = _decide(versions, body.capabilities or BASELINE_CAPABILITIES, request)
+    capabilities = body.capabilities or BASELINE_CAPABILITIES
+    candidate = _decide(versions, capabilities, request)
+    duration = candidate.analysis.duration_seconds or candidate.version.duration_seconds
+    candidate, plan = await _plan(db, candidate, duration, capabilities, request)
     version, analysis, decision = candidate.version, candidate.analysis, candidate.decision
-    duration = analysis.duration_seconds or version.duration_seconds
-    plan = await _plan(db, candidate, duration)
     await _check_limits(db, principal, decision.mode, body.replaces)
 
     token, token_hash = new_stream_token()
