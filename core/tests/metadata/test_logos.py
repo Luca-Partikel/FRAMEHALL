@@ -120,6 +120,7 @@ def raw_png(
     color: int = 6,
     interlace: int = 0,
     rows: bytes | None = None,
+    extra: bytes = b"",
 ) -> bytes:
     header = struct.pack(">IIBBBBB", width, height, depth, color, 0, 0, interlace)
     channels = {0: 1, 2: 3, 3: 1, 4: 2, 6: 4}[color]
@@ -128,6 +129,7 @@ def raw_png(
     return (
         b"\x89PNG\r\n\x1a\n"
         + chunk(b"IHDR", header)
+        + extra
         + chunk(b"IDAT", zlib.compress(rows))
         + chunk(b"IEND", b"")
     )
@@ -191,6 +193,41 @@ def test_every_filter_method(method: int) -> None:
 )
 def test_unreadable_images(data: bytes) -> None:
     assert logo_lightness(data) is None
+
+
+def test_palette_indexes_past_the_palette_are_unreadable() -> None:
+    palette = chunk(b"PLTE", bytes([0, 0, 0, 255, 255, 255]))
+    inside = raw_png(4, 2, color=3, rows=(b"\x00" + b"\x01" * 4) * 2, extra=palette)
+    assert logo_lightness(inside) == pytest.approx(1.0)
+    outside = raw_png(4, 2, color=3, rows=(b"\x00" + b"\x01\x05\x01\x01") * 2, extra=palette)
+    assert logo_lightness(outside) is None
+
+
+def test_input_over_64_kib_is_not_read() -> None:
+    padding = chunk(b"tEXt", b"Comment\x00" + b"x" * (64 * 1024))
+    assert logo_lightness(WHITE) == pytest.approx(1.0)
+    padded = WHITE[:-12] + padding + WHITE[-12:]  # before IEND
+    assert logo_lightness(padded) is None
+
+
+def test_decompression_stops_at_the_expected_size(monkeypatch: pytest.MonkeyPatch) -> None:
+    limits: list[int] = []
+    real = zlib.decompressobj
+
+    class Recording:
+        def __init__(self) -> None:
+            self.inner = real()
+
+        def decompress(self, data: bytes, max_length: int = 0) -> bytes:
+            limits.append(max_length)
+            return self.inner.decompress(data, max_length)
+
+    monkeypatch.setattr(zlib, "decompressobj", Recording)
+    bomb = raw_png(200, 200, rows=b"\x00" * 60_000_000)
+    assert len(bomb) < 64 * 1024
+    assert logo_lightness(bomb) is None
+    expected = 200 * (200 * 4 + 1)
+    assert limits == [expected + 1]
 
 
 def test_reading_is_bounded() -> None:
