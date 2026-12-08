@@ -1,0 +1,239 @@
+"""HTTP responses for stream URLs: library files, playlists and segments.
+
+Stream URLs are fetched by players (AVPlayer, AirPlay receivers, hls.js,
+the browser's media element) without FRAMEHALL's headers, so every response
+here carries the same defensive headers (:func:`stream_headers`), and file
+responses honour ``Range``, ``If-Range``, ``If-None-Match`` and ``HEAD``.
+
+:func:`plan_file_reply` decides status and headers without touching the
+file; :class:`MediaFileResponse` sends the chosen bytes from an
+:class:`~framehall.media.files.OpenMediaFile` descriptor and always closes it,
+also when the player disconnects halfway.
+"""
+
+from __future__ import annotations
+
+import os
+from collections.abc import AsyncGenerator, Mapping
+from dataclasses import dataclass
+from enum import StrEnum
+from pathlib import PurePath
+
+import anyio.to_thread
+from starlette.responses import StreamingResponse
+from starlette.types import Receive, Scope, Send
+
+from framehall.media.errors import RangeNotSatisfiableError
+from framehall.media.files import OpenMediaFile
+from framehall.media.ranges import ByteRange, if_range_matches, parse_range
+
+__all__ = [
+    "CacheMode",
+    "FileReply",
+    "MediaFileResponse",
+    "media_content_type",
+    "plan_file_reply",
+    "stream_headers",
+]
+
+CHUNK_SIZE = 256 * 1024
+
+# Extension -> Content-Type for files served as they are. Only media types:
+# nothing from a library is ever sent as HTML, script or another type a
+# browser would render or run.
+_CONTENT_TYPES: dict[str, str] = {
+    ".mp4": "video/mp4",
+    ".m4v": "video/x-m4v",
+    ".mov": "video/quicktime",
+    ".mkv": "video/x-matroska",
+    ".mk3d": "video/x-matroska",
+    ".webm": "video/webm",
+    ".avi": "video/x-msvideo",
+    ".ts": "video/mp2t",
+    ".m2ts": "video/mp2t",
+    ".mts": "video/mp2t",
+    ".mpg": "video/mpeg",
+    ".mpeg": "video/mpeg",
+    ".ogv": "video/ogg",
+    ".wmv": "video/x-ms-wmv",
+    ".flv": "video/x-flv",
+    ".3gp": "video/3gpp",
+    ".m4a": "audio/mp4",
+    ".m4b": "audio/mp4",
+    ".mp3": "audio/mpeg",
+    ".aac": "audio/aac",
+    ".flac": "audio/flac",
+    ".ogg": "audio/ogg",
+    ".oga": "audio/ogg",
+    ".opus": "audio/ogg",
+    ".wav": "audio/wav",
+    ".mka": "audio/x-matroska",
+    ".ac3": "audio/ac3",
+    ".eac3": "audio/eac3",
+    ".vtt": "text/vtt; charset=utf-8",
+    ".srt": "application/x-subrip",
+    ".ass": "text/x-ssa",
+    ".ssa": "text/x-ssa",
+    ".m3u8": "application/vnd.apple.mpegurl",
+    ".m4s": "video/mp4",
+}
+_FALLBACK_TYPE = "application/octet-stream"
+
+
+class CacheMode(StrEnum):
+    """``Cache-Control`` of a stream response."""
+
+    PRIVATE = "private"
+    """Files and segments: may be kept by the player, never by a shared cache."""
+    NO_STORE = "no-store"
+    """Playlists: they change while a session runs."""
+
+
+def media_content_type(path: str | PurePath) -> str:
+    """Content-Type for a served file, from its extension; never an HTML type."""
+    return _CONTENT_TYPES.get(PurePath(path).suffix.lower(), _FALLBACK_TYPE)
+
+
+def stream_headers(content_type: str, *, cache: CacheMode = CacheMode.PRIVATE) -> dict[str, str]:
+    """Headers every response under a stream URL carries.
+
+    The URL holds a playback token, so it must not leak through ``Referer``;
+    browsers must not guess another type than the one sent; shared caches must
+    not keep anything.
+    """
+    return {
+        "content-type": content_type,
+        "cache-control": "private, no-store" if cache is CacheMode.NO_STORE else "private",
+        "referrer-policy": "no-referrer",
+        "x-content-type-options": "nosniff",
+    }
+
+
+@dataclass(frozen=True, slots=True)
+class FileReply:
+    """Status, headers and the bytes to send for one file request."""
+
+    status: int
+    headers: Mapping[str, str]
+    body: ByteRange | None
+    """Bytes to send; ``None`` sends no body (HEAD, 304, 416, empty file)."""
+
+
+def plan_file_reply(
+    *,
+    method: str,
+    size: int,
+    etag: str,
+    last_modified: str,
+    content_type: str,
+    range_header: str | None = None,
+    if_range: str | None = None,
+    if_none_match: str | None = None,
+    extra_headers: Mapping[str, str] | None = None,
+) -> FileReply:
+    """Answer a ``GET`` or ``HEAD`` for a file of ``size`` bytes.
+
+    - ``If-None-Match`` naming the current tag (or ``*``): ``304``.
+    - ``GET`` with a satisfiable single ``Range``, ``If-Range`` absent or
+      matching: ``206`` with that range. A range after the end: ``416``.
+    - Anything else: ``200`` with the whole file.
+
+    ``extra_headers`` (for example ``Content-Disposition`` for downloads) are
+    added to every answer except ``304`` and ``416``.
+    """
+    method = method.upper()
+    if method not in ("GET", "HEAD"):
+        msg = f"files are served for GET and HEAD only, not {method}"
+        raise ValueError(msg)
+
+    headers = stream_headers(content_type)
+    headers["accept-ranges"] = "bytes"
+    headers["etag"] = etag
+    headers["last-modified"] = last_modified
+
+    if if_none_match is not None and _none_match_hits(if_none_match, etag):
+        del headers["content-type"]
+        return FileReply(status=304, headers=headers, body=None)
+
+    if extra_headers:
+        headers.update({key.lower(): value for key, value in extra_headers.items()})
+
+    byte_range: ByteRange | None = None
+    # Range is defined for GET only (RFC 9110 §14.2); HEAD describes the whole file.
+    if (
+        method == "GET"
+        and range_header is not None
+        and if_range_matches(if_range, etag=etag, last_modified=last_modified)
+    ):
+        try:
+            byte_range = parse_range(range_header, size)
+        except RangeNotSatisfiableError:
+            headers["content-range"] = f"bytes */{size}"
+            headers["content-length"] = "0"
+            return FileReply(status=416, headers=headers, body=None)
+
+    if byte_range is not None:
+        headers["content-range"] = byte_range.content_range
+        headers["content-length"] = str(byte_range.length)
+        return FileReply(status=206, headers=headers, body=byte_range)
+
+    headers["content-length"] = str(size)
+    whole = ByteRange(start=0, end=size - 1, size=size) if size > 0 else None
+    return FileReply(status=200, headers=headers, body=whole if method == "GET" else None)
+
+
+def _none_match_hits(header: str, etag: str) -> bool:
+    """Weak comparison of ``If-None-Match`` against the current tag (RFC 9110 §13.1.2)."""
+    value = header.strip()
+    if value == "*":
+        return True
+    current = etag.removeprefix("W/")
+    return any(tag.strip().removeprefix("W/") == current for tag in value.split(","))
+
+
+class MediaFileResponse(StreamingResponse):
+    """Sends a :class:`FileReply` from an open file and closes the file afterwards.
+
+    The response owns ``file`` from construction on: it is closed when the
+    response finishes, fails or the player disconnects, and also when the
+    response is never sent (call :meth:`discard` then).
+    """
+
+    def __init__(
+        self, file: OpenMediaFile, reply: FileReply, *, chunk_size: int = CHUNK_SIZE
+    ) -> None:
+        if chunk_size <= 0:
+            msg = "chunk_size must be positive"
+            raise ValueError(msg)
+        self._file = file
+        self._chunks = _read_range(file, reply.body, chunk_size)
+        super().__init__(self._chunks, status_code=reply.status, headers=dict(reply.headers))
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        try:
+            await super().__call__(scope, receive, send)
+        finally:
+            await self.discard()
+
+    async def discard(self) -> None:
+        """Close the file without sending (idempotent)."""
+        await self._chunks.aclose()
+        self._file.close()
+
+
+async def _read_range(
+    file: OpenMediaFile, byte_range: ByteRange | None, chunk_size: int
+) -> AsyncGenerator[bytes]:
+    if byte_range is None:
+        return
+    offset = byte_range.start
+    remaining = byte_range.length
+    while remaining > 0:
+        data = await anyio.to_thread.run_sync(os.pread, file.fd, min(chunk_size, remaining), offset)
+        if not data:
+            # The file shrank after it was opened. The client sees a short
+            # body against Content-Length and retries; never pad with zeros.
+            return
+        offset += len(data)
+        remaining -= len(data)
+        yield data

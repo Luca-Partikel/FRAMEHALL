@@ -1,0 +1,299 @@
+"""Responses for stream URLs: conditional and partial file requests, headers."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import httpx
+import pytest
+from starlette.applications import Starlette
+from starlette.requests import Request
+from starlette.responses import Response
+from starlette.routing import Route
+from starlette.types import Message
+
+from framehall.media import (
+    CacheMode,
+    FileReply,
+    MediaFileResponse,
+    OpenMediaFile,
+    media_content_type,
+    open_media_file,
+    plan_file_reply,
+    stream_headers,
+)
+
+SIZE = 10_000
+ETAG = '"2710-17f"'
+DATE = "Tue, 08 Dec 2026 05:00:00 GMT"
+
+
+def reply(
+    method: str = "GET",
+    *,
+    range_header: str | None = None,
+    if_range: str | None = None,
+    if_none_match: str | None = None,
+    extra_headers: dict[str, str] | None = None,
+) -> FileReply:
+    return plan_file_reply(
+        method=method,
+        size=SIZE,
+        etag=ETAG,
+        last_modified=DATE,
+        content_type="video/x-matroska",
+        range_header=range_header,
+        if_range=if_range,
+        if_none_match=if_none_match,
+        extra_headers=extra_headers,
+    )
+
+
+def test_whole_file() -> None:
+    answer = reply()
+    assert answer.status == 200
+    assert answer.body is not None
+    assert (answer.body.start, answer.body.end) == (0, SIZE - 1)
+    assert answer.headers["content-length"] == str(SIZE)
+    assert answer.headers["accept-ranges"] == "bytes"
+    assert answer.headers["etag"] == ETAG
+    assert answer.headers["last-modified"] == DATE
+    assert answer.headers["content-type"] == "video/x-matroska"
+
+
+def test_stream_headers_on_every_answer() -> None:
+    for answer in (
+        reply(),
+        reply(range_header="bytes=0-9"),
+        reply(range_header="bytes=20000-"),
+        reply(if_none_match=ETAG),
+        reply("HEAD"),
+    ):
+        assert answer.headers["referrer-policy"] == "no-referrer"
+        assert answer.headers["x-content-type-options"] == "nosniff"
+        assert answer.headers["cache-control"] == "private"
+
+
+def test_partial_content() -> None:
+    answer = reply(range_header="bytes=100-199")
+    assert answer.status == 206
+    assert answer.body is not None
+    assert (answer.body.start, answer.body.end) == (100, 199)
+    assert answer.headers["content-range"] == f"bytes 100-199/{SIZE}"
+    assert answer.headers["content-length"] == "100"
+
+
+def test_range_after_the_end() -> None:
+    answer = reply(range_header="bytes=20000-")
+    assert answer.status == 416
+    assert answer.body is None
+    assert answer.headers["content-range"] == f"bytes */{SIZE}"
+    assert answer.headers["content-length"] == "0"
+
+
+@pytest.mark.parametrize("if_range", [ETAG, DATE])
+def test_if_range_matching(if_range: str) -> None:
+    assert reply(range_header="bytes=0-9", if_range=if_range).status == 206
+
+
+@pytest.mark.parametrize("if_range", ['"other"', f"W/{ETAG}", "Mon, 07 Dec 2026 05:00:00 GMT"])
+def test_if_range_changed_file_gets_everything(if_range: str) -> None:
+    answer = reply(range_header="bytes=0-9", if_range=if_range)
+    assert answer.status == 200
+    assert answer.headers["content-length"] == str(SIZE)
+
+
+@pytest.mark.parametrize("header", ["bytes=0-1,5-9", "bytes=abc", "pages=0-1"])
+def test_ignored_ranges_send_everything(header: str) -> None:
+    assert reply(range_header=header).status == 200
+
+
+@pytest.mark.parametrize("if_none_match", [ETAG, f"W/{ETAG}", '"a", ' + ETAG, "*"])
+def test_not_modified(if_none_match: str) -> None:
+    answer = reply(if_none_match=if_none_match, range_header="bytes=0-9")
+    assert answer.status == 304
+    assert answer.body is None
+    assert "content-type" not in answer.headers
+    assert "content-length" not in answer.headers
+    assert answer.headers["etag"] == ETAG
+
+
+def test_none_match_other_tag() -> None:
+    assert reply(if_none_match='"other"').status == 200
+
+
+def test_head_describes_the_whole_file_without_body() -> None:
+    answer = reply("HEAD", range_header="bytes=0-9")
+    assert answer.status == 200
+    assert answer.body is None
+    assert answer.headers["content-length"] == str(SIZE)
+
+
+def test_empty_file() -> None:
+    answer = plan_file_reply(
+        method="GET", size=0, etag='"0-1"', last_modified=DATE, content_type="video/mp4"
+    )
+    assert (answer.status, answer.body, answer.headers["content-length"]) == (200, None, "0")
+
+
+def test_extra_headers() -> None:
+    disposition = 'attachment; filename="Film.mkv"'
+    answer = reply(extra_headers={"Content-Disposition": disposition})
+    assert answer.headers["content-disposition"] == disposition
+    assert (
+        "content-disposition"
+        not in reply(if_none_match=ETAG, extra_headers={"Content-Disposition": disposition}).headers
+    )
+
+
+@pytest.mark.parametrize("method", ["POST", "PUT", "DELETE", "OPTIONS"])
+def test_other_methods_are_refused(method: str) -> None:
+    with pytest.raises(ValueError, match="GET and HEAD"):
+        reply(method)
+
+
+@pytest.mark.parametrize(
+    ("name", "content_type"),
+    [
+        ("Film.MKV", "video/x-matroska"),
+        ("film.mp4", "video/mp4"),
+        ("track.m4a", "audio/mp4"),
+        ("master.m3u8", "application/vnd.apple.mpegurl"),
+        ("segment_00001.m4s", "video/mp4"),
+        ("subs.vtt", "text/vtt; charset=utf-8"),
+        ("page.html", "application/octet-stream"),
+        ("script.js", "application/octet-stream"),
+        ("image.svg", "application/octet-stream"),
+        ("noextension", "application/octet-stream"),
+    ],
+)
+def test_content_types_are_never_renderable(name: str, content_type: str) -> None:
+    assert media_content_type(name) == content_type
+
+
+def test_playlist_headers() -> None:
+    headers = stream_headers("application/vnd.apple.mpegurl", cache=CacheMode.NO_STORE)
+    assert headers["cache-control"] == "private, no-store"
+
+
+# --------------------------------------------------------------------------
+# MediaFileResponse
+
+
+FILE_CONTENT = bytes(range(256)) * 4000  # 1,024,000 bytes, several chunks
+
+
+@pytest.fixture
+def media_file(tmp_path: Path) -> Path:
+    root = tmp_path / "library"
+    root.mkdir()
+    path = root / "film.mkv"
+    path.write_bytes(FILE_CONTENT)
+    return path
+
+
+def _app(path: Path, opened: list[OpenMediaFile]) -> Starlette:
+    async def serve(request: Request) -> Response:
+        file = open_media_file(path, [path.parent])
+        opened.append(file)
+        answer = plan_file_reply(
+            method=request.method,
+            size=file.size,
+            etag=file.etag,
+            last_modified=file.last_modified,
+            content_type=media_content_type(path),
+            range_header=request.headers.get("range"),
+            if_range=request.headers.get("if-range"),
+            if_none_match=request.headers.get("if-none-match"),
+        )
+        return MediaFileResponse(file, answer, chunk_size=64 * 1024)
+
+    return Starlette(routes=[Route("/file", serve, methods=["GET", "HEAD"])])
+
+
+async def test_response_sends_the_file_and_closes_it(media_file: Path) -> None:
+    opened: list[OpenMediaFile] = []
+    transport = httpx.ASGITransport(app=_app(media_file, opened))
+    content = FILE_CONTENT
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        whole = await client.get("/file")
+        assert whole.status_code == 200
+        assert whole.content == content
+        assert whole.headers["content-type"] == "video/x-matroska"
+
+        part = await client.get("/file", headers={"Range": "bytes=70000-200000"})
+        assert part.status_code == 206
+        assert part.content == content[70000:200001]
+
+        tail = await client.get("/file", headers={"Range": "bytes=-10"})
+        assert tail.content == content[-10:]
+
+        head = await client.head("/file")
+        assert head.status_code == 200
+        assert head.content == b""
+        assert head.headers["content-length"] == str(len(content))
+
+        unchanged = await client.get("/file", headers={"If-None-Match": whole.headers["etag"]})
+        assert unchanged.status_code == 304
+
+        beyond = await client.get("/file", headers={"Range": f"bytes={len(content)}-"})
+        assert beyond.status_code == 416
+    assert len(opened) == 6
+    assert all(file.closed for file in opened)
+
+
+async def test_disconnect_closes_the_file(media_file: Path) -> None:
+    file = open_media_file(media_file, [media_file.parent])
+    answer = plan_file_reply(
+        method="GET",
+        size=file.size,
+        etag=file.etag,
+        last_modified=file.last_modified,
+        content_type="video/x-matroska",
+    )
+    response = MediaFileResponse(file, answer, chunk_size=4096)
+    sent: list[Message] = []
+
+    async def receive() -> Message:
+        return {"type": "http.disconnect"}
+
+    async def send(message: Message) -> None:
+        sent.append(message)
+
+    scope = {"type": "http", "asgi": {"spec_version": "2.3"}, "method": "GET"}
+    await response(scope, receive, send)
+    assert file.closed
+    body = b"".join(m.get("body", b"") for m in sent if m["type"] == "http.response.body")
+    assert len(body) < file.size
+
+
+async def test_discard_closes_an_unsent_response(media_file: Path) -> None:
+    file = open_media_file(media_file, [media_file.parent])
+    answer = plan_file_reply(
+        method="GET", size=file.size, etag=file.etag, last_modified=DATE, content_type="video/mp4"
+    )
+    response = MediaFileResponse(file, answer)
+    await response.discard()
+    await response.discard()
+    assert file.closed
+
+
+async def test_shrunken_file_stops_early(media_file: Path) -> None:
+    file = open_media_file(media_file, [media_file.parent])
+    answer = plan_file_reply(
+        method="GET", size=file.size, etag=file.etag, last_modified=DATE, content_type="video/mp4"
+    )
+    with media_file.open("r+b") as handle:
+        handle.truncate(1000)
+    response = MediaFileResponse(file, answer, chunk_size=300)
+    chunks = [chunk async for chunk in response.body_iterator]
+    assert sum(len(chunk) for chunk in chunks) == 1000
+    await response.discard()
+    assert file.closed
+
+
+def test_chunk_size_must_be_positive(media_file: Path) -> None:
+    with open_media_file(media_file, [media_file.parent]) as file:
+        answer = reply()
+        with pytest.raises(ValueError, match="positive"):
+            MediaFileResponse(file, answer, chunk_size=0)

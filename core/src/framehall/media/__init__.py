@@ -66,6 +66,7 @@ from framehall.media.errors import (
     TranscodeError,
     UnsupportedMediaError,
 )
+from framehall.media.files import OpenMediaFile, file_fingerprint, open_media_file
 from framehall.media.fmp4 import MAX_INIT_SEGMENT_BYTES, CodecStrings, codec_strings
 from framehall.media.hwaccel import (
     DEFAULT_CHECK_TIMEOUT,
@@ -121,7 +122,22 @@ from framehall.media.segments import (
     keyframe_segment_plan,
     read_keyframes,
 )
-from framehall.media.tools import MediaTools, ToolResult, run_tool, tool_version
+from framehall.media.serving import (
+    CacheMode,
+    FileReply,
+    MediaFileResponse,
+    media_content_type,
+    plan_file_reply,
+    stream_headers,
+)
+from framehall.media.tools import (
+    MediaTools,
+    ToolResult,
+    file_url,
+    input_options,
+    run_tool,
+    tool_version,
+)
 
 __all__ = [
     "ANALYSIS_VERSION",
@@ -143,6 +159,7 @@ __all__ = [
     "AudioPlan",
     "AudioStream",
     "ByteRange",
+    "CacheMode",
     "Chapter",
     "CheckStatus",
     "ClientCapabilities",
@@ -156,6 +173,7 @@ __all__ = [
     "EncodingOptions",
     "FfmpegCommand",
     "FfmpegProgress",
+    "FileReply",
     "FrameRate",
     "GpuDevice",
     "HardwareAccel",
@@ -172,6 +190,7 @@ __all__ = [
     "MediaCommandError",
     "MediaError",
     "MediaFileNotFoundError",
+    "MediaFileResponse",
     "MediaKind",
     "MediaPathError",
     "MediaProbeError",
@@ -180,6 +199,7 @@ __all__ = [
     "MediaToolOutputError",
     "MediaToolTimeoutError",
     "MediaTools",
+    "OpenMediaFile",
     "OtherStream",
     "PlaybackDecision",
     "PlaybackMode",
@@ -213,23 +233,30 @@ __all__ = [
     "decide_playback",
     "detect_hardware",
     "encoder_check_command",
+    "file_fingerprint",
+    "file_url",
     "find_nvidia_devices",
     "find_render_nodes",
     "fixed_segment_plan",
     "hls_segment_name",
     "if_range_matches",
+    "input_options",
     "keyframe_segment_plan",
     "language_tag",
     "master_playlist",
+    "media_content_type",
     "media_playlist",
     "normalize_language",
+    "open_media_file",
     "output_directory",
     "parse_probe_output",
     "parse_range",
+    "plan_file_reply",
     "preferred_video_codecs",
     "read_keyframes",
     "resolve_media_file",
     "run_ffmpeg",
     "run_tool",
+    "stream_headers",
     "tool_version",
 ]
