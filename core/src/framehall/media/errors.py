@@ -1,0 +1,69 @@
+"""Errors raised by the media engine.
+
+Every error carries a stable machine-readable ``code``. The API layer maps
+these codes to problem-details responses; the message is written for
+administrators and logs. ``detail`` holds tool output (for example the last
+lines FFprobe wrote to stderr) and is meant for logs and diagnostics, not for
+untrusted clients.
+"""
+
+from __future__ import annotations
+
+
+class MediaError(Exception):
+    """Base class for all media engine errors."""
+
+    code = "media_error"
+
+    def __init__(self, message: str, *, detail: str | None = None) -> None:
+        super().__init__(message)
+        self.message = message
+        self.detail = detail
+
+
+class MediaPathError(MediaError):
+    """The path is not an allowed, existing regular file inside a library root."""
+
+    code = "media_path_invalid"
+
+
+class MediaFileNotFoundError(MediaPathError):
+    """The file does not exist (or a path component is missing)."""
+
+    code = "media_file_not_found"
+
+
+class MediaToolError(MediaError):
+    """FFmpeg or FFprobe could not be run or behaved unexpectedly."""
+
+    code = "media_tool_error"
+
+
+class MediaToolNotFoundError(MediaToolError):
+    """The FFmpeg or FFprobe executable is missing or not executable."""
+
+    code = "media_tool_not_found"
+
+
+class MediaToolTimeoutError(MediaToolError):
+    """The tool did not finish within its time limit and was stopped."""
+
+    code = "media_tool_timeout"
+
+
+class MediaToolOutputError(MediaToolError):
+    """The tool produced output that is too large or cannot be parsed."""
+
+    code = "media_tool_invalid_output"
+
+
+class MediaProbeError(MediaError):
+    """FFprobe could not read the file: it is corrupt, truncated or not media."""
+
+    code = "media_unreadable"
+
+
+class UnsupportedMediaError(MediaError):
+    """The file was read but holds nothing FRAMEHALL can play."""
+
+    code = "media_unsupported"
