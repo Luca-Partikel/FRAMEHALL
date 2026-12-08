@@ -142,6 +142,8 @@ def test_unknown_keys_and_extra_columns_are_ignored() -> None:
         # Security review M-1: errors from the JSON decoder itself.
         b'{"Filmliste": [], "X": ' + b"[" * 50_000 + b"]" * 50_000 + b"}",
         b'{"Filmliste": [], "X": [' + b"9" * 5_000 + b"]}",
+        # Nesting beyond the film list's own limit, on every Python version.
+        b'{"Filmliste": [], "X": [[[[["a"]]]]]}',
     ],
 )
 def test_malformed_lists_are_refused(data: bytes) -> None:

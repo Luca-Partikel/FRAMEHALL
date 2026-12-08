@@ -31,11 +31,14 @@ from datetime import UTC, datetime
 from typing import ClassVar, Final
 
 from framehall.sources.errors import SourceError
+from framehall.sources.jsonlimits import nesting_exceeds
 from framehall.sources.models import check_remote_url
 from framehall.sources.numbers import parse_decimal
 
 XZ_MAGIC: Final = b"\xfd7zXZ\x00"
 MAX_ENTRY_CHARS: Final = 256 * 1024
+MAX_ENTRY_NESTING: Final = 4
+"""Entries and the header are flat arrays of strings; allow a little room."""
 MAX_TITLE_LENGTH: Final = 500
 MAX_TOPIC_LENGTH: Final = 300
 MAX_DESCRIPTION_LENGTH: Final = 5_000
@@ -275,6 +278,10 @@ class FilmlistParser:
                 raise FilmlistError(msg) from None
             if end - pos > self._max_entry_chars:
                 msg = "film list entry is too large"
+                raise FilmlistError(msg)
+            if nesting_exceeds(value, MAX_ENTRY_NESTING):
+                # Some Python versions decode deep nesting without RecursionError.
+                msg = "film list entry cannot be decoded"
                 raise FilmlistError(msg)
             pos = end
             if self._state == "key":
