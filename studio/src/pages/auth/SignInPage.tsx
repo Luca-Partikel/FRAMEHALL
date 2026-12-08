@@ -22,7 +22,8 @@ import { StartupScreen } from "../../app/StartupScreen";
 import { Button } from "../../design-system/Button";
 import { PasswordField } from "../../design-system/PasswordField";
 import { TextField } from "../../design-system/TextField";
-import { AuthLayout, FormAlert, FormNotice } from "./AuthLayout";
+import { FormAlert, FormNotice } from "../../design-system/FormAlert";
+import { AuthLayout } from "./AuthLayout";
 
 /** Why the last session ended, by the reason Studio stored, as catalog keys. */
 const endedReasons: Partial<Record<string, "signedOut" | "reused" | "expired">> = {

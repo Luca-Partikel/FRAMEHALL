@@ -23,7 +23,7 @@ import { PIN_LENGTH, PinField } from "../../design-system/PinField";
 import { LoadingRegion } from "../../design-system/Skeleton";
 import { ErrorState } from "../../design-system/StatePanel";
 import { useFormat } from "../../i18n/format";
-import { FormAlert } from "./AuthLayout";
+import { FormAlert } from "../../design-system/FormAlert";
 import { type HallProfile, ProfileHall } from "./hall/ProfileHall";
 
 const PIN = new RegExp(`^[0-9]{${PIN_LENGTH}}$`);

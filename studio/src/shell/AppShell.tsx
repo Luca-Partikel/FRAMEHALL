@@ -3,13 +3,14 @@ import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Outlet, useLocation } from "react-router";
 
+import { usePermissions } from "../api/permissions";
 import { IconButton } from "../design-system/Button";
 import { cx } from "../design-system/cx";
 import { NavItem, NavSection } from "../design-system/Navigation";
 import { Sheet } from "../design-system/Sheet";
 import { Wordmark } from "../design-system/Wordmark";
 import { AccountMenu } from "./AccountMenu";
-import { isCurrentEntry, navigation } from "./navigation";
+import { isCurrentEntry, visibleNavigation } from "./navigation";
 import { ServerStatus } from "./ServerStatus";
 import { useShellLayout } from "./use-media-query";
 
@@ -22,10 +23,11 @@ function MainNavigation({
 }) {
   const { t } = useTranslation();
   const { pathname } = useLocation();
+  const permissions = usePermissions();
   return (
     <nav aria-label={t("app.mainNavigation")} className="flex flex-col gap-6">
-      {navigation.map((group) => (
-        <NavSection key={group.label} label={group.label} compact={compact}>
+      {visibleNavigation(permissions).map((group) => (
+        <NavSection key={group.label} label={t(group.label)} compact={compact}>
           {group.items.map((entry) => (
             <li key={entry.to}>
               <NavItem

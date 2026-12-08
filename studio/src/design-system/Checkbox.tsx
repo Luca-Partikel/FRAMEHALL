@@ -1,8 +1,19 @@
-import { Check, Minus } from "lucide-react";
+import { Check, CircleAlert, Minus } from "lucide-react";
 import { type ReactNode } from "react";
-import { CheckboxButton, CheckboxField, type CheckboxFieldProps } from "react-aria-components";
+import {
+  CheckboxButton,
+  CheckboxField,
+  CheckboxGroup as AriaCheckboxGroup,
+  FieldError,
+  Label,
+  Text,
+  type CheckboxFieldProps,
+  type CheckboxGroupProps as AriaCheckboxGroupProps,
+} from "react-aria-components";
 
 import { cx } from "./cx";
+import { useValidationText } from "./field-messages";
+import { fieldDescription, fieldError, fieldLabel } from "./field-styles";
 
 export interface CheckboxProps extends Omit<CheckboxFieldProps, "className" | "children"> {
   children: ReactNode;
@@ -37,5 +48,43 @@ export function Checkbox({ children, className, ...props }: CheckboxProps) {
         )}
       </CheckboxButton>
     </CheckboxField>
+  );
+}
+
+export interface CheckboxGroupProps extends Omit<AriaCheckboxGroupProps, "className" | "children"> {
+  label: string;
+  description?: ReactNode;
+  /** The checkboxes, each with a `value`. */
+  children: ReactNode;
+  className?: string;
+}
+
+/** Several checkboxes under one label, for choosing any number of options. */
+export function CheckboxGroup({
+  label,
+  description,
+  children,
+  className,
+  ...props
+}: CheckboxGroupProps) {
+  const validationText = useValidationText();
+  return (
+    <AriaCheckboxGroup {...props} className={cx("flex flex-col gap-1.5", className)}>
+      <Label className={fieldLabel}>{label}</Label>
+      {description && (
+        <Text slot="description" className={fieldDescription}>
+          {description}
+        </Text>
+      )}
+      <div className="mt-1.5 flex flex-col gap-3">{children}</div>
+      <FieldError className={fieldError}>
+        {(validation) => (
+          <>
+            <CircleAlert aria-hidden="true" className="size-3.5 shrink-0" />
+            {validationText(validation)}
+          </>
+        )}
+      </FieldError>
+    </AriaCheckboxGroup>
   );
 }

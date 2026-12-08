@@ -1,5 +1,6 @@
-import { House, SwatchBook, type LucideIcon } from "lucide-react";
+import { House, Settings, SwatchBook, type LucideIcon } from "lucide-react";
 
+import type { Permission } from "../api/permissions";
 import type en from "../i18n/locales/en.json";
 
 export interface NavEntry {
@@ -9,27 +10,47 @@ export interface NavEntry {
   icon: LucideIcon;
   /** Match only the exact path (for the start page). */
   end?: boolean;
+  /** Listed only for sessions with this permission. */
+  permission?: Permission;
 }
 
 export interface NavGroup {
-  /** A name, the same in every language. */
-  label: string;
+  /** Catalog key of the group's name. */
+  label: `app.navGroups.${keyof typeof en.app.navGroups}`;
   items: NavEntry[];
 }
 
 /**
- * Main navigation. Only screens that exist are listed: sections for libraries, sources and
- * server administration are added together with their working screens.
+ * Main navigation. Only screens that exist are listed: sections for libraries and sources
+ * are added together with their working screens.
  */
 export const navigation: NavGroup[] = [
   {
-    label: "Studio",
+    label: "app.navGroups.studio",
     items: [
       { to: "/", label: "app.nav.overview", icon: House, end: true },
       { to: "/design-system", label: "app.nav.designSystem", icon: SwatchBook },
     ],
   },
+  {
+    label: "app.navGroups.server",
+    items: [
+      { to: "/settings", label: "app.nav.settings", icon: Settings, permission: "settings.manage" },
+    ],
+  },
 ];
+
+/** The groups and entries a session with `permissions` may open; empty groups are left out. */
+export function visibleNavigation(permissions: ReadonlySet<Permission> | undefined): NavGroup[] {
+  return navigation
+    .map((group) => ({
+      ...group,
+      items: group.items.filter(
+        (entry) => !entry.permission || (permissions?.has(entry.permission) ?? false),
+      ),
+    }))
+    .filter((group) => group.items.length > 0);
+}
 
 /** Whether `entry` is the current page for `pathname`. */
 export function isCurrentEntry(entry: NavEntry, pathname: string): boolean {

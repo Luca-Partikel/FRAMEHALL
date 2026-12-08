@@ -39,8 +39,16 @@ test.describe("first-run setup", () => {
     await expectNoAxeViolations(page);
     await page.getByRole("button", { name: "Create account and sign in" }).click();
 
-    await expect(page.getByRole("heading", OVERVIEW)).toBeVisible();
+    await expect(page.getByRole("heading", { level: 1, name: "Name your server." })).toBeVisible();
+    await expect(page.getByLabel("Server name")).toHaveValue("Living room");
+    await expectNoAxeViolations(page);
+    await expectNoHorizontalOverflow(page);
+    await page.getByLabel("Server name").fill("Anna's cinema");
+    await page.getByRole("button", { name: "Finish setup" }).click();
+
+    await expect(page.getByRole("heading", { level: 1, name: "Anna's cinema" })).toBeVisible();
     expect(core.currentUser?.username).toBe("anna");
+    expect(core.settings.values.server_name).toBe("Anna's cinema");
   });
 });
 

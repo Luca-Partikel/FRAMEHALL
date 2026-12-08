@@ -1,11 +1,17 @@
+import { ArrowLeft, ShieldOff } from "lucide-react";
+import { useTranslation } from "react-i18next";
 import { Navigate, Outlet, useLocation } from "react-router";
 
-import { useMe, useSetupStatus } from "../api/auth";
+import { useMe, useProfiles, useSetupStatus } from "../api/auth";
+import { usePermissions, type Permission } from "../api/permissions";
 import { describeError } from "../api/problem";
 import { useStickyError } from "../api/use-sticky-error";
-import { ErrorState } from "../design-system/StatePanel";
+import { LinkButton } from "../design-system/Button";
+import { Spinner } from "../design-system/Spinner";
+import { EmptyState, ErrorState } from "../design-system/StatePanel";
 import { Wordmark } from "../design-system/Wordmark";
 import { withNext } from "./next-path";
+import { usePageTitle } from "./use-page-title";
 import { StartupScreen } from "./StartupScreen";
 
 /**
@@ -60,4 +66,56 @@ export function RequireProfile() {
     return <Navigate to={withNext("/profiles", location.pathname + location.search)} replace />;
   }
   return <Outlet />;
+}
+
+/**
+ * Shows the screens below only to sessions with `permission`. Core refuses the requests
+ * anyway; this explains it instead of showing failed requests.
+ */
+export function RequirePermission({ permission }: { permission: Permission }) {
+  const permissions = usePermissions();
+  const profiles = useProfiles();
+  const failure = useStickyError(profiles);
+  if (!permissions) {
+    if (failure) {
+      const message = describeError(failure);
+      return (
+        <ErrorState
+          title={message.title}
+          description={message.description}
+          code={message.code}
+          retrying={profiles.isFetching}
+          onRetry={() => void profiles.refetch()}
+        />
+      );
+    }
+    return (
+      <div className="grid place-items-center py-16 text-fg-muted">
+        <Spinner />
+      </div>
+    );
+  }
+  if (!permissions.has(permission)) return <NotAllowed />;
+  return <Outlet />;
+}
+
+function NotAllowed() {
+  const { t } = useTranslation();
+  usePageTitle(t("permission.pageTitle"));
+  return (
+    <>
+      <h1 className="sr-only">{t("permission.pageTitle")}</h1>
+      <EmptyState
+        icon={<ShieldOff />}
+        title={t("permission.title")}
+        description={t("permission.text")}
+        action={
+          <LinkButton href="/" variant="secondary" icon={<ArrowLeft aria-hidden="true" />}>
+            {t("notFound.action")}
+          </LinkButton>
+        }
+        className="mx-auto mt-12 max-w-xl"
+      />
+    </>
+  );
 }

@@ -23,7 +23,12 @@
     "notifications": "Mitteilungen",
     "nav": {
       "overview": "Übersicht",
-      "designSystem": "Designsystem"
+      "designSystem": "Designsystem",
+      "settings": "Einstellungen"
+    },
+    "navGroups": {
+      "studio": "Studio",
+      "server": "Server"
     }
   },
   "language": {
@@ -99,6 +104,11 @@
     "description": "Ein unerwarteter Fehler ist aufgetreten. Neu laden hilft meistens; wenn es wieder passiert, sieh in die Server-Logs.",
     "reload": "Studio neu laden"
   },
+  "permission": {
+    "pageTitle": "Nicht erlaubt",
+    "title": "Nur Administratoren können diese Seite öffnen",
+    "text": "Frag einen Administrator dieses Servers, wenn sich hier etwas ändern soll. Administratoren mit einem Kinderprofil wechseln zuerst das Profil."
+  },
   "home": {
     "pageTitle": "Übersicht",
     "yourServer": "Dein Server",
@@ -110,10 +120,6 @@
       "users": {
         "title": "Benutzer, Profile und Sitzungen",
         "text": "Lade Leute ein, verwalte ihre Profile und PINs und melde Geräte ab, die du nicht mehr nutzt."
-      },
-      "settings": {
-        "title": "Servereinstellungen",
-        "text": "Gib deinem Server einen Namen und leg fest, wie man ihn erreicht, sobald Core diese Einstellungen anbietet."
       },
       "dashboard": {
         "title": "Server-Dashboard",
@@ -208,7 +214,17 @@
     "passwordHelp": "Mindestens {{count}} Zeichen. Ein paar Wörter ohne Zusammenhang funktionieren gut. Vermeide gängige Passwörter, deinen Benutzernamen und den Namen des Servers.",
     "repeatPassword": "Passwort wiederholen",
     "submit": "Konto erstellen und anmelden",
-    "submitting": "Konto wird erstellt"
+    "submitting": "Konto wird erstellt",
+    "serverNameTitle": "Gib deinem Server einen Namen.",
+    "serverNameText": "Jede FRAMEHALL-App zeigt diesen Namen, damit alle wissen, welchen Server sie nutzen.",
+    "serverName": "Servername",
+    "serverNameHelp": "Du kannst ihn später in den Einstellungen ändern.",
+    "serverNameLoadFailed": "Studio konnte den Namen des Servers nicht laden",
+    "serverNameNotSaved": "Der Name wurde nicht gespeichert",
+    "serverNameLater": "Du kannst den Server auch später in den Einstellungen benennen.",
+    "finishWithoutName": "Ohne den Namen abschließen",
+    "finish": "Einrichtung abschließen",
+    "finishing": "Name wird gespeichert"
   },
   "password": {
     "tooShort": "Nutze mindestens {{count}} Zeichen.",
@@ -261,6 +277,24 @@
       "submit": "Profil entsperren",
       "submitting": "Passwort wird geprüft"
     }
+  },
+  "settings": {
+    "pageTitle": "Einstellungen",
+    "title": "Einstellungen",
+    "description": "Einstellungen für den ganzen Server. Änderungen gelten sofort in jeder App.",
+    "server": "Server",
+    "loading": "Einstellungen werden geladen",
+    "serverName": "Servername",
+    "serverNameHelp": "Jede FRAMEHALL-App zeigt diesen Namen.",
+    "useConfiguredName": "Konfigurierten Namen verwenden: {{name}}",
+    "downloadRoles": "Wer Titel zum Offline-Schauen herunterladen darf",
+    "downloadRolesHelp": "Downloads gibt es in den Apps für iPhone und iPad. Konten ohne diese Erlaubnis können weiter streamen.",
+    "save": "Änderungen speichern",
+    "saving": "Wird gespeichert",
+    "saved": "Einstellungen gespeichert",
+    "noChanges": "Keine ungespeicherten Änderungen.",
+    "conflictTitle": "Jemand anderes hat diese Einstellungen geändert",
+    "conflictText": "Das Formular zeigt jetzt deren Stand. Nimm deine Änderung noch einmal vor und speichere sie."
   },
   "intro": {
     "label": "Intro",
