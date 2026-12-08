@@ -26,15 +26,24 @@ _SENSITIVE_PARTS = (
     "token",
     "authorization",
     "cookie",
+    "passphrase",
     "api_key",
     "apikey",
     "credential",
+    "netrc",
 )
+
+
+def _is_key_name(lowered: str) -> bool:
+    # "key", "private_key", "signing-key", "license.key"; not "keyword" or "monkey".
+    return lowered == "key" or lowered.endswith(("_key", "-key", ".key"))
 
 
 def is_sensitive_key(key: str) -> bool:
     lowered = key.lower()
     if lowered == "pin" or lowered.endswith("_pin") or lowered.startswith("pin_"):
+        return True
+    if _is_key_name(lowered):
         return True
     return any(part in lowered for part in _SENSITIVE_PARTS)
 
