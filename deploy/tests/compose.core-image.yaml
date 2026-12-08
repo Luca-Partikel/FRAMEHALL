@@ -50,7 +50,10 @@ services:
 
   core:
     image: ${FRAMEHALL_IMAGE:?set by the smoke test}
-    environment: *core-environment
+    environment:
+      <<: *core-environment
+      # As in deploy/compose.yaml: Core serves the Studio built into the image.
+      FRAMEHALL_STUDIO_DIR: /opt/framehall/studio
     secrets: [database_url]
     read_only: true
     tmpfs: [/tmp]

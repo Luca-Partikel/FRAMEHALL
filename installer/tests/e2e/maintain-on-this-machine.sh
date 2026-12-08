@@ -15,7 +15,7 @@
 # and removes everything at the end.
 #
 # Usage (as root, on a VM or a CI runner you can throw away):
-#   docker build --tag framehall-core:local core/
+#   docker build --tag framehall-core:local --file core/Dockerfile .
 #   FRAMEHALL_E2E_DISPOSABLE=yes installer/tests/e2e/maintain-on-this-machine.sh
 #
 # Environment and needs: as install-on-this-machine.sh. It tags the image

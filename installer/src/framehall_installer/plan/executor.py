@@ -271,7 +271,8 @@ class DeployRunner:
         if not self._image_present(image) and "/" not in image and "@" not in image:
             raise StepError(
                 f"the image {image} is not on this system and has no registry to download "
-                f"it from. Build it first: docker build --tag {image} core/"
+                f"it from. Build it first, in the source checkout: docker build --tag {image} "
+                "--file core/Dockerfile ."
             )
         self._commands.run(
             compose_argv("pull", "--policy", "missing"),

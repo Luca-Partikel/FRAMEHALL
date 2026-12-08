@@ -12,7 +12,9 @@
 #     filesystem (deploy/tests/media-tools-check.sh: FFmpeg and FFprobe,
 #     encoders, tone mapping, subtitle burn-in with a font, HLS),
 #   - deno runs scripts the way yt-dlp starts it, without permissions
-#     (deploy/tests/js-runtime-check.sh).
+#     (deploy/tests/js-runtime-check.sh),
+#   - the built Studio is in /opt/framehall/studio, root's and only readable
+#     by the container user.
 #
 # Usage: deploy/tests/core-image-smoke.sh
 # Needs: docker with the compose plugin, curl, python3. Leaves nothing
@@ -31,9 +33,9 @@ compose() { docker compose -p "$project" -f "$compose_file" "$@"; }
 if [ -z "${FRAMEHALL_IMAGE:-}" ]; then
     FRAMEHALL_IMAGE=framehall-core:smoke-test
     log "building $FRAMEHALL_IMAGE from core/Dockerfile"
-    docker build --tag "$FRAMEHALL_IMAGE" \
+    docker build --tag "$FRAMEHALL_IMAGE" --file "$repo/core/Dockerfile" \
         --build-arg REVISION="$(git -C "$repo" rev-parse HEAD 2>/dev/null || echo unknown)" \
-        "$repo/core"
+        "$repo"
 fi
 export FRAMEHALL_IMAGE
 
@@ -80,6 +82,19 @@ run_check media-tools-check.sh
 
 log "checking the JavaScript runtime as the container user"
 run_check js-runtime-check.sh
+
+log "checking the built Studio in /opt/framehall/studio"
+# shellcheck disable=SC2016 # expanded inside the container
+docker run --rm --network none --read-only --user 10001:10001 --cap-drop ALL \
+    --entrypoint sh "$FRAMEHALL_IMAGE" -c '
+set -eu
+dir=/opt/framehall/studio
+grep -q "<div id=\"root\"></div>" "$dir/index.html"
+ls "$dir"/assets/index-*.js "$dir"/assets/index-*.css >/dev/null
+[ -z "$(find "$dir" ! -user 0 -o -perm /022 -o -type l)" ] \
+    || { echo "files in $dir that are not root'"'"'s, writable by others or links"; exit 1; }
+echo "Studio: $(find "$dir" -type f | wc -l) files in $dir, root'"'"'s, read-only"
+' || fail "the image does not hold the built Studio as expected"
 
 log "starting PostgreSQL and Valkey"
 compose up --detach --wait --wait-timeout 120 postgres valkey

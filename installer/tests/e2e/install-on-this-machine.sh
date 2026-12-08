@@ -18,7 +18,7 @@
 # a TMDB key reaches neither of them either.
 #
 # Usage (as root, on a VM or a CI runner you can throw away):
-#   docker build --tag framehall-core:local core/
+#   docker build --tag framehall-core:local --file core/Dockerfile .
 #   FRAMEHALL_E2E_DISPOSABLE=yes installer/tests/e2e/install-on-this-machine.sh
 #
 # Environment: FRAMEHALL_IMAGE (default framehall-core:local),

@@ -21,7 +21,7 @@ work=$(mktemp -d)
 [ ! -e "$state" ] || fail "$state exists: this machine already has an installation"
 [ ! -e "$data_root" ] || fail "$data_root exists"
 docker image inspect "$image" >/dev/null 2>&1 ||
-    fail "image $image is missing; build it: docker build --tag $image core/"
+    fail "image $image is missing; build it: docker build --tag $image --file core/Dockerfile ."
 
 # The installer from this checkout; the unattended mode needs no packages.
 framehall_installer() {

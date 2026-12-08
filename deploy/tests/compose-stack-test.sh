@@ -79,7 +79,7 @@ free_port() {
 if [ -z "${FRAMEHALL_IMAGE:-}" ]; then
     FRAMEHALL_IMAGE=framehall-core:stack-test
     log "building $FRAMEHALL_IMAGE from core/Dockerfile"
-    $sudo docker build --tag "$FRAMEHALL_IMAGE" "$repo/core"
+    $sudo docker build --tag "$FRAMEHALL_IMAGE" --file "$repo/core/Dockerfile" "$repo"
 fi
 
 root=$(mktemp -d)
@@ -719,6 +719,20 @@ done
 compose exec -T core sh -c "printf 'x\n' > /srv/framehall/profiles/stack-test && rm /srv/framehall/profiles/stack-test" \
     || fail "Core cannot write profiles/"
 echo "only Core mounts profiles/, and it can write there"
+
+log "checking that only Core is told where Studio is"
+for service in core worker transcoder downloader metadata gateway; do
+    studio=$(compose exec -T "$service" printenv FRAMEHALL_STUDIO_DIR || true)
+    expected=""
+    if [ "$service" = core ]; then
+        expected=/opt/framehall/studio
+    fi
+    [ "$studio" = "$expected" ] \
+        || fail "$service has FRAMEHALL_STUDIO_DIR='$studio', not '$expected'"
+done
+compose exec -T core test -f /opt/framehall/studio/index.html \
+    || fail "the image holds no built Studio"
+echo "Core alone has FRAMEHALL_STUDIO_DIR, and the image holds the built Studio"
 
 log "checking the metadata worker's mounts, secrets, limits and settings"
 # shellcheck disable=SC2016 # a Go template, not shell

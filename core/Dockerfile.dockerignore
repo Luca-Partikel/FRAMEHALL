@@ -1,9 +1,18 @@
-# Build context for core/Dockerfile: only what the image needs.
+# Build context for core/Dockerfile (the repository root): only what the
+# image needs. Everything else, node_modules and local builds included, stays
+# out.
 *
-!pyproject.toml
-!uv.lock
-!README.md
-!src/
-!migrations/
+!core/pyproject.toml
+!core/uv.lock
+!core/README.md
+!core/src/
+!core/migrations/
+!studio/package.json
+!studio/package-lock.json
+!studio/index.html
+!studio/vite.config.ts
+!studio/tsconfig*.json
+!studio/public/
+!studio/src/
 **/__pycache__/
 **/*.py[cod]

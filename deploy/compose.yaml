@@ -187,6 +187,8 @@ services:
       FRAMEHALL_SOURCES_IMPORT_ROOTS: /srv/framehall/media/Downloads
       # Core asks no provider; with the key it offers TMDB matches and credits.
       FRAMEHALL_TMDB_API_KEY_FILE: /run/secrets/tmdb_api_key
+      # Studio, built into the image. Only Core serves it, from /.
+      FRAMEHALL_STUDIO_DIR: /opt/framehall/studio
     secrets: [database_url, redis_url, tmdb_api_key]
     volumes:
       - ${FRAMEHALL_DATA_ROOT}/config/core:/srv/framehall/config
