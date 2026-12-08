@@ -8,6 +8,7 @@ promised. Each test runs the M4 command on a fixture and compares.
 from __future__ import annotations
 
 import json
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
@@ -19,6 +20,8 @@ from framehall.media import (
     ClientCapabilities,
     HdrFormat,
     HlsOptions,
+    KeyframeIndex,
+    KeyframeSource,
     MediaAnalysis,
     MediaTools,
     PlaybackDecision,
@@ -38,6 +41,8 @@ from framehall.media import (
     run_ffmpeg,
     run_tool,
 )
+from framehall.media import segments as segments_module
+from framehall.media.containers import index_keyframe_times
 from tests.fixtures.media import IRREGULAR_KEYFRAMES
 
 TIME_LIMIT = 120.0
@@ -145,6 +150,77 @@ async def test_keyframes_are_read(
     # AAC's encoder delay (1024 samples at 48 kHz) starts the audio before the video.
     assert index.stream_starts[0] == 0.0
     assert index.stream_starts[1] == pytest.approx(-0.021, abs=0.001)
+
+
+@pytest.mark.parametrize(
+    "fixture",
+    [
+        "h264_irregular_gop_mkv",
+        "hevc_multi_mkv",
+        "hdr10_hevc_mkv",
+        "h264_pgs_mkv",
+        "vp9_opus_webm",
+        "h264_aac_mp4",
+        "h264_rotated_mp4",
+        "h264_mov_text_m4v",
+        "prores_pcm_mov",
+    ],
+)
+async def test_container_index_matches_the_packets(
+    fixture: str, test_media: dict[str, Path], media_root: Path, media_tools: MediaTools
+) -> None:
+    source = test_media[fixture]
+    fast = await read_keyframes(source, 0, allowed_roots=[media_root], tools=media_tools)
+    full = await read_keyframes(
+        source, 0, allowed_roots=[media_root], tools=media_tools, use_index=False
+    )
+    assert fast.source is KeyframeSource.INDEX
+    assert full.source is KeyframeSource.PACKETS
+    assert fast.times == full.times
+    assert fast.stream_starts == full.stream_starts
+
+
+@pytest.mark.parametrize("fixture", ["mpeg2_interlaced_ts", "mpeg4_mp3_avi"])
+async def test_containers_without_index_read_the_packets(
+    fixture: str, test_media: dict[str, Path], media_root: Path, media_tools: MediaTools
+) -> None:
+    index = await read_keyframes(
+        test_media[fixture], 0, allowed_roots=[media_root], tools=media_tools
+    )
+    assert index.source is KeyframeSource.PACKETS
+    assert len(index.times) >= 1
+
+
+@pytest.mark.parametrize(
+    "wrong",
+    [
+        pytest.param(lambda times: times[::2], id="sparse-cues"),
+        pytest.param(lambda times: tuple(t + 0.04 for t in times), id="shifted"),
+        pytest.param(lambda times: (*times[:3], times[3] + 0.5, *times[4:]), id="one-off"),
+    ],
+)
+async def test_index_that_disagrees_with_the_packets_is_not_used(
+    wrong: Callable[[tuple[float, ...]], tuple[float, ...]],
+    test_media: dict[str, Path],
+    media_root: Path,
+    media_tools: MediaTools,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    source = test_media["h264_irregular_gop_mkv"]
+    assert len(IRREGULAR_KEYFRAMES) > 4
+    real = index_keyframe_times
+
+    def wrong_index(*args: object, **kwargs: object) -> tuple[float, ...] | None:
+        times = real(*args, **kwargs)  # type: ignore[arg-type]
+        assert times is not None
+        return wrong(times)
+
+    monkeypatch.setattr(segments_module, "index_keyframe_times", wrong_index)
+    index: KeyframeIndex = await read_keyframes(
+        source, 0, allowed_roots=[media_root], tools=media_tools
+    )
+    assert index.source is KeyframeSource.PACKETS
+    assert index.times == pytest.approx(IRREGULAR_KEYFRAMES, abs=0.001)
 
 
 async def test_keyframe_plan_matches_ffmpeg_remux(
