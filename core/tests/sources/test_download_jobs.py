@@ -7,8 +7,11 @@ import asyncio
 import os
 import threading
 import uuid
+from collections.abc import Callable
+from contextlib import ExitStack
 from datetime import timedelta
 from pathlib import Path
+from typing import ClassVar
 
 import httpx
 import pytest
@@ -466,6 +469,47 @@ async def test_the_next_attempt_waits_until_the_interrupted_one_lets_go(
     assert lingering_at_start == [False, False]
     assert done.failure_reason == "eio"
     assert row.id not in jobs_module._lingering
+
+
+class _Timer:
+    """Stands in for ``threading.Timer``: the test runs the function itself."""
+
+    started: ClassVar[list[_Timer]] = []
+
+    def __init__(self, interval: float, function: Callable[[], None]) -> None:
+        self.function = function
+        self.daemon = False
+
+    def start(self) -> None:
+        _Timer.started.append(self)
+
+
+def test_a_download_lingers_until_each_interrupted_attempt_lets_go(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """LW-2: two interrupted attempts of one download are counted, and a
+    folder that fails to close still ends the wait."""
+    monkeypatch.setattr("framehall.sources.jobs.threading.Timer", _Timer)
+    monkeypatch.setattr(_Timer, "started", [])
+    download_id = uuid.uuid4()
+    first, second = ExitStack(), ExitStack()
+    closed: list[str] = []
+    first.callback(closed.append, "first")
+
+    def fail() -> None:
+        raise OSError(9, "bad file descriptor")
+
+    second.callback(fail)
+    jobs_module._close_later(first, download_id)
+    jobs_module._close_later(second, download_id)
+    first_timer, second_timer = _Timer.started
+    assert first_timer.daemon
+    first_timer.function()
+    assert closed == ["first"]
+    assert download_id in jobs_module._lingering
+    with pytest.raises(OSError, match="bad file descriptor"):
+        second_timer.function()
+    assert download_id not in jobs_module._lingering
 
 
 async def test_progress_is_written_while_downloading(

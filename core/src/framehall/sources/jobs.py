@@ -34,6 +34,7 @@ from __future__ import annotations
 import asyncio
 import threading
 import uuid
+from collections import Counter
 from contextlib import ExitStack
 from dataclasses import dataclass
 from datetime import datetime
@@ -91,10 +92,11 @@ PROGRESS_INTERVAL: Final = 2.0
 HOLD_AFTER_INTERRUPTION: Final = 120.0
 """Seconds an interrupted attempt keeps its work directory open (DJ-7d)."""
 LINGER_POLL: Final = 1.0
-# Downloads whose interrupted attempt still holds the work directory open, in
-# this process (the ``downloader`` runs one worker process). Changed from the
-# event loop and from the timers that close the folders.
-_lingering: set[uuid.UUID] = set()
+# Downloads whose interrupted attempts still hold their work directory open,
+# in this process (the ``downloader`` runs one worker process), with the
+# number of such attempts. Changed from the event loop and from the timers
+# that close the folders.
+_lingering: Counter[uuid.UUID] = Counter()
 _lingering_lock = threading.Lock()
 INSUFFICIENT_SPACE: Final = DownloadFailure(
     code="storage_full", reason="insufficient_space", retryable=True
@@ -485,12 +487,16 @@ def _close_later(held: ExitStack, download_id: uuid.UUID) -> None:
     """
 
     def close() -> None:
-        held.close()
-        with _lingering_lock:
-            _lingering.discard(download_id)
+        try:
+            held.close()
+        finally:
+            with _lingering_lock:
+                _lingering[download_id] -= 1
+                if _lingering[download_id] <= 0:
+                    del _lingering[download_id]
 
     with _lingering_lock:
-        _lingering.add(download_id)
+        _lingering[download_id] += 1
     timer = threading.Timer(HOLD_AFTER_INTERRUPTION, close)
     timer.daemon = True
     timer.start()

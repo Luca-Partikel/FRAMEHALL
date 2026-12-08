@@ -262,7 +262,13 @@ attempt, and in the tick.
    next attempt's folder by the time that thread writes (DJ-7d). Another
    attempt of the same download waits until then before it starts, so it
    never writes beside such a thread (DJ-7e; the `downloader` runs one
-   worker process, and a process that stops ends its threads).
+   worker process, and a process that stops ends its threads). Every
+   interrupted attempt is counted, so the next one waits for the last of
+   them, and a folder that fails to close still ends the wait (LW-2).
+   This relies on the provider contract (LW-1): `fetch` may raise, other
+   than by being cancelled, only after every thread and child process it
+   started has stopped, because any other failure closes the folder at
+   once.
 4. A finished file left by an earlier attempt (a worker that stopped
    between downloading and placing) is used as it is. Otherwise the free
    space is checked (section 5, IR-7) and the provider's `fetch` runs in the
