@@ -150,6 +150,8 @@ class JobType[P: BaseModel]:
     ``/api/v1/jobs``. Leave it off for jobs whose module keeps its own state
     for them and cancels them through its own API (playback, the Source
     Manager), and for periodic upkeep.
+    ``personal`` job types serve one person's playback: the jobs API shows
+    neither who started them nor what they work on (Security D-6, JA-2).
     """
 
     def __init__(
@@ -165,6 +167,7 @@ class JobType[P: BaseModel]:
         max_retry_delay: timedelta = timedelta(hours=1),
         pausable: bool = False,
         cancellable: bool = False,
+        personal: bool = False,
         every: timedelta | None = None,
         registry: JobTypeRegistry = JOB_TYPES,
     ) -> None:
@@ -199,6 +202,7 @@ class JobType[P: BaseModel]:
         self.max_retry_delay = max_retry_delay
         self.pausable = pausable
         self.cancellable = cancellable
+        self.personal = personal
         self.every = every
         self._handler: Handler[P] | None = None
         registry.add(self)

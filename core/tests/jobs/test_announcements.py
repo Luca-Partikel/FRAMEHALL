@@ -23,7 +23,13 @@ from framehall.jobs import (
     pause_job,
     resume_job,
 )
-from framehall.jobs.service import ANNOUNCE_BATCH, JOBS_PERMISSION, database_now, transition
+from framehall.jobs.service import (
+    ANNOUNCE_BATCH,
+    JOBS_PERMISSION,
+    database_now,
+    job_summary,
+    transition,
+)
 from framehall.jobs.types import JobTypeRegistry
 from framehall.jobs.worker import Worker
 from tests.jobs.conftest import Note, fast_config, running, wait_for_state, wait_until
@@ -181,3 +187,22 @@ async def test_pause_requests_on_running_jobs_are_announced(
         if entry["id"] == str(job.id)
     ]
     assert pauses == [False, True, False]
+
+
+@pytest.mark.parametrize(
+    ("progress", "shown"),
+    [
+        ({"current": 2, "total": 4, "message": "/srv/media/a.mkv"}, {"current": 2, "total": 4}),
+        ({"current": 1.5, "total": None}, {"current": 1.5, "total": None}),
+        ({"current": "abc"}, None),
+        ({"current": 1, "total": "x"}, None),
+        ({"current": False}, None),
+        (None, None),
+    ],
+)
+def test_only_numbers_are_announced_as_progress(progress: Any, shown: Any) -> None:
+    """The downloader's role can write the progress of its jobs (Security JA-1)."""
+    summary = job_summary(
+        uuid.uuid4(), "sources.download", "sources", JobState.RUNNING, progress, None
+    )
+    assert summary["progress"] == shown

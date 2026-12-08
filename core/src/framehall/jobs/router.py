@@ -7,11 +7,20 @@ Administrators see what the workers do and cancel jobs whose type allows it
 Payloads, results and the text of progress messages stay on the server:
 payloads can hold what a user typed (a Source Manager URL or search), results
 are each module's business. A job shows only the ids, flags and numbers of
-its payload (``references``), for example the library a scan walks.
+its payload (``references``), for example the library a scan walks. Jobs of
+``personal`` types (playback) show neither references nor who started them.
+
+The downloader's database role writes its own jobs on the ``sources`` queue
+and may add library scans (docs/DATABASE.md, Database roles), including their
+error, progress, worker and events (Security JA-1). So every value shown is
+checked: error codes and event details against what Core writes, numbers as
+numbers, worker names as one short line, and error messages only for jobs
+the downloader cannot write.
 """
 
 from __future__ import annotations
 
+import re
 import uuid
 from datetime import datetime
 from typing import Annotated, Any
@@ -44,6 +53,7 @@ from framehall.jobs.models import (
     JobState,
 )
 from framehall.jobs.registry import load_job_types
+from framehall.jobs.service import safe_progress
 from framehall.jobs.types import JobType
 from framehall.server.audit import record_audit_event
 
@@ -53,6 +63,18 @@ DbSession = Annotated[AsyncSession, Depends(get_session)]
 # The newest transitions shown with a job; a job that retried or was paused
 # many times keeps more in ``job_events``.
 EVENTS_SHOWN = 50
+ERROR_CODE = re.compile(r"[a-z][a-z0-9_]{0,63}")
+UNKNOWN_CODE = "unknown"
+WORKER_NAME_MAX = 200
+_UUID = re.compile(r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}")
+# What workers write into job events (framehall.jobs.worker).
+_INTERRUPTIONS = frozenset({"cancel", "pause", "shutdown", "lost"})
+_REASONS = frozenset({"lease_expired"})
+RETRY_SECONDS_MAX = 10_000_000
+# Rows the downloader's role may write (Security DR-1, PJ-1): its own queue,
+# and library scans it asks for after an import.
+DOWNLOADER_QUEUE = "sources"
+DOWNLOADER_ADDS = "library.scan"
 
 
 class JobProgressOut(BaseModel):
@@ -61,8 +83,11 @@ class JobProgressOut(BaseModel):
 
 
 class JobErrorOut(BaseModel):
-    code: str
-    message: str
+    code: str = Field(description=f"`{UNKNOWN_CODE}` when the stored code is not one.")
+    message: str | None = Field(
+        description="Only for jobs that only Core writes; `null` for the Source Manager's "
+        "jobs and library scans."
+    )
 
 
 class JobOut(BaseModel):
@@ -74,7 +99,8 @@ class JobOut(BaseModel):
     attempts: int
     max_attempts: int
     references: dict[str, uuid.UUID | bool | int] = Field(
-        description="The payload's ids, flags and whole numbers, such as `library_id`; no text."
+        description="The payload's ids (`*_id`), flags and whole numbers, such as "
+        "`library_id`; no text. Empty for playback jobs."
     )
     progress: JobProgressOut | None
     error: JobErrorOut | None = Field(description="The last failure, also after a retry.")
@@ -83,7 +109,9 @@ class JobOut(BaseModel):
     cancel_requested: bool = Field(description="Running, and its worker stops it soon.")
     pause_requested: bool
     worker: str | None = Field(description="The worker running it.")
-    created_by_user_id: uuid.UUID | None
+    created_by_user_id: uuid.UUID | None = Field(
+        description="Who asked for it; `null` for playback jobs."
+    )
     created_at: datetime
     updated_at: datetime
     run_after: datetime = Field(description="When a waiting job may start.")
@@ -123,32 +151,71 @@ def _problems(*codes: int) -> dict[int | str, dict[str, Any]]:
     }
 
 
-def _references(payload: dict[str, Any]) -> dict[str, uuid.UUID | bool | int]:
+def _references(payload: object) -> dict[str, uuid.UUID | bool | int]:
+    """Top-level flags and whole numbers, and UUIDs (36-character form) under ``*_id`` keys."""
     found: dict[str, uuid.UUID | bool | int] = {}
+    if not isinstance(payload, dict):
+        return found
     for key, value in payload.items():
         if isinstance(value, bool | int):
             found[key] = value
-        elif isinstance(value, str):
-            try:
-                found[key] = uuid.UUID(value)
-            except ValueError:
-                continue
+        elif isinstance(value, str) and key.endswith("_id") and _UUID.fullmatch(value):
+            found[key] = uuid.UUID(value)
     return found
 
 
-def _progress(progress: dict[str, Any] | None) -> JobProgressOut | None:
-    if not progress:
-        return None
-    return JobProgressOut(current=progress.get("current", 0), total=progress.get("total"))
+def _progress(progress: object) -> JobProgressOut | None:
+    safe = safe_progress(progress)
+    return None if safe is None else JobProgressOut.model_validate(safe)
 
 
-def _error(error: dict[str, Any] | None) -> JobErrorOut | None:
-    if not error:
+def _code(value: object) -> str:
+    return value if isinstance(value, str) and ERROR_CODE.fullmatch(value) else UNKNOWN_CODE
+
+
+def _line(value: object) -> str | None:
+    """A worker name: one printable line of at most ``WORKER_NAME_MAX`` characters."""
+    if isinstance(value, str) and len(value) <= WORKER_NAME_MAX and value.isprintable():
+        return value
+    return None
+
+
+def _downloader_may_write(job: Job) -> bool:
+    return job.queue == DOWNLOADER_QUEUE or job.type == DOWNLOADER_ADDS
+
+
+def _error(job: Job) -> JobErrorOut | None:
+    error = job.error
+    if not isinstance(error, dict):
         return None
-    return JobErrorOut(code=str(error.get("type", "")), message=str(error.get("message", "")))
+    message = error.get("message")
+    return JobErrorOut(
+        code=_code(error.get("type")),
+        message=(message if isinstance(message, str) and not _downloader_may_write(job) else None),
+    )
+
+
+def _details(details: object) -> dict[str, Any]:
+    """The detail keys workers write, each checked; everything else is left out."""
+    if not isinstance(details, dict):
+        return {}
+    shown: dict[str, Any] = {}
+    if "error" in details:
+        shown["error"] = _code(details["error"])
+    retry = details.get("retry_in_seconds")
+    if isinstance(retry, int) and not isinstance(retry, bool) and 0 <= retry <= RETRY_SECONDS_MAX:
+        shown["retry_in_seconds"] = retry
+    if details.get("interrupted_by") in _INTERRUPTIONS:
+        shown["interrupted_by"] = details["interrupted_by"]
+    if details.get("reason") in _REASONS:
+        shown["reason"] = details["reason"]
+    if (previous := _line(details.get("previous_worker"))) is not None:
+        shown["previous_worker"] = previous
+    return shown
 
 
 def _job_out(job: Job, job_type: JobType[Any] | None) -> dict[str, Any]:
+    personal = job_type is not None and job_type.personal
     return {
         "id": job.id,
         "type": job.type,
@@ -157,15 +224,15 @@ def _job_out(job: Job, job_type: JobType[Any] | None) -> dict[str, Any]:
         "priority": job.priority,
         "attempts": job.attempts,
         "max_attempts": job.max_attempts,
-        "references": _references(job.payload),
+        "references": {} if personal else _references(job.payload),
         "progress": _progress(job.progress),
-        "error": _error(job.error),
+        "error": _error(job),
         "cancellable": job_type is not None and job_type.cancellable,
         "periodic": job_type is not None and job_type.every is not None,
         "cancel_requested": job.interruption == JobInterruption.CANCEL,
         "pause_requested": job.interruption == JobInterruption.PAUSE,
-        "worker": job.lease_owner,
-        "created_by_user_id": job.created_by_user_id,
+        "worker": _line(job.lease_owner),
+        "created_by_user_id": None if personal else job.created_by_user_id,
         "created_at": job.created_at,
         "updated_at": job.updated_at,
         "run_after": job.run_after,
@@ -191,8 +258,8 @@ async def _detail(db: AsyncSession, job: Job) -> JobDetailOut:
                 from_state=event.from_state,
                 to_state=event.to_state,
                 attempt=event.attempt,
-                worker=event.worker,
-                details=event.details,
+                worker=_line(event.worker),
+                details=_details(event.details),
                 created_at=event.created_at,
             )
             for event in reversed(events)

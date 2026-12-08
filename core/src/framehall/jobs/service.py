@@ -13,6 +13,7 @@ without an event publisher (the downloader may not publish) announce nothing.
 
 from __future__ import annotations
 
+import math
 import uuid
 from collections.abc import Sequence
 from datetime import datetime, timedelta
@@ -91,6 +92,29 @@ class JobStateConflictError(AppError):
         super().__init__(409, "job_state_conflict", detail)
 
 
+def _amount(value: object) -> bool:
+    return (
+        isinstance(value, int | float)
+        and not isinstance(value, bool)
+        and math.isfinite(value)
+        and value >= 0
+    )
+
+
+def safe_progress(progress: object) -> dict[str, float | None] | None:
+    """``{current, total}`` when both are numbers (``total`` may be null), else ``None``.
+
+    The downloader's database role can write the progress of its own jobs
+    (Security JA-1): nothing but numbers leaves the server.
+    """
+    if not isinstance(progress, dict):
+        return None
+    current, total = progress.get("current"), progress.get("total")
+    if not _amount(current) or not (total is None or _amount(total)):
+        return None
+    return {"current": current, "total": total}
+
+
 def job_summary(
     job_id: uuid.UUID,
     job_type: str,
@@ -105,11 +129,7 @@ def job_summary(
         "type": job_type,
         "queue": queue,
         "state": state.value,
-        "progress": (
-            {"current": progress.get("current", 0), "total": progress.get("total")}
-            if progress
-            else None
-        ),
+        "progress": safe_progress(progress),
         "cancel_requested": interruption == JobInterruption.CANCEL,
         "pause_requested": interruption == JobInterruption.PAUSE,
     }

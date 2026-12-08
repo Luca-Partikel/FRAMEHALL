@@ -72,6 +72,8 @@ KEYFRAMES = JobType(
     max_attempts=2,
     timeout=timedelta(minutes=30),
     retry_delay=timedelta(minutes=1),
+    # Also queued when someone starts playing a file whose keyframes are missing.
+    personal=True,
 )
 
 
