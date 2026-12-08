@@ -53,10 +53,32 @@ def _hint(**fields: Any) -> str:
         "[" * 5000,
         b"\xff\xfe",
         _hint(kind="jobs", ids=[ID], padding="x" * hints.MAX_HINT_BYTES),
+        # Well formed, but longer than the limit: refused before it is read.
+        _hint(kind="jobs", ids=[ID]).ljust(hints.MAX_HINT_BYTES + 1),
     ],
 )
 def test_a_hint_is_kinds_and_ids_and_nothing_else(raw: str | bytes) -> None:
     """Security WR-3: strict shape, at most 200 ids, at most 16 KiB."""
+    assert parse_hint(raw) is None
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [
+        " " * (hints.MAX_HINT_BYTES + 1),
+        b" " * (hints.MAX_HINT_BYTES + 1),
+        # Fewer characters than the limit, more bytes.
+        "\u00e9" * (hints.MAX_HINT_BYTES // 2 + 1),
+    ],
+)
+def test_a_long_hint_is_refused_before_it_is_read(
+    monkeypatch: pytest.MonkeyPatch, raw: str | bytes
+) -> None:
+    class Unread:
+        def validate_json(self, raw: object) -> None:
+            raise AssertionError("read")
+
+    monkeypatch.setattr(hints, "_HINT", Unread())
     assert parse_hint(raw) is None
 
 
@@ -67,6 +89,7 @@ def test_well_formed_hints_are_read() -> None:
     items = parse_hint(_hint(kind="items", library_id=ID, change="updated", ids=[ID], rating=None))
     assert isinstance(items, hints.ItemsHint)
     assert items.rating is None
+    assert parse_hint(_hint(kind="jobs", ids=[ID]).ljust(hints.MAX_HINT_BYTES)) is not None
 
 
 def _resolver(db_engine: AsyncEngine) -> tuple[HintResolver, list[Event]]:
