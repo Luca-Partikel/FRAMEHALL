@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import logging
 import threading
 from collections.abc import Iterator
@@ -7,9 +8,18 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import httpx
 import pytest
+import structlog
+import uvicorn
+from fastapi import FastAPI
 
 from framehall.config import Settings
-from framehall.logging import REDACTED, configure_logging, is_sensitive_key, redact_sensitive
+from framehall.logging import (
+    REDACTED,
+    configure_logging,
+    is_sensitive_key,
+    redact_sensitive,
+    redact_stream_tokens,
+)
 from tests.conftest import SettingsFactory
 
 SECRET = "query-secret-5f1c2e"
@@ -103,3 +113,74 @@ def test_request_urls_with_secrets_stay_out_of_the_logs(
     assert "request done" in output  # the handler did write
     assert SECRET not in output
     assert "HTTP Request" not in output
+
+
+STREAM_TOKEN = "fhp_" + "Zx9-_" * 8 + "abc"  # 47 characters, like a real one
+SESSION = "01a25462-9f8d-71e0-994b-6f6a948fe392"
+
+
+def test_redaction_of_paths_and_tokens() -> None:
+    cases = {
+        f"/api/v1/stream/{SESSION}/{STREAM_TOKEN}/master.m3u8": (
+            f"/api/v1/stream/{SESSION}/***/master.m3u8"
+        ),
+        f"/api/v1/stream/{SESSION}/{STREAM_TOKEN}": f"/api/v1/stream/{SESSION}/***",
+        f"/api/v1/stream/{SESSION}/guess/segment_00001.m4s?x=1": (
+            f"/api/v1/stream/{SESSION}/***/segment_00001.m4s?x=1"
+        ),
+        f"copied {STREAM_TOKEN} somewhere": "copied fhp_*** somewhere",
+        "/api/v1/items/abc": "/api/v1/items/abc",
+    }
+    for text, expected in cases.items():
+        assert redact_stream_tokens(text) == expected
+    assert STREAM_TOKEN not in redact_stream_tokens(
+        f'"GET /x/stream/a/{STREAM_TOKEN}/b HTTP/1.1" {STREAM_TOKEN}'
+    )
+
+
+@pytest.mark.parametrize("log_format", ["json", "console"])
+async def test_access_log_and_app_logs_hide_stream_tokens(
+    make_settings: SettingsFactory,
+    capsys: pytest.CaptureFixture[str],
+    log_format: str,
+) -> None:
+    settings: Settings = make_settings(log_level="INFO", log_format=log_format)
+    configure_logging(settings)
+    app = FastAPI()
+
+    @app.get("/api/v1/stream/{session_id}/{token}/{name}")
+    async def stream(session_id: str, token: str, name: str) -> dict[str, str]:
+        structlog.get_logger("framehall.test").info(
+            "stream_request", path=f"/api/v1/stream/{session_id}/{token}/{name}", token=token
+        )
+        try:
+            raise ValueError(f"no such session {token}")
+        except ValueError:
+            structlog.get_logger("framehall.test").exception("stream_failed")
+        logging.getLogger("framehall.stdlib").warning("plain %s", token)
+        return {"ok": "yes"}
+
+    config = uvicorn.Config(app, host="127.0.0.1", port=0, log_config=None, access_log=True)
+    server = uvicorn.Server(config)
+    task = asyncio.create_task(server.serve())
+    try:
+        for _ in range(200):
+            if server.started:
+                break
+            await asyncio.sleep(0.01)
+        port = server.servers[0].sockets[0].getsockname()[1]
+        async with httpx.AsyncClient() as client:
+            for name in ("master.m3u8", "segment_00042.m4s"):
+                url = f"http://127.0.0.1:{port}/api/v1/stream/{SESSION}/{STREAM_TOKEN}/{name}"
+                assert (await client.get(url)).status_code == 200
+    finally:
+        server.should_exit = True
+        await task
+
+    output = capsys.readouterr().err
+    assert "uvicorn.access" in output  # Uvicorn's access lines were written
+    assert f"/api/v1/stream/{SESSION}/***/segment_00042.m4s" in output
+    assert "stream_failed" in output
+    assert "plain" in output
+    assert STREAM_TOKEN not in output
+    assert STREAM_TOKEN[4:20] not in output
