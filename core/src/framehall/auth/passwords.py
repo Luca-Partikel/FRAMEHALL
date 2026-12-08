@@ -9,6 +9,10 @@ stored hash needs rehashing and the login flow replaces it.
 
 Secrets are NFKC-normalised before hashing, so the same password typed on
 different keyboards or platforms (composed or decomposed characters) matches.
+
+At most ``MAX_WAITING_HASHES`` hashes may be queued or running per process;
+beyond that requests fail fast with ``503 server_busy`` instead of piling up
+work (and memory) during a flood of logins.
 """
 
 from __future__ import annotations
@@ -16,6 +20,7 @@ from __future__ import annotations
 import asyncio
 import os
 import unicodedata
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from functools import lru_cache
@@ -35,15 +40,28 @@ PASSWORD_MAX_LENGTH = 256
 _ADMIN_ROLES = frozenset({UserRole.SUPERADMIN, UserRole.ADMIN})
 _FORBIDDEN_PARTS = ("framehall",)
 
+MAX_WAITING_HASHES = 64
+
 _hasher = PasswordHasher()
 _executor = ThreadPoolExecutor(
     max_workers=min(os.cpu_count() or 1, 4), thread_name_prefix="framehall-argon2"
 )
+_waiting = 0
 
 
 class WeakPasswordError(AppError):
     def __init__(self, detail: str) -> None:
         super().__init__(422, "weak_password", detail)
+
+
+class HashingBusyError(AppError):
+    def __init__(self) -> None:
+        super().__init__(
+            503,
+            "server_busy",
+            "Too many sign-ins are being checked right now. Try again shortly.",
+            headers={"Retry-After": "1"},
+        )
 
 
 @dataclass(frozen=True, slots=True)
@@ -93,8 +111,21 @@ def _dummy_hash() -> str:
     return hash_secret("framehall-timing-equaliser")
 
 
+async def _in_pool[T](function: Callable[..., T], *args: str) -> T:
+    """Run ``function`` in the hashing pool, or fail fast when too much work waits."""
+    # One counter per process, only touched on the event loop thread.
+    global _waiting
+    if _waiting >= MAX_WAITING_HASHES:
+        raise HashingBusyError
+    _waiting += 1
+    try:
+        return await asyncio.get_running_loop().run_in_executor(_executor, function, *args)
+    finally:
+        _waiting -= 1
+
+
 async def hash_password(password: str) -> str:
-    return await asyncio.get_running_loop().run_in_executor(_executor, hash_secret, password)
+    return await _in_pool(hash_secret, password)
 
 
 async def verify_password(stored_hash: str | None, password: str) -> Verification:
@@ -103,11 +134,10 @@ async def verify_password(stored_hash: str | None, password: str) -> Verificatio
     Running a full verification for unknown usernames keeps the response time
     from revealing which usernames exist.
     """
-    loop = asyncio.get_running_loop()
     if stored_hash is None:
-        await loop.run_in_executor(_executor, _verify_unknown_user, password)
+        await _in_pool(_verify_unknown_user, password)
         return Verification(valid=False)
-    return await loop.run_in_executor(_executor, verify_secret, stored_hash, password)
+    return await _in_pool(verify_secret, stored_hash, password)
 
 
 def _verify_unknown_user(password: str) -> None:

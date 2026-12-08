@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ipaddress
 import uuid
 
 import pytest
@@ -10,6 +11,7 @@ from redis.asyncio import Redis
 
 from framehall.api.errors import AppError
 from framehall.api.pagination import decode_cursor, encode_cursor
+from framehall.auth import passwords
 from framehall.auth.passwords import (
     WeakPasswordError,
     check_password_policy,
@@ -23,6 +25,7 @@ from framehall.auth.rate_limit import (
     RateLimiter,
     RateLimiterUnavailableError,
 )
+from framehall.auth.service import RequestOrigin
 from framehall.auth.tokens import ACCESS_TOKEN_PREFIX, hash_token, new_token, tokens_equal
 from framehall.users.models import UserRole
 
@@ -136,3 +139,33 @@ def test_password_policy(password: str, role: UserRole, allowed: bool) -> None:
     else:
         with pytest.raises(WeakPasswordError):
             check_password_policy(password, username="anna", role=role)
+
+
+@pytest.mark.parametrize(
+    ("address", "subject"),
+    [
+        ("192.0.2.10", "192.0.2.10"),
+        ("2001:db8:1:2:3:4:5:6", "2001:db8:1:2::/64"),
+        ("2001:db8:1:2::", "2001:db8:1:2::/64"),
+        ("::ffff:192.0.2.10", "192.0.2.10"),
+        ("::1", "::/64"),
+        (None, "unknown"),
+    ],
+)
+def test_rate_limit_subject(address: str | None, subject: str) -> None:
+    origin = RequestOrigin(ip_address=ipaddress.ip_address(address) if address else None)
+    assert origin.rate_limit_subject == subject
+
+
+async def test_hashing_fails_fast_when_too_much_work_waits(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(passwords, "_waiting", passwords.MAX_WAITING_HASHES)
+    with pytest.raises(passwords.HashingBusyError) as excinfo:
+        await passwords.verify_password(None, "anything at all")
+    assert excinfo.value.status == 503
+    assert excinfo.value.code == "server_busy"
+    assert excinfo.value.headers == {"Retry-After": "1"}
+    monkeypatch.setattr(passwords, "_waiting", passwords.MAX_WAITING_HASHES - 1)
+    assert (await passwords.verify_password(None, "anything at all")).valid is False
+    assert passwords._waiting == passwords.MAX_WAITING_HASHES - 1

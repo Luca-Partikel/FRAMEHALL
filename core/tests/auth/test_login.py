@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
+from typing import Any
 
 import httpx
 from argon2 import PasswordHasher
@@ -125,6 +126,64 @@ async def test_failures_elsewhere_do_not_lock_the_owner_out(
     async with httpx.AsyncClient(transport=transport, base_url="http://framehall.test") as other:
         response = await other.post("/api/v1/auth/login", json=login_body())
     assert response.status_code == 200
+
+
+def _client_at(app: FastAPI, address: str) -> httpx.AsyncClient:
+    transport = httpx.ASGITransport(app=app, client=(address, 50000))
+    return httpx.AsyncClient(transport=transport, base_url="http://framehall.test")
+
+
+async def test_ipv6_clients_are_limited_per_64_network(
+    app: FastAPI, client: httpx.AsyncClient, create_user: UserFactory
+) -> None:
+    # ``client`` runs the app lifespan; the requests come from other addresses.
+    await create_user()
+    # A new address from the same /64 for every guess does not reset the count.
+    for host in range(1, 11):
+        async with _client_at(app, f"2001:db8:1:2::{host:x}") as guesser:
+            response = await guesser.post("/api/v1/auth/login", json=login_body(password="guess"))
+        assert response.status_code == 401
+    async with _client_at(app, "2001:db8:1:2:ffff::1") as same_network:
+        response = await same_network.post("/api/v1/auth/login", json=login_body())
+    assert response.status_code == 429
+
+    # Another /64 (the owner's own connection) is not affected.
+    async with _client_at(app, "2001:db8:1:3::1") as owner:
+        assert (await owner.post("/api/v1/auth/login", json=login_body())).status_code == 200
+
+
+async def test_ipv6_clients_share_the_per_client_limit_of_their_network(
+    app: FastAPI, client: httpx.AsyncClient
+) -> None:
+    for number in range(20):
+        async with _client_at(app, f"2001:db8:5:6::{number + 1:x}") as neighbour:
+            response = await neighbour.post("/api/v1/auth/login", json=login_body(f"user{number}"))
+        assert response.status_code == 401
+    async with _client_at(app, "2001:db8:5:6::abcd") as neighbour:
+        response = await neighbour.post("/api/v1/auth/login", json=login_body("another"))
+    assert response.status_code == 429
+
+
+async def test_login_releases_its_database_connection_while_hashing(
+    app: FastAPI, client: httpx.AsyncClient, create_user: UserFactory, monkeypatch: Any
+) -> None:
+    from framehall.auth.passwords import verify_password
+
+    await create_user()
+    checked_out: list[int] = []
+
+    async def observed(stored_hash: str | None, password: str) -> Any:
+        checked_out.append(app.state.engine.pool.checkedout())
+        return await verify_password(stored_hash, password)
+
+    monkeypatch.setattr("framehall.auth.service.verify_password", observed)
+    await login(client)
+    response = await client.post("/api/v1/auth/login", json=login_body(password="guess"))
+    assert response.status_code == 401
+    response = await client.post("/api/v1/auth/login", json=login_body("nobody"))
+    assert response.status_code == 401
+    # Success, wrong password and unknown user: no connection held while hashing.
+    assert checked_out == [0, 0, 0]
 
 
 async def test_successful_login_resets_the_failure_count(

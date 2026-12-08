@@ -9,6 +9,7 @@ exists.
 from __future__ import annotations
 
 import hmac
+import ipaddress
 import uuid
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -156,6 +157,12 @@ class SessionNotFoundError(AppError):
 # --- data ----------------------------------------------------------------------------------
 
 
+# IPv6 clients are rate-limited by network: one home connection or server
+# gets a whole /64, so per-address limits would give an attacker a fresh
+# budget for every address.
+IPV6_RATE_LIMIT_PREFIX = 64
+
+
 @dataclass(frozen=True, slots=True)
 class RequestOrigin:
     """Where a request came from, as observed by the server."""
@@ -165,7 +172,19 @@ class RequestOrigin:
 
     @property
     def rate_limit_subject(self) -> str:
-        return str(self.ip_address) if self.ip_address is not None else "unknown"
+        """Key for per-client limits: the IPv4 address or the IPv6 /64 network.
+
+        Audit events and the session list keep the full address.
+        """
+        address = self.ip_address
+        if address is None:
+            return "unknown"
+        if isinstance(address, ipaddress.IPv6Address):
+            if address.ipv4_mapped is not None:
+                return str(address.ipv4_mapped)
+            network = ipaddress.IPv6Network((address, IPV6_RATE_LIMIT_PREFIX), strict=False)
+            return str(network)
+        return str(address)
 
 
 @dataclass(frozen=True, slots=True)
@@ -255,7 +274,7 @@ async def complete_setup(
         raise SetupCompletedError
     expected = read_setup_token(settings)
     if expected is None or not tokens_equal(expected, setup_token):
-        log.warning("setup_token_rejected", ip_address=client.origin.rate_limit_subject)
+        log.warning("setup_token_rejected", ip_address=str(client.origin.ip_address))
         raise InvalidSetupTokenError
 
     name = normalize_username(username)
@@ -306,6 +325,10 @@ async def login(
     await limiter.check(LOGIN_FAILURES_PER_ACCOUNT, account_subject)
 
     user = await db.scalar(select(User).where(User.username == name))
+    # End the read transaction before hashing: Argon2 takes tens of
+    # milliseconds, and a burst of logins must not hold every pooled
+    # connection while it waits (``expire_on_commit=False`` keeps ``user``).
+    await db.commit()
     verification = await verify_password(user.password_hash if user else None, password)
     if user is None or not verification.valid:
         record_audit_event(
