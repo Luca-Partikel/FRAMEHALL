@@ -32,7 +32,7 @@ from framehall.auth.permissions import (
 from framehall.config import Settings
 from framehall.db.ids import uuid7
 from framehall.db.session import create_sessionmaker
-from framehall.library.models import Library, LibraryKind, LibraryRoot
+from framehall.library.models import ItemKind, Library, LibraryKind, LibraryRoot, MediaItem
 from framehall.profiles.models import Profile
 from framehall.users.models import User, UserRole
 from tests.accounts import PASSWORD, UserFactory, bearer, login
@@ -54,6 +54,8 @@ BACKEND_PREFIXES = (
     "/api/v1/settings",
     "/api/v1/audit",
     "/api/v1/libraries",
+    "/api/v1/items",
+    "/api/v1/home",
 )
 
 # Endpoints that take no access token by design.
@@ -85,6 +87,8 @@ SIGNED_IN = (401, 200, 200, 200, 200)
 SIGNED_IN_NO_CONTENT = (401, 204, 204, 204, 204)
 # Content lists need a profile on CHILD accounts (409 profile_required until one is selected).
 CONTENT = (401, 409, 200, 200, 200)
+# Watch progress belongs to a profile; the callers here have not selected one.
+PROGRESS = (401, 409, 409, 409, 409)
 # Everyone but CHILD accounts manages their own profiles.
 PROFILE_MANAGERS = (401, 403, 200, 200, 200)
 PROFILE_MANAGERS_NO_CONTENT = (401, 403, 204, 204, 204)
@@ -152,6 +156,15 @@ MATRIX = (
     Case("PATCH", "/api/v1/libraries/{library_id}", ADMINS_ONLY_READ, body={"language": "de"}),
     Case("DELETE", "/api/v1/libraries/{library_id}", (401, 403, 403, 204, 204)),
     Case("POST", "/api/v1/libraries/{library_id}/scan", (401, 403, 403, 202, 202)),
+    # {item_id} is a movie rated for all ages in that library.
+    Case("GET", "/api/v1/items", CONTENT),
+    Case("GET", "/api/v1/items/{item_id}", CONTENT),
+    Case("GET", "/api/v1/items/{item_id}/children", CONTENT),
+    Case("PATCH", "/api/v1/items/{item_id}", ADMINS_ONLY_READ, body={"overview": "Neu"}),
+    Case("PUT", "/api/v1/items/{item_id}/progress", PROGRESS, body={"position_seconds": 5}),
+    Case("DELETE", "/api/v1/items/{item_id}/progress", PROGRESS),
+    Case("POST", "/api/v1/items/{item_id}/watched", PROGRESS),
+    Case("GET", "/api/v1/home", CONTENT),
 )
 
 CALLERS = {
@@ -184,6 +197,23 @@ async def library(db_engine: AsyncEngine, media_dir: Path) -> uuid.UUID:
         db.add(LibraryRoot(library_id=library.id, path=str((media_dir / "Serien").resolve())))
         await db.commit()
         return library.id
+
+
+@pytest.fixture
+async def item(db_engine: AsyncEngine, library: uuid.UUID) -> uuid.UUID:
+    async with create_sessionmaker(db_engine)() as db:
+        movie = MediaItem(
+            id=uuid7(),
+            library_id=library,
+            kind=ItemKind.MOVIE,
+            match_key="movie:bambi:1942",
+            title="Bambi",
+            sort_title="bambi",
+            age_rating=0,
+        )
+        db.add(movie)
+        await db.commit()
+        return movie.id
 
 
 @cache
@@ -236,6 +266,7 @@ async def test_authorisation_matrix(
     create_user: UserFactory,
     db_engine: AsyncEngine,
     library: uuid.UUID,
+    item: uuid.UUID,
     media_dir: Path,
     case: Case,
     role: str,
@@ -260,7 +291,11 @@ async def test_authorisation_matrix(
     session_id = own_session_id if case.path.startswith("/api/v1/auth") else target_session
     profile_id = extra_profiles.get(role, uuid.uuid4())
     path = case.path.format(
-        user_id=target.id, session_id=session_id, profile_id=profile_id, library_id=library
+        user_id=target.id,
+        session_id=session_id,
+        profile_id=profile_id,
+        library_id=library,
+        item_id=item,
     )
     body = case.body
     if body is not None and "roots" in body:

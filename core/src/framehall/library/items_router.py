@@ -1,0 +1,217 @@
+"""Item, home and watch progress endpoints (``/api/v1/items``, ``/api/v1/home``), WP-B10.
+
+Every signed-in account browses what its active profile may see; editing
+metadata needs ``libraries.manage``. Watch progress belongs to the active
+profile.
+"""
+
+from __future__ import annotations
+
+import uuid
+from typing import Annotated, Any
+
+from fastapi import APIRouter, Depends, Query, Request, Response, status
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from framehall.api.errors import ProblemDetails
+from framehall.api.pagination import DEFAULT_LIMIT, MAX_LIMIT
+from framehall.auth.dependencies import CurrentPrincipal, client_ip, request_id
+from framehall.auth.permissions import LibrariesManager, Permission, has_permission
+from framehall.auth.service import RequestOrigin
+from framehall.db.session import get_session
+from framehall.library import items as service
+from framehall.library.item_schemas import (
+    HomeOut,
+    ItemDetail,
+    ItemPage,
+    ItemSummary,
+    ItemUpdate,
+    ProgressOut,
+    ProgressUpdate,
+)
+from framehall.library.models import ItemKind
+from framehall.library.service import list_libraries
+from framehall.profiles.restrictions import restriction_for
+
+router = APIRouter(tags=["items"])
+
+DbSession = Annotated[AsyncSession, Depends(get_session)]
+
+
+def _problems(*codes: int) -> dict[int | str, dict[str, Any]]:
+    return {
+        code: {"model": ProblemDetails, "content": {"application/problem+json": {}}}
+        for code in codes
+    }
+
+
+@router.get(
+    "/items",
+    summary="Browse and search items",
+    description="Only what the active profile may see. Without filters: every item of every "
+    "library; use `kind` and `parent_id` to walk the tree.",
+    responses=_problems(400, 401, 409, 422),
+)
+async def list_items(
+    principal: CurrentPrincipal,
+    db: DbSession,
+    library_id: uuid.UUID | None = None,
+    kind: Annotated[list[ItemKind] | None, Query()] = None,
+    parent_id: uuid.UUID | None = None,
+    genre: Annotated[str | None, Query(max_length=100)] = None,
+    year: Annotated[int | None, Query(ge=1800, le=2200)] = None,
+    unwatched: bool = False,
+    q: Annotated[
+        str | None, Query(min_length=1, max_length=200, description="Title search.")
+    ] = None,
+    sort: service.SortKey = "title",
+    limit: Annotated[int, Query(ge=1, le=MAX_LIMIT)] = DEFAULT_LIMIT,
+    cursor: Annotated[str | None, Query(max_length=64)] = None,
+) -> ItemPage:
+    restriction = await restriction_for(db, principal)
+    profile_id = principal.session.profile_id
+    query = service.ItemQuery(
+        library_id=library_id,
+        kinds=kind or (),
+        parent_id=parent_id,
+        genre=genre,
+        year=year,
+        unwatched=unwatched,
+        q=q,
+        sort=sort,
+        limit=limit,
+        offset=service.decode_offset(cursor),
+    )
+    items, next_offset = await service.list_items(db, restriction, profile_id, query)
+    return ItemPage(
+        items=await service.summaries(db, restriction, profile_id, items),
+        next_cursor=service.encode_offset(next_offset) if next_offset is not None else None,
+    )
+
+
+@router.get(
+    "/items/{item_id}",
+    summary="One item with its versions",
+    description="Versions list streams and subtitles; `path` only for `libraries.manage`.",
+    responses=_problems(401, 404, 409, 422),
+)
+async def get_item(item_id: uuid.UUID, principal: CurrentPrincipal, db: DbSession) -> ItemDetail:
+    restriction = await restriction_for(db, principal)
+    item = await service.visible_item(db, restriction, item_id)
+    return await service.detail(
+        db,
+        restriction,
+        principal.session.profile_id,
+        item,
+        with_paths=has_permission(principal.role, Permission.LIBRARIES_MANAGE),
+    )
+
+
+@router.get(
+    "/items/{item_id}/children",
+    summary="Seasons, episodes, albums or tracks of an item",
+    description="In order (season, disc, episode or track number); always one page.",
+    responses=_problems(401, 404, 409, 422),
+)
+async def list_children(
+    item_id: uuid.UUID, principal: CurrentPrincipal, db: DbSession
+) -> list[ItemSummary]:
+    restriction = await restriction_for(db, principal)
+    item = await service.visible_item(db, restriction, item_id)
+    found = await service.children(db, restriction, item)
+    return await service.summaries(db, restriction, principal.session.profile_id, found)
+
+
+@router.patch(
+    "/items/{item_id}",
+    summary="Edit an item's metadata",
+    description="Sets `metadata_state` to `manual`: later scans keep these values. An age "
+    "rating on a show applies to its seasons and episodes, on an album to its tracks.",
+    responses=_problems(401, 403, 404, 422),
+)
+async def update_item(
+    item_id: uuid.UUID,
+    body: ItemUpdate,
+    principal: LibrariesManager,
+    request: Request,
+    db: DbSession,
+) -> ItemDetail:
+    origin = RequestOrigin(ip_address=client_ip(request), request_id=request_id(request))
+    item = await service.update_item(
+        db, principal, origin, item_id, body.model_dump(exclude_unset=True)
+    )
+    restriction = await restriction_for(db, principal)
+    return await service.detail(
+        db, restriction, principal.session.profile_id, item, with_paths=True
+    )
+
+
+@router.put(
+    "/items/{item_id}/progress",
+    summary="Save the active profile's position",
+    description="For movies, episodes, tracks and videos. The newest `played_at` wins, so "
+    "offline clients can sync later.",
+    responses=_problems(401, 404, 409, 422),
+)
+async def put_progress(
+    item_id: uuid.UUID, body: ProgressUpdate, principal: CurrentPrincipal, db: DbSession
+) -> ProgressOut:
+    restriction = await restriction_for(db, principal)
+    stored = await service.set_progress(db, principal, restriction, item_id, body)
+    return ProgressOut(
+        position_seconds=stored.position_seconds,
+        completed=stored.completed,
+        play_count=stored.play_count,
+        last_played_at=stored.last_played_at,
+    )
+
+
+@router.delete(
+    "/items/{item_id}/progress",
+    status_code=status.HTTP_204_NO_CONTENT,
+    summary="Mark unwatched",
+    description="On a show, season, artist or album: every episode or track in it.",
+    responses=_problems(401, 404, 409, 422),
+)
+async def delete_progress(
+    item_id: uuid.UUID, principal: CurrentPrincipal, db: DbSession
+) -> Response:
+    restriction = await restriction_for(db, principal)
+    await service.clear_progress(db, principal, restriction, item_id)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.post(
+    "/items/{item_id}/watched",
+    status_code=status.HTTP_204_NO_CONTENT,
+    summary="Mark watched",
+    description="On a show, season, artist or album: every episode or track in it.",
+    responses=_problems(401, 404, 409, 422),
+)
+async def post_watched(item_id: uuid.UUID, principal: CurrentPrincipal, db: DbSession) -> Response:
+    restriction = await restriction_for(db, principal)
+    await service.mark_watched(db, principal, restriction, item_id)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.get(
+    "/home",
+    summary="Home rows of the active profile",
+    description="Continue watching and next up need an active profile (empty without one).",
+    responses=_problems(401, 409),
+)
+async def get_home(principal: CurrentPrincipal, db: DbSession) -> HomeOut:
+    restriction = await restriction_for(db, principal)
+    profile_id = principal.session.profile_id
+    libraries = await list_libraries(db)
+    continuing, next_up, recent = await service.home(
+        db, restriction, profile_id, [library.id for library in libraries]
+    )
+    return HomeOut(
+        continue_watching=await service.summaries(db, restriction, profile_id, continuing),
+        next_up=await service.summaries(db, restriction, profile_id, next_up),
+        recently_added={
+            str(library_id): await service.summaries(db, restriction, profile_id, rows)
+            for library_id, rows in recent.items()
+        },
+    )

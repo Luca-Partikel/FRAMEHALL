@@ -364,4 +364,3 @@ async def _add_movie(
         )
         await db.commit()
         return item.id
-
