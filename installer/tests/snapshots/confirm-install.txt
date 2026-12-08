@@ -13,7 +13,7 @@
   │ Core image    █  Install FRAMEHALL now?                                      █             │
   ╰───────────────█                                                              █─────────────╯
                   █  The installer creates what is missing in /srv/framehall,    █
-  Findings        █  starts FRAMEHALL's containers on ports 80, 443. The log is  █              ▅▅
+  Findings        █  starts FRAMEHALL's containers on ports 80, 443. The log is  █              ▇▇
   ! The installer █  /var/log/framehall-installer.log; an interrupted run can    █
     Install FRAMEH█  continue later.                                             █
   i Certificates c█                                                              █

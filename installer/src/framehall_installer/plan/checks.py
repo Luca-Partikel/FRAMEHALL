@@ -9,6 +9,7 @@ data directory as ``ownership`` (plan/ownership.py).
 
 from __future__ import annotations
 
+import ipaddress
 import os
 import posixpath
 import re
@@ -27,6 +28,7 @@ from framehall_installer.plan.settings import (
     AccessMode,
     InstallSettings,
     TlsIssuer,
+    gateway_subnet,
     is_ip_address,
     metadata_country,
     metadata_language,
@@ -286,8 +288,59 @@ def check_settings(
         *_check_storage(settings, measure, ownership),
         *_check_media(settings, measure),
         *_check_network(settings, report, own_ports=own_ports),
+        *_check_gateway_subnet(settings, report),
         *_check_metadata(settings),
     )
+
+
+_SUBNET_HINT = (
+    "Choose another free private network such as 10.217.39.0/28: --gateway-subnet with "
+    "--yes, or in a custom installation on the network screen."
+)
+
+
+def _check_gateway_subnet(settings: InstallSettings, report: SystemReport) -> list[Finding]:
+    """The downloader's fixed network must be valid and free on this server.
+
+    Docker refuses a network that overlaps one of its own, and one that
+    overlaps the server's network would hide those addresses from the server.
+    The subnet's own bridge (on a second run) is not a clash.
+    """
+    try:
+        subnet = ipaddress.IPv4Network(gateway_subnet(settings.gateway_subnet))
+    except ValueError as exc:
+        return [
+            Finding(
+                severity=Severity.ERROR,
+                topic=Topic.NETWORK,
+                message=f"The downloader's network: {exc}.",
+                hint=_SUBNET_HINT,
+            )
+        ]
+    found: list[Finding] = []
+    for interface in report.network.interfaces if report.network is not None else ():
+        for address in interface.addresses:
+            if address.prefix_length is None:
+                continue
+            try:
+                network = ipaddress.ip_interface(
+                    f"{address.address}/{address.prefix_length}"
+                ).network
+            except ValueError:
+                continue
+            if network.version != 4 or network == subnet or not network.overlaps(subnet):
+                continue
+            found.append(
+                Finding(
+                    severity=Severity.ERROR,
+                    topic=Topic.NETWORK,
+                    message=(
+                        f"The downloader's network {subnet} overlaps {network} on {interface.name}."
+                    ),
+                    hint=_SUBNET_HINT,
+                )
+            )
+    return found
 
 
 def _check_metadata(settings: InstallSettings) -> list[Finding]:

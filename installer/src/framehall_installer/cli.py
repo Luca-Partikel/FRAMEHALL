@@ -38,11 +38,13 @@ from framehall_installer.plan.ownership import bundle_hint, bundle_problems, dat
 from framehall_installer.plan.project import BundleError, check_bundle
 from framehall_installer.plan.runner import PreviewRunner, Runner
 from framehall_installer.plan.settings import (
+    DEFAULT_GATEWAY_SUBNET,
     DEVELOPMENT_CORE_IMAGE,
     AccessMode,
     InstallMode,
     TlsIssuer,
     default_settings,
+    gateway_subnet,
     metadata_country,
     metadata_language,
     metadata_locale,
@@ -147,6 +149,13 @@ def build_parser() -> argparse.ArgumentParser:
         metavar="CC",
         help="country whose age ratings apply, such as DE (default: from the locale)",
     )
+    options.add_argument(
+        "--gateway-subnet",
+        type=_gateway_subnet,
+        metavar="CIDR",
+        help="private network between the downloader and its egress gateway, if the "
+        f"default {DEFAULT_GATEWAY_SUBNET} is in use here",
+    )
 
     detect = sub.add_parser(
         "detect", help="inspect this system (read-only) and print what the installer would use"
@@ -193,6 +202,13 @@ def _metadata_country(text: str) -> str:
         raise argparse.ArgumentTypeError(str(exc)) from None
 
 
+def _gateway_subnet(text: str) -> str:
+    try:
+        return gateway_subnet(text)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError(str(exc)) from None
+
+
 def _load_replay(path: Path) -> ReplayHost | None:
     try:
         return ReplayHost.load(path)
@@ -218,6 +234,7 @@ SETTING_OPTIONS = {
     "server_name": "server_name",
     "metadata_language": "metadata_language",
     "metadata_country": "metadata_country",
+    "gateway_subnet": "gateway_subnet",
 }
 
 

@@ -475,6 +475,25 @@ def test_a_wrong_tmdb_key_file_stops_before_anything_happens(
     assert not OutcomeRunner.plans
 
 
+def test_the_gateway_subnet_option(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(os, "geteuid", lambda: 0)
+    monkeypatch.setattr(cli, "load_state", lambda: None)
+    monkeypatch.setattr(cli, "LocalHost", _replay_host)
+    monkeypatch.setattr(cli, "DeployRunner", OutcomeRunner)
+    OutcomeRunner.plans.clear()
+    assert cli.main(["install", "--yes", "--gateway-subnet", "10.217.39.0/28"]) == 0
+    (plan,) = OutcomeRunner.plans
+    assert plan.settings.gateway_subnet == "10.217.39.0/28"
+    assert "FRAMEHALL_GATEWAY_SUBNET='10.217.39.0/28'" in plan.env_file
+    capsys.readouterr()
+    with pytest.raises(SystemExit) as raised:
+        cli.main(["install", "--yes", "--gateway-subnet", "10.217.39.0/30"])
+    assert raised.value.code == 2
+    assert "is not from /16 to /29" in capsys.readouterr().err
+
+
 def test_resume_from_the_command_line_uses_the_saved_settings(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:

@@ -32,6 +32,14 @@ _LOCALE = re.compile(r"([a-z]{2})_([A-Z]{2})(?:[.@].*)?")
 _LANGUAGE = re.compile(r"[a-z]{2}(-[A-Z]{2})?")
 _COUNTRY = re.compile(r"[A-Z]{2}")
 
+# The fixed subnet of the network between the downloader and its egress
+# gateway, which serves exactly it (deploy/compose.yaml, FRAMEHALL_GATEWAY_SUBNET).
+# Outside Docker's default address pools (172.17-31.x.x, 192.168.x.x).
+DEFAULT_GATEWAY_SUBNET = "10.217.38.0/28"
+_PRIVATE_NETWORKS = tuple(
+    ipaddress.IPv4Network(network) for network in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16")
+)
+
 
 class InstallMode(StrEnum):
     """Standard asks only what cannot be guessed; advanced shows every setting."""
@@ -76,6 +84,8 @@ class InstallSettings:
     core_image: str = DEVELOPMENT_CORE_IMAGE
     metadata_language: str = DEFAULT_METADATA_LANGUAGE
     metadata_country: str = DEFAULT_METADATA_COUNTRY
+    # The downloader's network to its egress gateway; rarely changed.
+    gateway_subnet: str = DEFAULT_GATEWAY_SUBNET
 
     @property
     def effective_media_root(self) -> str:
@@ -119,6 +129,28 @@ def metadata_country(text: str) -> str:
         msg = f"{text!r} is not a two-letter country code like DE"
         raise ValueError(msg)
     return country
+
+
+def gateway_subnet(text: str) -> str:
+    """A private IPv4 network from /16 to /29, like ``10.217.38.0/28``; ``ValueError`` otherwise."""
+    try:
+        network = ipaddress.IPv4Network(text.strip(), strict=False)
+    except ValueError:
+        msg = f"{text!r} is not an IPv4 network like 10.217.38.0/28"
+        raise ValueError(msg) from None
+    if network.network_address != ipaddress.IPv4Interface(text.strip()).ip:
+        msg = f"{text!r} is an address in {network}: give the network itself"
+        raise ValueError(msg)
+    if "/" not in text:
+        msg = f"{text!r} has no prefix length, like /28"
+        raise ValueError(msg)
+    if not 16 <= network.prefixlen <= 29:
+        msg = f"{network} is not from /16 to /29 in size"
+        raise ValueError(msg)
+    if not any(network.subnet_of(private) for private in _PRIVATE_NETWORKS):
+        msg = f"{network} is not in 10.0.0.0/8, 172.16.0.0/12 or 192.168.0.0/16"
+        raise ValueError(msg)
+    return str(network)
 
 
 def metadata_locale(environ: Mapping[str, str]) -> MetadataLocale | None:

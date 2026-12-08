@@ -11,12 +11,12 @@
 
   ▐X▌ Allow logins over plain HTTP (unencrypted)
 
+  Downloader's network to its gateway (change only if in use here)
+  10.217.38.0/28
+
   Findings
   ! Plain HTTP: passwords and sessions cross the network unencrypted.
     Anyone on the same network can read them. Use HTTPS unless you accept this risk.
-
-
-
 
 
 

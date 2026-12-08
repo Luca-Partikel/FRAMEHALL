@@ -254,11 +254,16 @@ link-local (such as `169.254.169.254`), shared and reserved addresses, its
 own networks and the host's bridge addresses, and answers only clients from
 `downloader-gateway`. That network has a fixed subnet,
 `FRAMEHALL_GATEWAY_SUBNET` (default `10.217.38.0/28`), which is also the
-gateway's client list. If your network already uses those addresses, set
-another free private `/28` in `.env` before the first start (the subnet of
-an existing network changes only after `docker compose down`). Downloads
-cannot reach addresses on your local network. The downloader gets no proxy
-settings: the Source Manager ignores proxy variables.
+gateway's client list. The installer writes it into `.env` and refuses a
+subnet that overlaps a network of the server, Docker's own bridges included;
+choose another free private network with `--gateway-subnet` or on its
+network screen. To change it on an installation, edit `.env` and run
+`docker compose down` before `up`: Compose keeps an existing network's
+subnet. A downloader outside the gateway's client list gets no answer: its
+downloads fail with `upstream_unreachable`, and the gateway logs
+`source_egress_refused` with `client_not_allowed`. Downloads cannot reach
+addresses on your local network. The downloader gets no proxy settings: the
+Source Manager ignores proxy variables.
 
 The metadata worker also talks to the internet, so it shares no network with
 the downloader, Core or the other workers and cannot reach them: it reaches

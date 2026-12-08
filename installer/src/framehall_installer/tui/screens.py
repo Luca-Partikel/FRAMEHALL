@@ -35,6 +35,7 @@ from framehall_installer.plan.checks import Finding, Severity, Topic, has_errors
 from framehall_installer.plan.plan import Plan, StepKind
 from framehall_installer.plan.runner import EventKind, RunEvent
 from framehall_installer.plan.settings import (
+    DEFAULT_GATEWAY_SUBNET,
     AccessMode,
     InstallMode,
     InstallSettings,
@@ -335,6 +336,8 @@ class NetworkScreen(InstallerScreen):
                     value=settings.allow_plain_http,
                     id="plain-http",
                 )
+            yield Label("Downloader's network to its gateway (change only if in use here)")
+            yield Input(compact=True, value=settings.gateway_subnet, id="gateway-subnet")
             yield Static("Findings", classes="subtitle")
             yield FindingsView(id="findings")
         with Horizontal(classes="buttons"):
@@ -368,6 +371,7 @@ class NetworkScreen(InstallerScreen):
             core_port=_port(self.query_one("#core-port", Input).value),
             trusted_proxies=_split(self.query_one("#trusted-proxies", Input).value),
             allow_plain_http=self.query_one("#plain-http", Checkbox).value,
+            gateway_subnet=self.query_one("#gateway-subnet", Input).value.strip(),
         )
         self.refresh_view()
 
@@ -504,6 +508,8 @@ def settings_summary(settings: InstallSettings, *, tmdb_key: bool = False) -> Te
             + ("TMDB key given" if tmdb_key else "no TMDB key (shows only, from TVmaze)"),
         )
     )
+    if settings.gateway_subnet != DEFAULT_GATEWAY_SUBNET:
+        rows.append(("Downloader network", settings.gateway_subnet))
     rows.append(("Core image", settings.core_image))
     width = max(len(label) for label, _ in rows)
     text = Text()

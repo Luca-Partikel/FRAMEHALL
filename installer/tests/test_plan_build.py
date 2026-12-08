@@ -24,10 +24,12 @@ from framehall_installer.plan.settings import (
     MetadataLocale,
     TlsIssuer,
     default_settings,
+    gateway_subnet,
     metadata_country,
     metadata_language,
     metadata_locale,
 )
+from framehall_installer.plan.state import settings_from_dict, settings_to_dict
 from tests.tui_support import fixture_report
 
 DEPLOY = Path(__file__).resolve().parents[2] / "deploy"
@@ -182,6 +184,7 @@ def test_env_for_https() -> None:
         "FRAMEHALL_SERVER_NAME": "FRAMEHALL",
         "FRAMEHALL_METADATA_LANGUAGE": "en",
         "FRAMEHALL_METADATA_COUNTRY": "US",
+        "FRAMEHALL_GATEWAY_SUBNET": "10.217.38.0/28",
         "FRAMEHALL_MEDIA_ROOT": "/mnt/media",
         "FRAMEHALL_SITE_ADDRESS": "framehall.lan, 192.168.1.20",
         "FRAMEHALL_TLS_ISSUER": "internal",
@@ -317,3 +320,21 @@ def test_preview_runner_waits_between_steps() -> None:
     pauses: list[float] = []
     PreviewRunner(step_delay=0.25, sleep=pauses.append).run(plan, lambda _: None, lambda: False)
     assert pauses == [0.25] * len(plan.steps)
+
+
+def test_the_gateway_subnet_is_a_private_network_and_reaches_the_env() -> None:
+    assert gateway_subnet(" 10.217.39.0/28 ") == "10.217.39.0/28"
+    assert gateway_subnet("192.168.250.0/29") == "192.168.250.0/29"
+    assert gateway_subnet("172.30.0.0/16") == "172.30.0.0/16"
+    for text in ("10.217.38.5/28", "10.0.0.0/30", "100.64.0.0/28", "fd00::/64", ""):
+        with pytest.raises(ValueError, match=r"is (not|an address)"):
+            gateway_subnet(text)
+    report, _ = fixture_report("debian-12-docker.json")
+    settings = replace(default_settings(report, InstallMode.STANDARD), gateway_subnet="10.9.8.0/28")
+    assert _env(render_env(settings, report))["FRAMEHALL_GATEWAY_SUBNET"] == "10.9.8.0/28"
+
+
+def test_a_state_file_from_before_the_gateway_subnet_gets_the_default() -> None:
+    data = settings_to_dict(InstallSettings())
+    del data["gateway_subnet"]
+    assert settings_from_dict(data).gateway_subnet == "10.217.38.0/28"
