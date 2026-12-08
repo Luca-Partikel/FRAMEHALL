@@ -182,6 +182,70 @@ describe("createSessionFetch", () => {
     expect(onSignedOut).not.toHaveBeenCalled();
   });
 
+  it("ends a session whose access cookie expired: refresh, then logout with the new token", async () => {
+    let csrf = "csrf-1";
+    let accessCookie = false;
+    const seen: { path: string; csrf: string | null }[] = [];
+    const fetch = vi.fn((request: Request) => {
+      const path = new URL(request.url).pathname;
+      seen.push({ path, csrf: request.headers.get(CSRF_HEADER) });
+      if (path === "/api/v1/auth/refresh") {
+        csrf = "csrf-2";
+        accessCookie = true;
+        return Promise.resolve(new Response(null, { status: 200 }));
+      }
+      return Promise.resolve(
+        accessCookie
+          ? new Response(null, { status: 204 })
+          : problemResponse(401, "not_authenticated"),
+      );
+    });
+    const onSignedOut = vi.fn();
+    const sessionFetch = createSessionFetch({
+      baseUrl: BASE,
+      fetch,
+      readCookies: () => `framehall_csrf=${csrf}`,
+      onSignedOut,
+    });
+
+    const response = await sessionFetch(
+      new Request(`${BASE}/api/v1/auth/logout`, { method: "POST" }),
+    );
+
+    expect(response.status).toBe(204);
+    expect(seen).toEqual([
+      { path: "/api/v1/auth/logout", csrf: "csrf-1" },
+      { path: "/api/v1/auth/refresh", csrf: "csrf-1" },
+      { path: "/api/v1/auth/logout", csrf: "csrf-2" },
+    ]);
+    expect(onSignedOut).not.toHaveBeenCalled();
+  });
+
+  it("returns the refresh's own answer when Core cannot renew the session", async () => {
+    const onSignedOut = vi.fn();
+    const core = fakeCore({ refresh: () => problemResponse(503, "server_busy") });
+    const sessionFetch = createSessionFetch({
+      baseUrl: BASE,
+      fetch: core.fetch,
+      readCookies: core.cookies,
+      onSignedOut,
+    });
+    core.expire();
+
+    const [first, second] = await Promise.all([
+      sessionFetch(new Request(`${BASE}/api/v1/auth/logout`, { method: "POST" })),
+      sessionFetch(new Request(`${BASE}/api/v1/things`)),
+    ]);
+
+    // Not the 401: a busy server must not look like a finished session.
+    expect(first.status).toBe(503);
+    expect(second.status).toBe(503);
+    expect(await first.json()).toMatchObject({ code: "server_busy" });
+    expect(await second.json()).toMatchObject({ code: "server_busy" });
+    expect(core.seen.filter((r) => r.path === "/api/v1/auth/refresh")).toHaveLength(1);
+    expect(onSignedOut).not.toHaveBeenCalled();
+  });
+
   it("treats a missing token without session cookies as signed out", async () => {
     const fetch = vi.fn(() => Promise.resolve(problemResponse(401, "not_authenticated")));
     const onSignedOut = vi.fn();

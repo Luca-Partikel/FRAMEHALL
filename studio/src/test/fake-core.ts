@@ -4,7 +4,9 @@
  * answer intercepted requests with it. It has no test-runner dependencies.
  *
  * It models what Studio depends on (status codes, problem codes, response shapes), not
- * Core's internals: rate limits, for example, are a fixed number of wrong PINs.
+ * Core's internals: rate limits, for example, are a fixed number of wrong PINs. Of the
+ * session cookies it sets only the readable CSRF cookie, which Studio checks before it
+ * renews a session; the session itself is the fake's own state.
  */
 
 type Role = "superadmin" | "admin" | "user" | "child";
@@ -41,6 +43,10 @@ const ALL_OK: Record<string, CheckStatus> = {
   redis: { status: "ok" },
   migrations: { status: "ok" },
 };
+
+/** The readable CSRF cookie Core sets with a session (the HttpOnly ones are not modelled). */
+const CSRF_COOKIE = "framehall_csrf=fhc_test; Path=/; SameSite=Strict";
+const CLEAR_CSRF_COOKIE = "framehall_csrf=; Path=/; Max-Age=0; SameSite=Strict";
 
 const NOW = "2026-12-08T09:30:00Z";
 const LATER = "2027-01-07T09:30:00Z";
@@ -85,6 +91,18 @@ export class FakeCore {
   readonly setupToken = "fhs_correct-horse";
   /** Wrong PINs before a profile locks (Core: 10 within 24 hours). */
   pinAttemptsBeforeLock = 3;
+  /**
+   * Wrong PINs before further tries get 429 `rate_limited` (Core: 5), or `null` for no
+   * rate limit. Like Core, tries made while rate limited still count toward the lock.
+   */
+  pinAttemptsBeforeRateLimit: number | null = null;
+  /** `Retry-After` of a rate-limited PIN try. */
+  pinRetryAfterSeconds = 900;
+  /**
+   * The access cookie has expired and the browser no longer sends it: Core sees no token
+   * (401 `not_authenticated`) until the session is refreshed.
+   */
+  accessExpired = false;
 
   users: FakeUser[] = [];
   profiles = new Map<string, FakeProfile[]>();
@@ -159,6 +177,7 @@ export class FakeCore {
 
   signIn(user: FakeUser) {
     this.sessionRevoked = false;
+    this.accessExpired = false;
     this.session = { userId: user.id, sessionId: id("3"), profileId: null };
   }
 
@@ -190,18 +209,20 @@ export class FakeCore {
         return this.setup(body);
       case "POST /api/v1/auth/login":
         return this.login(body);
+      case "POST /api/v1/auth/refresh":
+        return this.refresh();
     }
 
     if (this.sessionRevoked) return problem(401, "invalid_token");
     const user = this.currentUser;
-    if (!user) return problem(401, "not_authenticated");
+    if (!user || this.accessExpired) return problem(401, "not_authenticated");
 
     switch (key) {
       case "GET /api/v1/auth/me":
         return json(this.me(user));
       case "POST /api/v1/auth/logout":
         this.session = null;
-        return new Response(null, { status: 204 });
+        return new Response(null, { status: 204, headers: { "Set-Cookie": CLEAR_CSRF_COOKIE } });
       case "POST /api/v1/auth/password":
         return this.changePassword(user, body);
     }
@@ -245,7 +266,7 @@ export class FakeCore {
     this.profilesOf(user).push(this.makeProfile(displayName));
     this.setupRequired = false;
     this.signIn(user);
-    return json(this.token(user), 201);
+    return json(this.token(user), 201, { "Set-Cookie": CSRF_COOKIE });
   }
 
   private login(body: Record<string, unknown>): Response {
@@ -254,7 +275,16 @@ export class FakeCore {
     if (!user || user.password !== body.password) return problem(401, "invalid_credentials");
     if (user.disabled) return problem(403, "account_disabled");
     this.signIn(user);
-    return json(this.token(user));
+    return json(this.token(user), 200, { "Set-Cookie": CSRF_COOKIE });
+  }
+
+  private refresh(): Response {
+    const user = this.currentUser;
+    if (!user || this.sessionRevoked) {
+      return problem(401, "invalid_refresh_token", {}, { "Set-Cookie": CLEAR_CSRF_COOKIE });
+    }
+    this.accessExpired = false;
+    return json(this.token(user), 200, { "Set-Cookie": CSRF_COOKIE });
   }
 
   private changePassword(user: FakeUser, body: Record<string, unknown>): Response {
@@ -278,11 +308,24 @@ export class FakeCore {
     if (profile.locked) return problem(423, "profile_locked");
     if (profile.pin && this.activeProfile !== profile.id) {
       if (typeof body.pin !== "string" || body.pin === "") return problem(403, "pin_required");
-      if (body.pin !== profile.pin) {
+      const rateLimited =
+        this.pinAttemptsBeforeRateLimit !== null &&
+        profile.wrongPins >= this.pinAttemptsBeforeRateLimit;
+      if (rateLimited || body.pin !== profile.pin) {
         profile.wrongPins += 1;
         if (profile.wrongPins >= this.pinAttemptsBeforeLock) {
           profile.locked = true;
           return problem(423, "profile_locked");
+        }
+        if (rateLimited) {
+          return problem(
+            429,
+            "rate_limited",
+            {},
+            {
+              "Retry-After": String(this.pinRetryAfterSeconds),
+            },
+          );
         }
         return problem(403, "invalid_pin");
       }

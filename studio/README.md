@@ -82,6 +82,11 @@ without a session, to `/change-password` while the password is temporary
 and to `/profiles` until the session has an active profile, and brings
 them back to the page they asked for afterwards.
 
+Signing out ends the session at Core, renewing an expired access token
+first, because only Core can clear the HttpOnly session cookies. If Core
+cannot be reached, the sign-in page says that the session may still be
+active on this device and offers to sign out again.
+
 Tests never reach a real server: the stateful fake Core in
 `src/test/fake-core.ts` answers them in unit tests (as `fetch`) and in
 Playwright (through request interception, `e2e/fixtures.ts`).

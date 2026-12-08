@@ -3,7 +3,15 @@ import { type SyntheticEvent, useState } from "react";
 import { Form } from "react-aria-components";
 import { Navigate, useLocation, useNavigate } from "react-router";
 
-import { authKeys, useMe, useSetupStatus, useSignIn } from "../../api/auth";
+import {
+  authKeys,
+  SIGN_OUT_FAILED,
+  SIGNED_OUT,
+  useMe,
+  useSetupStatus,
+  useSignIn,
+  useSignOut,
+} from "../../api/auth";
 import { ApiProblem, describeError } from "../../api/problem";
 import { usePageTitle } from "../../app/use-page-title";
 import { safeNext } from "../../app/next-path";
@@ -14,6 +22,7 @@ import { TextField } from "../../design-system/TextField";
 import { AuthLayout, FormAlert, FormNotice } from "./AuthLayout";
 
 const endedReasons: Record<string, string> = {
+  [SIGNED_OUT]: "You are signed out.",
   refresh_token_reused:
     "For your safety, this session was signed out: its sign-in was used again from somewhere else. Sign in to continue.",
   invalid_refresh_token: "Your session has ended. Sign in again to continue.",
@@ -44,6 +53,7 @@ export function SignInPage() {
   const setup = useSetupStatus();
   const me = useMe();
   const signIn = useSignIn();
+  const signOutAgain = useSignOut();
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
 
@@ -73,6 +83,7 @@ export function SignInPage() {
   };
 
   const failure = signIn.error ? signInError(signIn.error) : undefined;
+  const signOutFailed = endedReason === SIGN_OUT_FAILED;
 
   return (
     <AuthLayout
@@ -81,10 +92,34 @@ export function SignInPage() {
       description="Sign in with your account on this server."
     >
       <Form onSubmit={submit} className="flex flex-col gap-5">
+        {signOutFailed && (
+          <FormAlert
+            tone="warning"
+            title={
+              signOutAgain.isError ? "Sign-out still did not finish." : "Sign-out did not finish."
+            }
+            action={
+              <Button
+                variant="secondary"
+                size="sm"
+                isPending={signOutAgain.isPending}
+                pendingLabel="Signing out"
+                onPress={() => {
+                  signOutAgain.mutate();
+                }}
+              >
+                Sign out again
+              </Button>
+            }
+          >
+            Studio could not reach the server, so your session may still be active on this device.
+            Sign out again before you leave it.
+          </FormAlert>
+        )}
         {failure ? (
           <FormAlert title={failure.title}>{failure.description}</FormAlert>
         ) : (
-          notice && <FormNotice>{notice}</FormNotice>
+          !signOutFailed && notice && <FormNotice>{notice}</FormNotice>
         )}
         <TextField
           label="Username"

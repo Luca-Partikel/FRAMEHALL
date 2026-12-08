@@ -346,7 +346,9 @@ axe check.
   share one layout: wordmark, serif title, one card, the server's name in the
   footer. Errors that belong to a field (from Core's `errors` or a known
   `code`) appear on that field; everything else appears above the form and is
-  announced. A wrong password or PIN empties its field.
+  announced. A wrong password or PIN empties its field. Something that still
+  needs the user but is not a failed submit (sign-out did not reach the
+  server) uses the warning tone, with its fix as a button inside the alert.
 
 ## 4. Focus and keyboard
 

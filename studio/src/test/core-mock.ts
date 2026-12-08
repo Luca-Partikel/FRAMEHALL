@@ -50,15 +50,27 @@ export function mockCore(routes: Record<string, CoreHandler>) {
 /**
  * Replaces global fetch with a stateful fake Core (signed in as "anna" with an active
  * profile unless options say otherwise) and returns it, to change its state or inspect
- * requests.
+ * requests. Cookies it sets reach `document.cookie`, as a browser would store them.
  */
 export function installFakeCore(options: FakeCoreOptions | FakeCore = {}): FakeCore {
   const core = options instanceof FakeCore ? options : new FakeCore(options);
   vi.stubGlobal(
     "fetch",
-    vi.fn((input: RequestInfo | URL, init?: RequestInit) =>
-      core.handle(input instanceof Request ? input : new Request(input, init)),
-    ),
+    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const response = await core.handle(
+        input instanceof Request ? input : new Request(input, init),
+      );
+      for (const cookie of response.headers.getSetCookie()) document.cookie = cookie;
+      return response;
+    }),
   );
   return core;
+}
+
+/** Removes every cookie a test left in `document.cookie`. */
+export function clearCookies() {
+  for (const part of document.cookie.split(";")) {
+    const name = part.split("=")[0]?.trim();
+    if (name) document.cookie = `${name}=; path=/; max-age=0`;
+  }
 }

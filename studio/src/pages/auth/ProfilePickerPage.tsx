@@ -26,6 +26,11 @@ import { AuthLayout, FormAlert } from "./AuthLayout";
 
 const PIN = /^[0-9]{4,8}$/;
 
+/** How long to wait after a rate-limited PIN try that came without `Retry-After`. */
+const DEFAULT_PIN_WAIT_SECONDS = 60;
+
+const timeFormat = new Intl.DateTimeFormat(undefined, { timeStyle: "short" });
+
 function ProfileTile({
   profile,
   onChoose,
@@ -102,6 +107,23 @@ function PinDialog({
   const select = useSelectProfile();
   const [pin, setPin] = useState("");
   const [pinError, setPinError] = useState<string>();
+  // Core counts tries made while rate limited toward the lock, so Studio does not send
+  // any until `Retry-After` has passed. Kept when the dialog closes.
+  const [rateLimit, setRateLimit] = useState<{ profileId: string; until: number }>();
+  const limited = rateLimit !== undefined && rateLimit.profileId === profile?.id;
+
+  useEffect(() => {
+    if (!rateLimit) return;
+    const timer = window.setTimeout(
+      () => {
+        setRateLimit(undefined);
+      },
+      Math.max(0, rateLimit.until - Date.now()),
+    );
+    return () => {
+      window.clearTimeout(timer);
+    };
+  }, [rateLimit]);
 
   const close = () => {
     setPin("");
@@ -112,7 +134,7 @@ function PinDialog({
 
   const submit = (event: SyntheticEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (!profile) return;
+    if (!profile || limited) return;
     setPinError(undefined);
     select.mutate(
       { profileId: profile.id, pin },
@@ -128,6 +150,9 @@ function PinDialog({
           } else if (error instanceof ApiProblem && error.code === "profile_locked") {
             close();
             onLocked(profile);
+          } else if (error instanceof ApiProblem && error.code === "rate_limited") {
+            const seconds = error.retryAfterSeconds ?? DEFAULT_PIN_WAIT_SECONDS;
+            setRateLimit({ profileId: profile.id, until: Date.now() + seconds * 1000 });
           }
         },
       },
@@ -138,7 +163,7 @@ function PinDialog({
     select.error &&
     !(
       select.error instanceof ApiProblem &&
-      ["invalid_pin", "profile_locked"].includes(select.error.code)
+      ["invalid_pin", "profile_locked", "rate_limited"].includes(select.error.code)
     )
       ? describeError(select.error)
       : undefined;
@@ -159,6 +184,12 @@ function PinDialog({
         className="flex flex-col gap-5"
       >
         {failure && <FormAlert title={failure.title}>{failure.description}</FormAlert>}
+        {limited && (
+          <FormAlert title="Too many attempts">
+            You can try again at {timeFormat.format(rateLimit.until)}. Until then, every try would
+            count toward locking {profile.display_name}.
+          </FormAlert>
+        )}
         <TextField
           label="PIN"
           name="pin"
@@ -181,6 +212,7 @@ function PinDialog({
           type="submit"
           variant="primary"
           isPending={select.isPending}
+          isDisabled={limited}
           pendingLabel="Checking the PIN"
         >
           Open profile

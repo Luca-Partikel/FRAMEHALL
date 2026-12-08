@@ -59,6 +59,10 @@
 | Server errors on forms | Field errors (`errors`, `weak_password`, `invalid_setup_token`, `invalid_current_password`) appear on the field through React Aria's `validationErrors`; other problems above the form as an alert | People see the fix where they type; screen readers hear the problem once |
 | Device name | `Studio on <browser>, <system>` from the user agent, with the Studio version as `client_version` | Readable entries in the session list without asking the user |
 | API snapshot | Taken from Backend WP-B8's `core/openapi.json` export before it is on `main` | Studio's types match the endpoints it calls; the CI check compares with Core's file once it lands |
+| Sign-out | `POST /auth/logout` takes the normal refresh-and-replay path when the access cookie has expired. If Core cannot be told (network, server error, CSRF failure), the sign-in page warns that the session may still be active and offers to sign out again; a signed-out code counts as signed out | Only Core can clear HttpOnly cookies. A silent local sign-out on a shared device would hand the account to the next person (security review F4-1) |
+| Return path (`next`) | Resolved with `new URL(next, origin)` and kept only on Studio's own origin; control characters and backslashes are refused first | The URL parser drops tabs and line breaks, so a check on the first characters alone lets `/\t/evil.example` through (security review F4-2) |
+| PIN rate limit | After `429 rate_limited`, "Open profile" stays disabled until `Retry-After` has passed, with the time to try again | Core counts tries made while rate limited toward the lock; sending them would lock the profile after a few real guesses (F4-3) |
+| PIN field autofill | `type="password"`, `autocomplete="off"`, kept as it is | `one-time-code` would stop some password managers from offering to save the PIN, but makes iOS offer codes from text messages, and each accidental fill costs a try toward the lock. Revisit with a real password manager test (F4-4) |
 
 ## Alternatives considered
 
