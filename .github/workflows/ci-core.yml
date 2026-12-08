@@ -25,7 +25,8 @@ jobs:
   checks:
     name: Lint, types and tests
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    # The tests take about 10 minutes; a slow package mirror must not end the job.
+    timeout-minutes: 35
     defaults:
       run:
         working-directory: core
@@ -68,11 +69,55 @@ jobs:
       - name: Set up uv
         uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
 
-      - name: Install FFmpeg
+      # FFmpeg's packages (about 60 MB) come from the cache: a slow Ubuntu mirror
+      # once took 11 minutes. The key changes with the runner image. ImageOS and
+      # ImageVersion are set on GitHub's runners, but expressions cannot read
+      # them (the env context holds only the workflow's own env), so the shell
+      # builds the key.
+      - name: FFmpeg package cache key
+        id: ffmpeg-key
         run: |
-          sudo apt-get update
-          sudo apt-get install --no-install-recommends -y ffmpeg
+          arch="$(dpkg --print-architecture)"
+          echo "key=ffmpeg-debs-${ImageOS:-unknown}-${ImageVersion:-unknown}-${arch}-v1" >> "$GITHUB_OUTPUT"
+
+      - name: Restore FFmpeg packages
+        id: ffmpeg-packages
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/ffmpeg-debs
+          key: ${{ steps.ffmpeg-key.outputs.key }}
+
+      - name: Install FFmpeg
+        env:
+          CACHE_HIT: ${{ steps.ffmpeg-packages.outputs.cache-hit }}
+        run: |
+          debs="$HOME/ffmpeg-debs"
+          download() {
+            rm -rf "$debs"
+            mkdir -p "$debs/partial"
+            sudo apt-get update
+            sudo apt-get install --no-install-recommends --download-only -y \
+              -o Dir::Cache::archives="$debs" ffmpeg
+            sudo rm -rf "$debs/partial" "$debs/lock"
+            sudo chown -R "$(id -u):$(id -g)" "$debs"
+          }
+          if [ "$CACHE_HIT" != "true" ]; then
+            download
+          fi
+          # Installing from the files needs no package lists; if the cached set
+          # no longer fits the image, download it again.
+          if ! sudo apt-get install --no-install-recommends -y "$debs"/*.deb; then
+            download
+            sudo apt-get install --no-install-recommends -y "$debs"/*.deb
+          fi
           ffprobe -version | head -n 1
+
+      - name: Save FFmpeg packages
+        if: steps.ffmpeg-packages.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/ffmpeg-debs
+          key: ${{ steps.ffmpeg-packages.outputs.cache-primary-key }}
 
       - name: Install
         run: uv sync --locked
