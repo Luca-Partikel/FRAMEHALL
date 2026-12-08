@@ -125,7 +125,7 @@ describe("profile hall", () => {
 
     await user.keyboard("{Enter}");
     const again = await screen.findByRole("form", { name: "Enter the PIN for Kids" });
-    await user.type(within(again).getByLabelText("PIN"), "2468{Enter}");
+    await user.type(within(again).getByLabelText("PIN"), "2468");
     expect(await screen.findByRole("heading", OVERVIEW, { timeout: 3000 })).toBeVisible();
     expect(fake.activeProfile).toBe(kids.id);
   });

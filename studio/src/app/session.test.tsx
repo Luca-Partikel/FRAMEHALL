@@ -242,12 +242,19 @@ describe("profiles", () => {
 
     await user.click(list.getByRole("button", { name: /Kids/ }));
     const dialog = await screen.findByRole("form", { name: "Enter the PIN for Kids" });
-    await user.type(within(dialog).getByLabelText("PIN"), "1111");
-    await user.click(within(dialog).getByRole("button", { name: "Open profile" }));
-    expect(await within(dialog).findByText("That PIN is not correct. Try again.")).toBeVisible();
+    const pin = within(dialog).getByLabelText("PIN");
+    // No button: the fourth digit starts the check, and Enter only explains a short PIN.
+    expect(within(dialog).queryByRole("button", { name: "Open profile" })).not.toBeInTheDocument();
+    await user.type(pin, "24{Enter}");
+    expect(await within(dialog).findByText("Enter all 4 digits.")).toBeVisible();
+    expect(core.requests.filter((r) => r.endsWith("/select"))).toHaveLength(0);
+    await user.clear(pin);
 
-    await user.type(within(dialog).getByLabelText("PIN"), "2468");
-    await user.click(within(dialog).getByRole("button", { name: "Open profile" }));
+    await user.type(pin, "1111");
+    expect(await within(dialog).findByText("That PIN is not correct. Try again.")).toBeVisible();
+    expect(pin).toHaveValue("");
+
+    await user.type(pin, "2468");
 
     expect(await screen.findByRole("heading", OVERVIEW)).toBeVisible();
     expect(core.activeProfile).toBe(kids.id);
@@ -262,10 +269,9 @@ describe("profiles", () => {
     const list = within(await screen.findByRole("list", { name: "Who is watching?" }));
     await user.click(list.getByRole("button", { name: /Kids/ }));
     let dialog = await screen.findByRole("form", { name: "Enter the PIN for Kids" });
-    for (const pin of ["1111", "2222"]) {
-      await user.type(within(dialog).getByLabelText("PIN"), pin);
-      await user.click(within(dialog).getByRole("button", { name: "Open profile" }));
-    }
+    await user.type(within(dialog).getByLabelText("PIN"), "1111");
+    await within(dialog).findByText("That PIN is not correct. Try again.");
+    await user.type(within(dialog).getByLabelText("PIN"), "2222");
 
     dialog = await screen.findByRole("form", { name: "Kids is locked" });
     await user.type(within(dialog).getByLabelText("Account password"), "wrong password");
@@ -276,7 +282,6 @@ describe("profiles", () => {
 
     dialog = await screen.findByRole("form", { name: "Enter the PIN for Kids" });
     await user.type(within(dialog).getByLabelText("PIN"), "2468");
-    await user.click(within(dialog).getByRole("button", { name: "Open profile" }));
     expect(await screen.findByRole("heading", OVERVIEW)).toBeVisible();
     expect(core.activeProfile).toBe(kids.id);
   });
@@ -291,26 +296,31 @@ describe("profiles", () => {
     const list = within(await screen.findByRole("list", { name: "Who is watching?" }));
     await user.click(list.getByRole("button", { name: /Kids/ }));
     const dialog = within(await screen.findByRole("form", { name: "Enter the PIN for Kids" }));
-    for (const pin of ["1111", "2222"]) {
-      await user.type(dialog.getByLabelText("PIN"), pin);
-      await user.click(dialog.getByRole("button", { name: "Open profile" }));
-    }
+    const pin = dialog.getByLabelText("PIN");
+    await user.type(pin, "1111");
+    await dialog.findByText("That PIN is not correct. Try again.");
+    await user.type(pin, "2222");
 
     const alert = await dialog.findByRole("alert");
     expect(alert).toHaveTextContent("Too many attempts");
     expect(alert).toHaveTextContent(/You can try again at .+\. Until then, every try would count/);
-    expect(dialog.getByRole("button", { name: "Open profile" })).toBeDisabled();
-    await user.type(dialog.getByLabelText("PIN"), "2468{Enter}");
+    // Read-only, not disabled: focus stays in the entry while it waits.
+    expect(pin).toHaveAttribute("readonly");
+    expect(pin).toHaveFocus();
+    await user.type(pin, "2468");
     expect(core.requests.filter((r) => r.endsWith("/select"))).toHaveLength(2);
     expect(kids.locked).toBe(false);
 
     await waitFor(
       () => {
-        expect(dialog.getByRole("button", { name: "Open profile" })).toBeEnabled();
+        expect(pin).not.toHaveAttribute("readonly");
       },
       { timeout: 2000 },
     );
     expect(dialog.queryByRole("alert")).not.toBeInTheDocument();
+    core.pinAttemptsBeforeRateLimit = null;
+    await user.type(pin, "2468");
+    expect(await screen.findByRole("heading", OVERVIEW)).toBeVisible();
   });
 
   it("switches profiles from the account menu and can keep the current one", async () => {

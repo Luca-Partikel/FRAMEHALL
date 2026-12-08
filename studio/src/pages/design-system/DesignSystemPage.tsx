@@ -12,6 +12,7 @@ import { Hero } from "../../design-system/Hero";
 import { Menu, MenuItem, MenuSeparator, MenuTrigger } from "../../design-system/Menu";
 import { NavItem, NavSection } from "../../design-system/Navigation";
 import { PasswordField } from "../../design-system/PasswordField";
+import { PinField } from "../../design-system/PinField";
 import { PosterCard } from "../../design-system/PosterCard";
 import { SearchField } from "../../design-system/SearchField";
 import { LoadingRegion, PosterCardSkeleton, Skeleton } from "../../design-system/Skeleton";
@@ -366,12 +367,10 @@ export function DesignSystemPage() {
             defaultValue="quiet lantern harbour"
             description="The eye button shows what was typed."
           />
-          <TextField
+          <PinField
             label="PIN"
-            type="password"
-            inputMode="numeric"
-            defaultValue="2468"
-            description="4 to 8 digits. Opens a profile, never signs in."
+            defaultValue="24"
+            description="4 digits, checked as soon as the last one is in. Opens a profile, never signs in."
           />
           <SearchField
             label="Search the library"

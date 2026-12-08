@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import { expectNoAxeViolations } from "../test/axe";
 import { Checkbox } from "./Checkbox";
+import { PinField } from "./PinField";
 import { SearchField } from "./SearchField";
 import { Switch } from "./Switch";
 import { TextField } from "./TextField";
@@ -50,6 +51,49 @@ describe("TextField", () => {
     await user.type(input, "80a");
     expect(input).toHaveAttribute("aria-invalid", "true");
     expect(screen.getByText("Use digits only.")).toBeInTheDocument();
+  });
+});
+
+describe("PinField", () => {
+  it("takes exactly 4 digits and completes on the fourth without a fifth slot", async () => {
+    const user = userEvent.setup();
+    const onChange = vi.fn();
+    const onComplete = vi.fn();
+    const { container } = render(
+      <PinField label="PIN" onChange={onChange} onComplete={onComplete} />,
+    );
+    const input = screen.getByLabelText("PIN");
+    expect(input).toHaveAttribute("type", "password");
+    expect(input).toHaveAttribute("inputmode", "numeric");
+    const slots = () => container.querySelectorAll("[data-slot]");
+    expect(slots()).toHaveLength(4);
+
+    await user.type(input, "2a4-6");
+    expect(input).toHaveValue("246");
+    expect(container.querySelectorAll('[data-slot="filled"]')).toHaveLength(3);
+    expect(onComplete).not.toHaveBeenCalled();
+
+    await user.type(input, "89");
+    expect(input).toHaveValue("2468");
+    expect(slots()).toHaveLength(4);
+    expect(container.querySelectorAll('[data-slot="filled"]')).toHaveLength(4);
+    expect(onComplete).toHaveBeenCalledTimes(1);
+    expect(onComplete).toHaveBeenCalledWith("2468");
+    expect(onChange).toHaveBeenLastCalledWith("2468");
+    await expectNoAxeViolations(container);
+  });
+
+  it("takes a pasted PIN with spaces and announces the check", async () => {
+    const user = userEvent.setup();
+    const onComplete = vi.fn();
+    const { rerender } = render(<PinField label="PIN" onComplete={onComplete} />);
+    await user.click(screen.getByLabelText("PIN"));
+    await user.paste("13 57");
+    expect(onComplete).toHaveBeenCalledWith("1357");
+
+    rerender(<PinField label="PIN" onComplete={onComplete} isPending isReadOnly />);
+    expect(screen.getByRole("status")).toHaveTextContent("Checking the PIN");
+    expect(screen.getByLabelText("PIN")).toHaveAttribute("readonly");
   });
 });
 

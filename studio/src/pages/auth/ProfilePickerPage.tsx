@@ -1,5 +1,5 @@
 import { LogOut } from "lucide-react";
-import { type SyntheticEvent, useEffect, useId, useRef, useState } from "react";
+import { type ReactNode, type SyntheticEvent, useEffect, useId, useRef, useState } from "react";
 import { Form } from "react-aria-components";
 import { useLocation, useNavigate } from "react-router";
 
@@ -17,13 +17,13 @@ import { usePageTitle } from "../../app/use-page-title";
 import { takeHallIntro } from "../../brand/start";
 import { Button } from "../../design-system/Button";
 import { PasswordField } from "../../design-system/PasswordField";
+import { PIN_LENGTH, PinField } from "../../design-system/PinField";
 import { LoadingRegion } from "../../design-system/Skeleton";
 import { ErrorState } from "../../design-system/StatePanel";
-import { TextField } from "../../design-system/TextField";
 import { FormAlert } from "./AuthLayout";
 import { type HallProfile, ProfileHall } from "./hall/ProfileHall";
 
-const PIN = /^[0-9]{4,8}$/;
+const PIN = new RegExp(`^[0-9]{${PIN_LENGTH}}$`);
 
 /** How long to wait after a rate-limited PIN try that came without `Retry-After`. */
 const DEFAULT_PIN_WAIT_SECONDS = 60;
@@ -37,7 +37,7 @@ interface RateLimit {
 }
 
 /** Title and line above an inline form in the hall. */
-function PanelHeading({ id, title, children }: { id: string; title: string; children: string }) {
+function PanelHeading({ id, title, children }: { id: string; title: string; children: ReactNode }) {
   return (
     <div>
       <h2 id={id} className="text-title-3 font-semibold text-balance text-fg sm:text-title-2">
@@ -48,7 +48,10 @@ function PanelHeading({ id, title, children }: { id: string; title: string; chil
   );
 }
 
-/** The PIN entry beside a PIN-protected profile, part of the hall. */
+/**
+ * The PIN entry beside a PIN-protected profile, part of the hall. The PIN is checked as
+ * soon as its fourth digit is in; Enter only explains a PIN that is too short.
+ */
 function PinForm({
   profile,
   rateLimit,
@@ -70,12 +73,11 @@ function PinForm({
   const [pinError, setPinError] = useState<string>();
   const limited = rateLimit?.profileId === profile.id;
 
-  const submit = (event: SyntheticEvent<HTMLFormElement>) => {
-    event.preventDefault();
-    if (limited || select.isPending || select.isSuccess) return;
+  const check = (value: string) => {
+    if (limited || select.isPending || select.isSuccess || !PIN.test(value)) return;
     setPinError(undefined);
     select.mutate(
-      { profileId: profile.id, pin },
+      { profileId: profile.id, pin: value },
       {
         onSuccess: () => {
           onSelected(profile);
@@ -95,6 +97,15 @@ function PinForm({
     );
   };
 
+  const tooShort = `Enter all ${PIN_LENGTH} digits.`;
+
+  const submit = (event: SyntheticEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    // Browsers stop a short PIN with the field's own validation; this covers the rest.
+    if (PIN.test(pin)) check(pin);
+    else setPinError(tooShort);
+  };
+
   const failure =
     select.error &&
     !(
@@ -112,7 +123,7 @@ function PinForm({
       className="flex flex-col gap-4"
     >
       <PanelHeading id={titleId} title={`Enter the PIN for ${profile.display_name}`}>
-        This profile is protected with a PIN.
+        This profile is protected with a <span className="whitespace-nowrap">4-digit</span> PIN.
       </PanelHeading>
       {failure && <FormAlert title={failure.title}>{failure.description}</FormAlert>}
       {limited && (
@@ -121,38 +132,29 @@ function PinForm({
           count toward locking {profile.display_name}.
         </FormAlert>
       )}
-      <TextField
+      <PinField
         label="PIN"
         name="pin"
-        type="password"
-        inputMode="numeric"
-        autoComplete="off"
-        maxLength={8}
         value={pin}
         onChange={(value) => {
-          setPin(value.replace(/\D/g, ""));
+          setPin(value);
           setPinError(undefined);
         }}
+        onComplete={check}
+        isPending={select.isPending}
+        pendingLabel="Checking the PIN"
+        // Read-only rather than disabled, so focus stays in the entry while it waits.
+        isReadOnly={limited || select.isPending || select.isSuccess}
         isRequired
-        validate={(value) => (PIN.test(value) ? null : "Enter 4 to 8 digits.")}
+        validate={(value) => (PIN.test(value) ? null : tooShort)}
         // The entry opens because the profile was chosen: typing the PIN is the next step.
         // eslint-disable-next-line jsx-a11y-x/no-autofocus
         autoFocus
       />
-      <div className="flex flex-wrap gap-2">
-        <Button
-          type="submit"
-          variant="primary"
-          isPending={select.isPending}
-          isDisabled={limited}
-          pendingLabel="Checking the PIN"
-        >
-          Open profile
-        </Button>
-        <Button variant="ghost" onPress={onCancel}>
-          Cancel
-        </Button>
-      </div>
+      {/* Alone under the slots, so its label lines up with them rather than its padding. */}
+      <Button variant="ghost" onPress={onCancel} className="-ml-4 self-start">
+        Cancel
+      </Button>
     </Form>
   );
 }

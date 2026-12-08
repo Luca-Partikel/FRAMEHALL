@@ -330,6 +330,7 @@ axe check.
 | `LinkButton` | Navigation that looks like a button | Real link (`href`), client-side routing |
 | `TextField` | Single-line input with label, description and error | Hover, focus, invalid (`aria-invalid`, error text linked as description), disabled; works with React Aria validation and with errors from Core; `verbatim` turns off capitalisation, correction and spell check (usernames, tokens) |
 | `PasswordField` | Passwords | Show and hide toggle (`aria-pressed`), `autoComplete` `current-password` or `new-password` for password managers, same states as `TextField` |
+| `PinField` | Profile PINs: exactly 4 digits | Four slots over one masked numeric input, so it reads as a single field; digits only, never a fifth slot; the active slot carries the focus ring, filled slots show a dot; `onComplete` fires on the fourth digit, so no button is needed; pending shows a spinner beside the slots and announces "Checking the PIN"; read-only while waiting keeps focus in the field |
 | `SearchField` | Search input | Clear button and Escape clear the value; label may be visually hidden but is always present |
 | `Switch` | Setting that applies immediately | Keyboard (Space), selected, disabled, focus ring on the track |
 | `Checkbox` | Choice inside a form that is submitted | Selected, indeterminate, invalid, disabled |
@@ -503,6 +504,8 @@ PIN: choosing a protected profile keeps the frame on it and opens the PIN entry
 beside it (right of it, or left near the screen edge; on tall screens in the other
 column of its row). Whatever the entry covers fades out, the other profiles and
 the actions step back to 0.3 and are `inert` (220 ms). The entry is a form named
-"Enter the PIN for Kids": the PIN field takes focus, Enter opens, "Cancel" or
-Escape closes it and focus returns to the profile. After the right PIN the door
-opens as above. A locked profile asks for the account password in the same place.
+"Enter the PIN for Kids": the `PinField` takes focus and the PIN is checked as
+soon as its fourth digit is in, without a button (PINs are exactly 4 digits).
+Enter with fewer digits says "Enter all 4 digits."; a wrong PIN empties the
+slots and keeps focus in them. "Cancel" or Escape closes the entry and focus
+returns to the profile. After the right PIN the door opens as above. A locked profile asks for the account password in the same place.
