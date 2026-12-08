@@ -73,6 +73,7 @@ from framehall.metadata import (
     MediaType,
     ScoredCandidate,
     SeasonInfo,
+    choose,
     clean_external_ids,
 )
 from framehall.metadata import Person as ProviderPerson
@@ -81,6 +82,7 @@ from framehall.metadata.providers import (
     MetadataProvider,
     MetadataProviderError,
     ProviderAuthError,
+    ProviderNotConfiguredError,
     ProviderNotFoundError,
     ProviderRateLimitedError,
     ProviderUnavailableError,
@@ -196,6 +198,49 @@ def candidate_json(scored: ScoredCandidate) -> dict[str, Any]:
         "overview": _text(candidate.overview, 1000),
         "score": round(scored.score, 3),
     }
+
+
+@dataclass(frozen=True, slots=True)
+class EntrySearch:
+    """An administrator's search at the providers: candidates in the providers'
+    order, each provider's best first; how many providers list such entries and
+    how many of them answered."""
+
+    candidates: list[dict[str, Any]]
+    asked: int
+    answered: int
+
+
+async def search_entries(
+    settings: Settings, media_type: MediaType, title: str, year: int | None
+) -> EntrySearch:
+    """Entries the configured providers list for ``title`` (and ``year``).
+
+    Only the title and the year are sent. A provider that fails is skipped.
+    """
+    candidates: list[dict[str, Any]] = []
+    asked = answered = 0
+    async with open_providers(settings) as providers:
+        for provider in providers.order:
+            if not provider.supports(media_type):
+                continue
+            asked += 1
+            try:
+                found = await provider.search(
+                    media_type, title, year, language=settings.metadata_language
+                )
+            except ProviderNotConfiguredError:
+                asked -= 1
+                continue
+            except MetadataProviderError as exc:
+                log.warning(
+                    "metadata_entry_search_failed", provider=provider.name, error=type(exc).__name__
+                )
+                continue
+            answered += 1
+            ranked = choose(MatchQuery(media_type=media_type, title=title, year=year), found)
+            candidates.extend(candidate_json(scored) for scored in ranked.ranked)
+    return EntrySearch(candidates, asked=asked, answered=answered)
 
 
 def pick_image(images: Sequence[Image], kind: ImageKind, language: str) -> Image | None:

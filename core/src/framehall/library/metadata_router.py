@@ -11,11 +11,13 @@
 
 from __future__ import annotations
 
+import asyncio
 import uuid
 from dataclasses import replace
-from typing import Annotated, Any
+from typing import Annotated, Any, Final
 
 import anyio.to_thread
+import structlog
 from fastapi import APIRouter, Depends, Query, Request, status
 from fastapi.responses import FileResponse
 from redis.asyncio import Redis
@@ -23,8 +25,15 @@ from sqlalchemy import exists, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from framehall.api.errors import AppError, ProblemDetails
-from framehall.auth.dependencies import CurrentPrincipal, client_ip, get_settings, request_id
+from framehall.auth.dependencies import (
+    CurrentPrincipal,
+    client_ip,
+    get_rate_limiter,
+    get_settings,
+    request_id,
+)
 from framehall.auth.permissions import LibrariesManager
+from framehall.auth.rate_limit import Limit, RateLimiter
 from framehall.config import Settings
 from framehall.db.session import get_session
 from framehall.jobs.models import Job, JobState
@@ -44,6 +53,7 @@ from framehall.library.jobs import (
     MetadataPayload,
     metadata_idempotency_key,
 )
+from framehall.library.matching import search_entries
 from framehall.library.models import (
     ArtworkKind,
     ItemArtwork,
@@ -57,13 +67,16 @@ from framehall.library.service import get_library
 from framehall.media import MediaFileResponse, plan_file_reply
 from framehall.metadata import MediaType
 from framehall.metadata.providers import TmdbProvider, TvmazeProvider
+from framehall.metadata.providers.base import MAX_QUERY_LENGTH, search_text
 from framehall.profiles.restrictions import restriction_for
 from framehall.server.audit import record_audit_event
 
+log = structlog.get_logger(__name__)
 router = APIRouter(tags=["metadata"])
 
 DbSession = Annotated[AsyncSession, Depends(get_session)]
 AppSettings = Annotated[Settings, Depends(get_settings)]
+Limiter = Annotated[RateLimiter, Depends(get_rate_limiter)]
 PROVIDERS: dict[str, type[TmdbProvider | TvmazeProvider]] = {
     "tmdb": TmdbProvider,
     "tvmaze": TvmazeProvider,
@@ -72,6 +85,16 @@ IMMUTABLE = "private, max-age=31536000, immutable"
 # Served under an outdated version: the image changed, so do not keep this answer.
 REVALIDATE = "private, no-cache"
 MATCHABLE_KINDS = (ItemKind.MOVIE, ItemKind.SHOW)
+# An administrator's searches at the providers (match-search): every search
+# reaches the providers, so they are limited per account and for the server.
+MATCH_SEARCHES_PER_ACCOUNT: Final = Limit("match-search-account", attempts=20, window_seconds=60)
+MATCH_SEARCHES_PER_SERVER: Final = Limit("match-search-server", attempts=30, window_seconds=60)
+MATCH_SEARCH_TIMEOUT_SECONDS: Final = 10.0
+
+
+class BlankQueryError(AppError):
+    def __init__(self) -> None:
+        super().__init__(422, "query_blank", "Enter a title to search for.")
 
 
 class ArtworkNotFoundError(AppError):
@@ -104,6 +127,15 @@ class MatchInProgressError(AppError):
             409,
             "metadata_match_in_progress",
             "Another match for this item is still running. Try again when it has finished.",
+        )
+
+
+class MetadataProviderUnavailableError(AppError):
+    def __init__(self) -> None:
+        super().__init__(
+            503,
+            "metadata_provider_unavailable",
+            "The metadata providers did not answer. Try again in a moment.",
         )
 
 
@@ -241,6 +273,63 @@ async def get_match_candidates(
         provider=item.metadata_provider,
         provider_id=item.metadata_provider_id,
         candidates=candidates,
+    )
+
+
+@router.get(
+    "/items/{item_id}/match-search",
+    summary="Search the metadata providers for a movie or show",
+    description="Entries the configured providers list for a title, to pick one with "
+    "`POST /items/{id}/match`: TMDB first, TVmaze for shows, each provider's best first. Only "
+    "`q` and `year` are sent to the providers, live; 20 searches a minute per account and 30 "
+    "for the server. Needs `libraries.manage`.",
+    responses=_problems(401, 403, 404, 409, 422, 429, 503),
+)
+async def get_match_search(
+    item_id: uuid.UUID,
+    principal: LibrariesManager,
+    db: DbSession,
+    settings: AppSettings,
+    limiter: Limiter,
+    q: Annotated[
+        str,
+        Query(min_length=1, max_length=MAX_QUERY_LENGTH, description="The title to look for."),
+    ],
+    year: Annotated[int | None, Query(ge=1800, le=2200)] = None,
+) -> MatchCandidatesOut:
+    item = await _matchable(db, item_id)
+    title = search_text(q)
+    if not title:
+        raise BlankQueryError
+    media_type = MediaType.MOVIE if item.kind == ItemKind.MOVIE else MediaType.SHOW
+    current = MatchCandidatesOut(
+        metadata_state=item.metadata_state,
+        provider=item.metadata_provider,
+        provider_id=item.metadata_provider_id,
+        candidates=[],
+    )
+    if not settings.active_metadata_providers:
+        raise MetadataDisabledError
+    account = str(principal.user_id)
+    # The connection goes back to the pool while the providers answer (rolling
+    # back expires every loaded row: read nothing from them afterwards).
+    await db.rollback()
+    await limiter.hit(MATCH_SEARCHES_PER_ACCOUNT, account)
+    await limiter.hit(MATCH_SEARCHES_PER_SERVER, "server")
+    try:
+        async with asyncio.timeout(MATCH_SEARCH_TIMEOUT_SECONDS):
+            found = await search_entries(settings, media_type, title, year)
+    except TimeoutError:
+        log.warning("metadata_entry_search_timed_out")
+        raise MetadataProviderUnavailableError from None
+    if found.asked == 0:
+        raise ProviderUnsupportedError
+    if found.answered == 0:
+        raise MetadataProviderUnavailableError
+    return current.model_copy(
+        update={
+            "candidates": [MatchCandidateOut.model_validate(entry) for entry in found.candidates]
+        }
     )
 
 
