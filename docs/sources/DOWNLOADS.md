@@ -322,13 +322,13 @@ directory by name, so whoever can rename entries in the root could swap
 `.framehall-staging` for a link while a download runs. A destination root
 (the downloads folder too) that its group or others may write to is
 refused with `writable_by_others`, unless it has the sticky bit (then only
-the owner renames its own entries). The installer creates both folders
-`0750` and owned by the downloader's user. A network share mounted with
-`dir_mode=0777` (or similar) must therefore be mounted with a narrower
-mode for imports. The owner of the folder itself can still rename it: such
-a swap makes placing fail (`unsafe_path`, the placement opens every folder
-without following links), but what the provider already wrote went through
-the link.
+an entry's owner renames it). The sticky bit does not hold back the owner
+of the folder itself, so the root must also belong to the downloader's user
+or to root, else `root_not_owned` (DJ-7b). The installer creates both
+folders `0750` and owned by the downloader's user. A network share mounted
+with `dir_mode=0777` (or similar) must therefore be mounted with a narrower
+mode for imports, and with the downloader's user as owner (`uid=` or
+`anonuid=`). Folders above the root are not checked here.
 
 **The mounted folder must be the real one** (IR-10). Docker follows a link
 in a bind mount's source when a container starts: whoever can write the
@@ -411,8 +411,9 @@ release enables download jobs:
 - **DL-2**: the downloader reaches the internet only through a separate
   egress gateway service that allows public addresses on ports 80 and 443
   (Source Manager and DevOps).
-- **DJ-7**: destination roots that others may write to are refused
-  (section 10); the installer creates them `0750`.
+- **DJ-7**: destination roots that others may write to, or that belong to
+  another user, are refused (section 10, DJ-7b); the installer creates them
+  `0750` and owned by the downloader's user.
 
 Known limits (review notes DJ-8, DJ-9): on filesystems without hard links
 the placement falls back to a rename, and a file created at the target name

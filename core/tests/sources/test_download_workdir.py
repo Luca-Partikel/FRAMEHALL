@@ -281,3 +281,19 @@ def test_a_root_others_may_write_to_needs_the_sticky_bit(root: Path) -> None:
     assert work_directory(root, DOWNLOAD_ID).is_dir()
     root.chmod(owner_only)
     assert work_directory(root, DOWNLOAD_ID).is_dir()
+
+
+def test_a_root_owned_by_someone_else_is_refused(
+    root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """DJ-7b: a sticky folder's owner may still rename any entry in it."""
+    sticky_for_all = stat.S_IRWXU | stat.S_IRWXG | stat.S_IRWXO | stat.S_ISVTX
+    root.chmod(sticky_for_all)
+    if os.geteuid() == 0:
+        os.chown(root, 1000, 1000)
+    else:  # files can only be given away as root: be someone else instead
+        uid = os.geteuid() + 1
+        monkeypatch.setattr(os, "geteuid", lambda: uid)
+    with pytest.raises(DestinationError, match="root_not_owned"):
+        work_directory(root, DOWNLOAD_ID)
+    assert list(root.iterdir()) == []
