@@ -52,6 +52,7 @@ from framehall.sources.provider import (
     ProviderContext,
     ProviderInfo,
     SelfTestCheck,
+    ToolPaths,
 )
 from framehall.sources.registry import (
     AcceptedUrl,
@@ -119,6 +120,7 @@ __all__ = [
     "SourceError",
     "SubtitleTrack",
     "Thumbnail",
+    "ToolPaths",
     "UnknownProviderError",
     "UrlPolicy",
     "UrlRejectedError",

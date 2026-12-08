@@ -79,6 +79,30 @@ def _utc_now() -> datetime:
 
 
 @dataclass(frozen=True, slots=True)
+class ToolPaths:
+    """Programs that providers may start, from server configuration.
+
+    Never provider configuration: whoever can change a provider setting
+    through the API must not choose which program the server runs (security
+    review Y-2). ``None`` means the name is looked up on the server's
+    ``PATH`` when needed.
+    """
+
+    ffmpeg: Path | None = None
+    deno: Path | None = None
+
+    def __post_init__(self) -> None:
+        for name in ("ffmpeg", "deno"):
+            value = getattr(self, name)
+            if value is None:
+                continue
+            text = str(value)
+            if not value.is_absolute() or not text.isprintable() or len(text) > 4096:
+                msg = f"{name} must be an absolute path"
+                raise ValueError(msg)
+
+
+@dataclass(frozen=True, slots=True)
 class ProviderContext:
     """Server-wide services and rules the registry hands to every provider.
 
@@ -96,6 +120,8 @@ class ProviderContext:
     """Directories no local source may expose (configuration, data, database)."""
     egress_connector: Connector | None = None
     """How the egress proxy opens upstream connections; tests inject one."""
+    tools: ToolPaths = field(default_factory=ToolPaths)
+    """Programs providers may start (FFmpeg, deno), from server configuration."""
 
 
 @dataclass(frozen=True, slots=True)

@@ -195,7 +195,9 @@ accepted = await registry.accept_url(raw)   # plus the DNS destination check
   directory for caches (`state_directory`, one subdirectory per provider
   id), the directories no local source may expose (`protected_paths`) and
   the connector that `EgressProxy` uses upstream (`egress_connector`; tests
-  inject a fake internet). They make HTTP requests only through
+  inject a fake internet) and the programs providers may start
+  (`tools`: `ToolPaths` with FFmpeg and deno, from server configuration and
+  never from provider settings). They make HTTP requests only through
   `SafeHttpClient` with that context, and tools that open their own
   connections only through `EgressProxy`.
 - `ProviderInfo.attribution` is a data source credit that the interface
@@ -337,7 +339,10 @@ channel tabs through yt-dlp as a library, every call through its own
 `EgressProxy`; disabled by default, downloads only with a recorded rights
 basis. yt-dlp's socket helper, proxy handler and external downloaders are
 patched so that no connection leaves outside the proxy (the standard
-library's `NO_PROXY` exceptions included). Details: [YOUTUBE.md](YOUTUBE.md).
+library's `NO_PROXY` exceptions included). No title or other text reaches
+yt-dlp's output template, which yt-dlp expands with environment variables:
+files are staged as `download.<ext>` and moved to their safe name by
+FRAMEHALL. Details: [YOUTUBE.md](YOUTUBE.md).
 
 ## 8. Limitations
 

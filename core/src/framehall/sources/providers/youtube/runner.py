@@ -20,13 +20,22 @@ security review allows (finding 2, conditions of the egress proxy review):
   proxy URL with its password. Messages are only classified.
 - JavaScript challenges run in deno without network or file permissions;
   remote JavaScript components are never fetched.
+- No remote or user text reaches yt-dlp's output template or paths: yt-dlp
+  expands environment variables and ``~`` in them (security review Y-1).
+  A download is written as ``download.<ext>`` into a staging directory
+  named ``framehall-<hex>``, then moved to its safe name without replacing
+  anything. Paths with ``$`` or a leading ``~`` are refused.
+- FFmpeg's merger may open local files only (``-protocol_whitelist file``).
 """
 
 from __future__ import annotations
 
 import base64
 import contextlib
+import hashlib
+import os
 import re
+import stat
 import threading
 from collections.abc import Callable, Sequence
 from contextvars import ContextVar
@@ -65,6 +74,7 @@ from framehall.sources.errors import (
     UrlRejection,
 )
 from framehall.sources.http import FetchError, FetchFailure
+from framehall.sources.paths import PathRejectedError, PathRejection, move_without_replacing
 
 log = structlog.get_logger(__name__)
 
@@ -73,6 +83,11 @@ REQUEST_HANDLERS: Final = frozenset({"Urllib", "Websockets"})
 ALLOWED_PROTOCOLS: Final = frozenset({"https", "http", "m3u8_native", "m3u8", "http_dash_segments"})
 NATIVE_DOWNLOADERS: Final = (HttpFD, HlsFD, DashSegmentsFD)
 DEFAULT_SOCKET_TIMEOUT: Final = 30.0
+STAGING_PREFIX: Final = "framehall-"
+STAGED_NAME: Final = "download"
+MERGER_ARGUMENTS: Final = {"merger+ffmpeg_i": ["-protocol_whitelist", "file"]}
+"""Passed before every ``-i`` of the merger: FFmpeg opens local files only."""
+_EXTENSION: Final = re.compile(r"\.[a-z0-9]{1,8}", re.ASCII)
 
 # No plugin directories: nothing on the file system can add extractors or
 # post-processors.
@@ -125,6 +140,49 @@ def _proxy_open_without_bypass(self: Any, request: Any) -> None:
 
 
 ytdlp_urllib.ProxyHandler.proxy_open = _proxy_open_without_bypass
+
+
+def check_unexpanded(path: Path) -> Path:
+    """Refuse a path that yt-dlp would change by expanding ``$VAR`` or ``~``."""
+    text = str(path)
+    if not path.is_absolute() or "$" in text or text.startswith("~") or not text.isprintable():
+        raise PathRejectedError(PathRejection.INVALID)
+    return path
+
+
+def staging_directory(directory: Path, key: str) -> Path:
+    """The staging directory of one download in ``directory``.
+
+    Its name has only ``[a-z0-9-]`` and is the same for every attempt with
+    the same ``key`` (the video id), so a later attempt resumes the partial
+    files of an earlier one.
+    """
+    digest = hashlib.sha256(key.encode("utf-8")).hexdigest()[:32]
+    return directory / f"{STAGING_PREFIX}{digest}"
+
+
+def _open_staging(path: Path) -> Path:
+    with contextlib.suppress(FileExistsError):
+        os.mkdir(path, 0o700)
+    if not stat.S_ISDIR(os.lstat(path).st_mode):
+        raise PathRejectedError(PathRejection.SPECIAL_FILE)
+    return path
+
+
+def remove_staging(path: Path) -> None:
+    """Delete a staging directory: its files and links, never what they point to."""
+    try:
+        entries = list(os.scandir(path))
+    except FileNotFoundError:
+        return
+    except NotADirectoryError:
+        raise PathRejectedError(PathRejection.NOT_A_DIRECTORY) from None
+    for entry in entries:
+        if entry.is_symlink() or entry.is_file(follow_symlinks=False):
+            with contextlib.suppress(FileNotFoundError):
+                os.unlink(entry.path)
+    with contextlib.suppress(OSError):
+        os.rmdir(path)
 
 
 class ProgressCallback(Protocol):
@@ -242,6 +300,9 @@ class YtDlpRunner:
             msg = "the proxy URL needs a host and a port"
             raise ValueError(msg)
         self._endpoint = (parts.hostname, parts.port)
+        for path in (settings.cache_directory, settings.ffmpeg, settings.js_runtime):
+            if path is not None:
+                check_unexpanded(path)
 
     @contextlib.contextmanager
     def _only_through_proxy(self) -> Any:
@@ -285,6 +346,7 @@ class YtDlpRunner:
             "updatetime": False,
             "lazy_playlist": False,
             "ffmpeg_location": str(settings.ffmpeg) if settings.ffmpeg else None,
+            "postprocessor_args": MERGER_ARGUMENTS,
         }
 
     def _youtube_dl(self, params: dict[str, Any]) -> _GuardedYoutubeDL:
@@ -317,12 +379,25 @@ class YtDlpRunner:
         url: str,
         *,
         directory: Path,
+        key: str,
         stem: str,
         format_spec: str,
         max_bytes: int,
         progress: ProgressCallback | None = None,
         cancel: threading.Event | None = None,
     ) -> DownloadResult:
+        """Download into ``directory`` as ``<stem>.<ext>``.
+
+        yt-dlp writes ``download.<ext>`` into the staging directory for
+        ``key``; only the finished file is moved to ``stem``, which never
+        passes through yt-dlp. The staging directory is kept after a failure
+        so that the next attempt resumes.
+        """
+        check_unexpanded(directory)
+        if not stem or "/" in stem or "\\" in stem or stem.startswith(".") or "\0" in stem:
+            msg = "stem must be a safe file name"
+            raise ValueError(msg)
+        staging = _open_staging(staging_directory(directory, key))
         messages = _Messages()
         sizes: dict[str, int] = {}
         too_large = False
@@ -345,8 +420,8 @@ class YtDlpRunner:
 
         params = self._params(messages) | {
             "format": format_spec,
-            "paths": {"home": str(directory), "temp": str(directory)},
-            "outtmpl": {"default": stem.replace("%", "%%") + ".%(ext)s"},
+            "paths": {"home": str(staging), "temp": str(staging)},
+            "outtmpl": {"default": f"{STAGED_NAME}.%(ext)s"},
             "overwrites": False,
             "continuedl": True,
             "max_filesize": max_bytes,
@@ -365,12 +440,19 @@ class YtDlpRunner:
             if too_large:
                 raise FetchError(FetchFailure.TOO_LARGE) from None
             raise self._translate(error, messages) from None
-        path = _downloaded_path(info, directory)
-        if path is None:
+        staged = _downloaded_path(info, staging)
+        if staged is None:
             if messages.mention("max-filesize"):
                 raise FetchError(FetchFailure.TOO_LARGE)
             raise FetchError(FetchFailure.PROTOCOL)
-        return DownloadResult(path=path, size_bytes=path.stat().st_size)
+        extension = staged.suffix
+        if staged.name != STAGED_NAME + extension or not _EXTENSION.fullmatch(extension):
+            raise FetchError(FetchFailure.PROTOCOL)
+        size = os.lstat(staged).st_size
+        target = directory / f"{stem}{extension}"
+        move_without_replacing(staged, target)
+        remove_staging(staging)
+        return DownloadResult(path=target, size_bytes=size)
 
     # Errors
 

@@ -28,7 +28,13 @@ from typing import Final
 
 from framehall.sources.http import FetchError, FetchFailure, SafeHttpClient, SafeResponse
 from framehall.sources.numbers import parse_decimal
-from framehall.sources.paths import MAX_NAME_BYTES, PathRejectedError, PathRejection, safe_filename
+from framehall.sources.paths import (
+    MAX_NAME_BYTES,
+    PathRejectedError,
+    PathRejection,
+    move_without_replacing,
+    safe_filename,
+)
 from framehall.sources.urls import UrlPolicy, ValidatedUrl
 
 PARTIAL_SUFFIX: Final = ".part"
@@ -164,19 +170,7 @@ def _write_all(fd: int, data: bytes) -> None:
 
 def _publish(partial: Path, target: Path) -> None:
     """Move the finished partial file into place without replacing anything."""
-    try:
-        os.link(partial, target, follow_symlinks=False)
-    except FileExistsError:
-        raise PathRejectedError(PathRejection.ALREADY_EXISTS) from None
-    except OSError:
-        # Filesystems without hard links (some network shares). The standard
-        # library has no rename that refuses to replace, so a file created
-        # between this check and the rename would be replaced.
-        if os.path.lexists(target):
-            raise PathRejectedError(PathRejection.ALREADY_EXISTS) from None
-        os.rename(partial, target)
-        return
-    os.unlink(partial)
+    move_without_replacing(partial, target)
 
 
 async def _write_body(

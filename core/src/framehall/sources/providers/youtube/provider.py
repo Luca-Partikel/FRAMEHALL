@@ -20,7 +20,7 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Any, ClassVar, Final, Protocol
 
-from pydantic import Field, field_validator
+from pydantic import Field
 
 from framehall.sources.capabilities import (
     Capability,
@@ -58,6 +58,7 @@ from framehall.sources.providers.youtube.runner import (
     ProgressCallback,
     RunnerSettings,
     YtDlpRunner,
+    check_unexpanded,
 )
 from framehall.sources.transfer import DownloadOutcome
 from framehall.sources.urls import UrlPolicy, ValidatedUrl
@@ -89,6 +90,7 @@ class Runner(Protocol):
         url: str,
         *,
         directory: Path,
+        key: str,
         stem: str,
         format_spec: str,
         max_bytes: int,
@@ -105,31 +107,14 @@ def _default_runner(proxy: EgressProxy, settings: RunnerSettings) -> Runner:
     return YtDlpRunner(proxy.url, settings, refusal=lambda: proxy.stats.last_refusal)
 
 
-def _check_executable(path: Path | None) -> Path | None:
-    if path is None:
-        return None
-    text = str(path)
-    if not path.is_absolute() or not text.isprintable() or len(text) > 4096:
-        msg = "must be an absolute path"
-        raise ValueError(msg)
-    return path
-
-
 class YouTubeConfig(ProviderConfig):
     page_size: int = Field(default=50, ge=1, le=200)
     """Entries per playlist or channel page."""
     max_height: int = Field(default=1080, ge=144, le=4320)
     """Highest video resolution to download."""
     max_file_size_mib: int = Field(default=51_200, ge=1, le=2_097_152)
-    js_runtime_path: Path | None = None
-    """deno executable for YouTube's JavaScript challenges; default: ``deno`` on ``PATH``."""
-    ffmpeg_path: Path | None = None
-    """FFmpeg for merging video and audio; default: ``ffmpeg`` on ``PATH``."""
-
-    @field_validator("js_runtime_path", "ffmpeg_path")
-    @classmethod
-    def _absolute(cls, value: Path | None) -> Path | None:
-        return _check_executable(value)
+    # The deno and FFmpeg executables come from server configuration
+    # (``ProviderContext.tools``), never from provider settings (review Y-2).
 
 
 class YouTubeProvider(Provider):
@@ -193,15 +178,14 @@ class YouTubeProvider(Provider):
         return parse_link(url) is not None
 
     def _runner_settings(self) -> RunnerSettings:
-        settings = self.settings
         cache = None
         if self.context.state_directory is not None:
             cache = self.context.state_directory / self.info.id / "cache"
-        return RunnerSettings(
-            js_runtime=settings.js_runtime_path,
-            ffmpeg=settings.ffmpeg_path,
-            cache_directory=cache,
-        )
+        tools = self.context.tools
+        return RunnerSettings(js_runtime=tools.deno, ffmpeg=tools.ffmpeg, cache_directory=cache)
+
+    def _ffmpeg(self) -> Path | None:
+        return self.context.tools.ffmpeg or _which("ffmpeg")
 
     def _proxy(self) -> EgressProxy:
         connector = self.context.egress_connector
@@ -325,9 +309,10 @@ class YouTubeProvider(Provider):
             raise DownloadNotPermittedError(decision.reason.value)
         if mapping.is_live(info):
             raise FetchError(FetchFailure.NOT_MEDIA)
+        check_unexpanded(directory)
         stem = file_stem(filename or f"{item.title} [{external_id}]")
         _refuse_existing(directory, stem)
-        ffmpeg = self.settings.ffmpeg_path or _which("ffmpeg")
+        ffmpeg = self._ffmpeg()
         cancel = threading.Event()
         async with self._proxy() as proxy:
             runner = self.runner_factory(proxy, self._runner_settings())
@@ -336,6 +321,7 @@ class YouTubeProvider(Provider):
                     runner.download,
                     video_url(external_id),
                     directory=directory,
+                    key=external_id,
                     stem=stem,
                     format_spec=self.format_spec(merge=ffmpeg is not None),
                     max_bytes=self.settings.max_file_size_mib * _MIB,
@@ -352,9 +338,8 @@ class YouTubeProvider(Provider):
     # Self-test
 
     async def self_test(self) -> list[SelfTestCheck]:
-        settings = self.settings
         checks = [_version_check()]
-        deno = settings.js_runtime_path or _which("deno")
+        deno = self.context.tools.deno or _which("deno")
         checks.append(
             SelfTestCheck(
                 "javascript_runtime",
@@ -362,7 +347,7 @@ class YouTubeProvider(Provider):
                 "deno found" if deno is not None else "deno not found; most formats will fail",
             )
         )
-        ffmpeg = settings.ffmpeg_path or _which("ffmpeg")
+        ffmpeg = self._ffmpeg()
         checks.append(
             SelfTestCheck(
                 "ffmpeg",
@@ -387,21 +372,19 @@ def _version_check() -> SelfTestCheck:
 
 
 def file_stem(name: str) -> str:
-    """A safe file name without extension, short enough for yt-dlp's suffixes.
+    """A safe file name without extension, at most 200 bytes.
 
-    yt-dlp appends format ids and ``.part`` while downloading, so the stem
-    stays well below the 255-byte limit.
+    The stem never passes through yt-dlp (review Y-1); it is only the name
+    the finished file is moved to, so ``$``, ``%`` and braces are plain text.
     """
-    safe = safe_filename(f"{name}.x", max_bytes=MAX_STEM_BYTES + 2)
-    stem = safe.removesuffix(".x") if safe.endswith(".x") else ""
-    return stem or "download"
+    return safe_filename(name, fallback="download", max_bytes=MAX_STEM_BYTES, has_extension=False)
 
 
 def _refuse_existing(directory: Path, stem: str) -> None:
-    """yt-dlp reports an existing file as already downloaded; FRAMEHALL never reuses one.
+    """FRAMEHALL never reuses or replaces a finished file ``<stem>.<ext>``.
 
-    Finished files are ``<stem>.<ext>``; partial files of an interrupted
-    download (``<stem>.f137.mp4.part``, ``<stem>.mkv.part``) are resumed.
+    Partial files of an interrupted download stay in its staging directory
+    and are resumed.
     """
     prefix = f"{stem}."
     try:
