@@ -37,6 +37,7 @@ from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from framehall.api.errors import AppError
+from framehall.config import Settings, get_settings
 from framehall.jobs.models import WAITING_STATES, Job, JobInterruption, JobState
 from framehall.jobs.service import (
     WAKE_CHANNEL,
@@ -145,8 +146,10 @@ class Worker:
         registry: JobTypeRegistry = JOB_TYPES,
         redis: Redis | None = None,
         name: str | None = None,
+        settings: Settings | None = None,
     ) -> None:
         self.config = config
+        self._settings = settings
         self.name = (name or default_worker_name())[:_WORKER_NAME_MAX]
         self._sessionmaker = sessionmaker
         self._registry = registry
@@ -269,7 +272,9 @@ class Worker:
             job_type=job_type.name,
             attempt=running.attempt,
             max_attempts=max_attempts,
+            sessions=self._sessionmaker,
             _report=lambda progress: self._report_progress(running, progress),
+            _settings=lambda: self._settings or get_settings(),
         )
         try:
             try:
@@ -591,6 +596,7 @@ async def run_worker(
     registry: JobTypeRegistry,
     redis: Redis | None,
     burst: bool = False,
+    settings: Settings | None = None,
 ) -> None:
     """Run a worker until SIGTERM or SIGINT (or, with ``burst``, until no job is ready)."""
     stop = asyncio.Event()
@@ -598,7 +604,8 @@ async def run_worker(
     for signum in (signal.SIGTERM, signal.SIGINT):
         loop.add_signal_handler(signum, stop.set)
     try:
-        await Worker(sessionmaker, config, registry=registry, redis=redis).run(stop, burst=burst)
+        worker = Worker(sessionmaker, config, registry=registry, redis=redis, settings=settings)
+        await worker.run(stop, burst=burst)
     finally:
         for signum in (signal.SIGTERM, signal.SIGINT):
             loop.remove_signal_handler(signum)

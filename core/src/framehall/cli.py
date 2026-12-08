@@ -129,6 +129,7 @@ def _worker(settings: Settings, queues_spec: str | None, *, burst: bool) -> int:
     from redis.asyncio import Redis
 
     from framehall.db.session import create_engine, create_sessionmaker
+    from framehall.events.bus import PUBLISHER, EventPublisher
     from framehall.jobs.registry import load_job_types
     from framehall.jobs.worker import WorkerConfig, run_worker
 
@@ -153,15 +154,19 @@ def _worker(settings: Settings, queues_spec: str | None, *, burst: bool) -> int:
     async def work() -> None:
         engine = create_engine(settings)
         redis = Redis.from_url(settings.redis_url.get_secret_value())
+        # Jobs announce their changes (library scans) like API requests do.
+        publisher = EventPublisher(redis)
         try:
             await run_worker(
-                create_sessionmaker(engine),
+                create_sessionmaker(engine, info={PUBLISHER: publisher}),
                 config,
                 registry=load_job_types(),
                 redis=redis,
                 burst=burst,
+                settings=settings,
             )
         finally:
+            await publisher.drain()
             await redis.aclose()
             await engine.dispose()
 

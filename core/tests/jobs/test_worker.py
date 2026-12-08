@@ -528,7 +528,15 @@ async def test_progress_is_saved_at_most_once_per_interval(
     # The last report is saved with the result.
     assert await progress() == {"current": 10, "total": 10, "message": None}
 
-    context = JobContext(uuid.uuid4(), "test.progress", 1, 1, _report=_ignore)
+    context = JobContext(
+        uuid.uuid4(),
+        "test.progress",
+        1,
+        1,
+        sessions=sessionmaker,
+        _report=_ignore,
+        _settings=_no_settings,
+    )
     with pytest.raises(ValueError, match="progress"):
         await context.report_progress(-1)
     with pytest.raises(ValueError, match="progress"):
@@ -537,6 +545,10 @@ async def test_progress_is_saved_at_most_once_per_interval(
 
 async def _ignore(progress: object) -> None:
     return None
+
+
+def _no_settings() -> Settings:
+    raise AssertionError("not used")
 
 
 async def test_heartbeats_keep_a_long_job_leased(
