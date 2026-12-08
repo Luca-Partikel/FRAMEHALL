@@ -341,7 +341,13 @@ class _Upserter:
         return item
 
     def apply_nfo(self, item: MediaItem, nfo: NfoData | None) -> None:
-        """Fill the item from an ``.nfo`` file unless an administrator edited it."""
+        """Fill the item from an ``.nfo`` file unless an administrator edited it.
+
+        Anyone who can write into a library can write an ``.nfo``, and age
+        ratings decide what a child profile may play. So an ``.nfo`` may set a
+        missing age rating or raise one, never lower it, and its ``lockdata``
+        does not lock the item: only an administrator's edit does.
+        """
         if nfo is None or item.metadata_state == MetadataState.MANUAL:
             return
         before = (item.title, item.year, item.age_rating, item.overview)
@@ -356,7 +362,9 @@ class _Upserter:
             item.release_date = nfo.release_date
         if nfo.overview:
             item.overview = nfo.overview
-        if nfo.age_rating is not None:
+        if nfo.age_rating is not None and (
+            item.age_rating is None or nfo.age_rating > item.age_rating
+        ):
             item.age_rating = nfo.age_rating
         if nfo.genres:
             item.genres = [genre[:100] for genre in nfo.genres][:50]
@@ -364,8 +372,6 @@ class _Upserter:
             item.studios = [studio[:200] for studio in nfo.studios][:50]
         if nfo.external_ids:
             item.external_ids = {**item.external_ids, **nfo.external_ids}
-        if nfo.locked:
-            item.metadata_state = MetadataState.MANUAL
         if before != (item.title, item.year, item.age_rating, item.overview):
             self.changes.updated.add(item.id)
 

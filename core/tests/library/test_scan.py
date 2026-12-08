@@ -28,6 +28,7 @@ from framehall.library.models import (
     LibraryRoot,
     MediaItem,
     MediaVersion,
+    MetadataState,
     ScanState,
 )
 from framehall.library.scan import MAX_DEPTH, run_scan, sort_title, walk_root
@@ -286,6 +287,44 @@ async def test_changes_between_scans(
     # A full scan analyses everything again.
     result, _ = await _scan(sessions, settings, library_id, full=True)
     assert result.updated == 2
+
+
+def _nfo(rating: str, *, locked: bool = False) -> bytes:
+    lock = "<lockdata>true</lockdata>" if locked else ""
+    return (
+        f"<movie><title>Alpha</title><year>2001</year><mpaa>{rating}</mpaa>{lock}</movie>"
+    ).encode()
+
+
+async def test_nfo_files_raise_age_ratings_but_never_lower_or_lock_them(
+    sessions: Sessions,
+    settings: Settings,
+    media_dir: Path,
+    sample: Callable[[str, Path], Path],
+) -> None:
+    folder = media_dir / "Filme" / "Alpha (2001)"
+    sample("h264_aac_mp4", folder / "Alpha (2001).mp4")
+    nfo = folder / "Alpha (2001).nfo"
+    nfo.write_bytes(_nfo("DE:16"))
+    library_id = await _library(sessions, LibraryKind.MOVIES, media_dir / "Filme")
+    await _scan(sessions, settings, library_id)
+
+    async def alpha() -> MediaItem:
+        [item] = await _items(sessions, library_id)
+        return item
+
+    assert (await alpha()).age_rating == 16
+
+    # Anyone with write access to the share could try to unlock a film for children.
+    nfo.write_bytes(_nfo("DE:0", locked=True))
+    await _scan(sessions, settings, library_id, full=True)
+    item = await alpha()
+    assert item.age_rating == 16
+    assert item.metadata_state == MetadataState.UNMATCHED
+
+    nfo.write_bytes(_nfo("DE:18"))
+    await _scan(sessions, settings, library_id, full=True)
+    assert (await alpha()).age_rating == 18
 
 
 async def test_an_unmounted_root_keeps_its_items(
