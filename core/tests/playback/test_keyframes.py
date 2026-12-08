@@ -7,16 +7,24 @@ import uuid
 from pathlib import Path
 
 import httpx
-from sqlalchemy import select
+from sqlalchemy import func, select, update
 
 from framehall.config import Settings
-from framehall.jobs.models import Job
+from framehall.jobs.models import Job, JobState
 from framehall.library.jobs import KEYFRAMES, KeyframesPayload, KeyframesResult
 from framehall.library.models import MediaVersion, MediaVersionKeyframes
 from framehall.media import KeyframeSource
 from framehall.playback.models import EndedReason, PlaybackSession, PlaybackState
 from tests.accounts import PASSWORD, bearer, login
-from tests.playback.conftest import Movies, Sessions, run_job, scan, select_profile, start
+from tests.playback.conftest import (
+    HEVC_PLAYER,
+    Movies,
+    Sessions,
+    run_job,
+    scan,
+    select_profile,
+    start,
+)
 
 
 async def _keyframe_jobs(sessions: Sessions) -> dict[uuid.UUID, Job]:
@@ -94,6 +102,73 @@ async def test_a_replaced_file_drops_its_keyframes(
     jobs = await _keyframe_jobs(sessions)
     assert jobs[mkv.id].idempotency_key == f"keyframes:{mkv.id}:{changed.fingerprint}"
     assert changed.fingerprint != mkv.fingerprint
+
+
+async def test_a_failed_keyframe_read_is_not_queued_again(
+    client: httpx.AsyncClient,
+    viewer: dict[str, str],
+    movies: Movies,
+    sessions: Sessions,
+    settings: Settings,
+) -> None:
+    """Security PB-3: a player following Retry-After does not queue a full read
+    of the file every few seconds once a read has failed."""
+    await select_profile(client, viewer)
+
+    async def play() -> httpx.Response:
+        return await start(
+            client,
+            viewer,
+            item_id=str(movies.hook),
+            version_id=str(movies.hook_mkv),
+            capabilities=HEVC_PLAYER,
+        )
+
+    async def reads() -> list[Job]:
+        async with sessions() as db:
+            return list(
+                await db.scalars(
+                    select(Job)
+                    .where(
+                        Job.type == KEYFRAMES.name,
+                        Job.payload["version_id"].astext == str(movies.hook_mkv),
+                    )
+                    .order_by(Job.created_at)
+                )
+            )
+
+    async def finish(state: JobState, **values: object) -> None:
+        async with sessions() as db:
+            await db.execute(
+                update(Job)
+                .where(Job.id == (await reads())[-1].id)
+                .values(state=state, finished_at=func.now(), **values)
+            )
+            await db.commit()
+
+    assert (await play()).json()["code"] == "playback_preparing"
+    assert len(await reads()) == 1
+    # A read that is still to come is waited for; a cancelled one is queued again.
+    await finish(JobState.CANCELLED)
+    assert (await play()).json()["code"] == "playback_preparing"
+    assert len(await reads()) == 2
+
+    # The read fails for good: starting again answers that and queues nothing.
+    await finish(JobState.FAILED, error={"type": "invalid_data", "message": "unreadable"})
+    for _ in range(3):
+        response = await play()
+        assert response.status_code == 422, response.text
+        assert response.json()["code"] == "keyframes_unavailable"
+    assert len(await reads()) == 2
+
+    # A normal scan leaves the unchanged file alone; scanning everything again
+    # (an administrator's full scan) queues one more read, which is waited for.
+    await scan(sessions, settings, movies.library_id)
+    assert len(await reads()) == 2
+    await scan(sessions, settings, movies.library_id, full=True)
+    assert len(await reads()) == 3
+    assert (await play()).json()["code"] == "playback_preparing"
+    assert len(await reads()) == 3
 
 
 async def test_a_password_change_ends_the_other_sign_ins_sessions(

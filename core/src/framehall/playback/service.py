@@ -30,7 +30,7 @@ from framehall.library.items import (
     set_progress,
     visible_item,
 )
-from framehall.library.keyframes import schedule_keyframes, stored_keyframes
+from framehall.library.keyframes import keyframes_failed, schedule_keyframes, stored_keyframes
 from framehall.library.models import PLAYABLE_KINDS, AnalysisState, MediaItem, MediaVersion
 from framehall.media import (
     BASELINE_CAPABILITIES,
@@ -169,6 +169,16 @@ class PlaybackPreparingError(AppError):
         )
 
 
+class KeyframesUnavailableError(AppError):
+    def __init__(self) -> None:
+        super().__init__(
+            422,
+            "keyframes_unavailable",
+            "This file cannot be streamed without converting it: its keyframes could not be "
+            "read. Replacing the file or scanning the library again tries once more.",
+        )
+
+
 @dataclass(frozen=True, slots=True)
 class StartedSession:
     session: PlaybackSession
@@ -264,6 +274,8 @@ async def _plan(
     keyframes = await stored_keyframes(db, candidate.version)
     if keyframes is None:
         # Copied video is cut at keyframes; never fall back to a silent transcode.
+        if await keyframes_failed(db, candidate.version):
+            raise KeyframesUnavailableError
         await schedule_keyframes(db, candidate.version)
         await db.commit()
         raise PlaybackPreparingError

@@ -88,14 +88,17 @@ async def run_job[P: BaseModel](
     return await job_type.call(payload, job_context(sessions, settings, job_type))
 
 
-async def scan(sessions: Sessions, settings: Settings, library_id: uuid.UUID) -> None:
+async def scan(
+    sessions: Sessions, settings: Settings, library_id: uuid.UUID, *, full: bool = False
+) -> None:
     """Run a scan job as the worker would (the library points at a real job)."""
+    payload = ScanPayload(library_id=library_id, full=full)
     async with sessions() as db:
-        job = await enqueue(db, SCAN, ScanPayload(library_id=library_id))
+        job = await enqueue(db, SCAN, payload)
         await db.commit()
     context = job_context(sessions, settings, SCAN)
     context.job_id = job.id
-    await run_scan(ScanPayload(library_id=library_id), context)
+    await run_scan(payload, context)
 
 
 @dataclass(frozen=True)
