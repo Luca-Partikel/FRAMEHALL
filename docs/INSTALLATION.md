@@ -75,7 +75,14 @@ the complete plan and asks once more before it changes anything. Then it:
 
 1. installs Docker when it is missing,
 2. prepares the data directory with `deploy/scripts/init-data-root.sh`
-   (directories with their owners, generated database and Valkey passwords),
+   (directories with their owners, generated database and Valkey passwords)
+   and creates `Downloads/` in the media directory, the one media folder
+   FRAMEHALL writes: finished downloads land there (owner uid 10001, mode
+   0750). A media directory elsewhere must already exist; on a read-only
+   share, or one that cannot give the folder to uid 10001, create
+   `Downloads/` on the share for that uid first. An existing `Downloads/`
+   that belongs to someone else stops the installation: rename it if it
+   holds your own files,
 3. writes the Compose project to `<data>/config/compose` (the files from
    `deploy/` and a `.env` from the settings),
 4. downloads the missing images (pinned by digest),
@@ -264,7 +271,8 @@ that backup are replaced; the safety backup keeps them.
 ### Repair and diagnostics
 
 `diagnose` reports the installation state, Docker, free space, the data
-directory, each container's health, readiness, the root certificate's
+directory and the media directory's `Downloads/` import root, each
+container's health, readiness, the root certificate's
 fingerprint and its short form, backups and leftovers of earlier restores; it exits with 1 when
 it finds a problem. `--output FILE`
 also writes recent container and installer logs to a new root-only file for

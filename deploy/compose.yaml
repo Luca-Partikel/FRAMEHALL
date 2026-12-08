@@ -16,6 +16,8 @@
 #   database/        PostgreSQL data                                    999
 #   media/           the user's media, read-only for Core and worker   root
 #                    (FRAMEHALL_MEDIA_ROOT puts it elsewhere, e.g. a NAS)
+#     Downloads/     import root: the downloader writes finished       10001
+#                    downloads here, everyone else reads it
 #   metadata/ transcode/ cache/ downloads/ sources/                   10001
 #                    (transcode/: written by the transcoder, read-only for Core;
 #                    downloads/ and sources/: only the downloader mounts them)
@@ -152,6 +154,11 @@ services:
   core:
     <<: *core
     command: ["serve"]
+    environment:
+      <<: *core-environment
+      # The folder finished downloads are imported into (Security IR-2): the
+      # same path here and in the downloader.
+      FRAMEHALL_SOURCES_IMPORT_ROOTS: /srv/framehall/media/Downloads
     volumes:
       - ${FRAMEHALL_DATA_ROOT}/config/core:/srv/framehall/config
       - ${FRAMEHALL_MEDIA_ROOT:-${FRAMEHALL_DATA_ROOT}/media}:/srv/framehall/media:ro
@@ -226,12 +233,16 @@ services:
     # The sources queue (Source Manager): downloads and film-list refreshes,
     # with yt-dlp and deno from the image. The only worker with internet
     # access, through its own egress network, and the only one that mounts
-    # downloads/ and sources/. No media: it never reads or writes libraries.
+    # downloads/, sources/ and, read-write, the import root media/Downloads.
+    # No other media.
     command: ["worker"]
     environment:
-      # Only what every process needs: no media roots, proxy or cookie
-      # settings (Security DL-4).
+      # What every process needs, the media roots and the import root, which
+      # it checks against them (Security IR-1, IR-2); no proxy or cookie
+      # settings (DL-4).
       <<: *base-environment
+      FRAMEHALL_MEDIA_ROOTS: /srv/framehall/media
+      FRAMEHALL_SOURCES_IMPORT_ROOTS: /srv/framehall/media/Downloads
       FRAMEHALL_WORKER_QUEUES: sources=4
     volumes:
       # One volume: a download is staged and hard-linked inside it, and its
@@ -239,6 +250,10 @@ services:
       - ${FRAMEHALL_DATA_ROOT}/downloads:/srv/framehall/downloads
       # Provider state: the film-list index and yt-dlp's cache.
       - ${FRAMEHALL_DATA_ROOT}/sources:/srv/framehall/sources
+      # The import root, the only media folder it may write, at the path Core
+      # sees it under. Downloads are staged in a hidden folder inside it, so
+      # the final rename stays on this mount.
+      - ${FRAMEHALL_MEDIA_ROOT:-${FRAMEHALL_DATA_ROOT}/media}/Downloads:/srv/framehall/media/Downloads
     depends_on:
       migrate:
         condition: service_completed_successfully

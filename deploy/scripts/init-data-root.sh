@@ -1,12 +1,15 @@
 #!/bin/sh
 # Prepare a FRAMEHALL data root for deploy/compose.yaml.
 #
-#   sudo deploy/scripts/init-data-root.sh [DATA_ROOT]     (default /srv/framehall)
+#   sudo deploy/scripts/init-data-root.sh [DATA_ROOT [MEDIA_ROOT]]
+#
+# DATA_ROOT defaults to /srv/framehall. MEDIA_ROOT is the media directory when
+# it is not DATA_ROOT/media (FRAMEHALL_MEDIA_ROOT); it must exist.
 #
 # Creates the missing directories with the owners the containers run as and
 # generates the missing secret files. It never changes, overwrites or deletes
 # anything that already exists, so it is safe to run again. The installer
-# (WP-I6) performs the same steps.
+# (WP-I6) runs it.
 set -eu
 
 CORE_UID=10001        # core/Dockerfile
@@ -15,6 +18,7 @@ VALKEY_UID=999        # valkey image user, compose.yaml runs it as 999:999
 CADDY_UID=10002       # compose.caddy.yaml runs Caddy as 10002:10002
 
 root=${1:-/srv/framehall}
+media=${2:-}
 
 fail() { printf 'init-data-root: %s\n' "$*" >&2; exit 1; }
 
@@ -23,6 +27,13 @@ case $root in
     /*) ;;
     *) fail "DATA_ROOT must be an absolute path: $root" ;;
 esac
+case $media in
+    "" | /*) ;;
+    *) fail "MEDIA_ROOT must be an absolute path: $media" ;;
+esac
+if [ -n "$media" ] && [ ! -d "$media" ]; then
+    fail "the media directory $media does not exist; mount or create it first"
+fi
 [ -r /dev/urandom ] || fail "/dev/urandom is not readable"
 
 created=0
@@ -66,10 +77,34 @@ make_dir "$root/config/caddy" root:root 0750
 make_dir "$root/config/caddy/data" "$CADDY_UID:$CADDY_UID" 0700
 make_dir "$root/config/caddy/config" "$CADDY_UID:$CADDY_UID" 0700
 make_dir "$root/database" "$POSTGRES_UID:$POSTGRES_UID" 0700
-make_dir "$root/media" root:root 0755
-for library in movies series documentaries music personal; do
-    make_dir "$root/media/$library" root:root 0755
-done
+if [ -z "$media" ]; then
+    media="$root/media"
+    make_dir "$media" root:root 0755
+    for library in movies series documentaries music personal; do
+        make_dir "$media/$library" root:root 0755
+    done
+fi
+# The import root: the one media folder the downloader writes (finished
+# downloads, Security IR-1 to IR-8). Everything else in media stays read-only.
+# A share may refuse the folder or its owner (read-only, root squashing): then
+# say what the share needs instead of failing halfway.
+imports="$media/Downloads"
+share_hint="on a network share, create it there and map it to uid $CORE_UID (NFS anonuid, SMB uid= mount option)"
+if [ ! -e "$imports" ]; then
+    mkdir "$imports" 2>/dev/null ||
+        fail "cannot create the import root $imports; $share_hint"
+    if ! chown "$CORE_UID:$CORE_UID" "$imports" 2>/dev/null ||
+        ! chmod 0750 "$imports" 2>/dev/null; then
+        rmdir "$imports"
+        fail "cannot give the import root $imports to uid $CORE_UID; $share_hint"
+    fi
+    printf 'created  %s\n' "$imports"
+    created=$((created + 1))
+fi
+[ -d "$imports" ] || fail "$imports exists and is not a directory"
+if [ "$(stat -c %u "$imports")" != "$CORE_UID" ]; then
+    fail "the import root $imports does not belong to uid $CORE_UID, so downloads cannot be imported into it; chown $CORE_UID:$CORE_UID $imports and chmod 0750 it, or rename it if it holds other files; $share_hint"
+fi
 make_dir "$root/downloads" "$CORE_UID:$CORE_UID" 0750
 for dir in metadata transcode cache sources; do
     make_dir "$root/$dir" "$CORE_UID:$CORE_UID" 0750

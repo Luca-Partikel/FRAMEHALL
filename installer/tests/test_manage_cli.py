@@ -43,6 +43,8 @@ HEALTHY = (
 def _own_files_are_known(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(backup, "KNOWN_OWNERS", backup.KNOWN_OWNERS | {os.getuid(), os.getgid()})
     monkeypatch.setattr(backup, "free_space", lambda _path: 100 * 1024**3)
+    # The import root the test data root has belongs to the user running the tests.
+    monkeypatch.setattr(diagnose, "CORE_UID", os.getuid())
 
 
 @pytest.fixture
@@ -302,6 +304,31 @@ def _diagnose(
 
 def _problems(sections: list[diagnose.Section]) -> list[str]:
     return [finding.text for section in sections for finding in section.findings if finding.problem]
+
+
+def test_the_import_root_must_exist_and_belong_to_the_core_user(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    installation = make_installation(tmp_path)
+    import_root = Path(installation.data_root, "media/Downloads")
+    state = _state(Path(installation.data_root))
+    lines = diagnose.render([diagnose._data_root(state)])
+    assert f"  [     ok] import root {import_root} (written by the downloader)" in lines
+
+    monkeypatch.setattr(diagnose, "CORE_UID", os.getuid() + 1)
+    finding = diagnose._import_root(str(import_root))
+    assert finding.problem
+    assert "downloads cannot be imported" in finding.text
+    assert (
+        finding.hint
+        == f"chown {os.getuid() + 1}:{os.getuid() + 1} {import_root} && chmod 0750 {import_root}"
+    )
+
+    import_root.rmdir()
+    finding = diagnose._import_root(str(import_root))
+    assert (finding.text, finding.problem, finding.hint) == (
+        f"the import root {import_root} is missing", True, "Run: framehall-installer repair"
+    )  # fmt: skip
 
 
 def test_a_healthy_installation_has_no_problems(tmp_path: Path) -> None:

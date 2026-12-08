@@ -45,6 +45,7 @@ def make_data_root(root: Path) -> None:
         "config/core",
         "metadata/artwork",
         "media/movies",
+        "media/Downloads",
         "downloads",
         "database",
         "cache",

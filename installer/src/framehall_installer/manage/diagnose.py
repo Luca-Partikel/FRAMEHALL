@@ -112,6 +112,10 @@ def _system(report: SystemReport, ownership: Sequence[OwnershipProblem]) -> Sect
 
 
 # Directories deploy/scripts/init-data-root.sh creates (media/ unless elsewhere).
+# In the media directory it creates the import root for finished downloads,
+# owned by the Core user (the downloader runs as it).
+IMPORT_ROOT = "Downloads"
+CORE_UID = 10001
 DATA_DIRECTORIES = (
     "config", "database", "metadata", "cache", "transcode", "downloads", "sources", "logs",
 )  # fmt: skip
@@ -140,7 +144,32 @@ def _data_root(state: InstallState) -> Section:
             "Data root",
             (Finding(f"the media directory {media} is missing", True, "Mount or create it"),),
         )
-    return Section("Data root", (Finding(f"{root} has every directory FRAMEHALL uses"),))
+    return Section(
+        "Data root",
+        (
+            Finding(f"{root} has every directory FRAMEHALL uses"),
+            _import_root(os.path.join(state.settings.effective_media_root, IMPORT_ROOT)),
+        ),
+    )
+
+
+def _import_root(path: str) -> Finding:
+    """The one media folder the downloader writes; it must belong to the Core user."""
+    try:
+        owner = os.stat(path).st_uid
+    except FileNotFoundError:
+        return Finding(
+            f"the import root {path} is missing", True, "Run: framehall-installer repair"
+        )
+    except OSError as exc:
+        return Finding(f"cannot check the import root {path}: {exc.strerror or exc}", True)
+    if owner != CORE_UID:
+        return Finding(
+            f"the import root {path} belongs to uid {owner}, so downloads cannot be imported",
+            True,
+            f"chown {CORE_UID}:{CORE_UID} {path} && chmod 0750 {path}",
+        )
+    return Finding(f"import root {path} (written by the downloader)")
 
 
 def _services(commands: Commands, compose_dir: str) -> Section:
