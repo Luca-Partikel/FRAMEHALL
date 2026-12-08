@@ -213,7 +213,9 @@ SHA-256 for every file). Media and downloads are not included: back them up
 with your usual tools. The reasons are `manual`, `before-update`,
 `before-restore`, `before-uninstall`. A backup holds the database and
 Valkey passwords and the private key of FRAMEHALL's certificate authority:
-keep every copy as safe as the server itself.
+keep every copy as safe as the server itself. If one leaks, replace the
+root certificate as [DEPLOYMENT.md](DEPLOYMENT.md#access-modes) describes
+under "If the root's key leaks".
 
 A backup is written under a hidden name and renamed when complete, so a
 listed backup is always whole. The backups directory shares a disk with the
