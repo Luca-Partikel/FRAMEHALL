@@ -6011,7 +6011,7 @@
             "type": "string",
             "pattern": "^[0-9]{4}$",
             "title": "Pin",
-            "description": "4 digits."
+            "description": "4 digits; not one digit repeated or a straight run such as 1234 (`422 weak_pin`)."
           }
         },
         "type": "object",
@@ -6904,14 +6904,14 @@
             "anyOf": [
               {
                 "type": "string",
-                "pattern": "^[0-9]{4}$"
+                "pattern": "^[0-9]{4,8}$"
               },
               {
                 "type": "null"
               }
             ],
             "title": "Pin",
-            "description": "Needed when the profile has a PIN and is not already active."
+            "description": "Needed when the profile has a PIN and is not already active. 4 digits (PINs set before PINs became exactly 4 digits may have up to 8)."
           }
         },
         "type": "object",

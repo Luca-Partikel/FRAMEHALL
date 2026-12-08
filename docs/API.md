@@ -583,16 +583,18 @@ manage.
 
 #### `PUT /api/v1/profiles/{profile_id}/pin`, `DELETE /api/v1/profiles/{profile_id}/pin`
 
-Body of `PUT`: `pin`, exactly 4 digits (`422` otherwise; apps check a PIN as
-soon as the fourth digit is in). Sets or removes the
-PIN and lifts a PIN lock; `204`. Needs a recent password entry
+Body of `PUT`: `pin`, exactly 4 digits (`422 validation_error` otherwise;
+apps check a PIN as soon as the fourth digit is in), not one digit repeated
+or a straight run such as `1234` or `9876` (`422 weak_pin`). Sets or removes
+the PIN and lifts a PIN lock; `204`. Needs a recent password entry
 (`403 reauthentication_required`). The PIN only selects a profile inside a
 signed-in session; it is not a sign-in factor.
 
 #### `POST /api/v1/profiles/{profile_id}/select`
 
-Body: `pin` when the profile has one and is not already active. Makes the
-profile the session's active profile; `200` with the profile. Only own
+Body: `pin` when the profile has one and is not already active: 4 digits,
+or up to 8 for a PIN set before PINs became exactly 4 digits (it keeps
+working until it is changed). Makes the profile the session's active profile; `200` with the profile. Only own
 profiles; CHILD accounts select only child profiles. Errors:
 `403 pin_required`, `403 invalid_pin`, `403 profile_not_allowed`,
 `423 profile_locked`, `429 rate_limited` (see rate limits).

@@ -7,8 +7,11 @@
 ## Decision
 
 - **Passwords and PINs:** Argon2id (argon2-cffi), parameters reviewed by
-  Security; rehash on login when parameters change. PINs are 4–8 digits,
-  hashed, rate-limited and locked after repeated failures.
+  Security; rehash on login when parameters change. PINs are exactly 4
+  digits (amended 2026-12-08: apps check a PIN as soon as the fourth digit is
+  in), not one digit repeated or a straight run; hashed, rate-limited and
+  locked after repeated failures. PINs set earlier with up to 8 digits keep
+  working until they are changed.
 - **First run:** no default credentials. When no SUPERADMIN exists, Core
   generates a one-time setup token and writes it to `<config>/setup-token`
   (mode 0600). The log names the file, never the token; `framehall

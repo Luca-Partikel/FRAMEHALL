@@ -9,10 +9,13 @@ from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 
+from framehall.auth.passwords import hash_password
 from framehall.config import Settings
 from framehall.profiles.pins import (
     InvalidPepperError,
     InvalidPinFormatError,
+    WeakPinError,
+    _peppered,
     check_pin_format,
     hash_pin,
     load_pepper,
@@ -22,9 +25,16 @@ from framehall.profiles.pins import (
 from tests.conftest import SettingsFactory
 
 
-@pytest.mark.parametrize("pin", ["0000", "1234", "9876"])
+@pytest.mark.parametrize("pin", ["0482", "2468", "1243", "9070", "1122"])
 def test_valid_pins(pin: str) -> None:
     assert check_pin_format(pin) == pin
+
+
+@pytest.mark.parametrize("pin", ["0000", "7777", "0123", "1234", "6789", "9876", "3210"])
+def test_weak_pins_are_refused(pin: str) -> None:
+    """PIN-4: one digit repeated, or a straight run up or down."""
+    with pytest.raises(WeakPinError):
+        check_pin_format(pin)
 
 
 @pytest.mark.parametrize(
@@ -54,6 +64,17 @@ async def test_pin_hashes_depend_on_the_pepper() -> None:
     assert not await verify_pin(other, stored, "2468")  # a database dump alone is not enough
     assert not await verify_pin(pepper, stored, "24a8")
     assert await hash_pin(pepper, "2468") != stored  # salted
+
+
+async def test_pins_set_with_more_digits_still_work() -> None:
+    """PINs had 4 to 8 digits before; one set then keeps working until it is changed."""
+    pepper = b"a" * 32
+    legacy = await hash_pin(pepper, "2468")  # stands in for a stored 6-digit PIN below
+    assert not await verify_pin(pepper, legacy, "246813")
+    six = await hash_password(_peppered(pepper, "246813"))
+    assert await verify_pin(pepper, six, "246813")
+    assert not await verify_pin(pepper, six, "2468")
+    assert not await verify_pin(pepper, six, "123456789")
 
 
 @pytest.mark.parametrize("content", ["", "\n", "abcd\n", "zz" * 32, "ab" * 31, "ab" * 33])

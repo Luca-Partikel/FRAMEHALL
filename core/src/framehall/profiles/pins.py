@@ -1,7 +1,8 @@
 """Profile PINs (AUTH_REQUIREMENTS PIN-1, PIN-2).
 
 A PIN has exactly 4 digits (apps check it as soon as the fourth digit is
-in) and only selects a profile inside a signed-in
+in), is not one digit repeated or a straight run (PIN-4), and only selects a
+profile inside a signed-in
 session; it is not an authentication factor. Because the PIN space is tiny,
 the stored value is Argon2id over HMAC-SHA256(pepper, PIN): the pepper is a
 server secret in the configuration directory (``pin-pepper``, mode 0600), not
@@ -31,9 +32,14 @@ from framehall.config import Settings
 log = structlog.get_logger(__name__)
 
 PIN_PATTERN = r"^[0-9]{4}$"
+# PINs set before they became exactly 4 digits had 4 to 8; they keep working
+# until they are changed, so selecting a profile still accepts that length.
+PIN_ENTRY_PATTERN = r"^[0-9]{4,8}$"
+_RUNS = ("0123456789", "9876543210")
 PEPPER_FILE = "pin-pepper"
 PEPPER_BYTES = 32
 _PIN = re.compile(PIN_PATTERN)
+_PIN_ENTRY = re.compile(PIN_ENTRY_PATTERN)
 
 
 class InvalidPinFormatError(AppError):
@@ -41,9 +47,19 @@ class InvalidPinFormatError(AppError):
         super().__init__(422, "invalid_pin_format", "A PIN has 4 digits.")
 
 
+class WeakPinError(AppError):
+    def __init__(self) -> None:
+        super().__init__(
+            422, "weak_pin", "Choose a PIN that is not one digit repeated or a run like 1234."
+        )
+
+
 def check_pin_format(pin: str) -> str:
+    """A new PIN: 4 digits, not one digit repeated and not a straight run (PIN-4)."""
     if not _PIN.fullmatch(pin):
         raise InvalidPinFormatError
+    if len(set(pin)) == 1 or any(pin in run for run in _RUNS):
+        raise WeakPinError
     return pin
 
 
@@ -110,6 +126,6 @@ async def hash_pin(pepper: bytes, pin: str) -> str:
 
 
 async def verify_pin(pepper: bytes, stored_hash: str, pin: str) -> bool:
-    if not _PIN.fullmatch(pin):
+    if not _PIN_ENTRY.fullmatch(pin):
         return False
     return (await verify_password(stored_hash, _peppered(pepper, pin))).valid
