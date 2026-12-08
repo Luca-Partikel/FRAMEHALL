@@ -39,14 +39,15 @@ def is_sensitive_key(key: str) -> bool:
     return any(part in lowered for part in _SENSITIVE_PARTS)
 
 
-def _redact_value(value: Any) -> Any:
+def redact_value(value: Any) -> Any:
+    """Copy of ``value`` with values under sensitive keys masked, recursively."""
     if isinstance(value, Mapping):
         return {
-            key: REDACTED if is_sensitive_key(str(key)) else _redact_value(item)
+            key: REDACTED if is_sensitive_key(str(key)) else redact_value(item)
             for key, item in value.items()
         }
     if isinstance(value, list | tuple):
-        return [_redact_value(item) for item in value]
+        return [redact_value(item) for item in value]
     return value
 
 
@@ -55,7 +56,7 @@ def redact_sensitive(_: WrappedLogger, __: str, event_dict: EventDict) -> EventD
     for key in list(event_dict):
         if key == "event":
             continue
-        event_dict[key] = REDACTED if is_sensitive_key(key) else _redact_value(event_dict[key])
+        event_dict[key] = REDACTED if is_sensitive_key(key) else redact_value(event_dict[key])
     return event_dict
 
 

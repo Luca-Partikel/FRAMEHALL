@@ -2,8 +2,16 @@
 
 Connection URLs come from ``FRAMEHALL_TEST_DATABASE_URL`` and
 ``FRAMEHALL_TEST_REDIS_URL``. The database URL must point at a role that may
-create databases: each test session creates its own throwaway database and
-drops it afterwards.
+create databases: each test session creates its own throwaway databases and
+drops them afterwards.
+
+- ``database_url``: one database per test session, migrated to the latest
+  revision. The app fixtures and ``db_session`` use it.
+- ``empty_database_url``: a new database without tables for each test that
+  asks for it (migration tests).
+- ``db_session``: an ``AsyncSession`` on the migrated database whose changes
+  are rolled back after the test; ``commit()`` inside a test only releases a
+  savepoint.
 """
 
 from __future__ import annotations
@@ -11,6 +19,7 @@ from __future__ import annotations
 import os
 import uuid
 from collections.abc import AsyncIterator, Callable
+from contextlib import asynccontextmanager
 from pathlib import Path
 
 import httpx
@@ -18,10 +27,11 @@ import pytest
 from fastapi import FastAPI
 from sqlalchemy import text
 from sqlalchemy.engine import make_url
-from sqlalchemy.ext.asyncio import create_async_engine
+from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, create_async_engine
 
 from framehall.app import create_app
 from framehall.config import Settings
+from framehall.db import migrations
 
 DEFAULT_DATABASE_URL = "postgresql+asyncpg://framehall:framehall@127.0.0.1:5432/framehall"
 DEFAULT_REDIS_URL = "redis://127.0.0.1:6379/15"
@@ -38,9 +48,9 @@ def redis_url() -> str:
     return os.environ.get("FRAMEHALL_TEST_REDIS_URL", DEFAULT_REDIS_URL)
 
 
-@pytest.fixture(scope="session")
-async def database_url() -> AsyncIterator[str]:
-    """URL of a freshly created database that exists for this test session."""
+@asynccontextmanager
+async def _throwaway_database() -> AsyncIterator[str]:
+    """Create an empty database, yield its URL and drop it afterwards."""
     admin_url = make_url(_admin_database_url())
     name = f"framehall_test_{uuid.uuid4().hex[:12]}"
     admin = create_async_engine(admin_url, isolation_level="AUTOCOMMIT")
@@ -52,6 +62,47 @@ async def database_url() -> AsyncIterator[str]:
         async with admin.connect() as connection:
             await connection.execute(text(f'DROP DATABASE IF EXISTS "{name}" WITH (FORCE)'))
         await admin.dispose()
+
+
+@pytest.fixture(scope="session")
+async def database_url() -> AsyncIterator[str]:
+    """URL of a database migrated to the latest revision, shared by the test session."""
+    async with _throwaway_database() as url:
+        await migrations.upgrade(Settings.model_validate({"database_url": url}))
+        yield url
+
+
+@pytest.fixture
+async def empty_database_url() -> AsyncIterator[str]:
+    """URL of a new database without any tables."""
+    async with _throwaway_database() as url:
+        yield url
+
+
+@pytest.fixture(scope="session")
+async def db_engine(database_url: str) -> AsyncIterator[AsyncEngine]:
+    engine = create_async_engine(database_url)
+    try:
+        yield engine
+    finally:
+        await engine.dispose()
+
+
+@pytest.fixture
+async def db_session(db_engine: AsyncEngine) -> AsyncIterator[AsyncSession]:
+    """A session inside a transaction that is rolled back after the test."""
+    async with db_engine.connect() as connection:
+        transaction = await connection.begin()
+        session = AsyncSession(
+            bind=connection,
+            expire_on_commit=False,
+            join_transaction_mode="create_savepoint",
+        )
+        try:
+            yield session
+        finally:
+            await session.close()
+            await transaction.rollback()
 
 
 @pytest.fixture

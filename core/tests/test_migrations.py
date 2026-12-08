@@ -1,21 +1,38 @@
 from __future__ import annotations
 
+import asyncio
 import os
+import re
 import subprocess
 import sys
 from pathlib import Path
+from typing import Any
 
-from sqlalchemy import text
-from sqlalchemy.ext.asyncio import create_async_engine
+import pytest
+from alembic.autogenerate import compare_metadata
+from alembic.migration import MigrationContext
+from sqlalchemy import Connection, text
+from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine, create_async_engine
 
-from framehall.config import Settings
 from framehall.db import migrations
-from framehall.db.base import Base
+from framehall.db.base import MAX_IDENTIFIER_LENGTH
+from framehall.db.ids import uuid7_timestamp_ms
+from framehall.db.registry import load_models
+from tests.conftest import SettingsFactory
+
+EXPECTED_TABLES = {"server_instance", "users", "profiles", "auth_sessions", "audit_events"}
+
+
+async def _tables(connection: AsyncConnection) -> set[str]:
+    result = await connection.execute(
+        text("SELECT tablename FROM pg_tables WHERE schemaname = 'public'")
+    )
+    return set(result.scalars())
 
 
 def test_single_migration_head() -> None:
     heads = migrations.script_heads()
-    assert len(heads) <= 1, f"multiple Alembic heads, rebase and re-point down_revision: {heads}"
+    assert len(heads) == 1, f"expected one Alembic head, rebase and re-point down_revision: {heads}"
 
 
 def test_migrations_directory_is_found() -> None:
@@ -24,31 +41,105 @@ def test_migrations_directory_is_found() -> None:
     assert (path / "versions").is_dir()
 
 
-async def test_upgrade_and_downgrade(settings: Settings) -> None:
-    await migrations.upgrade(settings)
-    engine = create_async_engine(settings.database_url.get_secret_value())
+def test_registry_loads_every_model() -> None:
+    assert set(load_models().tables) == EXPECTED_TABLES
+
+
+async def test_upgrade_downgrade_and_upgrade_again(
+    make_settings: SettingsFactory, empty_database_url: str
+) -> None:
+    settings = make_settings(database_url=empty_database_url)
+    engine = create_async_engine(empty_database_url)
     try:
+        await migrations.upgrade(settings)
         async with engine.connect() as connection:
-            assert sorted(await migrations.database_revisions(connection)) == sorted(
-                migrations.script_heads()
-            )
-            tables = set(
-                (
-                    await connection.execute(
-                        text("SELECT tablename FROM pg_tables WHERE schemaname = 'public'")
-                    )
-                ).scalars()
-            )
-            assert set(Base.metadata.tables) <= tables
+            assert await migrations.database_revisions(connection) == migrations.script_heads()
+            assert await _tables(connection) == EXPECTED_TABLES | {"alembic_version"}
             held = await connection.scalar(
                 text("SELECT count(*) FROM pg_locks WHERE locktype = 'advisory'")
             )
             assert held == 0  # the migration lock was released
+
         await migrations.downgrade(settings, "base")
         async with engine.connect() as connection:
             assert await migrations.database_revisions(connection) == []
+            assert await _tables(connection) == {"alembic_version"}
+
+        # A downgraded database can be upgraded again.
+        await migrations.upgrade(settings)
+        async with engine.connect() as connection:
+            assert await migrations.database_revisions(connection) == migrations.script_heads()
+            assert await _tables(connection) == EXPECTED_TABLES | {"alembic_version"}
     finally:
         await engine.dispose()
+
+
+def _schema_diff(connection: Connection) -> list[Any]:
+    context = MigrationContext.configure(
+        connection, opts={"compare_type": True, "compare_server_default": True}
+    )
+    return list(compare_metadata(context, load_models()))
+
+
+async def test_migrations_match_the_models(db_engine: AsyncEngine) -> None:
+    """Autogenerate finds nothing to do: the models and the migrated schema agree."""
+    async with db_engine.connect() as connection:
+        diff = await connection.run_sync(_schema_diff)
+    assert diff == []
+
+
+async def test_constraint_and_index_names_match_the_models(db_engine: AsyncEngine) -> None:
+    """Alembic does not compare check constraints, so compare every name instead."""
+    metadata = load_models()
+    expected: set[tuple[str, str]] = set()
+    for table in metadata.tables.values():
+        expected |= {(table.name, str(constraint.name)) for constraint in table.constraints}
+        expected |= {(table.name, str(index.name)) for index in table.indexes}
+
+    async with db_engine.connect() as connection:
+        constraints = await connection.execute(
+            text(
+                "SELECT c.conrelid::regclass::text, c.conname FROM pg_constraint c "
+                "JOIN pg_namespace n ON n.oid = c.connamespace "
+                "WHERE n.nspname = 'public' AND c.contype <> 'n'"
+            )
+        )
+        # Indexes that back primary key and unique constraints are listed as constraints.
+        indexes = await connection.execute(
+            text(
+                "SELECT i.tablename, i.indexname FROM pg_indexes i "
+                "WHERE i.schemaname = 'public' AND NOT EXISTS "
+                "(SELECT 1 FROM pg_constraint c WHERE c.conname = i.indexname)"
+            )
+        )
+        actual = {(table, name) for table, name in [*constraints, *indexes]}
+    actual = {(table, name) for table, name in actual if table != "alembic_version"}
+    assert actual == expected
+
+
+@pytest.mark.parametrize(
+    "name",
+    sorted(
+        [
+            str(constraint.name)
+            for table in load_models().tables.values()
+            for constraint in table.constraints
+        ]
+        + [str(index.name) for table in load_models().tables.values() for index in table.indexes]
+    ),
+)
+def test_names_follow_the_convention(name: str) -> None:
+    assert len(name) <= MAX_IDENTIFIER_LENGTH
+    assert re.fullmatch(r"(pk|fk|uq|ck|ix)_[a-z0-9_]+", name), name
+
+
+async def test_first_migration_creates_the_server_identity(db_engine: AsyncEngine) -> None:
+    async with db_engine.connect() as connection:
+        rows = (await connection.execute(text("SELECT id FROM server_instance"))).all()
+    assert len(rows) == 1
+    server_id = rows[0][0]
+    assert server_id.version == 7
+    assert uuid7_timestamp_ms(server_id) > 0
 
 
 def _cli(args: list[str], env_overrides: dict[str, str]) -> subprocess.CompletedProcess[str]:
@@ -65,15 +156,19 @@ def _cli(args: list[str], env_overrides: dict[str, str]) -> subprocess.Completed
     )
 
 
-def test_cli_migrate(settings: Settings) -> None:
-    result = _cli(
+async def test_cli_migrate(empty_database_url: str) -> None:
+    result = await asyncio.to_thread(
+        _cli,
         ["migrate"],
-        {
-            "FRAMEHALL_DATABASE_URL": settings.database_url.get_secret_value(),
-            "FRAMEHALL_LOG_FORMAT": "console",
-        },
+        {"FRAMEHALL_DATABASE_URL": empty_database_url, "FRAMEHALL_LOG_FORMAT": "console"},
     )
     assert result.returncode == 0, result.stderr
+    engine = create_async_engine(empty_database_url)
+    try:
+        async with engine.connect() as connection:
+            assert await migrations.database_revisions(connection) == migrations.script_heads()
+    finally:
+        await engine.dispose()
 
 
 def test_cli_check_config_masks_secrets() -> None:
