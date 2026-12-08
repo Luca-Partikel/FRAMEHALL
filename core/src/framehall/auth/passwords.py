@@ -31,6 +31,13 @@ from argon2 import PasswordHasher
 from argon2.exceptions import InvalidHashError, VerificationError, VerifyMismatchError
 
 from framehall.api.errors import AppError
+from framehall.auth.weak_patterns import (
+    SEQUENTIAL_SHARE,
+    SHORT_UNIT,
+    repeated_unit,
+    sequential_share,
+    strip_decoration,
+)
 from framehall.users.models import UserRole
 
 # Password policy. Long passphrases are encouraged; the upper bound only stops
@@ -45,6 +52,9 @@ _FORBIDDEN_PARTS = ("framehall",)
 _SERVER_NAME_MIN_PART = 4
 # Bundled list of common passwords (SecLists, MIT; see data/common-passwords.LICENSE).
 _COMMON_PASSWORDS_FILE = "common-passwords.txt"
+# The sequence rule also looks at the password without decoration when that
+# core is at least this long.
+_MIN_CORE_FOR_SEQUENCE = 8
 
 MAX_WAITING_HASHES = 64
 
@@ -102,9 +112,12 @@ def check_password_policy(
 ) -> None:
     """Raise ``WeakPasswordError`` (422 ``weak_password``) for a password that breaks the policy.
 
-    The policy (AUTH_REQUIREMENTS PW-3, PW-5): a minimum length by role, not a
-    common password, and not containing the username, the server name or the
-    product name. Comparisons use the NFKC-normalised, case-folded password.
+    The policy (AUTH_REQUIREMENTS PW-3, PW-5): a minimum length by role; not
+    containing the username, the server name or the product name; not a
+    common password, also not with digits, spaces or symbols around it; not a
+    short unit (or a common password) repeated; not mostly a run along the
+    alphabet, the digits or a keyboard row. Comparisons use the
+    NFKC-normalised, case-folded password.
     """
     required = minimum_length(role)
     if len(password) < required:
@@ -117,8 +130,27 @@ def check_password_policy(
     if any(part in folded for part in forbidden):
         msg = "The password must not contain the username, the server name or the product name."
         raise WeakPasswordError(msg)
-    if folded in common_passwords():
-        msg = "This password is on a list of commonly used passwords. Choose another one."
+    common = common_passwords()
+    core = strip_decoration(folded)
+    if folded in common or core in common:
+        msg = (
+            "This password is a commonly used password, possibly with digits or symbols "
+            "added. Choose another one."
+        )
+        raise WeakPasswordError(msg)
+    for candidate in {folded, core}:
+        unit = repeated_unit(candidate)
+        if unit is not None and (len(unit) <= SHORT_UNIT or strip_decoration(unit) in common):
+            msg = "This password repeats a short or common pattern. Choose another one."
+            raise WeakPasswordError(msg)
+    shares = [sequential_share(folded)]
+    if len(core) >= _MIN_CORE_FOR_SEQUENCE:
+        shares.append(sequential_share(core))
+    if max(shares) >= SEQUENTIAL_SHARE:
+        msg = (
+            "This password is mostly a sequence of letters, digits or neighbouring keys. "
+            "Choose another one."
+        )
         raise WeakPasswordError(msg)
 
 

@@ -27,6 +27,12 @@ from framehall.auth.rate_limit import (
 )
 from framehall.auth.service import RequestOrigin
 from framehall.auth.tokens import ACCESS_TOKEN_PREFIX, hash_token, new_token, tokens_equal
+from framehall.auth.weak_patterns import (
+    SEQUENTIAL_SHARE,
+    repeated_unit,
+    sequential_share,
+    strip_decoration,
+)
 from framehall.users.models import UserRole
 
 
@@ -152,6 +158,84 @@ def test_common_password_list_is_bundled() -> None:
 def test_common_passwords_are_rejected(password: str) -> None:
     with pytest.raises(WeakPasswordError, match="commonly used"):
         check_password_policy(password, username="anna", role=UserRole.USER)
+
+
+@pytest.mark.parametrize(
+    ("password", "reason"),
+    [
+        # A common password with digits and symbols around it.
+        ("Password1234!", "commonly used"),
+        ("iloveyou2024!!", "commonly used"),
+        ("qwertyuiop123", "commonly used"),
+        ("  Sunshine 2026 ", "commonly used"),
+        # A short unit, or a common password, repeated.
+        ("aaaaaaaaaaaaaaa", "repeats"),
+        ("abcabcabcabcabc", "repeats"),
+        ("passwordpassword", "repeats"),
+        ("monkey!monkey!monkey!", "repeats"),
+        # Runs along the digits, the alphabet or a keyboard row.
+        ("123456789012345", "sequence"),
+        ("qwertzuiopü1234", "sequence"),
+        ("abcdefghijklmno", "sequence"),
+        ("poiuytrewq0987", "sequence"),
+        ("2026lkjhgfdsa!", "sequence"),
+        ("mnbvcxyqwertz", "sequence"),
+    ],
+)
+def test_derived_weak_passwords_are_rejected(password: str, reason: str) -> None:
+    with pytest.raises(WeakPasswordError, match=reason):
+        check_password_policy(password, username="anna", role=UserRole.USER)
+
+
+@pytest.mark.parametrize(
+    "password",
+    [
+        "correct horse battery staple",
+        "wer weiss das schon",
+        "Kaffee mit Hafermilch, bitte!",
+        "tz7#Lq9!vR2m+Hx4",
+        "Zebra-Fahrrad-Laterne-42",
+        "my dog likes the rain 2024",
+        "Wintermantel & Regenschirm",
+    ],
+)
+def test_ordinary_passphrases_pass_the_derived_checks(password: str) -> None:
+    check_password_policy(password, username="anna", role=UserRole.SUPERADMIN)
+
+
+@pytest.mark.parametrize(
+    ("password", "core"),
+    [
+        ("Password1234!", "password"),
+        ("!!Hello, World!!", "hello, world"),
+        ("2024", ""),
+        ("plain", "plain"),
+    ],
+)
+def test_strip_decoration(password: str, core: str) -> None:
+    assert strip_decoration(password.casefold()) == core
+
+
+@pytest.mark.parametrize(
+    ("password", "unit"),
+    [
+        ("abcabcabc", "abc"),
+        ("aaaa", "a"),
+        ("abcabcab", "abc"),
+        ("abcab", None),
+        ("abcd", None),
+        ("", None),
+    ],
+)
+def test_repeated_unit(password: str, unit: str | None) -> None:
+    assert repeated_unit(password) == unit
+
+
+def test_sequential_share() -> None:
+    assert sequential_share("abcdef") == 1.0
+    assert sequential_share("qwerty") == 1.0
+    assert sequential_share("a") == 0.0
+    assert sequential_share("wer weiss das schon") < SEQUENTIAL_SHARE
 
 
 @pytest.mark.parametrize(
