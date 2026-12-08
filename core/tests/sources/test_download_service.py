@@ -21,6 +21,7 @@ from framehall.sources.downloads.service import (
     cancel_download,
     create_download,
     dispatch,
+    observe_import_root,
     pause_download,
     request_scan,
     resume_download,
@@ -28,7 +29,7 @@ from framehall.sources.downloads.service import (
 )
 from framehall.sources.downloads.storage import StorageStatus
 from framehall.sources.errors import DestinationError, DownloadExistsError, DownloadStateError
-from framehall.sources.tables import SourceDownload, target_key
+from framehall.sources.tables import SourceDownload, SourceImportRoot, target_key
 from tests.conftest import SettingsFactory
 from tests.sources.conftest import FakeResolver
 from tests.sources.download_env import FILM_URL, OTHER_URL, DownloadEnv, Sessions, make_env
@@ -369,3 +370,52 @@ async def test_import_roots_follow_the_security_rules(
     assert caught.value.reason == reason
     async with env.sessions() as db:
         assert list(await db.scalars(select(SourceDownload))) == []
+
+
+async def test_core_records_the_import_root_it_sees(env: DownloadEnv) -> None:
+    """IR-10: Core records the device and inode of the import root's real folder."""
+    await env.add_library(env.import_root)
+    await _create(env, destination=env.import_root)
+    info = env.import_root.stat()
+    async with env.sessions() as db:
+        (record,) = await db.scalars(select(SourceImportRoot))
+    assert record.path == str(env.import_root)
+    assert (int(record.device), int(record.inode)) == (info.st_dev, info.st_ino)
+
+
+async def test_an_import_root_replaced_by_a_link_is_refused(
+    make_settings: SettingsFactory, sessions: Sessions, resolver: FakeResolver, tmp_path: Path
+) -> None:
+    """IR-1 and IR-10: Docker would mount the link's target into the downloader."""
+    elsewhere = tmp_path / "media" / "Elsewhere"
+    elsewhere.mkdir(parents=True)
+    root = tmp_path / "media" / "Downloads"
+    root.symlink_to(elsewhere, target_is_directory=True)
+    env = await _import_env(make_settings, sessions, resolver, tmp_path, import_roots=[root])
+    await env.add_library(root)
+    with pytest.raises(DestinationError) as caught:
+        await _create(env, destination=root)
+    assert caught.value.reason == "unsafe_path"
+    async with env.sessions() as db:
+        assert list(await db.scalars(select(SourceImportRoot))) == []
+        assert list(await db.scalars(select(SourceDownload))) == []
+
+
+def test_core_observes_only_a_real_folder(tmp_path: Path) -> None:
+    """IR-10: what Core records must be the folder itself, never a link's target."""
+    real = tmp_path / "media" / "Downloads"
+    real.mkdir(parents=True)
+    info = real.stat()
+    assert observe_import_root(real) == (info.st_dev, info.st_ino)
+    link = tmp_path / "media" / "Linked"
+    link.symlink_to(real, target_is_directory=True)
+    inside_link = tmp_path / "Inside"
+    inside_link.symlink_to(tmp_path / "media", target_is_directory=True)
+    for path, reason in [
+        (link, "unsafe_path"),
+        (inside_link / "Downloads", "unsafe_path"),
+        (tmp_path / "media" / "missing", "unavailable"),
+    ]:
+        with pytest.raises(DestinationError) as caught:
+            observe_import_root(path)
+        assert caught.value.reason == reason

@@ -50,6 +50,9 @@ PRIVATE_MODE: Final = 0o700
 # Names the library scanner reads as artwork or metadata (IR-5).
 SIDECAR_STEMS: Final = frozenset({"poster", "folder", "fanart", "cover", "banner", "logo", "thumb"})
 _ID_CHARACTERS: Final = frozenset("0123456789abcdef-")
+
+type RootIdentity = tuple[int, int]
+"""``(st_dev, st_ino)`` of an import root as Core sees it (IR-10)."""
 _DIRECTORY_FLAGS: Final = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
 _FILE_FLAGS: Final = os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC | os.O_NONBLOCK | os.O_NOCTTY
 
@@ -114,11 +117,14 @@ def _open_child(parent_fd: int, name: str, *, create: bool, private: bool) -> in
 
 
 @contextmanager
-def open_root(root: Path) -> Iterator[int]:
+def open_root(root: Path, identity: RootIdentity | None = None) -> Iterator[int]:
     """A descriptor of the destination root, which must be a real folder.
 
     ``root`` is the path stored with the download; a link in its place, or a
-    root that no longer resolves to itself, is refused.
+    root that no longer resolves to itself, is refused. ``identity`` is the
+    device and inode Core recorded for an import root (IR-10): a mounted
+    folder that is not that one is refused with ``import_root_changed``
+    before anything is written.
     """
     if not root.is_absolute():
         raise _unsafe()
@@ -129,6 +135,10 @@ def open_root(root: Path) -> Iterator[int]:
         raise DestinationError("unavailable") from None
     fd = _open_directory(root)
     try:
+        if identity is not None:
+            info = os.fstat(fd)
+            if (info.st_dev, info.st_ino) != identity:
+                raise DestinationError("import_root_changed")
         yield fd
     finally:
         os.close(fd)
@@ -142,20 +152,22 @@ def _check_id(download_id: str) -> str:
 
 
 @contextmanager
-def _open_work(root: Path, download_id: str, *, create: bool) -> Iterator[tuple[int, int]]:
-    """Descriptors of the staging folder and the work directory, both checked."""
+def _open_work(
+    root: Path, download_id: str, *, create: bool, identity: RootIdentity | None
+) -> Iterator[tuple[int, int, int]]:
+    """Descriptors of the root, the staging folder and the work directory, all checked."""
     name = _check_id(download_id)
-    with ExitStack() as stack, open_root(root) as root_fd:
+    with ExitStack() as stack, open_root(root, identity) as root_fd:
         staging_fd = _open_child(root_fd, STAGING_FOLDER, create=create, private=True)
         stack.callback(os.close, staging_fd)
         work_fd = _open_child(staging_fd, name, create=create, private=True)
         stack.callback(os.close, work_fd)
-        yield staging_fd, work_fd
+        yield root_fd, staging_fd, work_fd
 
 
-def work_directory(root: Path, download_id: str) -> Path:
+def work_directory(root: Path, download_id: str, identity: RootIdentity | None = None) -> Path:
     """Create (or reuse) the private work directory of a download; return its path."""
-    with _open_work(root, download_id, create=True):
+    with _open_work(root, download_id, create=True, identity=identity):
         return root / STAGING_FOLDER / download_id
 
 
@@ -179,13 +191,15 @@ def _check_tree(fd: int, depth: int) -> None:
             _check_own_file(info)
 
 
-def check_work_directory(root: Path, download_id: str) -> None:
+def check_work_directory(
+    root: Path, download_id: str, identity: RootIdentity | None = None
+) -> None:
     """Before an attempt resumes: everything in the work directory is ours (DJ-1).
 
     Every file must be a regular file of this process's user with a single
     link, every folder ours; links and other file types are refused.
     """
-    with _open_work(root, download_id, create=False) as (_, work_fd):
+    with _open_work(root, download_id, create=False, identity=identity) as (_, _, work_fd):
         _check_tree(work_fd, 0)
 
 
@@ -234,7 +248,12 @@ def _candidates(stem: str, extension: str) -> Iterator[str]:
 
 
 def place(
-    root: Path, download_id: str, source: Path, target_stem: PurePosixPath, extension: str
+    root: Path,
+    download_id: str,
+    source: Path,
+    target_stem: PurePosixPath,
+    extension: str,
+    identity: RootIdentity | None = None,
 ) -> PurePosixPath:
     """Link the finished ``source`` to ``<root>/<target_stem><extension>``.
 
@@ -249,14 +268,13 @@ def place(
         raise _unsafe()
     if source.parent != root / STAGING_FOLDER / download_id:
         raise _unsafe()
-    with ExitStack() as stack, _open_work(root, download_id, create=False) as (_, work_fd):
+    work = _open_work(root, download_id, create=False, identity=identity)
+    with ExitStack() as stack, work as (root_fd, _, work_fd):
         file_fd = os.open(source.name, _FILE_FLAGS, dir_fd=work_fd)
         stack.callback(os.close, file_fd)
         opened = os.fstat(file_fd)
         _check_own_file(opened)
         os.fchmod(file_fd, FILE_MODE)
-        root_fd = _open_directory(root)
-        stack.callback(os.close, root_fd)
         folder_fd = root_fd
         for part in parts[:-1]:
             folder_fd = _open_child(folder_fd, part, create=True, private=False)
@@ -298,7 +316,9 @@ def _link(source: str, source_fd: int, target: str, target_fd: int) -> str:
     return "linked"
 
 
-def remove_work_directory(root: Path, download_id: str) -> None:
+def remove_work_directory(
+    root: Path, download_id: str, identity: RootIdentity | None = None
+) -> None:
     """Delete a download's work directory and its partial files, if any.
 
     Only a work directory that passes the ownership checks is removed, with
@@ -306,7 +326,7 @@ def remove_work_directory(root: Path, download_id: str) -> None:
     """
     name = _check_id(download_id)
     try:
-        with _open_work(root, download_id, create=False) as (staging_fd, _):
+        with _open_work(root, download_id, create=False, identity=identity) as (_, staging_fd, _):
             # rmtree with dir_fd never follows links (``rmtree.avoids_symlink_attacks``).
             shutil.rmtree(name, dir_fd=staging_fd)
     except DestinationError as error:

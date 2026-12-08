@@ -14,9 +14,11 @@ come due and for attempts whose worker died.
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
 import os
 import re
+import stat
 import uuid
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
@@ -26,6 +28,7 @@ from typing import Final
 
 import structlog
 from sqlalchemy import func, select
+from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -51,6 +54,7 @@ from framehall.sources.downloads.retry import DownloadFailure
 from framehall.sources.downloads.scheduler import SchedulePlan, plan
 from framehall.sources.downloads.storage import StorageStatus, read_storage
 from framehall.sources.downloads.templates import DEFAULT_TEMPLATE, FilenameTemplate, TemplateValues
+from framehall.sources.downloads.workdir import RootIdentity
 from framehall.sources.errors import (
     CapabilityNotSupportedError,
     DestinationError,
@@ -67,6 +71,7 @@ from framehall.sources.tables import (
     CODE_MAX_LENGTH,
     TITLE_MAX_LENGTH,
     SourceDownload,
+    SourceImportRoot,
     target_key,
 )
 from framehall.users.models import User
@@ -210,11 +215,52 @@ async def check_import_root(
     return library.id
 
 
+def observe_import_root(root: Path) -> RootIdentity:
+    """Device and inode of an import root as this process sees it (IR-10).
+
+    Meant for Core, which mounts the media root read-only and so sees a link
+    put in the import root's place, where Docker would follow it when it
+    mounts the root into the downloader. The root must be a real folder all
+    the way (no link in any component) owned by this process's user, which
+    is the downloader's user.
+    """
+    try:
+        if Path(os.path.realpath(root)) != root:
+            raise DestinationError("unsafe_path")
+        info = os.lstat(root)
+    except FileNotFoundError:
+        raise DestinationError("unavailable") from None
+    if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.geteuid():
+        raise DestinationError("unsafe_path")
+    return info.st_dev, info.st_ino
+
+
+async def record_import_root(db: AsyncSession, root: Path) -> None:
+    """Record what Core sees at an import root, for the downloader to compare (IR-10)."""
+    device, inode = await asyncio.to_thread(observe_import_root, root)
+    statement = insert(SourceImportRoot).values(path=str(root), device=device, inode=inode)
+    await db.execute(
+        statement.on_conflict_do_update(
+            index_elements=[SourceImportRoot.path],
+            set_={"device": device, "inode": inode, "recorded_at": func.now()},
+        )
+    )
+
+
+async def import_root_identity(db: AsyncSession, root: Path) -> RootIdentity:
+    """The identity Core recorded for an import root; without one nothing is imported."""
+    row = await db.get(SourceImportRoot, str(root), populate_existing=True)
+    if row is None:
+        raise DestinationError("import_root_changed")
+    return int(row.device), int(row.inode)
+
+
 async def check_destination(
     db: AsyncSession, settings: Settings, config: SourcesSettings, requested: Path | None
 ) -> Destination:
     """Check a requested destination: ``None`` is the downloads folder; anything
-    else must be a configured import root (IR-1, IR-2)."""
+    else must be a configured import root (IR-1, IR-2), whose identity is
+    recorded for the downloader (IR-10). Runs in Core, never in the downloader."""
     roots = configured_roots(settings, config)
     if requested is None:
         return Destination(root=roots[0], library_id=None)
@@ -224,6 +270,7 @@ async def check_destination(
     if root not in roots[1:]:
         raise DestinationError("not_configured")
     library_id = await check_import_root(db, settings, config, root)
+    await record_import_root(db, root)
     return Destination(root=root, library_id=library_id)
 
 

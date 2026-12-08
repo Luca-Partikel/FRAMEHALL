@@ -40,6 +40,7 @@ EXPECTED_TABLES = {
     "watchlist_entries",
     "source_providers",
     "source_downloads",
+    "source_import_roots",
 }
 
 

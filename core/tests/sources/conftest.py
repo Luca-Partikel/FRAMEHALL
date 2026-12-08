@@ -58,7 +58,10 @@ async def source_tables(db_engine: AsyncEngine) -> AsyncIterator[None]:
 async def _truncate_source_tables(db_engine: AsyncEngine) -> None:
     async with db_engine.begin() as connection:
         await connection.execute(
-            text("TRUNCATE source_downloads, source_providers, jobs, libraries CASCADE")
+            text(
+                "TRUNCATE source_downloads, source_providers, source_import_roots,"
+                " jobs, libraries CASCADE"
+            )
         )
 
 

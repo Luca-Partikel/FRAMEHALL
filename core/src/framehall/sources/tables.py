@@ -6,6 +6,9 @@
   them (``store.PostgresProviderStateStore`` refuses).
 - ``source_downloads``: downloads as users see them. The state machine is
   ``downloads.model.Download``; one ``sources.download`` job runs one attempt.
+- ``source_import_roots``: the folder Core sees at each import root, which
+  the downloader compares with its own mount before writing (security note
+  IR-10).
 
 The ``source_`` prefix keeps the names apart from the apps' offline
 downloads (``offline_downloads``).
@@ -16,6 +19,7 @@ from __future__ import annotations
 import hashlib
 import uuid
 from datetime import datetime
+from decimal import Decimal
 from typing import Any, Final
 
 from sqlalchemy import (
@@ -25,6 +29,7 @@ from sqlalchemy import (
     ForeignKey,
     Index,
     Integer,
+    Numeric,
     SmallInteger,
     String,
     Text,
@@ -190,3 +195,31 @@ class SourceDownload(UUIDPrimaryKey, Base):
     created_by_user_id: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey(User.id, ondelete="SET NULL"), index=True
     )
+
+
+class SourceImportRoot(Base):
+    """The folder Core sees at an import root (security note IR-10).
+
+    Docker follows a link in a bind mount's source when a container starts,
+    so whoever can write the media share could swap an import root for a
+    link and give the downloader another host folder at its next start.
+    Core, which mounts the media root read-only and so sees the link
+    itself, records the device and inode of the real folder whenever it
+    accepts a download into the root; the downloader compares them with its
+    own descriptor of the root before it writes anything there. Written by
+    Core only. Device and inode numbers are unsigned 64-bit values.
+    """
+
+    __tablename__ = "source_import_roots"
+    __table_args__ = (
+        CheckConstraint(
+            f"left(path, 1) = '/' AND char_length(path) <= {PATH_MAX_LENGTH}",
+            name="path_absolute",
+        ),
+        CheckConstraint("device >= 0 AND inode >= 0", name="identity"),
+    )
+
+    path: Mapped[str] = mapped_column(Text, primary_key=True)
+    device: Mapped[Decimal] = mapped_column(Numeric(20, 0))
+    inode: Mapped[Decimal] = mapped_column(Numeric(20, 0))
+    recorded_at: Mapped[datetime] = mapped_column(server_default=func.now())

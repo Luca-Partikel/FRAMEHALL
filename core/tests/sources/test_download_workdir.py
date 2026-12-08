@@ -245,3 +245,25 @@ def test_resumed_partials_must_be_ours(root: Path, tmp_path: Path) -> None:
         os.chown(workdir / "download.mp4.part", 4242, 4242)
         with pytest.raises(DestinationError, match="unsafe_path"):
             check_work_directory(root, DOWNLOAD_ID)
+
+
+def test_a_root_that_is_not_the_recorded_folder_is_not_touched(root: Path) -> None:
+    """IR-10: nothing is created, placed or removed in a different folder."""
+    info = root.stat()
+    recorded = (info.st_dev, info.st_ino)
+    other = (info.st_dev, info.st_ino + 1)
+    with pytest.raises(DestinationError, match="import_root_changed"):
+        work_directory(root, DOWNLOAD_ID, other)
+    assert list(root.iterdir()) == []
+    workdir = work_directory(root, DOWNLOAD_ID, recorded)
+    finished = workdir / "download.mp4"
+    finished.write_bytes(b"film")
+    stem = PurePosixPath("Film")
+    with pytest.raises(DestinationError, match="import_root_changed"):
+        place(root, DOWNLOAD_ID, finished, stem, ".mp4", other)
+    with pytest.raises(DestinationError, match="import_root_changed"):
+        check_work_directory(root, DOWNLOAD_ID, other)
+    with pytest.raises(DestinationError, match="import_root_changed"):
+        remove_work_directory(root, DOWNLOAD_ID, other)
+    assert finished.exists()
+    assert place(root, DOWNLOAD_ID, finished, stem, ".mp4", recorded) == PurePosixPath("Film.mp4")
