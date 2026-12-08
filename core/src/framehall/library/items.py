@@ -577,21 +577,24 @@ def _announce_progress(
     db: AsyncSession,
     principal: Principal,
     profile_id: uuid.UUID,
-    item_id: uuid.UUID,
+    item: MediaItem,
     position: float,
     completed: bool,
 ) -> None:
+    # Only the sockets where this profile is active, and only while it may
+    # still see the item (Security LIB-3): another profile of the account, a
+    # child profile above all, learns nothing about what was played.
     publish_after_commit(
         db,
         Event(
             PROGRESS_UPDATED,
             {
                 "profile_id": profile_id,
-                "item_id": item_id,
+                "item_id": item.id,
                 "position_seconds": position,
                 "completed": completed,
             },
-            Audience.for_users(principal.user_id),
+            Audience.for_profile(principal.user_id, profile_id, item.age_rating),
         ),
     )
 
@@ -647,7 +650,7 @@ async def set_progress(
     )
     result = await db.execute(statement.returning(WatchProgress.item_id))
     if result.first() is not None:
-        _announce_progress(db, principal, profile_id, item.id, body.position_seconds, completed)
+        _announce_progress(db, principal, profile_id, item, body.position_seconds, completed)
     await db.commit()
     stored = await db.get_one(WatchProgress, (profile_id, item.id), populate_existing=True)
     return stored
@@ -712,7 +715,7 @@ async def mark_watched(
             },
         )
         await db.execute(statement)
-    _announce_progress(db, principal, profile_id, item.id, 0.0, True)
+    _announce_progress(db, principal, profile_id, item, 0.0, True)
     await db.commit()
 
 
@@ -731,5 +734,5 @@ async def clear_progress(
                 WatchProgress.profile_id == profile_id, WatchProgress.item_id.in_(targets)
             )
         )
-    _announce_progress(db, principal, profile_id, item.id, 0.0, False)
+    _announce_progress(db, principal, profile_id, item, 0.0, False)
     await db.commit()

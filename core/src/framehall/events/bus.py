@@ -43,14 +43,16 @@ class Audience:
     A socket is *addressed* when it belongs to one of ``users`` or
     ``sessions``, or when ``signed_in`` is set. It then receives the event
     only if it also passes every filter: ``permission`` (its role has it and
-    no child profile is active) and ``content`` (its active profile may see
-    content rated ``age_rating``; ``None`` is unrated).
+    no child profile is active), ``profiles`` (when set, its active profile is
+    one of them) and ``content`` (its active profile may see content rated
+    ``age_rating``; ``None`` is unrated).
     """
 
     users: frozenset[uuid.UUID] = frozenset()
     sessions: frozenset[uuid.UUID] = frozenset()
     signed_in: bool = False
     permission: str | None = None
+    profiles: frozenset[uuid.UUID] = frozenset()
     content: bool = False
     age_rating: int | None = None
 
@@ -68,6 +70,19 @@ class Audience:
         return cls(signed_in=True, permission=permission)
 
     @classmethod
+    def for_profile(
+        cls, user_id: uuid.UUID, profile_id: uuid.UUID, age_rating: int | None
+    ) -> Audience:
+        """The sockets of ``user_id`` whose active profile is ``profile_id``, if that
+        profile may still see content with ``age_rating``."""
+        return cls(
+            users=frozenset({user_id}),
+            profiles=frozenset({profile_id}),
+            content=True,
+            age_rating=age_rating,
+        )
+
+    @classmethod
     def for_content(cls, age_rating: int | None) -> Audience:
         """Every signed-in socket whose active profile may see content with ``age_rating``."""
         return cls(signed_in=True, content=True, age_rating=age_rating)
@@ -78,6 +93,7 @@ class Audience:
             "sessions": sorted(str(session) for session in self.sessions),
             "signed_in": self.signed_in,
             "permission": self.permission,
+            "profiles": sorted(str(profile) for profile in self.profiles),
             "content": self.content,
             "age_rating": self.age_rating,
         }
@@ -89,6 +105,7 @@ class Audience:
             sessions=frozenset(uuid.UUID(session) for session in value.get("sessions", ())),
             signed_in=bool(value.get("signed_in", False)),
             permission=value.get("permission"),
+            profiles=frozenset(uuid.UUID(profile) for profile in value.get("profiles", ())),
             content=bool(value.get("content", False)),
             age_rating=value.get("age_rating"),
         )

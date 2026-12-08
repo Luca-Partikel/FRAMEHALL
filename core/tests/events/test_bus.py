@@ -40,6 +40,7 @@ def test_audiences_survive_the_wire() -> None:
         sessions=frozenset({uuid.uuid4(), uuid.uuid4()}),
         signed_in=True,
         permission="users.read",
+        profiles=frozenset({uuid.uuid4()}),
         content=True,
         age_rating=12,
     )
@@ -140,12 +141,13 @@ def _state(
     *,
     child_profile_active: bool = False,
     restriction: ContentRestriction | None = UNRESTRICTED,
+    profile_id: uuid.UUID | None = None,
 ) -> SocketState:
     return SocketState(
         user_id=USER,
         session_id=SESSION,
         role=role,
-        profile_id=None,
+        profile_id=profile_id,
         child_profile_active=child_profile_active,
         restriction=restriction,
     )
@@ -187,6 +189,26 @@ def test_content_audiences_follow_the_restriction() -> None:
     # No profile selected on an account that needs one: no content at all.
     assert not _state(restriction=None).visible(Audience.for_content(0))
     assert not _state(restriction=None).visible(Audience.for_content(None))
+
+
+def test_profile_audiences_reach_only_that_active_profile() -> None:
+    profile, other = uuid.uuid4(), uuid.uuid4()
+    teen = ContentRestriction(max_age_rating=12, hide_unrated=True)
+    audience = Audience.for_profile(USER, profile, 12)
+    assert _state(profile_id=profile).visible(audience)
+    assert _state(profile_id=profile, restriction=teen).visible(audience)
+    assert not _state(profile_id=other).visible(audience)
+    assert not _state(profile_id=None).visible(audience)
+    # Still only the account's sockets, and still only content the profile may see.
+    assert not _state(profile_id=profile).visible(
+        Audience(users=frozenset({uuid.uuid4()}), profiles=frozenset({profile}))
+    )
+    assert not _state(profile_id=profile, restriction=teen).visible(
+        Audience.for_profile(USER, profile, 16)
+    )
+    assert not _state(profile_id=profile, restriction=teen).visible(
+        Audience.for_profile(USER, profile, None)
+    )
 
 
 def test_full_sockets_are_marked_and_malformed_events_skipped() -> None:

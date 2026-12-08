@@ -300,7 +300,7 @@ stolen access token keeps an open socket (but no API access) until then.
 | `users.changed` | Sockets whose role has `users.read` | `user_id`, `change`: `created`, `updated` (role, disabled or password reset) or `deleted` |
 | `library.updated` | Every signed-in socket | `library_id`, `change`: `created`, `updated`, `deleted`, `scan_queued`, `scan_started`, `scan_finished` or `scan_failed` |
 | `items.changed` | Sockets whose active profile may see items of that age rating (one event per rating) | `library_id`, `item_ids` (at most 100), `change`: `added`, `updated` or `removed` |
-| `progress.updated` | The account's sockets | `profile_id`, `item_id`, `position_seconds`, `completed`. For a show, season, artist or album marked (un)watched, `item_id` is that item |
+| `progress.updated` | The account's sockets where that profile is active, if it may still see the item | `profile_id`, `item_id`, `position_seconds`, `completed`. For a show, season, artist or album marked (un)watched, `item_id` is that item |
 | `playback.session.ended` | The sockets of the sign-in session that started it | `session_id`, `reason`: `profile_changed` (another profile was selected, or the profile's limit became stricter), `replaced`, `stopped` (from another device), `expired` or `idle`. Not sent when the player stopped it itself or the sign-in ended |
 
 Sessions that end inside the host command `framehall users reset-password`

@@ -6,6 +6,7 @@ import asyncio
 import contextlib
 import json
 import uuid
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -22,6 +23,7 @@ from framehall.profiles.models import Profile
 from framehall.users.models import UserRole
 from tests.accounts import PASSWORD, UserFactory, execute
 from tests.events.conftest import LiveFactory, LiveServer, closed, receive
+from tests.library.catalogue import build
 
 pytestmark = pytest.mark.usefixtures("clean_state")
 
@@ -165,6 +167,45 @@ async def test_content_events_follow_the_active_profile(
     await _expect(websocket, "test.content", rating=12)  # unrated and 16 were held back
     await _marker(live, websocket, anna.id)
     await websocket.close()
+
+
+async def test_progress_reaches_only_the_profile_that_played(
+    live: LiveServer, create_user: UserFactory, db_engine: AsyncEngine, tmp_path: Path
+) -> None:
+    """Security LIB-3: what one profile watched stays out of the other profiles' sockets."""
+    anna = await create_user()
+    grown_up = await _add_profile(db_engine, anna.id, is_child=False, max_age_rating=None)
+    kids = await _add_profile(db_engine, anna.id, is_child=True, max_age_rating=16)
+    hook = (await build(db_engine, tmp_path)).ids["hook"]  # rated 12
+    tokens, only = {}, {}
+    for profile_id in (grown_up, kids):
+        tokens[profile_id], login = await live.sign_in()
+        only[profile_id] = Audience.for_sessions(uuid.UUID(login["session"]["id"]))
+    sockets = {}
+    for profile_id, token in tokens.items():
+        sockets[profile_id], _ = await live.socket(token)
+        response = await live.client.post(
+            f"/api/v1/profiles/{profile_id}/select", json={}, headers=live.headers(token)
+        )
+        assert response.status_code == 200, response.text
+        await _expect(sockets[profile_id], "profile.selected", profile_id=str(profile_id))
+
+    for player, other in ((grown_up, kids), (kids, grown_up)):
+        response = await live.client.put(
+            f"/api/v1/items/{hook}/progress",
+            json={"position_seconds": 60},
+            headers=live.headers(tokens[player]),
+        )
+        assert response.status_code == 200, response.text
+        await _expect(
+            sockets[player], "progress.updated", profile_id=str(player), item_id=str(hook)
+        )
+        # One bus message reaches every socket of the process at once: had the
+        # other profile's socket been sent the update, it would come before the marker.
+        await _marker(live, sockets[other], only[other])
+        await _marker(live, sockets[player], only[player])
+    for websocket in sockets.values():
+        await websocket.close()
 
 
 async def test_a_restriction_change_applies_to_open_sockets(
