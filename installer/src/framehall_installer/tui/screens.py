@@ -605,6 +605,10 @@ class ProgressScreen(InstallerScreen):
         panel = self.query_one("#result", Static)
         panel.update(result)
         panel.display = True
+        # The panel takes room from the log: keep its last lines in view once
+        # the new layout is in place.
+        log = self.query_one("#log", RichLog)
+        self.call_after_refresh(log.scroll_end, animate=False)
         self.query_one("#abort", Button).disabled = True
         close = self.query_one("#close", Button)
         close.disabled = False
