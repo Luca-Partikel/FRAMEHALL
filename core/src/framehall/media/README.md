@@ -146,7 +146,7 @@ await run_ffmpeg(command, time_limit=60)  # short jobs and tests only
 | Plan | FFmpeg |
 | --- | --- |
 | Video copy | `-c:v copy`, sample entry from the plan (`hvc1`, `avc1`); Dolby Vision keeps its configuration box (`-strict unofficial`), profile 5 as `dvh1` |
-| Video transcode | One filter chain: `bwdif` deinterlacing, `zscale` + `tonemap` (Hable) to BT.709 SDR, picture subtitles overlaid, `scale`, text subtitles rendered with libass, `fps`, then 8-bit or 10-bit 4:2:0 |
+| Video transcode | One filter chain: `bwdif` deinterlacing, `zscale` + `tonemap` (Hable) to BT.709 SDR (resizing in the first `zscale` step unless picture subtitles are drawn), picture subtitles overlaid, `scale`, text subtitles rendered with libass, `fps`, then 8-bit or 10-bit 4:2:0 |
 | Encoders | `libx264`, `libx265` (HDR10 with mastering display and light level, or HLG), `libsvtav1`, `libvpx-vp9`; target bitrate with an equal peak and a two-second buffer (SVT-AV1: target only); keyframes forced on every segment boundary, closed GOPs |
 | Audio copy | `-c:a copy`; AAC from MPEG-TS loses its ADTS headers (`aac_adtstoasc`) |
 | Audio transcode | `aac`, `libopus`, `libmp3lame`, `ac3`, `eac3`, `flac` with an explicit channel layout (Opus refuses FFmpeg's default 4.0 and the common 5.1(side) layouts), sample rate and bitrate |
@@ -658,7 +658,11 @@ through a real ASGI app, including a disconnect halfway.
   MPEG-TS recordings whose streams start late may need larger values later.
 - Software tone mapping is CPU-heavy, also when a GPU encodes, and Dolby
   Vision profile 5 (no HDR10 base layer) tone mapped this way shows wrong
-  colours. GPU decoding, scaling and tone mapping are not used yet.
+  colours. GPU decoding, scaling and tone mapping are not used yet. Measured
+  with FFmpeg 6.1.1 on 4 cores, 6 s of 2160p HDR10 HEVC take 5.5 s to 1080p
+  H.264 (peak 0.8 GiB; 11.1 s and 1.1 GiB when the frame was resized after
+  tone mapping) and 13.9 s to 2160p H.264 (1.8 GiB): a 2160p SDR transcode
+  of HDR needs more than 4 cores to keep up.
 - Hardware encoding is tested with simulated devices, a fake FFmpeg and the
   real FFmpeg failing to open a missing GPU; no test machine has a GPU. HDR10
   and HLG output from hardware encoders carries the BT.2020 colour tags but

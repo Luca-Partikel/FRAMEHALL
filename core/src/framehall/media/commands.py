@@ -525,14 +525,26 @@ def _filter_graph(
     width: int,
     height: int,
 ) -> str:
+    source_size = None
+    if video.width and video.height:
+        source_size = _rotated(video, video.width, video.height)
+    resize = (width, height) != source_size
+    picture_burn_in = burn_in is not None and not burn_in.text_based
+
     chain: list[str] = []
     if plan.deinterlace:
         chain.append("bwdif=mode=send_frame")
     if plan.tone_map:
-        chain.append(_tone_map_filter(video))
+        # Tone mapping works on float RGB: resizing in its first step makes a
+        # 2160p source to 1080p about four times cheaper. Picture subtitles
+        # are drawn on the source-size frame, so they keep the later scale.
+        tone_map_size = (width, height) if resize and not picture_burn_in else None
+        chain.append(_tone_map_filter(video, tone_map_size))
+        if tone_map_size is not None:
+            resize = False
 
     graph: list[str] = []
-    if burn_in is not None and not burn_in.text_based:
+    if burn_in is not None and picture_burn_in:
         # Picture subtitles are drawn on the source frame (their canvas is the
         # source size), horizontally centred and aligned to the bottom edge.
         graph.append(f"[0:{video.index}]{','.join(chain) or 'null'}[base]")
@@ -542,10 +554,7 @@ def _filter_graph(
     else:
         label = f"[0:{video.index}]"
 
-    source_size = None
-    if video.width and video.height:
-        source_size = _rotated(video, video.width, video.height)
-    if (width, height) != source_size:
+    if resize:
         chain.append(f"scale=w={width}:h={height}")
     if burn_in is not None and burn_in.text_based:
         chain += _text_subtitle_filters(source, analysis, burn_in, start)
@@ -556,12 +565,15 @@ def _filter_graph(
     return ";".join(graph)
 
 
-def _tone_map_filter(video: VideoStream) -> str:
+def _tone_map_filter(video: VideoStream, size: tuple[int, int] | None) -> str:
     transfer = video.color_transfer
     if transfer not in (_PQ, _HLG):
         transfer = _HLG if video.hdr_format is HdrFormat.HLG else _PQ
     input_range = "full" if video.color_range == "pc" else "tv"
-    return f"zscale=tin={transfer}:pin=bt2020:min=bt2020nc:rin={input_range}:{_TONE_MAP_TAIL}"
+    resize = f"w={size[0]}:h={size[1]}:f=spline36:" if size is not None else ""
+    return (
+        f"zscale={resize}tin={transfer}:pin=bt2020:min=bt2020nc:rin={input_range}:{_TONE_MAP_TAIL}"
+    )
 
 
 def _text_subtitle_filters(
