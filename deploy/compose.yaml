@@ -1,0 +1,161 @@
+# FRAMEHALL production stack (ADR-0003, ADR-0014). Docs: docs/DEPLOYMENT.md.
+#
+# Use together with exactly one access file, selected through COMPOSE_FILE in
+# .env (see .env.example):
+#   compose.caddy.yaml   HTTPS through FRAMEHALL-managed Caddy, Core not
+#                        published (the default, ADR-0015)
+#   compose.direct.yaml  Core published on a host port, for your own reverse
+#                        proxy or for plain HTTP as an explicit opt-in
+#
+# Host layout under FRAMEHALL_DATA_ROOT (created by scripts/init-data-root.sh),
+# with the uid that owns each directory:
+#   config/compose/  this project (compose files, .env, Caddyfile)   root
+#   config/secrets/  generated secret files, one per consumer          root
+#   config/core/     Core configuration and setup token               10001
+#   config/caddy/    Caddy certificates and state                     10002
+#   database/        PostgreSQL data                                    999
+#   media/           the user's media, read-only for Core              root
+#   metadata/ transcode/ cache/ downloads/                            10001
+#   backups/ logs/                                                     root
+#
+# Every container runs as a non-root user with a read-only root filesystem,
+# no capabilities and no-new-privileges. The Docker socket is never mounted.
+# PostgreSQL and Valkey are reachable only on the internal network.
+
+name: framehall
+
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+x-hardening: &hardening
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+
+x-core: &core
+  <<: *hardening
+  image: ${FRAMEHALL_IMAGE:?set FRAMEHALL_IMAGE in .env}
+  init: true
+  tmpfs: [/tmp]
+  environment:
+    FRAMEHALL_DATABASE_URL_FILE: /run/secrets/database_url
+    FRAMEHALL_REDIS_URL_FILE: /run/secrets/redis_url
+    FRAMEHALL_DATA_DIR: /srv/framehall
+    FRAMEHALL_CONFIG_DIR: /srv/framehall/config
+    FRAMEHALL_SERVER_NAME: ${FRAMEHALL_SERVER_NAME:-FRAMEHALL}
+    FRAMEHALL_LOG_LEVEL: ${FRAMEHALL_LOG_LEVEL:-INFO}
+    FRAMEHALL_TRUSTED_PROXIES: ${FRAMEHALL_TRUSTED_PROXIES:-}
+    # Session cookies only over HTTPS (ADR-0015). "auto" is the explicit
+    # opt-in for browser logins over plain HTTP on a local network.
+    FRAMEHALL_COOKIE_SECURE: ${FRAMEHALL_COOKIE_SECURE:-always}
+  secrets: [database_url, redis_url]
+  logging: *logging
+
+services:
+  postgres:
+    image: ${FRAMEHALL_POSTGRES_IMAGE:-docker.io/library/postgres:17@sha256:97fb53376be3e4fb1a8a61421daa69dcc3bf2fa39bda3259f5245f9a455af1a9}
+    <<: *hardening
+    # Runs as the image's postgres user from the start: init-data-root.sh
+    # gives that uid the data directory and the password file, so the
+    # entrypoint needs neither root nor capabilities.
+    user: "999:999"
+    tmpfs:
+      - /var/run/postgresql:uid=999,gid=999
+      - /tmp
+    environment:
+      POSTGRES_USER: framehall
+      POSTGRES_DB: framehall
+      POSTGRES_PASSWORD_FILE: /run/secrets/postgres_password
+    secrets: [postgres_password]
+    volumes:
+      - ${FRAMEHALL_DATA_ROOT:?set FRAMEHALL_DATA_ROOT in .env}/database:/var/lib/postgresql/data
+    shm_size: 256mb
+    stop_grace_period: 1m
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U framehall -d framehall"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 60s
+      start_interval: 2s
+    networks: [backend]
+    restart: unless-stopped
+    logging: *logging
+
+  valkey:
+    image: ${FRAMEHALL_VALKEY_IMAGE:-docker.io/valkey/valkey:8@sha256:834e588e42f3fbed0a43899ce655e5426b5315752170c8f9d80056ec6b3f0c5f}
+    <<: *hardening
+    # Runs as the image's valkey user directly; no persistence (ADR-0004:
+    # losing Valkey data loses no durable state). The password is in the
+    # config file, not on the command line.
+    user: "999:999"
+    command: ["valkey-server", "/run/secrets/valkey_conf"]
+    secrets: [valkey_conf]
+    tmpfs: [/data]
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - >-
+          REDISCLI_AUTH="$$(sed -n 's/^requirepass //p' /run/secrets/valkey_conf)"
+          valkey-cli ping | grep -q PONG
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+      start_interval: 2s
+    networks: [backend]
+    restart: unless-stopped
+    logging: *logging
+
+  migrate:
+    <<: *core
+    command: ["migrate"]
+    # One-shot: applies the migrations (under a PostgreSQL advisory lock),
+    # then exits. Core starts only after it succeeded.
+    restart: "no"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks: [backend]
+
+  core:
+    <<: *core
+    command: ["serve"]
+    volumes:
+      - ${FRAMEHALL_DATA_ROOT}/config/core:/srv/framehall/config
+      - ${FRAMEHALL_DATA_ROOT}/media:/srv/framehall/media:ro
+      - ${FRAMEHALL_DATA_ROOT}/metadata:/srv/framehall/metadata
+      - ${FRAMEHALL_DATA_ROOT}/transcode:/srv/framehall/transcode
+      - ${FRAMEHALL_DATA_ROOT}/cache:/srv/framehall/cache
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      postgres:
+        condition: service_healthy
+      valkey:
+        condition: service_healthy
+    networks: [backend, frontend]
+    restart: unless-stopped
+
+  # The worker (`framehall worker`, same image) joins this file with the job
+  # framework (WP-B5). It will mount downloads/ and media/ read-write and get
+  # GPU devices when hardware transcoding is enabled.
+
+networks:
+  backend:
+    # No published ports and no route to the outside.
+    internal: true
+  frontend: {}
+
+secrets:
+  postgres_password:
+    file: ${FRAMEHALL_DATA_ROOT}/config/secrets/postgres_password
+  database_url:
+    file: ${FRAMEHALL_DATA_ROOT}/config/secrets/database_url
+  redis_url:
+    file: ${FRAMEHALL_DATA_ROOT}/config/secrets/redis_url
+  valkey_conf:
+    file: ${FRAMEHALL_DATA_ROOT}/config/secrets/valkey.conf

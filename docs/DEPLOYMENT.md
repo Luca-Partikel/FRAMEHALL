@@ -1,11 +1,12 @@
 # Deploying FRAMEHALL
 
-> **Status: not deployable yet.** There is no release, no published container
-> image and no production Compose file. The Core image can be built from
-> source and is tested in CI (see [Core image](#core-image)). This document
-> describes the target deployment, the image and the current developer setup.
-> The Installer/DevOps workstream implements the production pieces (see
-> [TASKS.md](TASKS.md), WP-I2 to WP-I7).
+> **Status: no release yet.** There is no published container image and no
+> installer. The Core image builds from source and the production Compose
+> stack runs and is tested in CI (see [Core image](#core-image) and
+> [Production Compose](#production-compose)); it can be set up by hand. This
+> document describes the target deployment, the image, the production stack
+> and the developer setup. The Installer/DevOps workstream implements the
+> remaining pieces (see [TASKS.md](TASKS.md), WP-I5 to WP-I7).
 
 ## Target deployment
 
@@ -28,9 +29,11 @@ Decisions: [ADR-0003](adr/0003-service-topology.md) (service topology) and
   referenced by digest in released Compose files.
 - **Hardening:** non-root containers, read-only root filesystems where
   possible, dropped capabilities, no Docker socket mounts in the web tier.
-- **Network:** works on a local network without a domain. HTTPS through a
-  FRAMEHALL-managed Caddy or an existing reverse proxy is optional. Existing
-  proxy and firewall configuration is never overwritten without consent.
+- **Network:** works on a local network without a domain. HTTPS is the
+  default, also on a local network, through a FRAMEHALL-managed Caddy or an
+  existing reverse proxy; plain HTTP is an explicit opt-in
+  ([ADR-0015](adr/0015-https-by-default.md)). Existing proxy and firewall
+  configuration is never overwritten without consent.
 
 ### Storage layout
 
@@ -39,7 +42,7 @@ disks):
 
 ```
 /srv/framehall/
-├── config/       configuration, setup token, secrets files
+├── config/       Compose project, configuration, setup token, secrets, certificates
 ├── database/     PostgreSQL data
 ├── media/        movies, series, documentaries, music, personal videos
 ├── downloads/    Source Manager downloads before import
@@ -89,7 +92,8 @@ worker container that runs the transcode queue
 
 ### Run options
 
-Recommended options (the production Compose file, WP-I3, will set them):
+Recommended options ([`deploy/compose.yaml`](../deploy/compose.yaml) sets
+them):
 
 - `read_only: true` with `tmpfs: [/tmp]`
 - `cap_drop: [ALL]` and `security_opt: ["no-new-privileges:true"]`
@@ -141,6 +145,183 @@ where the Media Engine is tested against the FFmpeg version it ships with.
 `PYTHON_IMAGE` and `UV_IMAGE` at the top of the Dockerfile name a tag and a
 digest. Update both together, rebuild and run the smoke test. Releases will
 reference the published image by digest (ADR-0014).
+
+## Production Compose
+
+Status: **implemented and tested in CI; no release yet** (WP-I3). The
+installer (WP-I6) will generate the settings and run these steps; until then
+the stack can be set up by hand with an image built from source (see
+[Manual setup](#manual-setup)).
+
+| File in `deploy/` | Purpose |
+| --- | --- |
+| [`compose.yaml`](../deploy/compose.yaml) | Services, networks and secrets |
+| [`compose.caddy.yaml`](../deploy/compose.caddy.yaml) | Access mode: HTTPS through FRAMEHALL-managed Caddy (default) |
+| [`compose.direct.yaml`](../deploy/compose.direct.yaml) | Access mode: Core on a host port |
+| [`caddy/Caddyfile`](../deploy/caddy/Caddyfile) | Caddy configuration, filled in from `.env` |
+| [`.env.example`](../deploy/.env.example) | Settings template |
+| [`scripts/init-data-root.sh`](../deploy/scripts/init-data-root.sh) | Creates the data root with the right owners and generates the secrets |
+
+### Services
+
+| Service | Image | Runs as | Role |
+| --- | --- | --- | --- |
+| `postgres` | `postgres:17`, pinned by digest | uid 999 | Database in `database/`; health check `pg_isready` |
+| `valkey` | `valkey/valkey:8`, pinned by digest | uid 999 | Password required; no persistence, because Valkey holds no durable state (ADR-0004) |
+| `migrate` | Core image | uid 10001 | One-shot `framehall migrate`; Core starts only after it exited with 0 |
+| `core` | Core image (`FRAMEHALL_IMAGE`) | uid 10001 | `framehall serve`; media mounted read-only |
+| `caddy` | `caddy:2`, pinned by digest | uid 10002 | Only in the managed HTTPS mode |
+
+The worker (`framehall worker`, same image) joins with the job framework
+(WP-B5).
+
+Every container runs as a non-root user with a read-only root filesystem
+(`tmpfs` where a service needs scratch space), all capabilities dropped and
+`no-new-privileges`. PostgreSQL starts directly as its own user: the data
+directory and password file already belong to it, so its entrypoint needs no
+root. Caddy binds ports 80 and 443 inside its own network namespace through
+the `net.ipv4.ip_unprivileged_port_start` sysctl instead of a capability. No
+container mounts the Docker socket. Logs use the `json-file` driver with three
+files of 10 MB per container; services restart `unless-stopped`.
+
+PostgreSQL and Valkey are only on the `backend` network, which is `internal`
+(no published ports, no route out). Core is on `backend` and `frontend`;
+Caddy only on `frontend`.
+
+### Access modes
+
+`COMPOSE_FILE` in `.env` selects exactly one access file. Profiles cannot
+remove a published port, so each mode is its own file.
+
+**Managed HTTPS (default, `compose.yaml:compose.caddy.yaml`).** HTTPS is the
+default for every installation, including LAN-only ones
+([ADR-0015](adr/0015-https-by-default.md)). Caddy terminates HTTPS on
+`FRAMEHALL_HTTPS_PORT` (443), redirects `FRAMEHALL_HTTP_PORT` (80) to it and
+forwards to Core, which is not published.
+
+| Setting | Meaning |
+| --- | --- |
+| `FRAMEHALL_SITE_ADDRESS` | Host names and IP addresses that clients use, comma-separated, for example `framehall.lan, 192.168.1.20` |
+| `FRAMEHALL_TLS_ISSUER` | `internal` (default): certificates from Caddy's own certificate authority, for a server on a local network. `acme`: a public certificate; the site address is a domain that points to this server and ports 80 and 443 are reachable from the internet |
+| `FRAMEHALL_TLS_DEFAULT_NAME` | The certificate for clients that send no server name, which is what they do when they connect by IP address. Set it to the server's LAN address |
+
+With `internal`, the root certificate is
+`config/caddy/data/caddy/pki/authorities/local/root.crt`. Each device trusts
+it once (the installer will guide through this, WP-I6). The CA's private key
+lies next to it: treat the directory like a secret and include it in
+backups, or every device has to trust a new root after a restore. Caddy
+renews the server certificates itself.
+
+Core trusts forwarded headers in this mode (`FRAMEHALL_TRUSTED_PROXIES=*`)
+because only containers on the Compose networks can reach it, and Caddy is
+the only HTTP client among them. Caddy replaces an `X-Forwarded-For` header
+sent by a client with the client's real address, so Core logs and
+rate-limits the real client.
+
+**Direct port (`compose.yaml:compose.direct.yaml`).** Core is published on
+`FRAMEHALL_CORE_BIND:FRAMEHALL_CORE_PORT` (default `0.0.0.0:8080`). Two uses:
+
+- behind a reverse proxy you run yourself that terminates HTTPS: bind to
+  `127.0.0.1` when the proxy runs on the same host, and list the address the
+  proxy connects from in `FRAMEHALL_TRUSTED_PROXIES`;
+- plain HTTP on a local network, as an explicit opt-in (ADR-0015): set
+  `FRAMEHALL_COOKIE_SECURE=auto` as well. With the default `always`, Core
+  refuses browser logins over plain HTTP (Backend implements the setting with
+  WP-B2).
+
+### Data root and secrets
+
+`init-data-root.sh` creates the layout from [Storage layout](#storage-layout)
+with these owners:
+
+```
+/srv/framehall/
+├── config/
+│   ├── compose/   compose files, caddy/Caddyfile, .env        root     0750
+│   ├── secrets/   generated secrets, 0400, owned by the reader root     0755
+│   ├── core/      Core configuration and setup token          10001    0750
+│   └── caddy/     certificates, internal CA, Caddy state      10002    0700
+├── database/                                                   999      0700
+├── media/         movies, series, documentaries, music, personal  root  0755
+├── downloads/ metadata/ transcode/ cache/                      10001    0750
+├── backups/                                                    root     0700
+└── logs/                                                       root     0750
+```
+
+The Compose project lives in `config/compose/`, outside everything Core can
+write, so a compromised Core cannot change its own deployment.
+
+| Secret file | Read by | Content |
+| --- | --- | --- |
+| `postgres_password` | PostgreSQL (999) | Database password |
+| `database_url` | Core (10001) | `postgresql+asyncpg://framehall:<password>@postgres:5432/framehall` |
+| `valkey.conf` | Valkey (999) | `requirepass <password>`, persistence off |
+| `redis_url` | Core (10001) | `redis://:<password>@valkey:6379/0` |
+
+Each password is 256 bits from `/dev/urandom`. Secrets never appear in `.env`,
+the Compose files, environment variables or command lines; Compose mounts the
+files under `/run/secrets/`. The script only creates what is missing, never
+changes an existing file and refuses to run when only one file of a pair
+exists, because a new password would no longer match the other half. It is
+safe to run again.
+
+### Manual setup
+
+Until the installer exists, as root on a Debian host with Docker Engine and
+the Compose plugin, from a checkout of the repository:
+
+```sh
+repo=$PWD    # the checkout
+docker build --tag framehall-core:local "$repo/core"
+"$repo/deploy/scripts/init-data-root.sh" /srv/framehall
+
+cd /srv/framehall/config/compose
+cp "$repo/deploy/compose.yaml" "$repo/deploy/compose.caddy.yaml" \
+    "$repo/deploy/compose.direct.yaml" .
+mkdir -p caddy && cp "$repo/deploy/caddy/Caddyfile" caddy/
+cp "$repo/deploy/.env.example" .env
+# In .env: FRAMEHALL_IMAGE=framehall-core:local, FRAMEHALL_SITE_ADDRESS and
+# FRAMEHALL_TLS_DEFAULT_NAME (for example: framehall.lan, 192.168.1.20 and
+# 192.168.1.20).
+
+docker compose up --detach --wait
+docker compose ps
+```
+
+Run `docker compose` inside `config/compose/`: Compose reads `.env` and the
+`COMPOSE_FILE` list from the working directory. `docker compose down` stops
+and removes the containers; all data stays in the data root.
+
+### Testing the stack
+
+[`deploy/tests/compose-stack-test.sh`](../deploy/tests/compose-stack-test.sh)
+prepares a throwaway data root, installs the project into it as above and
+checks:
+
+- direct mode: the migrations run once, Core becomes healthy and every
+  readiness check is `ok`; Core, PostgreSQL and Valkey run as their own
+  non-root users with read-only root filesystems, no capabilities and
+  `no-new-privileges`; PostgreSQL and Valkey are not published; Valkey
+  refuses commands without its password;
+- a row written before `docker compose down` is still there after the next
+  `up`;
+- managed HTTPS mode: Core is not published; Caddy runs hardened as uid
+  10002; `/health/ready` answers over HTTPS with a certificate from the
+  internal CA, by IP address (no server name sent) and by host name; plain
+  HTTP redirects to HTTPS; a client's own `X-Forwarded-For` does not reach
+  Core's access log;
+- `init-data-root.sh` run again creates and changes nothing, and refuses a
+  lone half of a secret pair.
+
+```sh
+deploy/tests/compose-stack-test.sh                                # build and test
+FRAMEHALL_IMAGE=framehall-core:dev deploy/tests/compose-stack-test.sh   # test an existing image
+```
+
+It needs root or `sudo`, because the data root belongs to the container
+users. CI runs it after the image smoke test on amd64 and arm64, and checks
+the Compose files with the settings template in both access modes and the
+Caddyfile (formatting and `caddy validate` for both issuers).
 
 ## Current developer setup
 

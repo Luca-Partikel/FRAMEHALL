@@ -1,0 +1,114 @@
+#!/bin/sh
+# Prepare a FRAMEHALL data root for deploy/compose.yaml.
+#
+#   sudo deploy/scripts/init-data-root.sh [DATA_ROOT]     (default /srv/framehall)
+#
+# Creates the missing directories with the owners the containers run as and
+# generates the missing secret files. It never changes, overwrites or deletes
+# anything that already exists, so it is safe to run again. The installer
+# (WP-I6) performs the same steps.
+set -eu
+
+CORE_UID=10001        # core/Dockerfile
+POSTGRES_UID=999      # postgres image user, compose.yaml runs it as 999:999
+VALKEY_UID=999        # valkey image user, compose.yaml runs it as 999:999
+CADDY_UID=10002       # compose.caddy.yaml runs Caddy as 10002:10002
+
+root=${1:-/srv/framehall}
+
+fail() { printf 'init-data-root: %s\n' "$*" >&2; exit 1; }
+
+[ "$(id -u)" -eq 0 ] || fail "run as root (it sets owners for the container users)"
+case $root in
+    /*) ;;
+    *) fail "DATA_ROOT must be an absolute path: $root" ;;
+esac
+[ -r /dev/urandom ] || fail "/dev/urandom is not readable"
+
+created=0
+
+# make_dir PATH OWNER MODE
+make_dir() {
+    if [ -e "$1" ]; then
+        [ -d "$1" ] || fail "$1 exists and is not a directory"
+        return 0
+    fi
+    mkdir -p "$1"
+    chown "$2" "$1"
+    chmod "$3" "$1"
+    printf 'created  %s\n' "$1"
+    created=$((created + 1))
+}
+
+random_secret() {
+    od -An -N32 -tx1 /dev/urandom | tr -d ' \n'
+}
+
+# write_secret PATH OWNER CONTENT
+write_secret() {
+    if [ -e "$1" ]; then
+        printf 'kept     %s\n' "$1"
+        return 0
+    fi
+    (umask 077 && printf '%s\n' "$3" > "$1")
+    chown "$2" "$1"
+    chmod 0400 "$1"
+    printf 'created  %s\n' "$1"
+    created=$((created + 1))
+}
+
+make_dir "$root" root:root 0755
+make_dir "$root/config" root:root 0755
+make_dir "$root/config/compose" root:root 0750
+make_dir "$root/config/secrets" root:root 0755
+make_dir "$root/config/core" "$CORE_UID:$CORE_UID" 0750
+make_dir "$root/config/caddy" root:root 0750
+make_dir "$root/config/caddy/data" "$CADDY_UID:$CADDY_UID" 0700
+make_dir "$root/config/caddy/config" "$CADDY_UID:$CADDY_UID" 0700
+make_dir "$root/database" "$POSTGRES_UID:$POSTGRES_UID" 0700
+make_dir "$root/media" root:root 0755
+for library in movies series documentaries music personal; do
+    make_dir "$root/media/$library" root:root 0755
+done
+make_dir "$root/downloads" "$CORE_UID:$CORE_UID" 0750
+for dir in metadata transcode cache; do
+    make_dir "$root/$dir" "$CORE_UID:$CORE_UID" 0750
+done
+make_dir "$root/backups" root:root 0700
+make_dir "$root/logs" root:root 0750
+
+secrets="$root/config/secrets"
+# Each pair holds one password; a lone half would get a new, different one.
+# require_pair FIRST SECOND
+require_pair() {
+    if [ -e "$secrets/$1" ] && [ ! -e "$secrets/$2" ]; then
+        fail "$secrets/$1 exists without $2; restore $2 or remove both"
+    fi
+}
+require_pair postgres_password database_url
+require_pair database_url postgres_password
+require_pair valkey.conf redis_url
+require_pair redis_url valkey.conf
+
+if [ ! -e "$secrets/postgres_password" ]; then
+    password=$(random_secret)
+    write_secret "$secrets/postgres_password" "$POSTGRES_UID:$POSTGRES_UID" "$password"
+    write_secret "$secrets/database_url" "$CORE_UID:$CORE_UID" \
+        "postgresql+asyncpg://framehall:${password}@postgres:5432/framehall"
+else
+    printf 'kept     %s (and database_url)\n' "$secrets/postgres_password"
+fi
+
+if [ ! -e "$secrets/valkey.conf" ]; then
+    password=$(random_secret)
+    write_secret "$secrets/valkey.conf" "$VALKEY_UID:$VALKEY_UID" \
+        "requirepass ${password}
+save \"\"
+appendonly no"
+    write_secret "$secrets/redis_url" "$CORE_UID:$CORE_UID" "redis://:${password}@valkey:6379/0"
+else
+    printf 'kept     %s (and redis_url)\n' "$secrets/valkey.conf"
+fi
+unset password
+
+printf 'init-data-root: %s ready (%d new entries)\n' "$root" "$created"

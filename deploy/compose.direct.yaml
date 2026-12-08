@@ -1,0 +1,13 @@
+# Core published directly on a host port, without a FRAMEHALL-managed proxy.
+# Two uses:
+# - behind a reverse proxy you run yourself that terminates HTTPS: set
+#   FRAMEHALL_CORE_BIND=127.0.0.1 when the proxy runs on this host, and list
+#   the address the proxy connects from in FRAMEHALL_TRUSTED_PROXIES;
+# - plain HTTP on a local network. That is an explicit opt-in (ADR-0015):
+#   set FRAMEHALL_COOKIE_SECURE=auto as well, because Core in production
+#   refuses browser logins over plain HTTP by default.
+
+services:
+  core:
+    ports:
+      - "${FRAMEHALL_CORE_BIND:-0.0.0.0}:${FRAMEHALL_CORE_PORT:-8080}:8080"
