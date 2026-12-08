@@ -10,7 +10,8 @@
 #   3. managed Caddy mode: Core is unpublished and ready over HTTPS with a
 #      certificate from Caddy's internal CA, by host name and by IP address;
 #      plain HTTP redirects to HTTPS; a client cannot spoof its address with
-#      X-Forwarded-For;
+#      X-Forwarded-For; replacing the root as DEPLOYMENT.md describes for a
+#      leaked key gives a new root that alone verifies the server;
 #   4. init-data-root.sh run again changes nothing and refuses a lone half of
 #      a secret pair.
 #
@@ -236,6 +237,34 @@ case $access in
     *203.0.113.7*) fail "Core took the client's X-Forwarded-For as its address" ;;
     *"$caddy_ip:"*) fail "Core logged Caddy ($caddy_ip) instead of the client" ;;
 esac
+
+# The steps of DEPLOYMENT.md, "If the root's key leaks".
+log "replacing the internal root, as after a leaked key"
+caddy_data="$root/config/caddy/data/caddy"
+compose stop caddy
+$sudo rm -r "$caddy_data/pki/authorities/local" "$caddy_data/certificates/local"
+compose up --detach --wait --wait-timeout 120 --no-deps caddy
+new_ca="$root/test-root-new.crt"
+$sudo cat "$caddy_data/pki/authorities/local/root.crt" | $sudo tee "$new_ca" >/dev/null
+openssl x509 -in "$new_ca" -noout -subject -enddate -fingerprint -sha256
+if cmp -s "$ca" "$new_ca"; then
+    fail "Caddy kept the old root"
+fi
+check_ready "https://127.0.0.1:$https_port" --cacert "$new_ca"
+check_ready "https://framehall.test:$https_port" --cacert "$new_ca" \
+    --resolve "framehall.test:$https_port:127.0.0.1"
+for address in 127.0.0.1 framehall.test; do
+    status=0
+    curl --silent --max-time 10 --noproxy '*' --cacert "$ca" --output /dev/null \
+        --resolve "framehall.test:$https_port:127.0.0.1" "https://$address:$https_port/health/live" \
+        || status=$?
+    # 60: the server's certificate does not lead to a trusted root.
+    [ "$status" -eq 60 ] || fail "with the old root, $address gave curl status $status, not 60"
+done
+echo "the old root no longer verifies the server, by IP address or host name"
+served=$(curl --fail --silent --show-error --max-time 10 --noproxy '*' --cacert "$new_ca" "$root_ca_url") \
+    || fail "$root_ca_url did not answer with 200 after the new root"
+[ "$served" = "$(cat "$new_ca")" ] || fail "Caddy serves another certificate than its new root"
 
 # --- 4. init-data-root.sh is idempotent ------------------------------------------
 log "running init-data-root.sh again"

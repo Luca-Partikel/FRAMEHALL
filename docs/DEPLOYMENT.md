@@ -237,6 +237,30 @@ that the server's certificate chain leads to it, and show its fingerprint
 four). Trust it in the app only if that fingerprint matches the installer's.
 With `acme` the address answers 404.
 
+**If the root's key leaks.** The root is valid for about ten years, and its
+private key lies in `config/caddy/data/caddy/pki/authorities/local/` and in
+every backup (in `config.tar`). If a copy of the data root or of a backup
+reaches anyone else, whoever holds the key can pose as this server to every
+device that trusts the root, until you replace it. As root, with the data
+root at `/srv/framehall`:
+
+```sh
+cd /srv/framehall/config/compose
+docker compose stop caddy
+rm -r ../caddy/data/caddy/pki/authorities/local ../caddy/data/caddy/certificates/local
+docker compose up --detach --wait --no-deps caddy
+```
+
+Delete the server certificates (`certificates/local`) together with the
+authority: otherwise Caddy keeps serving its current certificate, which the
+old root signed, until it renews it. When it starts, Caddy creates a new
+root, and `framehall-installer diagnose` prints its fingerprint. Then remove
+the old root from every device that trusted it and pair each FRAMEHALL app
+again in its settings, comparing the new fingerprint. Backups made before
+still hold the old root and its key: after a restore or rollback to one of
+them, replace the root again. The copy also holds the database and the
+service passwords; these steps cover only the certificate authority.
+
 Core trusts forwarded headers in this mode from the private address ranges
 (`FRAMEHALL_TRUSTED_PROXIES=10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,fc00::/7`),
 which is where Docker takes container addresses from. Only containers on the
@@ -342,7 +366,9 @@ checks:
   10002; `/health/ready` answers over HTTPS with a certificate from the
   internal CA, by IP address (no server name sent) and by host name; plain
   HTTP redirects to HTTPS; a client's own `X-Forwarded-For` does not reach
-  Core's access log;
+  Core's access log; after the steps for a leaked root key, Caddy has a new
+  root, serves it at the download address, and the old root no longer
+  verifies the server;
 - `init-data-root.sh` run again creates and changes nothing, and refuses a
   lone half of a secret pair.
 
