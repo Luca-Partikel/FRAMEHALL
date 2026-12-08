@@ -10,8 +10,9 @@ every request with its full URL inside the message, where the masking cannot
 see it, and URLs can carry API keys or signed download tokens.
 
 Stream URLs of playback sessions carry their token in the path
-(``/api/v1/stream/{id}/{token}/...``). Every rendered line, Uvicorn's access
-log included, passes :func:`redact_stream_tokens` (Security ST-1).
+(``/api/v1/stream/{id}/{token}/...``), and search URLs carry what someone
+typed (``?q=``). Every rendered line, Uvicorn's access log included, passes
+:func:`redact_stream_tokens`, which masks both (Security ST-1, MS-2).
 """
 
 from __future__ import annotations
@@ -47,6 +48,8 @@ URL_LOGGERS = ("httpx", "httpcore")
 # The segment after the session id in a stream path, and any stream token.
 _STREAM_PATH = re.compile(r"(/stream/[^/\s?#\"']+/)[^/\s?#\"']+")
 _STREAM_TOKEN = re.compile(r"fhp_[A-Za-z0-9_-]+")
+# The search text of /search and /items (and any other ``q`` parameter).
+_SEARCH_QUERY = re.compile(r"([?&]q=)[^&\s\"'#]*")
 _MASK = "***"
 
 
@@ -86,7 +89,10 @@ def redact_sensitive(_: WrappedLogger, __: str, event_dict: EventDict) -> EventD
 
 
 def redact_stream_tokens(text: str) -> str:
-    """``text`` with the token segment of stream paths and any ``fhp_`` token masked."""
+    """``text`` with the token segment of stream paths, any ``fhp_`` token and the
+    value of every ``q`` query parameter masked."""
+    if "q=" in text:
+        text = _SEARCH_QUERY.sub(r"\g<1>" + _MASK, text)
     if "/stream/" not in text and "fhp_" not in text:
         return text
     return _STREAM_TOKEN.sub("fhp_" + _MASK, _STREAM_PATH.sub(r"\g<1>" + _MASK, text))

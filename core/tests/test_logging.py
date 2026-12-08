@@ -131,6 +131,16 @@ def test_redaction_of_paths_and_tokens() -> None:
         ),
         f"copied {STREAM_TOKEN} somewhere": "copied fhp_*** somewhere",
         "/api/v1/items/abc": "/api/v1/items/abc",
+        # What someone typed into search.
+        "/api/v1/search?q=nolan&limit=5": "/api/v1/search?q=***&limit=5",
+        "/api/v1/search?limit=5&q=der%20pate&suggest=true": (
+            "/api/v1/search?limit=5&q=***&suggest=true"
+        ),
+        '"GET /api/v1/items?kind=movie&q=geheim HTTP/1.1" 200': (
+            '"GET /api/v1/items?kind=movie&q=*** HTTP/1.1" 200'
+        ),
+        "/api/v1/items?sequel=1": "/api/v1/items?sequel=1",
+        "faq=1": "faq=1",
     }
     for text, expected in cases.items():
         assert redact_stream_tokens(text) == expected
@@ -184,6 +194,10 @@ async def test_access_log_and_app_logs_hide_stream_tokens(
             for name in ("master.m3u8", "segment_00042.m4s"):
                 url = f"http://127.0.0.1:{port}/api/v1/stream/{SESSION}/{STREAM_TOKEN}/{name}"
                 assert (await client.get(url)).status_code == 200
+            # Search text in the query string (Security MS-2).
+            url = f"http://127.0.0.1:{port}/api/v1/stream/{SESSION}/x/y"
+            response = await client.get(url, params={"q": "Geheimer Suchbegriff", "limit": 3})
+            assert response.status_code == 200
     finally:
         server.should_exit = True
         await task
@@ -196,3 +210,5 @@ async def test_access_log_and_app_logs_hide_stream_tokens(
     assert "stream_objects" in output
     assert STREAM_TOKEN not in output
     assert STREAM_TOKEN[4:20] not in output
+    assert "q=***&limit=3" in output
+    assert "Geheimer" not in output

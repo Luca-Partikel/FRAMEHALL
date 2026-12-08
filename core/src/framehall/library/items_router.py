@@ -32,7 +32,7 @@ from framehall.library.item_schemas import (
     ProgressOut,
     ProgressUpdate,
 )
-from framehall.library.models import ItemKind
+from framehall.library.models import ItemKind, PersonRole
 from framehall.library.service import list_libraries
 from framehall.profiles.restrictions import restriction_for
 
@@ -63,6 +63,19 @@ async def list_items(
     parent_id: uuid.UUID | None = None,
     genre: Annotated[str | None, Query(max_length=100)] = None,
     year: Annotated[int | None, Query(ge=1800, le=2200)] = None,
+    year_from: Annotated[
+        int | None, Query(ge=1800, le=2200, description="Released in or after this year.")
+    ] = None,
+    year_to: Annotated[
+        int | None, Query(ge=1800, le=2200, description="Released in or before this year.")
+    ] = None,
+    person_id: Annotated[
+        uuid.UUID | None,
+        Query(description="Items the person is credited in; a show also for its episodes."),
+    ] = None,
+    role: Annotated[
+        PersonRole | None, Query(description="With `person_id`: only credits in this role.")
+    ] = None,
     unwatched: bool = False,
     q: Annotated[
         str | None, Query(min_length=1, max_length=200, description="Title search.")
@@ -79,6 +92,10 @@ async def list_items(
         parent_id=parent_id,
         genre=genre,
         year=year,
+        year_from=year_from,
+        year_to=year_to,
+        person_id=person_id,
+        role=role if person_id is not None else None,
         unwatched=unwatched,
         q=q,
         sort=sort,

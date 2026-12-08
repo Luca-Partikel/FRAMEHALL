@@ -123,9 +123,10 @@ PostgreSQL advisory lock so concurrent starts do not race.
 | `FRAMEHALL_WORKER_SHUTDOWN_GRACE_SECONDS` | `30` | On SIGTERM, how long running jobs may finish before they are returned to the queue |
 | `FRAMEHALL_EVENTS_REVALIDATE_SECONDS` | `60` | How often an open event socket reads its session, role and profile again, also without an event (up to 3600) |
 | `FRAMEHALL_MEDIA_ROOTS` | `/srv/framehall/media` | Comma-separated absolute folders that libraries may use (at most 64). Library roots must lie inside one of them after resolving symbolic links. A folder that contains or lies inside FRAMEHALL's own data folders is ignored with a warning. Mount them read-only |
-| `FRAMEHALL_METADATA_PROVIDERS` | `tmdb,tvmaze` | Metadata providers asked for titles, artwork and people, in this order (comma-separated: `tmdb`, `tvmaze`); empty turns matching off. TMDB is used only with a key; TVmaze has shows only and needs none. Only the worker running the `metadata` queue contacts them |
+| `FRAMEHALL_METADATA_PROVIDERS` | `tmdb,tvmaze` | Metadata providers asked for titles, artwork and people, in this order (comma-separated: `tmdb`, `tvmaze`); empty turns matching off. TMDB is used only with a key; TVmaze has shows only and needs none. The worker running the `metadata` queue contacts them, and Core for search lookups (`FRAMEHALL_SEARCH_LOOKUPS`) |
 | `FRAMEHALL_TMDB_API_KEY_FILE` | – | File with a TMDB API key (32 hex characters) or API read access token; never logged or shown. An empty file means no key. Or `FRAMEHALL_TMDB_API_KEY` |
 | `FRAMEHALL_METADATA_LANGUAGE` | `en` | Language of titles, overviews and posters (`de` or `de-DE`) |
+| `FRAMEHALL_SEARCH_LOOKUPS` | `true` | Search looks a title it cannot find up at the first metadata provider (only the typed text is sent, only when the client asks with `suggest=true`, at most 20 per account and 30 per server a minute, cached for a day) and suggests similar titles of the library; `false` keeps searches on the server (suggestions by spelling only). Core itself contacts the provider for these lookups |
 | `FRAMEHALL_METADATA_COUNTRY` | `US` | Country whose certification becomes the age rating (`DE`: FSK) |
 
 Artwork and photos are stored under `$FRAMEHALL_DATA_DIR/metadata/artwork/`

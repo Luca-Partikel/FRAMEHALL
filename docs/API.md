@@ -815,7 +815,7 @@ Media Engine code such as `media_unreadable`).
 
 | Endpoint | Notes |
 | --- | --- |
-| `GET /api/v1/items` | Filters: `library_id`, `kind` (repeatable), `parent_id`, `genre`, `year`, `unwatched=true`, `q` (title search, 1–200 characters; `%` and `_` are literal). `sort`: `title` (default), `-added_at`, `-year`, `release_date`, `-last_played_at`. Cursor pages (`limit` up to 200) |
+| `GET /api/v1/items` | Filters: `library_id`, `kind` (repeatable), `parent_id`, `genre`, `year`, `year_from` and `year_to` (inclusive, for decade pages), `person_id` with optional `role` (`cast`, `director`, `writer`, `creator`; a show counts for credits on its episodes), `unwatched=true`, `q` (title search, 1–200 characters; `%` and `_` are literal). `sort`: `title` (default), `-added_at`, `-year`, `release_date`, `-last_played_at`. Cursor pages (`limit` up to 200) |
 | `GET /api/v1/items/{item_id}` | Detail |
 | `GET /api/v1/items/{item_id}/children` | Seasons of a show, episodes of a season, albums of an artist, tracks of an album, in order; one page |
 | `PATCH /api/v1/items/{item_id}` | `libraries.manage`: `title`, `sort_title`, `original_title`, `year`, `overview`, `age_rating`, `genres`. Sets `metadata_state` to `manual`, which scans keep. An age rating on a show applies to its seasons and episodes, on an album to its tracks, on an artist to its albums and tracks; seasons, episodes and tracks answer `422 age_rating_inherited` |
@@ -872,6 +872,80 @@ Movies and shows are matched; seasons, episodes and music answer
 answer `409 metadata_providers_disabled`. Every request is recorded in the
 audit log (`item.match_requested`, `item.metadata_refresh_requested`,
 `library.metadata_refresh_requested`).
+
+### Search
+
+One field for everything: titles, people, a year or decade, a genre, and
+suggestions when the library does not have what was typed. Everything is
+filtered by the active profile's content restriction like `GET /items`;
+accounts with a child profile get `409 profile_required` until one is
+selected. The query is never logged (it is masked in every log line,
+access log included), stored or sent anywhere but, on request, to the
+metadata provider.
+
+`GET /api/v1/search?q=nolan&limit=20&suggest=false`
+
+- `q`: 1–100 characters, trimmed (only spaces: `422 invalid_query`).
+  Titles and names are compared without case, accents or punctuation
+  (`amelie` finds `Amélie`, `spider man` finds `Spider-Man`).
+- `limit`: items per section, 1–50, default 20.
+- `suggest`: `true` allows a lookup at the metadata provider (send it when
+  the user submits or pauses, never per keystroke).
+
+```json
+{
+  "q": "nolan",
+  "items": [ItemSummary],
+  "people": [
+    {"id": "01c1...", "name": "Christopher Nolan", "image": "/api/v1/people/01c1.../image?v=1",
+     "known_for": "director", "item_count": 7, "items": [ItemSummary]}
+  ],
+  "year": {"from": 1990, "to": 1999, "items": [ItemSummary]},
+  "genre": {"name": "Crime", "items": [ItemSummary]},
+  "suggestions": {
+    "looked_up": {"title": "Inception", "year": 2010, "kind": "movie", "provider": "tmdb"},
+    "items": [{"item": ItemSummary, "because": [{"kind": "person", "role": "director", "name": "Christopher Nolan"}]}]
+  }
+}
+```
+
+- `items`: movies, shows and videos whose title or original title contains
+  the query; the exact title first, then titles starting with it, then a
+  word starting with it, then the rest (by sort title). Episodes only when
+  their title is the query exactly (at most 5), each after its show.
+- `people`: up to 5 people whose name contains the query, best match
+  first, then those with more items. `item_count` counts the movies, shows
+  and videos the profile may see (a credit on an episode counts for its
+  show); `items` holds up to 12 of them, newest first. `known_for` is the
+  role with the most items.
+- `year`: when the query is a year (`1999`), a range (`1990-1995`) or a
+  decade (`1990s`, `90s`, `90er`, `1990er`); the items of those years,
+  newest first. `null` otherwise or when there are none.
+- `genre`: when the query names a genre of the library, in any spelling or
+  in English, German or French (`Krimi`, `Crime`, `Policier`). `name` is
+  the library's spelling when it matched exactly, else the genre in
+  `FRAMEHALL_METADATA_LANGUAGE`. Newest first.
+- `suggestions`: only when fewer than 3 `items` matched, else `null`.
+  - With `suggest=true` and lookups on (`FRAMEHALL_SEARCH_LOOKUPS`, a usable
+    metadata provider), the server looks the query up at the first provider
+    (only the query is sent; queries under 3 letters never), at most 20
+    lookups per account and 30 per server a minute, with a 2 s timeout;
+    answers, also "nothing found", are cached for a day. `looked_up` is the
+    title found; `items` are up to 12 movies and shows of the library like
+    it, best first, each with up to 2 reasons: `same_title` (the same entry
+    under another name, always first), `person` (`role`, `name`), `genre`
+    (`name` in the server's language), `keyword`, `year`.
+  - A profile with an age limit gets a looked-up title only when its
+    certification fits the limit; a title without one does not.
+  - Otherwise, or when the lookup is limited, slow, failing or finds
+    nothing: `looked_up` is `null` and `items` are titles spelled like the
+    query (trigram similarity, also of a word in a longer title), each with
+    `because: [{"kind": "spelling"}]`. Never `429`.
+  - Clients ignore reason kinds they do not know.
+
+| Endpoint | Notes |
+| --- | --- |
+| `GET /api/v1/people/{person_id}` | `{"id", "name", "image", "known_for", "items": [{"item": ItemSummary, "roles": ["director", "writer"], "character": null}]}`: every movie, show and video the profile may see that credits the person (shows also for their episodes), newest first. `character` for cast. None the profile may see, or no such person: `404 person_not_found` |
 
 ### Watchlist
 
