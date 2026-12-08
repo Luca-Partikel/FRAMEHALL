@@ -3,8 +3,9 @@
 Provider responses are decoded JSON of unknown shape. These helpers return a
 value only when it has the expected type and range, so a provider that
 changes its format, or a hostile response, yields missing fields instead of
-exceptions or wrong types. Text is trimmed and length-limited; URLs are built
-only from checked parts.
+exceptions or wrong types. Text is trimmed and length-limited, without control
+characters or direction overrides (:func:`framehall.metadata.text.strip_unsafe`);
+URLs are built only from checked parts.
 """
 
 from __future__ import annotations
@@ -15,6 +16,7 @@ from datetime import date
 from typing import Any, Final
 
 from framehall.metadata.models import MAX_OVERVIEW_LENGTH, MAX_TITLE_LENGTH
+from framehall.metadata.text import strip_unsafe
 
 MAX_ITEMS: Final = 200
 _TAG: Final = re.compile(r"<[^<>]{0,300}>")
@@ -39,7 +41,7 @@ def text(source: dict[str, Any], key: str, limit: int = MAX_TITLE_LENGTH) -> str
     value = source.get(key)
     if not isinstance(value, str):
         return None
-    cleaned = " ".join(value.split())
+    cleaned = " ".join(strip_unsafe(value[: limit * 4]).split())
     return cleaned[:limit] or None
 
 
@@ -52,7 +54,7 @@ def long_text(source: dict[str, Any], key: str, limit: int = MAX_OVERVIEW_LENGTH
 
 
 def _normalise_lines(value: str, limit: int) -> str | None:
-    lines = [" ".join(line.split()) for line in value.strip().splitlines()]
+    lines = [" ".join(line.split()) for line in strip_unsafe(value).strip().splitlines()]
     paragraphs: list[str] = []
     for line in lines:
         if line or (paragraphs and paragraphs[-1]):

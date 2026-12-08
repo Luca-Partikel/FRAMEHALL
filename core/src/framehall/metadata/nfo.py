@@ -28,6 +28,7 @@ from typing import Final, Literal
 
 from framehall.metadata.ids import clean_external_ids
 from framehall.metadata.ratings import age_from_certification
+from framehall.metadata.text import strip_unsafe
 
 MAX_NFO_BYTES: Final = 512 * 1024
 MAX_PEOPLE: Final = 100
@@ -204,6 +205,7 @@ def _clean_text(
 ) -> str | None:
     if value is None:
         return None
+    value = strip_unsafe(value)
     if multiline:
         lines = [" ".join(line.split()) for line in value.strip().splitlines()]
         cleaned = "\n".join(lines).strip()

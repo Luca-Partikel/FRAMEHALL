@@ -15,13 +15,13 @@ MIN_YEAR: Final = 1870
 MAX_YEAR: Final = 2100
 _MAX_QUERY: Final = 200
 
-_YEAR: Final = re.compile(r"(\d{4})")
-_RANGE: Final = re.compile(r"(\d{4})\s*(?:-|\u2013|bis|to)\s*(\d{4})")
+_YEAR: Final = re.compile(r"([0-9]{4})")
+_RANGE: Final = re.compile(r"([0-9]{4})\s*(?:-|\u2013|bis|to)\s*([0-9]{4})")
 # 1990s, 1990's, 1990er, 1990er Jahre, 90s, '90s, 90er, années 90
 _DECADE: Final = re.compile(
-    r"(?:années\s+|annees\s+)?'?(\d{2}|\d{4})(?:'?s|er(?:\s+jahre)?)?",
+    r"(?:années\s+|annees\s+)?'?([0-9]{2}|[0-9]{4})(?:'?s|er(?:\s+jahre)?)?",
 )
-_TITLE_YEAR: Final = re.compile(r"^(?P<title>.+?)[\s.]*[(\[]?(?P<year>\d{4})[)\]]?$")
+_TITLE_YEAR: Final = re.compile(r"^(?P<title>.+?)[\s.]*[(\[]?(?P<year>[0-9]{4})[)\]]?$")
 
 
 def _plausible(year: int) -> bool:
