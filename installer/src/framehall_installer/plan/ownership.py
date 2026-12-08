@@ -13,7 +13,8 @@ a privileged container. So, before it changes anything:
 - the bundle's files and every directory above them must belong to root or to
   the administrator who started the installer with sudo (``SUDO_UID``), and
   must not be writable by others. Group write is accepted only for that
-  administrator's own group (``SUDO_GID``, a private group under umask 002).
+  administrator's own private group (``SUDO_GID`` under umask 002): no other
+  account is a member of it or has it as its primary group.
 
 Both the path as typed and the path after resolving symbolic links are
 checked. A symbolic link itself is not judged: the directory that holds it
@@ -22,8 +23,10 @@ is, and so is its target.
 
 from __future__ import annotations
 
+import grp
 import os
 import posixpath
+import pwd
 import stat
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
@@ -180,6 +183,18 @@ def data_root_problems(
     return tuple(problems)
 
 
+def group_is_private(gid: int, uid: int) -> bool:
+    """True if no account but ``uid`` belongs to group ``gid``."""
+    try:
+        group = grp.getgrgid(gid)
+        owner = pwd.getpwuid(uid).pw_name
+    except KeyError:
+        return False
+    if any(member != owner for member in group.gr_mem):
+        return False
+    return all(entry.pw_uid == uid for entry in pwd.getpwall() if entry.pw_gid == gid)
+
+
 def invoking_ids(environ: Mapping[str, str]) -> tuple[int | None, int | None]:
     """uid and gid of the administrator who ran the installer with sudo."""
 
@@ -196,11 +211,16 @@ def bundle_problems(
     environ: Mapping[str, str] | None = None,
     lstat: Stat = os.lstat,
     realpath: RealPath = os.path.realpath,
+    private_group: Callable[[int, int], bool] = group_is_private,
 ) -> tuple[OwnershipProblem, ...]:
     """Problems that would let someone else change the files root reads and runs."""
     uid, gid = invoking_ids(os.environ if environ is None else environ)
     owners = frozenset({0} if uid is None else {0, uid})
-    groups = frozenset() if gid is None else frozenset({gid})
+    groups = (
+        frozenset({gid})
+        if uid is not None and gid is not None and private_group(gid, uid)
+        else frozenset()
+    )
     problems: list[OwnershipProblem] = []
     reported: set[str] = set()
     for name in BUNDLE_FILES:
