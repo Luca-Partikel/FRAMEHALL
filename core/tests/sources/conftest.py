@@ -2,9 +2,13 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import AsyncIterator, Mapping, Sequence
 
 import pytest
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
+
+from framehall.db.session import create_sessionmaker
 
 
 class FakeResolver:
@@ -38,3 +42,26 @@ def resolver() -> FakeResolver:
             "garbage.example.com": ["not-an-address"],
         }
     )
+
+
+# Database fixtures for the download manager (real PostgreSQL, see tests/conftest.py).
+
+
+@pytest.fixture
+async def source_tables(db_engine: AsyncEngine) -> AsyncIterator[None]:
+    """Empty source, job and library tables before and after the test."""
+    await _truncate_source_tables(db_engine)
+    yield
+    await _truncate_source_tables(db_engine)
+
+
+async def _truncate_source_tables(db_engine: AsyncEngine) -> None:
+    async with db_engine.begin() as connection:
+        await connection.execute(
+            text("TRUNCATE source_downloads, source_providers, jobs, libraries CASCADE")
+        )
+
+
+@pytest.fixture
+def sessions(db_engine: AsyncEngine, source_tables: None) -> async_sessionmaker[AsyncSession]:
+    return create_sessionmaker(db_engine)

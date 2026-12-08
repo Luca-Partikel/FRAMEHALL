@@ -96,12 +96,14 @@ def _only_port_differs(provider: Provider, raw_url: str) -> bool:
 @dataclass(frozen=True, slots=True)
 class ProviderState:
     """Persisted state of one provider. ``config`` holds plain values,
-    including secrets, so stores must protect it at rest."""
+    including secrets, so stores must protect it at rest. ``has_secrets``
+    says whether it holds any: a store that cannot protect them refuses."""
 
     provider_id: str
     enabled: bool
     config: Mapping[str, Any] | None
     updated_at: datetime
+    has_secrets: bool = False
 
 
 class ProviderStateStore(Protocol):
@@ -282,32 +284,41 @@ class ProviderRegistry:
         except ValidationError as error:
             raise ProviderConfigError.from_validation_error(entry.info.id, error) from None
 
-    async def _persist(self, entry: _Entry) -> None:
+    async def _persist(
+        self, entry: _Entry, *, enabled: bool, config: ProviderConfig | None
+    ) -> None:
+        """Save the state the provider is about to get. Callers change the
+        entry only after this succeeds, so a refused save changes nothing."""
         await self._store.save(
             ProviderState(
                 provider_id=entry.info.id,
-                enabled=entry.enabled,
-                config=None if entry.config is None else _plain_values(entry.config),
+                enabled=enabled,
+                config=None if config is None else _plain_values(config),
                 updated_at=self._clock(),
+                has_secrets=config is not None
+                and any(
+                    getattr(config, name) is not None
+                    for name in _secret_fields(entry.info.config_model)
+                ),
             )
         )
 
     async def enable(self, provider_id: str) -> ProviderStatus:
         async with self._lock:
             entry = self._entry(provider_id)
-            config = self._effective_config(entry)
+            instance = entry.cls(self._effective_config(entry), self._context)
+            await self._persist(entry, enabled=True, config=entry.config)
             entry.enabled = True
-            entry.instance = entry.cls(config, self._context)
-            await self._persist(entry)
+            entry.instance = instance
         log.info("source_provider_enabled", provider=provider_id)
         return self.status(provider_id)
 
     async def disable(self, provider_id: str) -> ProviderStatus:
         async with self._lock:
             entry = self._entry(provider_id)
+            await self._persist(entry, enabled=False, config=entry.config)
             entry.enabled = False
             entry.instance = None
-            await self._persist(entry)
         log.info("source_provider_disabled", provider=provider_id)
         return self.status(provider_id)
 
@@ -340,9 +351,10 @@ class ProviderRegistry:
                 config = entry.info.config_model.model_validate(submitted)
             except ValidationError as error:
                 raise ProviderConfigError.from_validation_error(provider_id, error) from None
+            instance = entry.cls(config, self._context) if entry.enabled else None
+            await self._persist(entry, enabled=entry.enabled, config=config)
             entry.config = config
-            entry.instance = entry.cls(config, self._context) if entry.enabled else None
-            await self._persist(entry)
+            entry.instance = instance
         log.info("source_provider_configured", provider=provider_id)
         return self.status(provider_id)
 
