@@ -140,7 +140,8 @@ Implemented in WP-B2 (ADR-0006). Tokens never appear in URLs.
 - **Refresh rotation:** every refresh returns a new access and refresh token
   and invalidates the old ones. Presenting an already exchanged refresh token
   again signs the whole session out (`401 refresh_token_reused`), because it
-  means the token was copied. Within 10 seconds of the exchange the server
+  means the token was copied. Within 10 seconds of the exchange, and only
+  while the token that replaced it has not been exchanged itself, the server
   assumes a race between two requests of the same client instead and answers
   `409 refresh_token_rotated` without signing out; the client retries with
   its newest token.
