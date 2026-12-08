@@ -30,9 +30,15 @@ from framehall.api.errors import AppError
 from framehall.auth.dependencies import Principal
 from framehall.auth.models import SessionRevocationReason
 from framehall.auth.passwords import check_password_policy, hash_password
-from framehall.auth.permissions import can_manage
-from framehall.auth.service import RequestOrigin, require_recent_password, revoke_user_sessions
+from framehall.auth.permissions import Permission, can_manage
+from framehall.auth.service import (
+    RequestOrigin,
+    require_recent_password,
+    revoke_user_sessions,
+)
 from framehall.db.ids import uuid7
+from framehall.events import Audience, Event, publish_after_commit
+from framehall.events.types import ACCOUNT_UPDATED, SESSION_REVOKED, USERS_CHANGED
 from framehall.profiles.hooks import make_child_profiles
 from framehall.profiles.models import CHILD_DEFAULT_MAX_AGE_RATING, Profile
 from framehall.server.audit import record_audit_event
@@ -85,6 +91,18 @@ class OwnAccountError(AppError):
             "You cannot disable your own account or reset your own password here; "
             "change your password with POST /api/v1/auth/password.",
         )
+
+
+def _announce_user_change(db: AsyncSession, user_id: uuid.UUID, change: str) -> None:
+    """``users.changed`` to the sockets of everyone who may list accounts."""
+    publish_after_commit(
+        db,
+        Event(
+            USERS_CHANGED,
+            {"user_id": user_id, "change": change},
+            Audience.with_permission(Permission.USERS_READ),
+        ),
+    )
 
 
 def _now() -> datetime:
@@ -185,6 +203,7 @@ async def create_user(
         request_id=origin.request_id,
         details={"username": username, "role": role.value},
     )
+    _announce_user_change(db, user.id, "created")
     try:
         await db.commit()
     except IntegrityError as exc:
@@ -288,6 +307,13 @@ async def update_user(
     revoked = 0
     if revoke_reason is not None:
         revoked = await revoke_user_sessions(db, user.id, revoke_reason)
+    if "role" in audit:
+        # The account's sockets re-read their role before delivering this.
+        publish_after_commit(
+            db, Event(ACCOUNT_UPDATED, {"user_id": user.id}, Audience.for_users(user.id))
+        )
+    if audit or password_hash is not None:
+        _announce_user_change(db, user.id, "updated")
     if audit:
         if audit.get("disabled") is True:
             audit["sessions_revoked"] = revoked
@@ -339,6 +365,12 @@ async def delete_user(
         request_id=origin.request_id,
         details={"username": user.username, "role": user.role.value},
     )
+    # The sessions go with the account (ON DELETE CASCADE); close their sockets.
+    publish_after_commit(
+        db,
+        Event(SESSION_REVOKED, {"reason": "account_deleted"}, Audience.for_users(user.id)),
+    )
+    _announce_user_change(db, user.id, "deleted")
     await db.delete(user)
     await db.commit()
 

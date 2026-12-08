@@ -47,6 +47,9 @@ from framehall.auth.rate_limit import (
 )
 from framehall.auth.service import RequestOrigin, require_recent_password
 from framehall.db.ids import uuid7
+from framehall.events import Audience, Event, publish_after_commit
+from framehall.events.types import PROFILE_SELECTED
+from framehall.profiles.hooks import announce_profile_change
 from framehall.profiles.models import CHILD_DEFAULT_MAX_AGE_RATING, Profile
 from framehall.profiles.pins import hash_pin, verify_pin
 from framehall.server.audit import record_audit_event
@@ -255,6 +258,7 @@ async def create_profile(
         origin,
         {"is_child": profile.is_child, "max_age_rating": profile.max_age_rating},
     )
+    announce_profile_change(db, owner.id, profile.id, "created")
     await db.commit()
     return profile
 
@@ -294,6 +298,8 @@ async def update_profile(
         _audit(db, "profile.updated", principal, profile, origin, {"changed": sorted(renamed)})
     if restriction:
         _audit(db, "profile.restrictions.changed", principal, profile, origin, restriction)
+    if renamed or restriction:
+        announce_profile_change(db, owner.id, profile.id, "updated")
     await db.commit()
     return profile
 
@@ -312,6 +318,7 @@ async def delete_profile(
     _audit(
         db, "profile.deleted", principal, profile, origin, {"display_name": profile.display_name}
     )
+    announce_profile_change(db, owner.id, profile.id, "deleted")
     await db.delete(profile)  # sessions using it lose their active profile (SET NULL)
     await db.commit()
 
@@ -341,6 +348,7 @@ async def set_pin(
     profile.pin_hash = pin_hash
     profile.pin_locked_at = None
     _audit(db, "profile.pin.set" if pin else "profile.pin.removed", principal, profile, origin)
+    announce_profile_change(db, profile.user_id, profile.id, "pin_set" if pin else "pin_removed")
     await db.commit()
     await limiter.reset(PIN_FAILURES_PER_PROFILE, str(profile.id))
 
@@ -364,6 +372,14 @@ async def select_profile(
     if profile.pin_hash is not None and principal.session.profile_id != profile.id:
         await _check_pin(db, limiter, principal, profile, pin, pepper, origin)
     principal.session.profile_id = profile.id
+    publish_after_commit(
+        db,
+        Event(
+            PROFILE_SELECTED,
+            {"profile_id": profile.id},
+            Audience.for_sessions(principal.session.id),
+        ),
+    )
     await db.commit()
     return profile
 
@@ -424,3 +440,4 @@ async def _lock_profile(
     locked.pin_locked_at = _now()
     log.warning("profile_pin_locked", profile_id=str(profile.id), scope="account_password")
     _audit(db, "profile.pin.locked", principal, locked, origin, {"scope": "account_password"})
+    announce_profile_change(db, locked.user_id, locked.id, "locked")

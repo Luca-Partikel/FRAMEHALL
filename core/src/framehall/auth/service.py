@@ -11,6 +11,7 @@ from __future__ import annotations
 import hmac
 import ipaddress
 import uuid
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 
@@ -53,6 +54,8 @@ from framehall.auth.tokens import (
 from framehall.config import Settings
 from framehall.db.base import IPAddress
 from framehall.db.ids import uuid7
+from framehall.events import Audience, Event, publish_after_commit
+from framehall.events.types import SESSION_REVOKED
 from framehall.profiles.hooks import unlock_profiles
 from framehall.profiles.models import Profile
 from framehall.server.audit import record_audit_event
@@ -284,9 +287,21 @@ def _start_session(
     return IssuedTokens(auth_session, user, access_token, refresh_token, csrf_token)
 
 
-def _revoke(auth_session: AuthSession, reason: SessionRevocationReason) -> None:
+def _revoke(db: AsyncSession, auth_session: AuthSession, reason: SessionRevocationReason) -> None:
     auth_session.revoked_at = _now()
     auth_session.revoked_reason = reason
+    announce_sessions_ended(db, [auth_session.id], reason)
+
+
+def announce_sessions_ended(
+    db: AsyncSession, session_ids: Sequence[uuid.UUID], reason: str
+) -> None:
+    """Tell the sockets of these sessions, once ``db`` commits, and close them (AUTHZ-05)."""
+    if session_ids:
+        publish_after_commit(
+            db,
+            Event(SESSION_REVOKED, {"reason": reason}, Audience.for_sessions(*session_ids)),
+        )
 
 
 # --- setup ---------------------------------------------------------------------------------
@@ -497,7 +512,7 @@ async def _handle_unknown_refresh_token(
         raise RefreshTokenRotatedError
     auth_session = await db.get(AuthSession, rotated.session_id, with_for_update=True)
     if auth_session is not None and not auth_session.is_revoked:
-        _revoke(auth_session, SessionRevocationReason.REFRESH_TOKEN_REUSE)
+        _revoke(db, auth_session, SessionRevocationReason.REFRESH_TOKEN_REUSE)
         record_audit_event(
             db,
             "auth.refresh_token.reused",
@@ -567,7 +582,7 @@ async def revoke_session(
 ) -> None:
     if auth_session.is_revoked:
         return
-    _revoke(auth_session, reason)
+    _revoke(db, auth_session, reason)
     record_audit_event(
         db,
         "auth.session.revoked",
@@ -624,7 +639,8 @@ async def revoke_user_sessions(
     *,
     except_session_id: uuid.UUID | None = None,
 ) -> int:
-    """Revoke every active session of a user (optionally keeping one). Does not commit."""
+    """Revoke every active session of a user (optionally keeping one) and close their
+    sockets once the caller commits. Does not commit."""
     statement = (
         update(AuthSession)
         .where(AuthSession.user_id == user_id, AuthSession.revoked_at.is_(None))
@@ -634,6 +650,7 @@ async def revoke_user_sessions(
     if except_session_id is not None:
         statement = statement.where(AuthSession.id != except_session_id)
     revoked = (await db.execute(statement)).scalars().all()
+    announce_sessions_ended(db, revoked, reason)
     return len(revoked)
 
 
