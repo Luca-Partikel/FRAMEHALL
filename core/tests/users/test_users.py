@@ -152,6 +152,7 @@ async def test_equivalent_usernames_are_the_same_account(
         ({"username": "bob", "password": PASSWORD, "role": "owner"}, 422, "validation_error"),
         ({"username": "bob", "password": "bob-the-builder-1"}, 422, "weak_password"),
         ({"username": "bob", "password": "my framehall pw!"}, 422, "weak_password"),
+        ({"username": "bob", "password": "Unbelievable"}, 422, "weak_password"),
         # 12 characters are enough for a USER, not for an ADMIN.
         ({"username": "bob", "password": "twelve chars"}, 201, None),
         ({"username": "bob", "password": "twelve chars", "role": "admin"}, 422, "weak_password"),

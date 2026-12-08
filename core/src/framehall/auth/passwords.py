@@ -24,6 +24,7 @@ from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from functools import lru_cache
+from importlib import resources
 
 from argon2 import PasswordHasher
 from argon2.exceptions import InvalidHashError, VerificationError, VerifyMismatchError
@@ -39,6 +40,10 @@ ADMIN_PASSWORD_MIN_LENGTH = 15
 PASSWORD_MAX_LENGTH = 256
 _ADMIN_ROLES = frozenset({UserRole.SUPERADMIN, UserRole.ADMIN})
 _FORBIDDEN_PARTS = ("framehall",)
+# Server names shorter than this ("TV", "Box") are too common to forbid.
+_SERVER_NAME_MIN_PART = 4
+# Bundled list of common passwords (SecLists, MIT; see data/common-passwords.LICENSE).
+_COMMON_PASSWORDS_FILE = "common-passwords.txt"
 
 MAX_WAITING_HASHES = 64
 
@@ -74,15 +79,40 @@ def minimum_length(role: UserRole) -> int:
     return ADMIN_PASSWORD_MIN_LENGTH if role in _ADMIN_ROLES else PASSWORD_MIN_LENGTH
 
 
-def check_password_policy(password: str, *, username: str, role: UserRole) -> None:
-    """Raise ``WeakPasswordError`` (422 ``weak_password``) for a password that breaks the policy."""
+@lru_cache(maxsize=1)
+def common_passwords() -> frozenset[str]:
+    """The bundled common passwords, NFKC-normalised and case-folded."""
+    text = resources.files("framehall.auth.data").joinpath(_COMMON_PASSWORDS_FILE)
+    lines = text.read_text(encoding="utf-8").splitlines()
+    return frozenset(_fold(line) for line in lines if line.strip())
+
+
+def _fold(value: str) -> str:
+    return _normalize(value).casefold()
+
+
+def check_password_policy(
+    password: str, *, username: str, role: UserRole, server_name: str | None = None
+) -> None:
+    """Raise ``WeakPasswordError`` (422 ``weak_password``) for a password that breaks the policy.
+
+    The policy (AUTH_REQUIREMENTS PW-3, PW-5): a minimum length by role, not a
+    common password, and not containing the username, the server name or the
+    product name. Comparisons use the NFKC-normalised, case-folded password.
+    """
     required = minimum_length(role)
     if len(password) < required:
         msg = f"The password must have at least {required} characters for this role."
         raise WeakPasswordError(msg)
-    lowered = password.casefold()
-    if username.casefold() in lowered or any(part in lowered for part in _FORBIDDEN_PARTS):
-        msg = "The password must not contain the username or the product name."
+    folded = _fold(password)
+    forbidden = [username.casefold(), *_FORBIDDEN_PARTS]
+    if server_name and len(server_name.strip()) >= _SERVER_NAME_MIN_PART:
+        forbidden.append(_fold(server_name.strip()))
+    if any(part in folded for part in forbidden):
+        msg = "The password must not contain the username, the server name or the product name."
+        raise WeakPasswordError(msg)
+    if folded in common_passwords():
+        msg = "This password is on a list of commonly used passwords. Choose another one."
         raise WeakPasswordError(msg)
 
 

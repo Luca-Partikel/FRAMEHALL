@@ -141,6 +141,44 @@ def test_password_policy(password: str, role: UserRole, allowed: bool) -> None:
             check_password_policy(password, username="anna", role=role)
 
 
+def test_common_password_list_is_bundled() -> None:
+    entries = passwords.common_passwords()
+    assert len(entries) >= 10_000
+    assert "password" in entries
+    assert all(entry == entry.casefold() for entry in entries)
+
+
+@pytest.mark.parametrize("password", ["unbelievable", "UnBelievable", "CONTORTIONIST"])
+def test_common_passwords_are_rejected(password: str) -> None:
+    with pytest.raises(WeakPasswordError, match="commonly used"):
+        check_password_policy(password, username="anna", role=UserRole.USER)
+
+
+@pytest.mark.parametrize(
+    ("server_name", "password", "allowed"),
+    [
+        ("Living Room", "our living room server", False),
+        ("Living Room", "OUR LIVINGROOM server", True),
+        ("FRAMEHALL", "my framehall password", False),
+        ("TV", "the tv in the kitchen", True),  # too short to forbid
+        (None, "a perfectly fine passphrase", True),
+    ],
+)
+def test_server_name_is_not_part_of_the_password(
+    server_name: str | None, password: str, allowed: bool
+) -> None:
+    def check() -> None:
+        check_password_policy(
+            password, username="anna", role=UserRole.USER, server_name=server_name
+        )
+
+    if allowed:
+        check()
+    else:
+        with pytest.raises(WeakPasswordError, match="server name"):
+            check()
+
+
 @pytest.mark.parametrize(
     ("address", "subject"),
     [
