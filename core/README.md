@@ -5,8 +5,8 @@ Python server and worker of FRAMEHALL (package `framehall`). Architecture:
 
 ## Status
 
-Foundation skeleton plus the database foundation (WP-B1) and authentication
-(WP-B2). It contains:
+Foundation skeleton plus the database foundation (WP-B1), authentication
+(WP-B2) and user administration (WP-B3). It contains:
 
 - settings from `FRAMEHALL_*` environment variables (with `*_FILE` variants for secrets)
 - structured JSON logging with redaction of sensitive fields
@@ -22,10 +22,13 @@ Foundation skeleton plus the database foundation (WP-B1) and authentication
   with reuse detection, logout and session management for bearer (apps) and
   cookie + CSRF (browser) clients, Argon2id hashing and Redis rate limits
   (WP-B2, endpoints in [`docs/API.md`](../docs/API.md))
+- user administration with roles and permissions, password change,
+  temporary passwords, re-authentication for sensitive operations and the
+  account recovery command (WP-B3)
 - a test suite that runs against real PostgreSQL and Redis
 
-It does **not** yet contain user administration, profile endpoints, jobs,
-events or any media functionality. Those are the Backend, Media Engine and Source
+It does **not** yet contain profile endpoints, jobs, events or any media
+functionality. Those are the Backend, Media Engine and Source
 Manager work packages in [`docs/TASKS.md`](../docs/TASKS.md).
 
 ## Development setup
