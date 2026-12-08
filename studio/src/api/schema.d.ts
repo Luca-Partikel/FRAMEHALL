@@ -2409,7 +2409,7 @@ export interface components {
       max_attempts: number;
       /**
        * References
-       * @description The payload's ids, flags and whole numbers, such as `library_id`; no text.
+       * @description The payload's ids (`*_id`), flags and whole numbers, such as `library_id`; no text. Empty for playback jobs.
        */
       references: {
         [key: string]: string | boolean | number;
@@ -2439,7 +2439,10 @@ export interface components {
        * @description The worker running it.
        */
       worker: string | null;
-      /** Created By User Id */
+      /**
+       * Created By User Id
+       * @description Who asked for it; `null` for playback jobs.
+       */
       created_by_user_id: string | null;
       /**
        * Created At
@@ -2469,10 +2472,16 @@ export interface components {
     };
     /** JobErrorOut */
     JobErrorOut: {
-      /** Code */
+      /**
+       * Code
+       * @description `unknown` when the stored code is not one.
+       */
       code: string;
-      /** Message */
-      message: string;
+      /**
+       * Message
+       * @description Only for jobs that only Core writes; `null` for the Source Manager's jobs and library scans.
+       */
+      message: string | null;
     };
     /** JobEventOut */
     JobEventOut: {
@@ -2517,7 +2526,7 @@ export interface components {
       max_attempts: number;
       /**
        * References
-       * @description The payload's ids, flags and whole numbers, such as `library_id`; no text.
+       * @description The payload's ids (`*_id`), flags and whole numbers, such as `library_id`; no text. Empty for playback jobs.
        */
       references: {
         [key: string]: string | boolean | number;
@@ -2547,7 +2556,10 @@ export interface components {
        * @description The worker running it.
        */
       worker: string | null;
-      /** Created By User Id */
+      /**
+       * Created By User Id
+       * @description Who asked for it; `null` for playback jobs.
+       */
       created_by_user_id: string | null;
       /**
        * Created At
