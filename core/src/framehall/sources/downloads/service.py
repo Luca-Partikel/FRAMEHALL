@@ -325,6 +325,17 @@ def _title(item: RemoteItem) -> str:
     return title or item.external_id[:TITLE_MAX_LENGTH]
 
 
+@dataclass(frozen=True, slots=True)
+class RightsRecord:
+    """A rights basis recorded earlier, with who recorded it and when: a
+    subscription's downloads carry the subscription's record (SUB-2)."""
+
+    basis: RightsBasis
+    user_id: uuid.UUID | None
+    name: str | None
+    at: datetime
+
+
 async def create_download(
     db: AsyncSession,
     registry: ProviderRegistry,
@@ -334,6 +345,10 @@ async def create_download(
     *,
     user_id: uuid.UUID | None,
     item: RemoteItem | None = None,
+    rights: RightsRecord | None = None,
+    subscription_id: uuid.UUID | None = None,
+    index: int | None = None,
+    start: bool = True,
 ) -> SourceDownload:
     """Check a request and queue the download; starts it when a slot is free.
 
@@ -341,8 +356,14 @@ async def create_download(
     private copy confirmation, DRM), the file name template and the
     destination before anything is stored. ``item`` is the item as a lookup
     found it (the API, where Core asks no provider); without it the item is
-    looked up here.
+    looked up here. ``rights`` is a rights basis recorded before (a
+    subscription's); otherwise a basis in the request is recorded now for
+    ``user_id``. ``index`` is the template's ``{index}``. Without ``start``
+    the caller dispatches once after creating several downloads.
     """
+    if rights is not None and rights.basis is not request.rights_basis:
+        msg = "the recorded rights basis is not the one requested"
+        raise ValueError(msg)
     template = FilenameTemplate.parse(request.filename_template)
     destination = await check_destination(db, settings, config, request.destination)
     if item is None:
@@ -353,10 +374,16 @@ async def create_download(
     decision = registry.decide_download(item.provider_id, item, rights_basis=request.rights_basis)
     if not decision.permitted:
         raise DownloadNotPermittedError(decision.reason.value)
-    stem = template.render(TemplateValues.from_item(item))
+    stem = template.render(TemplateValues.from_item(item, index=index))
     now = await database_now(db)
-    recorded = request.rights_basis is not None
-    recorder = await db.get(User, user_id) if recorded and user_id is not None else None
+    if rights is None and request.rights_basis is not None:
+        recorder = await db.get(User, user_id) if user_id is not None else None
+        rights = RightsRecord(
+            basis=request.rights_basis,
+            user_id=user_id,
+            name=None if recorder is None else recorder.username,
+            at=now,
+        )
     row = SourceDownload(
         provider_id=item.provider_id,
         external_id=item.external_id,
@@ -367,14 +394,15 @@ async def create_download(
         target_stem=str(stem),
         options=dict(request.options) or None,
         rights_basis=request.rights_basis,
-        rights_recorded_by_user_id=user_id if recorded else None,
-        rights_recorded_by_name=None if recorder is None else recorder.username,
-        rights_recorded_at=now if recorded else None,
+        rights_recorded_by_user_id=None if rights is None else rights.user_id,
+        rights_recorded_by_name=None if rights is None else rights.name,
+        rights_recorded_at=None if rights is None else rights.at,
         priority=int(request.priority),
         state=DownloadState.QUEUED,
         expected_bytes=item.size_bytes,
         created_at=now,
         created_by_user_id=user_id,
+        subscription_id=subscription_id,
     )
     try:
         async with db.begin_nested():
@@ -390,7 +418,8 @@ async def create_download(
         provider=row.provider_id,
         imported=row.library_id is not None,
     )
-    await dispatch(db, config)
+    if start:
+        await dispatch(db, config)
     return row
 
 
@@ -521,7 +550,7 @@ async def dispatch(
         await db.scalars(
             select(SourceDownload)
             .where(SourceDownload.state.in_(ACTIVE_STATES))
-            .order_by(SourceDownload.created_at)
+            .order_by(SourceDownload.created_at, SourceDownload.id)
             .with_for_update()
             .execution_options(populate_existing=True)
         )

@@ -3,10 +3,10 @@
 from __future__ import annotations
 
 import uuid
-from datetime import datetime
+from datetime import date, datetime
 from typing import Annotated, Any, Literal, Self
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field, model_validator
 
 from framehall.sources.capabilities import (
     DownloadDecision,
@@ -24,7 +24,23 @@ from framehall.sources.models import (
     RemoteItem,
 )
 from framehall.sources.registry import CONFIRMATION_FIELDS, ProviderStatus
-from framehall.sources.tables import SourceDownload
+from framehall.sources.subscriptions.jobtypes import DEFAULT_MAX_ENTRIES, MAX_ENTRIES
+from framehall.sources.subscriptions.model import (
+    DEFAULT_INTERVAL,
+    MAX_INTERVAL,
+    MIN_INTERVAL,
+    URL_KINDS,
+    ImportMode,
+    ItemOrder,
+    ItemState,
+    SubscriptionKind,
+)
+from framehall.sources.tables import (
+    NAME_MAX_LENGTH,
+    SourceDownload,
+    SourceSubscription,
+    SourceSubscriptionItem,
+)
 from framehall.sources.tasks import SourceTaskState, TaskView
 from framehall.sources.tasktypes import (
     CURSOR_MAX,
@@ -351,6 +367,9 @@ class SourceDownloadOut(BaseModel):
     options: dict[str, str]
     created_at: datetime
     created_by: uuid.UUID | None
+    subscription_id: uuid.UUID | None = Field(
+        description="The subscription that created the download, while it exists."
+    )
     started_at: datetime | None
     next_attempt_at: datetime | None
     finished_at: datetime | None
@@ -386,7 +405,226 @@ class SourceDownloadOut(BaseModel):
             options={str(key): str(value) for key, value in (row.options or {}).items()},
             created_at=row.created_at,
             created_by=row.created_by_user_id,
+            subscription_id=row.subscription_id,
             started_at=row.started_at,
             next_attempt_at=row.next_attempt_at,
             finished_at=row.finished_at,
+        )
+
+
+# Subscriptions
+
+
+def _plain_name(value: str) -> str:
+    """One line of printable text: no control, format or direction characters."""
+    if not value.strip() or any(not char.isprintable() for char in value):
+        msg = "use one line of printable characters"
+        raise ValueError(msg)
+    return value.strip()
+
+
+SubscriptionName = Annotated[
+    str, Field(min_length=1, max_length=NAME_MAX_LENGTH), AfterValidator(_plain_name)
+]
+Options = dict[
+    Annotated[str, Field(min_length=1, max_length=OPTION_MAX_LENGTH)],
+    Annotated[str, Field(max_length=OPTION_MAX_LENGTH)],
+]
+_MIN_MINUTES = int(MIN_INTERVAL.total_seconds() // 60)
+_MAX_MINUTES = int(MAX_INTERVAL.total_seconds() // 60)
+_DEFAULT_MINUTES = int(DEFAULT_INTERVAL.total_seconds() // 60)
+
+
+def _check_since(mode: ImportMode | None, since: date | None) -> None:
+    if mode is not None and (mode is ImportMode.NEW) != (since is not None):
+        msg = "`since` is required with the mode `new` and only allowed with it"
+        raise ValueError(msg)
+
+
+class SourceSubscriptionIn(_In):
+    provider_id: str = Field(pattern=PROVIDER_ID_PATTERN)
+    kind: SubscriptionKind
+    url: str | None = Field(
+        default=None,
+        min_length=1,
+        max_length=MAX_REMOTE_URL_LENGTH,
+        description="The playlist or channel (kinds `playlist` and `channel`).",
+    )
+    query: SourceSearchTerms | None = Field(
+        default=None, description="The saved search (kind `search`)."
+    )
+    name: SubscriptionName
+    import_mode: ImportMode
+    since: date | None = Field(
+        default=None, description="Mode `new`: the first publication day downloaded."
+    )
+    item_order: ItemOrder = ItemOrder.LISTING
+    interval_minutes: int = Field(default=_DEFAULT_MINUTES, ge=_MIN_MINUTES, le=_MAX_MINUTES)
+    max_entries: int = Field(default=DEFAULT_MAX_ENTRIES, ge=1, le=MAX_ENTRIES)
+    destination: str | None = Field(
+        default=None,
+        max_length=PATH_MAX_LENGTH,
+        description="`path` of a destination; the downloads folder when left out.",
+    )
+    priority: Literal["low", "normal", "high"] = "normal"
+    options: Options = Field(default_factory=dict, max_length=MAX_OPTIONS)
+    filename_template: str = Field(
+        default=DEFAULT_TEMPLATE, min_length=1, max_length=TEMPLATE_MAX_LENGTH
+    )
+    rights_basis: RightsBasis | None = Field(
+        default=None,
+        description="Why copies may be stored, recorded with your user name and the time; "
+        "the subscription's downloads carry it.",
+    )
+    enabled: bool = True
+
+    @model_validator(mode="after")
+    def _source_and_rules(self) -> Self:
+        if self.kind in URL_KINDS and (self.url is None or self.query is not None):
+            msg = "playlists and channels take a `url` and no `query`"
+            raise ValueError(msg)
+        if self.kind is SubscriptionKind.SEARCH and (self.query is None or self.url is not None):
+            msg = "searches take a `query` and no `url`"
+            raise ValueError(msg)
+        _check_since(self.import_mode, self.since)
+        return self
+
+
+class SourceSubscriptionPatch(_In):
+    """Only the fields given change. Giving `rights_basis` records it anew
+    with your user name and the time (`null` removes it)."""
+
+    name: SubscriptionName | None = None
+    import_mode: ImportMode | None = None
+    since: date | None = None
+    item_order: ItemOrder | None = None
+    interval_minutes: int | None = Field(default=None, ge=_MIN_MINUTES, le=_MAX_MINUTES)
+    max_entries: int | None = Field(default=None, ge=1, le=MAX_ENTRIES)
+    destination: str | None = Field(default=None, max_length=PATH_MAX_LENGTH)
+    priority: Literal["low", "normal", "high"] | None = None
+    options: Options | None = Field(default=None, max_length=MAX_OPTIONS)
+    filename_template: str | None = Field(
+        default=None, min_length=1, max_length=TEMPLATE_MAX_LENGTH
+    )
+    rights_basis: RightsBasis | None = None
+    enabled: bool | None = None
+
+    @model_validator(mode="after")
+    def _no_null_settings(self) -> Self:
+        nullable = {"since", "destination", "rights_basis"}
+        for name in self.model_fields_set - nullable:
+            if getattr(self, name) is None:
+                msg = f"`{name}` cannot be null"
+                raise ValueError(msg)
+        return self
+
+
+class SourceSubscriptionOut(BaseModel):
+    id: uuid.UUID
+    provider_id: str
+    kind: SubscriptionKind
+    url: str | None
+    query: SourceSearchTerms | None
+    name: str
+    title: str | None = Field(description="The listing's own title, from the last check.")
+    import_mode: ImportMode
+    since: date | None
+    item_order: ItemOrder
+    interval_minutes: int
+    max_entries: int
+    destination: str | None
+    priority: Literal["low", "normal", "high"]
+    options: dict[str, str]
+    filename_template: str
+    rights_basis: RightsBasis | None
+    rights_recorded_by: str | None
+    rights_recorded_at: datetime | None
+    enabled: bool
+    paused_reason: str | None = Field(
+        description="`owner_lost`: the owner's account was disabled or lost the permission."
+    )
+    owner: uuid.UUID
+    created_at: datetime
+    updated_at: datetime
+    checks: int = Field(description="Successful checks so far.")
+    last_checked_at: datetime | None
+    next_check_at: datetime
+    last_error: str | None = Field(description="Error code of the last check or download.")
+    checking: bool = Field(description="A check or item lookup is under way.")
+    items: dict[ItemState, int] = Field(description="Number of items in each state.")
+
+    @classmethod
+    def of(cls, row: SourceSubscription, counts: dict[ItemState, int]) -> Self:
+        return cls(
+            id=row.id,
+            provider_id=row.provider_id,
+            kind=row.kind,
+            url=row.url,
+            query=None if row.search is None else SourceSearchTerms.model_validate(row.search),
+            name=row.name,
+            title=row.title,
+            import_mode=row.import_mode,
+            since=row.since,
+            item_order=row.item_order,
+            interval_minutes=row.interval_minutes,
+            max_entries=row.max_entries,
+            destination=row.destination,
+            priority=PRIORITY_NAMES[Priority(row.priority)],
+            options={str(key): str(value) for key, value in (row.options or {}).items()},
+            filename_template=row.filename_template,
+            rights_basis=row.rights_basis,
+            rights_recorded_by=row.rights_recorded_by_name,
+            rights_recorded_at=row.rights_recorded_at,
+            enabled=row.enabled,
+            paused_reason=row.paused_reason,
+            owner=row.user_id,
+            created_at=row.created_at,
+            updated_at=row.updated_at,
+            checks=row.checks,
+            last_checked_at=row.last_checked_at,
+            next_check_at=row.next_check_at,
+            last_error=row.last_error,
+            checking=row.job_action is not None,
+            items={state: counts.get(state, 0) for state in ItemState},
+        )
+
+
+class SourceSubscriptionItemOut(BaseModel):
+    """An item a check listed. Carries no link: clients load nothing from
+    the provider (S9-2)."""
+
+    id: uuid.UUID
+    external_id: str
+    title: str | None
+    published_at: datetime | None
+    position: int | None = Field(description="Place in the latest listing that had it.")
+    listed: bool = Field(description="Whether the latest complete listing still has it.")
+    first_seen_at: datetime
+    last_seen_at: datetime
+    state: ItemState
+    skip_reason: str | None
+    detail: str | None = Field(
+        description="Why it is unavailable or skipped: an availability, permission or error code."
+    )
+    picked: bool | None = Field(
+        description="Your pick: `true` downloads, `false` skips, `null` follows the rules."
+    )
+    download_id: uuid.UUID | None
+
+    @classmethod
+    def of(cls, row: SourceSubscriptionItem) -> Self:
+        return cls(
+            id=row.id,
+            external_id=row.external_id,
+            title=row.title,
+            published_at=row.published_at,
+            position=row.position,
+            listed=row.listed,
+            first_seen_at=row.first_seen_at,
+            last_seen_at=row.last_seen_at,
+            state=row.state,
+            skip_reason=row.skip_reason,
+            detail=row.detail,
+            picked=row.picked,
+            download_id=row.download_id,
         )

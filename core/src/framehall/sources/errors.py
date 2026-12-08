@@ -272,3 +272,57 @@ class ProviderConfigError(SourceError):
             for item in error.errors(include_input=False, include_url=False, include_context=False)
         ]
         return cls(provider_id, fields)
+
+
+class SubscriptionNotFoundError(SourceError):
+    """No such subscription, or one the caller may not see (SUB-7)."""
+
+    code: ClassVar[str] = "subscription_not_found"
+
+    def __init__(self) -> None:
+        super().__init__("No such subscription.")
+
+
+class SubscriptionItemNotFoundError(SourceError):
+    code: ClassVar[str] = "subscription_item_not_found"
+
+    def __init__(self) -> None:
+        super().__init__("The subscription has no such item.")
+
+
+class TooManySubscriptionsError(SourceError):
+    code: ClassVar[str] = "too_many_subscriptions"
+
+    def __init__(self, limit: int) -> None:
+        super().__init__(f"There are already {limit} subscriptions.")
+        self.limit = limit
+
+
+class CheckTooSoonError(SourceError):
+    """A check was asked for too soon after the last one asked for."""
+
+    code: ClassVar[str] = "check_too_soon"
+
+    def __init__(self, retry_after_seconds: int) -> None:
+        super().__init__("A check of this subscription was asked for a short while ago.")
+        self.retry_after_seconds = retry_after_seconds
+
+
+class SubscriptionUrlError(SourceError):
+    """The URL of a subscription belongs to another provider than the one named."""
+
+    code: ClassVar[str] = "url_of_another_provider"
+
+    def __init__(self, provider_id: str) -> None:
+        super().__init__(f"The URL is not one of provider {provider_id!r}.")
+        self.provider_id = provider_id
+
+
+class SubscriptionUrlKindError(SourceError):
+    """The URL of a subscription is not a playlist or channel, as its kind says."""
+
+    code: ClassVar[str] = "wrong_kind_of_url"
+
+    def __init__(self, kind: str) -> None:
+        super().__init__(f"The URL does not point to a {kind}.")
+        self.kind = kind

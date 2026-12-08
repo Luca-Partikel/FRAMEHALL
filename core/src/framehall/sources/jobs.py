@@ -32,11 +32,18 @@ Tasks (``tasktypes``): ``sources.lookup`` resolves a URL, searches a
 provider or runs its self-test and returns the result, which Core checks
 again before it shows it (``tasks``); ``sources.refresh`` refreshes a
 provider's index.
+
+Subscriptions (``subscriptions.jobtypes``): ``sources.monitor`` reads a
+subscription's listing or the details of some of its items, in the
+downloader; ``sources.subscriptions`` is the cycle in the worker, which
+schedules its successor before it does anything else
+(``subscriptions.service``).
 """
 
 from __future__ import annotations
 
 import asyncio
+import re
 import threading
 import uuid
 from collections import Counter
@@ -83,13 +90,31 @@ from framehall.sources.downloads.workdir import (
     place,
     remove_work_directory,
 )
-from framehall.sources.errors import DestinationError, DownloadAbortedError
-from framehall.sources.provider import DownloadRequest
+from framehall.sources.errors import DestinationError, DownloadAbortedError, SourceError
+from framehall.sources.models import ItemReference, RemoteItem
+from framehall.sources.provider import DownloadRequest, Provider
 from framehall.sources.providers import BUILTIN_PROVIDERS
 from framehall.sources.providers.mediathekview.provider import MediathekViewProvider
 from framehall.sources.registry import ProviderRegistry, ProviderStateStore
 from framehall.sources.settings import SourcesSettings, get_sources_settings
 from framehall.sources.store import PostgresProviderStateStore
+from framehall.sources.subscriptions import service as subscriptions
+from framehall.sources.subscriptions.jobtypes import (
+    CYCLE,
+    CYCLE_INTERVAL,
+    ENTRY_TITLE_MAX,
+    ERROR_CODE_PATTERN,
+    LIST_RESULT_MAX_BYTES,
+    MONITOR,
+    CyclePayload,
+    EntryResult,
+    ListResult,
+    MonitorAction,
+    MonitorPayload,
+    ResolveFailure,
+    ResolveResult,
+)
+from framehall.sources.subscriptions.model import URL_KINDS, SubscriptionKind
 from framehall.sources.tables import SourceDownload
 from framehall.sources.tasktypes import (
     LOOKUP,
@@ -659,3 +684,138 @@ async def run_refresh(payload: RefreshPayload, context: JobContext) -> SourceRef
     config = get_sources_settings()
     registry = await build_registry(context.settings, config, context.sessions)
     return await refresh(payload, registry)
+
+
+# Subscriptions
+
+_MAX_PAGES: Final = 200
+_ENTRY_OVERHEAD: Final = 2  # the comma between entries in the result's JSON
+_RESOLVE_ERROR: Final = re.compile(ERROR_CODE_PATTERN)
+
+
+def _entry(
+    external_id: str, url: str, title: str | None, published: datetime | None
+) -> EntryResult:
+    return EntryResult(
+        external_id=external_id,
+        url=url,
+        title=None if title is None else title[:ENTRY_TITLE_MAX],
+        published_at=published,
+    )
+
+
+def _of_reference(reference: ItemReference) -> EntryResult:
+    return _entry(reference.external_id, reference.url, reference.title, reference.published_at)
+
+
+def _of_item(item: RemoteItem) -> EntryResult:
+    return _entry(item.external_id, item.url, item.title, item.published_at)
+
+
+async def _listing_page(
+    provider: Provider, registry: ProviderRegistry, payload: MonitorPayload, cursor: str | None
+) -> tuple[str, list[EntryResult], str | None]:
+    if payload.kind is SubscriptionKind.SEARCH:
+        if payload.search is None:
+            raise PermanentJobError("The subscription has no query.", code="invalid_monitor")
+        page = await provider.search(payload.search.to_query(), cursor=cursor)
+        return "", [_of_item(item) for item in page.items], page.next_cursor
+    if payload.url is None:
+        raise PermanentJobError("The subscription has no URL.", code="invalid_monitor")
+    accepted = await registry.accept_url(payload.url)
+    if accepted.provider.info.id != payload.provider_id:
+        raise PermanentJobError("Another provider handles this URL now.", code="provider_changed")
+    if payload.kind is SubscriptionKind.PLAYLIST:
+        listing = await provider.list_playlist(accepted.url, cursor=cursor)
+    else:
+        listing = await provider.list_channel(accepted.url, cursor=cursor)
+    return listing.title, [_of_reference(entry) for entry in listing.entries], listing.next_cursor
+
+
+async def list_entries(payload: MonitorPayload, registry: ProviderRegistry) -> ListResult:
+    """Read a listing page by page, up to ``max_entries`` entries and the
+    result's size limit; ``truncated`` says that entries were left out."""
+    provider = registry.get(payload.provider_id)
+    title = ""
+    entries: list[EntryResult] = []
+    size = len(ListResult(title="", entries=[]).model_dump_json()) + 512
+    cursor: str | None = None
+    for page_number in range(_MAX_PAGES):
+        page_title, page_entries, cursor = await _listing_page(provider, registry, payload, cursor)
+        if page_number == 0:
+            title = page_title
+        for entry in page_entries:
+            entry_size = len(entry.model_dump_json().encode("utf-8")) + _ENTRY_OVERHEAD
+            if len(entries) >= payload.max_entries or size + entry_size > LIST_RESULT_MAX_BYTES:
+                return ListResult(title=title[:500], entries=entries, truncated=True)
+            entries.append(entry)
+            size += entry_size
+        if cursor is None or not page_entries:
+            return ListResult(title=title[:500], entries=entries)
+    return ListResult(title=title[:500], entries=entries, truncated=True)
+
+
+def _failure_code(error: SourceError) -> str:
+    code = getattr(error, "code", "")
+    return code if isinstance(code, str) and _RESOLVE_ERROR.fullmatch(code) else "lookup_failed"
+
+
+async def resolve_items(payload: MonitorPayload, registry: ProviderRegistry) -> ResolveResult:
+    """The details of the items Core asked for; a provider error is that
+    item's failure, not the job's."""
+    provider = registry.get(payload.provider_id)
+    items: list[ItemResult] = []
+    failures: list[ResolveFailure] = []
+    for request in payload.items:
+        try:
+            if payload.kind in URL_KINDS:
+                if request.url is None:
+                    raise PermanentJobError("An item has no URL.", code="invalid_monitor")
+                accepted = await registry.accept_url(request.url)
+                if accepted.provider.info.id != payload.provider_id:
+                    failures.append(
+                        ResolveFailure(external_id=request.external_id, code="provider_changed")
+                    )
+                    continue
+                item = await accepted.provider.resolve_item(accepted.url)
+            else:
+                item = await provider.get_item(request.external_id)
+        except SourceError as error:
+            failures.append(
+                ResolveFailure(external_id=request.external_id, code=_failure_code(error))
+            )
+            continue
+        if item.external_id != request.external_id:
+            failures.append(ResolveFailure(external_id=request.external_id, code="item_changed"))
+            continue
+        items.append(ItemResult.of(item))
+    return ResolveResult(items=items, failures=failures)
+
+
+async def monitor(
+    payload: MonitorPayload, registry: ProviderRegistry
+) -> ListResult | ResolveResult:
+    if payload.action is MonitorAction.LIST:
+        return await list_entries(payload, registry)
+    return await resolve_items(payload, registry)
+
+
+@MONITOR.handler
+async def run_monitor(payload: MonitorPayload, context: JobContext) -> ListResult | ResolveResult:
+    config = get_sources_settings()
+    registry = await build_registry(context.settings, config, context.sessions)
+    return await monitor(payload, registry)
+
+
+@CYCLE.handler
+async def run_subscriptions(payload: CyclePayload, context: JobContext) -> None:
+    """The subscriptions' cycle; its successor is scheduled first, so a
+    failing cycle does not stop the schedule."""
+    async with context.sessions() as db:
+        await subscriptions.schedule_cycle(db, delay=CYCLE_INTERVAL)
+        await db.commit()
+    config = get_sources_settings()
+    registry = await build_registry(context.settings, config, context.sessions)
+    async with context.sessions() as db:
+        await subscriptions.run_cycle(db, registry, context.settings, config)
+        await db.commit()

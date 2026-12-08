@@ -56,6 +56,14 @@ All under `/api/v1/sources`.
 | `POST /downloads` | manage | 201, the download |
 | `GET /downloads/{id}` | manage | The download |
 | `POST /downloads/{id}/pause`, `/resume`, `/cancel`, `/retry` | manage | The download |
+| `GET /subscriptions` | manage | Cursor page, newest first |
+| `POST /subscriptions` | manage | 201, the subscription (section 6) |
+| `GET /subscriptions/{id}` | manage | The subscription, with its last check and item counts |
+| `PATCH /subscriptions/{id}` | manage | The subscription; only the fields given change |
+| `DELETE /subscriptions/{id}` | manage | 204; its downloads stay |
+| `POST /subscriptions/{id}/check` | manage | 202, the subscription: a check within a minute; at most once every 10 minutes |
+| `GET /subscriptions/{id}/items` | manage | Cursor page of its items; `state` filters (repeatable) |
+| `POST /subscriptions/{id}/items/{item}/select`, `/skip` | manage | The item |
 
 ## 3. Lookups and tasks
 
@@ -149,7 +157,9 @@ does not allow is 409 `invalid_download_state`; the same item into the same
 destination while one is unfinished is 409 `download_exists`.
 
 Downloads report progress in `bytes_done` and `bytes_total`; poll
-`GET /downloads?state=running` while any runs.
+`GET /downloads?state=running` while any runs. A download that a
+subscription created has its `subscription_id` (until the subscription is
+removed).
 
 ## 5. Provider settings and the private-copy confirmation
 
@@ -172,10 +182,61 @@ the database time; `DELETE` withdraws it. Downloads that rely on it are
 refused from their next attempt. The downloader's database role can only
 read provider settings, so it cannot confirm for itself.
 
-## 6. Not done yet
+## 6. Subscriptions
 
-- Playlist and channel listings, local directories and subscriptions
-  (WP-S6) are not in the API yet.
+A subscription watches a playlist, a channel or a saved search and creates
+downloads by its rules; design and limits in
+[SUBSCRIPTIONS.md](SUBSCRIPTIONS.md). Administrators see every
+subscription, anyone else with the permission only their own; another
+user's subscription is 404 `subscription_not_found`.
+
+```json
+{
+  "provider_id": "youtube",
+  "kind": "playlist",
+  "url": "https://www.youtube.com/playlist?list=PLsubscriptionTest01",
+  "name": "Lectures",
+  "import_mode": "new",
+  "since": "2026-12-01",
+  "item_order": "oldest_first",
+  "interval_minutes": 360,
+  "destination": "/srv/framehall/media/Downloads",
+  "filename_template": "{index:02} {title}",
+  "rights_basis": "written_permission"
+}
+```
+
+`kind` is `playlist` or `channel` with a `url`, or `search` with a `query`
+(as for lookups). `import_mode` is `all`, `new` (with `since`), `future` or
+`selected`; `item_order` is `listing`, `oldest_first` or `newest_first`.
+Core checks the URL with the providers' URL rules (422 `url_rejected`,
+`no_provider_for_url`, `url_of_another_provider`, or `wrong_kind_of_url`
+when a playlist subscription is given a video or channel link), the
+provider (409 `capability_not_supported`, `provider_disabled`), and the
+destination, options and file name template as for a download. A rights
+basis is recorded with your user name and the time, on creation and
+whenever a `PATCH` gives `rights_basis` (`null` removes it). At most 200
+subscriptions (409 `too_many_subscriptions`).
+
+The answer carries the rules, `rights_recorded_by` and
+`rights_recorded_at`, `enabled` and `paused_reason` (`owner_lost`: the
+owner's account was disabled or lost the permission; a `PATCH` with
+`"enabled": true` resumes it), `checks`, `last_checked_at`,
+`next_check_at`, `last_error` (an error code of the last check or batch of
+downloads, such as `result_invalid`, `check_lost` or
+`destination_no_library`), `checking` and `items`, the number of
+items in each state.
+
+Items (`GET /subscriptions/{id}/items`) carry their `external_id`, title,
+publication time, position, `listed`, `state` (`seen`, `wanted`,
+`unavailable`, `queued`, `skipped`), `skip_reason`, `detail`, `picked` and
+`download_id`, and no link: clients load nothing from the provider.
+`select` downloads an item whatever the rules say (also a skipped one);
+`skip` skips it. An item that already has a download keeps it.
+
+## 7. Not done yet
+
+- Local directories as subscriptions; automation rules (WP-S7).
 - Progress events: the downloader cannot publish, so clients poll.
 - Links to the operator's page and artwork fetched by the downloader
   through the gateway.

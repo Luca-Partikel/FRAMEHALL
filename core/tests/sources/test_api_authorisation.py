@@ -22,7 +22,19 @@ from framehall.db.ids import uuid7
 from framehall.db.session import create_sessionmaker
 from framehall.profiles.models import Profile
 from framehall.sources.downloads.model import DownloadState
-from framehall.sources.tables import SourceDownload, target_key
+from framehall.sources.subscriptions.model import (
+    ImportMode,
+    ItemOrder,
+    ItemState,
+    SubscriptionKind,
+)
+from framehall.sources.tables import (
+    SourceDownload,
+    SourceSubscription,
+    SourceSubscriptionItem,
+    item_key,
+    target_key,
+)
 from framehall.users.models import UserRole
 from tests.accounts import UserFactory, bearer, login
 from tests.accounts import clean_state as clean_state
@@ -67,7 +79,8 @@ class Case:
 
 
 # {lookup} is a finished URL lookup of the admin; {queued}, {paused} and
-# {cancelled} are downloads in those states.
+# {cancelled} are downloads in those states; {subscription_id} is a saved
+# search of the admin and {item_id} one of its items.
 MATRIX = (
     Case("GET", "/api/v1/sources/providers", MANAGERS),
     Case("GET", "/api/v1/sources/providers/{provider_id}", MANAGERS),
@@ -105,6 +118,32 @@ MATRIX = (
     Case("POST", "/api/v1/sources/downloads/{paused}/resume", MANAGERS),
     Case("POST", "/api/v1/sources/downloads/{download_id}/cancel", MANAGERS),
     Case("POST", "/api/v1/sources/downloads/{cancelled}/retry", MANAGERS),
+    Case("GET", "/api/v1/sources/subscriptions", MANAGERS),
+    Case(
+        "POST",
+        "/api/v1/sources/subscriptions",
+        (401, 403, 403, 201, 201),
+        body={
+            "provider_id": "mediathekview",
+            "kind": "search",
+            "query": {"series": "Tatort"},
+            "name": "Tatort",
+            "import_mode": "selected",
+        },
+    ),
+    Case("GET", "/api/v1/sources/subscriptions/{subscription_id}", MANAGERS),
+    Case(
+        "PATCH", "/api/v1/sources/subscriptions/{subscription_id}", MANAGERS, body={"name": "New"}
+    ),
+    Case("DELETE", "/api/v1/sources/subscriptions/{subscription_id}", (401, 403, 403, 204, 204)),
+    Case("POST", "/api/v1/sources/subscriptions/{subscription_id}/check", MANAGERS_ACCEPTED),
+    Case("GET", "/api/v1/sources/subscriptions/{subscription_id}/items", MANAGERS),
+    Case(
+        "POST",
+        "/api/v1/sources/subscriptions/{subscription_id}/items/{item_id}/select",
+        MANAGERS,
+    ),
+    Case("POST", "/api/v1/sources/subscriptions/{subscription_id}/items/{item_id}/skip", MANAGERS),
 )
 
 
@@ -129,6 +168,40 @@ def test_every_source_manager_endpoint_is_covered(app: FastAPI) -> None:
     covered = {_templates(case) for case in MATRIX}
     assert sorted(operations - covered) == [], "add these endpoints to MATRIX"
     assert sorted(covered - operations) == [], "these cases match no endpoint"
+
+
+async def _subscription(sessions: Sessions, owner: uuid.UUID) -> tuple[uuid.UUID, uuid.UUID]:
+    """A saved search of ``owner`` with one listed item."""
+    async with sessions() as db:
+        row = SourceSubscription(
+            id=uuid7(),
+            provider_id="mediathekview",
+            kind=SubscriptionKind.SEARCH,
+            search={"series": "Tatort"},
+            name="Tatort",
+            import_mode=ImportMode.SELECTED,
+            item_order=ItemOrder.LISTING,
+            interval_minutes=360,
+            max_entries=1000,
+            filename_template="{title}",
+            enabled=True,
+            user_id=owner,
+        )
+        db.add(row)
+        await db.flush()
+        film = "0123456789abcdef0123456789abcdef"
+        item = SourceSubscriptionItem(
+            id=uuid7(),
+            subscription_id=row.id,
+            external_id=film,
+            item_key=item_key(film),
+            url="https://www.ardmediathek.de/video/tatort/folge1",
+            first_check=1,
+            state=ItemState.SEEN,
+        )
+        db.add(item)
+        await db.commit()
+        return row.id, item.id
 
 
 async def _download(sessions: Sessions, state: DownloadState, number: int) -> uuid.UUID:
@@ -175,6 +248,7 @@ async def test_authorisation_matrix(
     queued = await _download(sessions, DownloadState.QUEUED, 1)
     paused = await _download(sessions, DownloadState.PAUSED, 2)
     cancelled = await _download(sessions, DownloadState.CANCELLED, 3)
+    subscription_id, item_id = await _subscription(sessions, accounts["admin"].id)
     if "private-copy" in case.path:
         root = bearer((await login(client, "root"))["access_token"])
         response = await client.put(
@@ -199,6 +273,8 @@ async def test_authorisation_matrix(
         download_id=queued,
         paused=paused,
         cancelled=cancelled,
+        subscription_id=subscription_id,
+        item_id=item_id,
     )
     body = case.body
     if body is not None and body.get("task_id") == "{lookup}":
@@ -237,6 +313,8 @@ async def test_nothing_is_allowed_while_a_child_profile_is_active(
             download_id=uuid.uuid4(),
             paused=uuid.uuid4(),
             cancelled=uuid.uuid4(),
+            subscription_id=uuid.uuid4(),
+            item_id=uuid.uuid4(),
         )
         body = case.body
         if body is not None and body.get("task_id") == "{lookup}":

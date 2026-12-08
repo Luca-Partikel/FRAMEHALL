@@ -331,17 +331,17 @@ class TaskView:
         )
 
 
-def _single_line(value: str) -> str:
+def single_line(value: str) -> str:
     return " ".join(strip_unsafe(value).split())
 
 
 def _optional_line(value: str | None) -> str | None:
     if value is None:
         return None
-    return _single_line(value) or None
+    return single_line(value) or None
 
 
-def _item(provider_id: str, data: ItemResult) -> RemoteItem:
+def checked_item(provider_id: str, data: ItemResult) -> RemoteItem:
     """A result item as a ``RemoteItem``; raises ``ValueError`` if it is unsafe."""
     if strip_unsafe(data.external_id) != data.external_id:
         msg = "unsafe characters in an external id"
@@ -349,7 +349,7 @@ def _item(provider_id: str, data: ItemResult) -> RemoteItem:
     license_info = license_of(data.license)
     if license_info is not None:
         license_info = type(license_info)(
-            name=_single_line(license_info.name),
+            name=single_line(license_info.name),
             spdx_id=license_info.spdx_id,
             attribution=_optional_line(license_info.attribution),
         )
@@ -358,7 +358,7 @@ def _item(provider_id: str, data: ItemResult) -> RemoteItem:
         provider_id=provider_id,
         external_id=data.external_id,
         kind=data.kind,
-        title=_single_line(data.title),
+        title=single_line(data.title),
         url=data.url,
         description=description or None,
         duration_seconds=data.duration_seconds,
@@ -375,7 +375,7 @@ def _item(provider_id: str, data: ItemResult) -> RemoteItem:
     )
 
 
-def _error_code(error: object) -> str:
+def error_code(error: object) -> str:
     """The code of a job's failure (``{"type": code, "message": text}``, as
     the worker records it); the message is never shown (S9-7)."""
     code = error.get("type") if isinstance(error, dict) else None
@@ -384,12 +384,15 @@ def _error_code(error: object) -> str:
     return UNKNOWN_FAILURE
 
 
-async def _read_result(db: AsyncSession, job_id: uuid.UUID) -> str | None:
-    """The job's result as JSON text, or ``None`` when it is too large to read."""
+async def read_result(
+    db: AsyncSession, job_id: uuid.UUID, *, max_bytes: int = RESULT_MAX_BYTES
+) -> str | None:
+    """The job's result as JSON text, or ``None`` when it is missing or larger
+    than ``max_bytes``; the size is read in the database first (S9-2)."""
     size = await db.scalar(
         select(func.octet_length(cast(Job.result, Text))).where(Job.id == job_id)
     )
-    if size is None or size > RESULT_MAX_BYTES:
+    if size is None or size > max_bytes:
         return None
     text_value: str | None = await db.scalar(select(cast(Job.result, Text)).where(Job.id == job_id))
     return text_value
@@ -413,10 +416,10 @@ async def view(db: AsyncSession, task: SourceTask) -> TaskView:
         return replace(base, state=SourceTaskState.FAILED, error_code="task_lost")
     state = _STATES.get(row.state, SourceTaskState.FAILED)
     if state is SourceTaskState.FAILED:
-        return replace(base, state=state, error_code=_error_code(row.error))
+        return replace(base, state=state, error_code=error_code(row.error))
     if state is not SourceTaskState.SUCCEEDED:
         return replace(base, state=state)
-    raw = await _read_result(db, job_id)
+    raw = await read_result(db, job_id)
     if raw is None:
         return replace(base, state=SourceTaskState.FAILED, error_code="result_too_large")
     try:
@@ -431,7 +434,7 @@ def _parsed(task: SourceTask, raw: str) -> dict[str, Any]:
     if task.kind in ITEM_KINDS:
         lookup = LookupResult.model_validate_json(raw, strict=True)
         return {
-            "items": tuple(_item(task.provider_id, data) for data in lookup.items),
+            "items": tuple(checked_item(task.provider_id, data) for data in lookup.items),
             "next_cursor": lookup.next_cursor if task.kind is SourceTaskKind.SEARCH else None,
             "total": lookup.total,
         }
@@ -444,7 +447,7 @@ def _parsed(task: SourceTask, raw: str) -> dict[str, Any]:
 def _clean_test(result: SourceSelfTestResult) -> SourceSelfTestResult:
     checks = [
         check.model_copy(
-            update={"name": _single_line(check.name), "detail": _single_line(check.detail)}
+            update={"name": single_line(check.name), "detail": single_line(check.detail)}
         )
         for check in result.checks
     ]

@@ -22,6 +22,7 @@ from __future__ import annotations
 import uuid
 from collections.abc import Iterator
 from contextlib import contextmanager
+from datetime import timedelta
 from pathlib import Path
 from typing import Annotated, Any, Final
 
@@ -51,6 +52,7 @@ from framehall.sources.capabilities import DownloadDecision, DownloadReason
 from framehall.sources.downloads import service
 from framehall.sources.downloads.model import DownloadState
 from framehall.sources.errors import (
+    CheckTooSoonError,
     DestinationError,
     DownloadNotFoundError,
     DownloadNotPermittedError,
@@ -75,12 +77,18 @@ from framehall.sources.schemas import (
     SourceLookupIn,
     SourcePrivateCopyIn,
     SourceProviderOut,
+    SourceSubscriptionIn,
+    SourceSubscriptionItemOut,
+    SourceSubscriptionOut,
+    SourceSubscriptionPatch,
     SourceTaskOut,
     SourceUrlLookupIn,
 )
 from framehall.sources.settings import SourcesSettings, get_sources_settings
 from framehall.sources.store import SessionProviderStateStore
-from framehall.sources.tables import SourceDownload
+from framehall.sources.subscriptions import service as subscriptions
+from framehall.sources.subscriptions.model import ImportMode, ItemState
+from framehall.sources.tables import SourceDownload, SourceSubscription
 from framehall.sources.tasktypes import ITEM_KINDS
 
 router = APIRouter(prefix="/sources", tags=["sources"])
@@ -100,6 +108,10 @@ _STATUSES: Final[dict[str, int]] = {
     "secret_storage_unavailable": 409,
     "private_copy_not_offered": 409,
     "invalid_cursor": 400,
+    "subscription_not_found": 404,
+    "subscription_item_not_found": 404,
+    "too_many_subscriptions": 409,
+    "check_too_soon": 409,
 }
 
 
@@ -132,8 +144,12 @@ def _app_error(error: SourceError) -> AppError:
             ).model_dump()
             for item in error.errors
         ]
+    headers: dict[str, str] = {}
+    if isinstance(error, CheckTooSoonError):
+        extensions["retry_after"] = error.retry_after_seconds
+        headers["Retry-After"] = str(error.retry_after_seconds)
     status_code = _STATUSES.get(error.code, 422)
-    return AppError(status_code, error.code, str(error), extensions=extensions)
+    return AppError(status_code, error.code, str(error), headers=headers, extensions=extensions)
 
 
 @contextmanager
@@ -172,14 +188,20 @@ def _audit(
     action: str,
     *,
     download_id: uuid.UUID | None = None,
+    subscription_id: uuid.UUID | None = None,
     **details: Any,
 ) -> None:
+    target_type = None
+    if download_id is not None:
+        target_type = "source_download"
+    elif subscription_id is not None:
+        target_type = "source_subscription"
     record_audit_event(
         db,
         action,
         actor_user_id=principal.user_id,
-        target_type=None if download_id is None else "source_download",
-        target_id=download_id,
+        target_type=target_type,
+        target_id=download_id or subscription_id,
         ip_address=client_ip(request),
         request_id=request_id(request),
         details=details,
@@ -684,3 +706,305 @@ async def retry_download(
         row = await service.retry_download(db, config, download_id)
     await _commit_and_wake(db, request)
     return SourceDownloadOut.of(row)
+
+
+# Subscriptions (WP-S6, docs/sources/SUBSCRIPTIONS.md)
+
+
+def _owner_filter(principal: Principal) -> uuid.UUID | None:
+    """``None`` for administrators, who see every subscription (SUB-7)."""
+    return None if tasks.sees_everything(principal) else principal.user_id
+
+
+async def _subscription_out(db: AsyncSession, row: SourceSubscription) -> SourceSubscriptionOut:
+    return SourceSubscriptionOut.of(row, await subscriptions.item_counts(db, row))
+
+
+async def _visible_subscription(
+    db: AsyncSession, principal: Principal, subscription_id: uuid.UUID, *, for_update: bool = False
+) -> SourceSubscription:
+    with _translated():
+        return await subscriptions.get_subscription(
+            db, subscription_id, user_id=_owner_filter(principal), for_update=for_update
+        )
+
+
+def _settings_of(
+    body: SourceSubscriptionIn | SourceSubscriptionPatch,
+    current: subscriptions.SubscriptionSettings | None,
+) -> subscriptions.SubscriptionSettings:
+    """The subscription's settings with the fields given in ``body``."""
+    given = body.model_dump(exclude_unset=current is not None)
+    values: dict[str, Any] = {}
+    if current is not None:
+        values = {
+            name: getattr(current, name) for name in subscriptions.SubscriptionSettings.__slots__
+        }
+    names = {
+        "name": "name",
+        "import_mode": "mode",
+        "since": "since",
+        "item_order": "order",
+        "max_entries": "max_entries",
+        "options": "options",
+        "filename_template": "filename_template",
+        "rights_basis": "rights_basis",
+        "enabled": "enabled",
+    }
+    for field, name in names.items():
+        if field in given:
+            values[name] = getattr(body, field)
+    if "interval_minutes" in given:
+        values["interval"] = timedelta(minutes=given["interval_minutes"])
+    if "priority" in given:
+        values["priority"] = PRIORITIES[given["priority"]]
+    if "destination" in given:
+        destination = given["destination"]
+        values["destination"] = None if destination is None else Path(destination)
+    if "import_mode" in given and given["import_mode"] != ImportMode.NEW and "since" not in given:
+        values["since"] = None
+    return subscriptions.SubscriptionSettings(**values)
+
+
+@router.get(
+    "/subscriptions",
+    summary="Subscriptions",
+    description="Newest first. Administrators see every subscription, anyone else their own.",
+    responses=_problems(401, 403, 422),
+)
+async def list_subscriptions(
+    principal: SourcesManager,
+    db: DbSession,
+    cursor: CursorParam = None,
+    limit: LimitParam = DEFAULT_LIMIT,
+) -> Page[SourceSubscriptionOut]:
+    rows = await subscriptions.list_subscriptions(
+        db, user_id=_owner_filter(principal), limit=limit + 1, before=decode_cursor(cursor)
+    )
+    page = rows[:limit]
+    next_cursor = encode_cursor(page[-1].id) if len(rows) > limit else None
+    return Page[SourceSubscriptionOut](
+        items=[await _subscription_out(db, row) for row in page], next_cursor=next_cursor
+    )
+
+
+@router.post(
+    "/subscriptions",
+    status_code=status.HTTP_201_CREATED,
+    summary="Subscribe to a playlist, channel or search",
+    description="The provider must be enabled and able to monitor that kind of source. The URL "
+    "is checked with the providers' URL rules, the destination, file name template and options "
+    "as for a download. A rights basis is recorded with your user name and the time. The first "
+    "check starts within a minute.",
+    responses=_problems(401, 403, 404, 409, 422),
+)
+async def create_subscription(
+    body: SourceSubscriptionIn,
+    principal: SourcesManager,
+    request: Request,
+    db: DbSession,
+    settings: AppSettings,
+    config: SourcesConfig,
+    registry: Registry,
+) -> SourceSubscriptionOut:
+    try:
+        with _translated():
+            new = subscriptions.NewSubscription(
+                provider_id=body.provider_id,
+                kind=body.kind,
+                url=body.url,
+                search=body.query,
+                settings=_settings_of(body, None),
+            )
+            row = await subscriptions.create_subscription(
+                db, registry, settings, config, new, user=principal.user
+            )
+    except ValueError as error:
+        raise AppError(422, "invalid_subscription", str(error)) from None
+    _audit(
+        db,
+        request,
+        principal,
+        "source.subscription.created",
+        subscription_id=row.id,
+        provider=row.provider_id,
+        kind=str(row.kind),
+        import_mode=str(row.import_mode),
+        rights_basis=None if row.rights_basis is None else str(row.rights_basis),
+    )
+    await _commit_and_wake(db, request)
+    return await _subscription_out(db, row)
+
+
+@router.get(
+    "/subscriptions/{subscription_id}",
+    summary="One subscription",
+    responses=_problems(401, 403, 404, 422),
+)
+async def get_subscription(
+    subscription_id: uuid.UUID, principal: SourcesManager, db: DbSession
+) -> SourceSubscriptionOut:
+    return await _subscription_out(db, await _visible_subscription(db, principal, subscription_id))
+
+
+@router.patch(
+    "/subscriptions/{subscription_id}",
+    summary="Change a subscription",
+    description="Only the fields given change. A new mode or date applies to the items already "
+    "seen, except those with a download or skipped. Giving `rights_basis` records it anew with "
+    "your user name and the time. Enabling a paused subscription checks it soon.",
+    responses=_problems(401, 403, 404, 409, 422),
+)
+async def update_subscription(
+    subscription_id: uuid.UUID,
+    body: SourceSubscriptionPatch,
+    principal: SourcesManager,
+    request: Request,
+    db: DbSession,
+    settings: AppSettings,
+    config: SourcesConfig,
+) -> SourceSubscriptionOut:
+    row = await _visible_subscription(db, principal, subscription_id, for_update=True)
+    changed = sorted(body.model_fields_set)
+    try:
+        with _translated():
+            new_settings = _settings_of(body, subscriptions.settings_of(row))
+            await subscriptions.update_subscription(
+                db,
+                settings,
+                config,
+                row,
+                new_settings,
+                user=principal.user,
+                record_rights="rights_basis" in body.model_fields_set,
+            )
+    except ValueError as error:
+        raise AppError(422, "invalid_subscription", str(error)) from None
+    _audit(
+        db,
+        request,
+        principal,
+        "source.subscription.changed",
+        subscription_id=row.id,
+        fields=changed,
+        rights_basis=None if row.rights_basis is None else str(row.rights_basis),
+    )
+    await _commit_and_wake(db, request)
+    return await _subscription_out(db, row)
+
+
+@router.delete(
+    "/subscriptions/{subscription_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    summary="Remove a subscription",
+    description="Its item list goes with it. Downloads it created stay, with their files, and "
+    "follow the rules of every download (`/sources/downloads`).",
+    responses=_problems(401, 403, 404, 422),
+)
+async def delete_subscription(
+    subscription_id: uuid.UUID, principal: SourcesManager, request: Request, db: DbSession
+) -> None:
+    row = await _visible_subscription(db, principal, subscription_id, for_update=True)
+    provider_id = row.provider_id
+    await subscriptions.delete_subscription(db, row)
+    _audit(
+        db,
+        request,
+        principal,
+        "source.subscription.deleted",
+        subscription_id=subscription_id,
+        provider=provider_id,
+    )
+    await _commit_and_wake(db, request)
+
+
+@router.post(
+    "/subscriptions/{subscription_id}/check",
+    status_code=status.HTTP_202_ACCEPTED,
+    summary="Check a subscription now",
+    description="The check starts within a minute. At most once every 10 minutes "
+    "(409 `check_too_soon` with `Retry-After`).",
+    responses=_problems(401, 403, 404, 409, 422),
+)
+async def check_subscription(
+    subscription_id: uuid.UUID, principal: SourcesManager, request: Request, db: DbSession
+) -> SourceSubscriptionOut:
+    row = await _visible_subscription(db, principal, subscription_id, for_update=True)
+    with _translated():
+        await subscriptions.request_check(db, row)
+    await _commit_and_wake(db, request)
+    return await _subscription_out(db, row)
+
+
+@router.get(
+    "/subscriptions/{subscription_id}/items",
+    summary="A subscription's items",
+    description="Every item its checks listed, newest record first; `state` filters "
+    "(repeatable). Items carry no links.",
+    responses=_problems(401, 403, 404, 422),
+)
+async def list_subscription_items(
+    subscription_id: uuid.UUID,
+    principal: SourcesManager,
+    db: DbSession,
+    state: Annotated[list[ItemState] | None, Query()] = None,
+    cursor: CursorParam = None,
+    limit: LimitParam = DEFAULT_LIMIT,
+) -> Page[SourceSubscriptionItemOut]:
+    row = await _visible_subscription(db, principal, subscription_id)
+    rows = await subscriptions.list_items(
+        db, row, states=state, limit=limit + 1, before=decode_cursor(cursor)
+    )
+    page = rows[:limit]
+    next_cursor = encode_cursor(page[-1].id) if len(rows) > limit else None
+    return Page[SourceSubscriptionItemOut](
+        items=[SourceSubscriptionItemOut.of(item) for item in page], next_cursor=next_cursor
+    )
+
+
+async def _pick(
+    subscription_id: uuid.UUID,
+    item_id: uuid.UUID,
+    principal: Principal,
+    request: Request,
+    db: AsyncSession,
+    *,
+    download: bool,
+) -> SourceSubscriptionItemOut:
+    row = await _visible_subscription(db, principal, subscription_id, for_update=True)
+    with _translated():
+        item = await subscriptions.pick_item(db, row, item_id, download=download)
+    await _commit_and_wake(db, request)
+    return SourceSubscriptionItemOut.of(item)
+
+
+@router.post(
+    "/subscriptions/{subscription_id}/items/{item_id}/select",
+    summary="Download an item of a subscription",
+    description="Overrides the rules for this item; also picks a skipped item again.",
+    responses=_problems(401, 403, 404, 422),
+)
+async def select_subscription_item(
+    subscription_id: uuid.UUID,
+    item_id: uuid.UUID,
+    principal: SourcesManager,
+    request: Request,
+    db: DbSession,
+) -> SourceSubscriptionItemOut:
+    return await _pick(subscription_id, item_id, principal, request, db, download=True)
+
+
+@router.post(
+    "/subscriptions/{subscription_id}/items/{item_id}/skip",
+    summary="Skip an item of a subscription",
+    description="Overrides the rules for this item. An item with a download keeps it.",
+    responses=_problems(401, 403, 404, 422),
+)
+async def skip_subscription_item(
+    subscription_id: uuid.UUID,
+    item_id: uuid.UUID,
+    principal: SourcesManager,
+    request: Request,
+    db: DbSession,
+) -> SourceSubscriptionItemOut:
+    return await _pick(subscription_id, item_id, principal, request, db, download=False)
