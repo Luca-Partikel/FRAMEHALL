@@ -1,0 +1,18 @@
+#!/bin/sh
+# Rejects commit messages that contain AI attribution trailers, tool footers
+# or session links. Policy: docs/development/CLEAN_DEVELOPMENT_POLICY.md
+set -eu
+
+root=$(git rev-parse --show-toplevel)
+
+if ! command -v python3 >/dev/null 2>&1; then
+    echo "commit-msg: python3 is required for the FRAMEHALL repository checks" >&2
+    exit 1
+fi
+
+comment_char=$(git config --get core.commentChar || true)
+case "$comment_char" in
+    "" | auto) comment_char="#" ;;
+esac
+
+exec python3 "$root/tools/attribution_check.py" message --comment-char "$comment_char" "$1"
