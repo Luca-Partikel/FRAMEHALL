@@ -423,7 +423,9 @@ The installer asks for the key, or takes it with `--tmdb-key-file`. To add or
 change it later, run `sudo framehall-installer tmdb-key --yes`: it asks for
 the key without showing it, replaces `config/secrets/tmdb_api_key` (owner
 uid 10001, mode 0400) and restarts Core and the metadata worker; `--remove`
-empties the file.
+empties the file. Type or paste the key at the prompt, or give `--file`;
+`echo <key> | ...` would leave it in the shell history. Delete a key file
+after use.
 
 Without the installer, write the key into the existing file, which keeps its
 owner and mode, and recreate the two services that read it: they read the key
