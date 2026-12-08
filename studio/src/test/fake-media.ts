@@ -229,6 +229,62 @@ const DIRECT_SCHEMA = {
 /** Channels whose programmes may be copied privately (owner decision, PROVIDERS.md). */
 const PRIVATE_COPY_CHANNELS = new Set(["ARD", "ZDF", "ARTE.DE", "3Sat"]);
 
+// Titles and their metadata matches ------------------------------------------------------
+
+export type MetadataState = "unmatched" | "matched" | "needs_confirmation" | "manual";
+
+export interface FakeCandidate {
+  provider: "tmdb" | "tvmaze";
+  provider_id: string;
+  media_type: "movie" | "show";
+  title: string;
+  original_title: string | null;
+  year: number | null;
+  overview: string | null;
+  score: number;
+}
+
+/** A movie or a show of a library, as the metadata matching sees it. */
+export interface FakeTitle {
+  id: string;
+  libraryId: string;
+  kind: "movie" | "show";
+  title: string;
+  year: number | null;
+  metadataState: MetadataState;
+  provider: "tmdb" | "tvmaze" | null;
+  providerId: string | null;
+  candidates: FakeCandidate[];
+  hasPoster: boolean;
+}
+
+/** A match job: it applies its entry on the first poll unless a test holds jobs. */
+export interface FakeMatchJob {
+  id: string;
+  titleId: string;
+  provider: "tmdb" | "tvmaze";
+  providerId: string;
+  state: "queued" | "succeeded" | "failed";
+}
+
+export function candidate(
+  title: string,
+  providerId: string,
+  extra: Partial<FakeCandidate> = {},
+): FakeCandidate {
+  return {
+    provider: "tmdb",
+    provider_id: providerId,
+    media_type: "movie",
+    title,
+    original_title: null,
+    year: null,
+    overview: null,
+    score: 0.6,
+    ...extra,
+  };
+}
+
 export class FakeMedia {
   /** The server's media folders (`FRAMEHALL_MEDIA_ROOTS`). */
   mediaRoots: string[] = ["/srv/framehall/media"];
@@ -243,6 +299,15 @@ export class FakeMedia {
     "/srv/framehall/media/Mediathek",
   ]);
   libraries: FakeLibrary[] = [];
+  /** Movies and shows, for matching. */
+  titles: FakeTitle[] = [];
+  /** `FRAMEHALL_METADATA_PROVIDERS` that have what they need (a TMDB key). */
+  metadataProviders: ("tmdb" | "tvmaze")[] = ["tmdb", "tvmaze"];
+  matchJobs: FakeMatchJob[] = [];
+  /** Match jobs finish on their first poll unless a test holds them. */
+  holdJobs = false;
+  /** What a manual search at the providers finds, for any text. */
+  searchResults: FakeCandidate[] = [];
 
   /** The downloads folder (never a library) and the import roots. */
   downloadsFolder = "/srv/framehall/downloads";
@@ -401,6 +466,22 @@ export class FakeMedia {
     download.relativePath = `${download.title}.mp4`;
   }
 
+  addTitle(init: Partial<FakeTitle> & { libraryId: string; title: string }): FakeTitle {
+    const title: FakeTitle = {
+      id: id("3"),
+      kind: "movie",
+      year: null,
+      metadataState: "unmatched",
+      provider: null,
+      providerId: null,
+      candidates: [],
+      hasPoster: false,
+      ...init,
+    };
+    this.titles.push(title);
+    return title;
+  }
+
   addSubscription(init: Partial<FakeSubscription> & { name: string }): FakeSubscription {
     const subscription: FakeSubscription = {
       id: id("8"),
@@ -446,7 +527,184 @@ export class FakeMedia {
     const path = url.pathname;
     if (path.startsWith("/api/v1/libraries")) return this.libraryRequest(actor, method, url, body);
     if (path.startsWith("/api/v1/sources/")) return this.sourcesRequest(actor, method, url, body);
+    if (path.startsWith("/api/v1/items")) return this.itemsRequest(actor, method, url, body);
+    if (path.startsWith("/api/v1/jobs/")) return this.jobRequest(actor, method, url);
     return undefined;
+  }
+
+  // Titles and matches --------------------------------------------------------------------
+
+  private itemsRequest(
+    actor: MediaActor,
+    method: string,
+    url: URL,
+    body: Record<string, unknown>,
+  ): Response {
+    const manage = actor.role === "superadmin" || actor.role === "admin";
+    const path = url.pathname;
+    if (method === "GET" && path === "/api/v1/items") {
+      const params = url.searchParams;
+      const libraryId = params.get("library_id");
+      const kinds = params.getAll("kind");
+      const states = params.getAll("metadata_state");
+      const items = this.titles
+        .filter(
+          (title) =>
+            (libraryId === null || title.libraryId === libraryId) &&
+            (kinds.length === 0 || kinds.includes(title.kind)) &&
+            (states.length === 0 || states.includes(title.metadataState)),
+        )
+        .sort((a, b) => a.title.localeCompare(b.title))
+        .map((title) => this.itemSummary(title));
+      return json({ items, next_cursor: null });
+    }
+    const match = /^\/api\/v1\/items\/([^/]+)\/(match-candidates|match-search|match)$/.exec(path);
+    const title = this.titles.find((entry) => entry.id === match?.[1]);
+    if (!match) return problem(404, "not_found");
+    if (!manage) return problem(403, "permission_denied");
+    if (!title) return problem(404, "item_not_found");
+    if (method === "GET" && match[2] === "match-candidates") {
+      return json({
+        metadata_state: title.metadataState,
+        provider: title.provider,
+        provider_id: title.providerId,
+        candidates: title.candidates,
+      });
+    }
+    if (method === "GET" && match[2] === "match-search") {
+      if (this.metadataProviders.length === 0) return problem(409, "metadata_providers_disabled");
+      const text = (url.searchParams.get("q") ?? "").trim().toLowerCase();
+      if (!text) return problem(422, "query_blank");
+      const year = url.searchParams.get("year");
+      return json({
+        metadata_state: title.metadataState,
+        provider: title.provider,
+        provider_id: title.providerId,
+        candidates: this.searchResults.filter(
+          (entry) =>
+            entry.media_type === title.kind &&
+            entry.title.toLowerCase().includes(text) &&
+            (year === null || entry.year === Number(year)),
+        ),
+      });
+    }
+    if (method === "POST" && match[2] === "match") {
+      const provider = body.provider;
+      const providerId = body.provider_id;
+      if (
+        (provider !== "tmdb" && provider !== "tvmaze") ||
+        typeof providerId !== "string" ||
+        !/^[0-9]{1,12}$/.test(providerId)
+      ) {
+        return problem(422, "validation_error", { errors: [] });
+      }
+      if (this.metadataProviders.length === 0) return problem(409, "metadata_providers_disabled");
+      if (
+        !this.metadataProviders.includes(provider) ||
+        (provider === "tvmaze" && title.kind !== "show")
+      ) {
+        return problem(422, "metadata_provider_unsupported");
+      }
+      if (this.matchJobs.some((job) => job.titleId === title.id && job.state === "queued")) {
+        return problem(409, "metadata_match_in_progress");
+      }
+      const job: FakeMatchJob = {
+        id: id("4"),
+        titleId: title.id,
+        provider,
+        providerId,
+        state: "queued",
+      };
+      this.matchJobs.push(job);
+      return json({ job_id: job.id }, 202);
+    }
+    return problem(405, "method_not_allowed");
+  }
+
+  /** Applies a match job's entry, as the metadata job does. */
+  finishMatchJob(jobId: string, failed = false) {
+    const job = this.matchJobs.find((entry) => entry.id === jobId);
+    if (!job) throw new Error("no such job");
+    const title = this.titles.find((entry) => entry.id === job.titleId);
+    if (!title) throw new Error("no such title");
+    job.state = failed ? "failed" : "succeeded";
+    if (failed) return;
+    const picked = [...title.candidates, ...this.searchResults].find(
+      (entry) => entry.provider === job.provider && entry.provider_id === job.providerId,
+    );
+    title.metadataState = "matched";
+    title.provider = job.provider;
+    title.providerId = job.providerId;
+    title.candidates = [];
+    title.hasPoster = true;
+    if (picked) title.title = picked.title;
+  }
+
+  private jobRequest(actor: MediaActor, method: string, url: URL): Response {
+    const manage = actor.role === "superadmin" || actor.role === "admin";
+    if (!manage) return problem(403, "permission_denied");
+    const jobId = url.pathname.split("/").pop() ?? "";
+    const job = this.matchJobs.find((entry) => entry.id === jobId);
+    if (method !== "GET") return problem(405, "method_not_allowed");
+    if (!job) return problem(404, "job_not_found");
+    if (!this.holdJobs && job.state === "queued") this.finishMatchJob(job.id);
+    const done = job.state !== "queued";
+    return json({
+      id: job.id,
+      type: "library.metadata",
+      queue: "metadata",
+      state: job.state,
+      priority: 0,
+      attempts: done ? 1 : 0,
+      max_attempts: 3,
+      references: { item_id: job.titleId },
+      progress: null,
+      error: job.state === "failed" ? { code: "provider_unavailable", message: null } : null,
+      cancellable: !done,
+      periodic: false,
+      cancel_requested: false,
+      pause_requested: false,
+      worker: null,
+      created_by_user_id: null,
+      created_at: NOW,
+      updated_at: NOW,
+      run_after: NOW,
+      started_at: done ? NOW : null,
+      finished_at: done ? NOW : null,
+      events: [],
+    });
+  }
+
+  private itemSummary(title: FakeTitle) {
+    return {
+      id: title.id,
+      library_id: title.libraryId,
+      kind: title.kind,
+      title: title.title,
+      sort_title: title.title,
+      year: title.year,
+      parent_id: null,
+      show_id: null,
+      season_number: null,
+      episode_number: null,
+      episode_number_end: null,
+      disc_number: null,
+      track_number: null,
+      age_rating: null,
+      duration_seconds: null,
+      artwork: {
+        poster: title.hasPoster ? `/api/v1/items/${title.id}/artwork/poster?v=1` : null,
+        backdrop: null,
+        logo: null,
+        thumb: null,
+      },
+      progress: null,
+      on_watchlist: false,
+      child_count: title.kind === "show" ? 1 : null,
+      unwatched_count: null,
+      added_at: NOW,
+      metadata_state: title.metadataState,
+    };
   }
 
   private libraryRequest(
@@ -926,7 +1184,7 @@ export class FakeMedia {
         task.state === "failed"
           ? {
               code: task.errorCode ?? "internal_error",
-              ...(task.errorReason && { reason: task.errorReason }),
+              reason: task.errorReason,
             }
           : null,
       items:

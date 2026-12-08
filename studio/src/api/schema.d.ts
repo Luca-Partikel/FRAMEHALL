@@ -894,6 +894,26 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/v1/items/{item_id}/match-search": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Search the metadata providers for a movie or show
+     * @description Entries the configured providers list for a title, to pick one with `POST /items/{id}/match`: TMDB first, TVmaze for shows, each provider's best first. Only `q` and `year` are sent to the providers, live; 20 searches a minute per account and 30 for the server. Needs `libraries.manage`.
+     */
+    get: operations["get_match_search"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/v1/items/{item_id}/match": {
     parameters: {
       query?: never;
@@ -2033,6 +2053,8 @@ export interface components {
       age_rating: number | null;
       /** Duration Seconds */
       duration_seconds: number | null;
+      /** @description Where title, overview and artwork come from: `matched` to a provider entry, `needs_confirmation` (an administrator picks among candidates), `unmatched`, or `manual` (edited by an administrator). */
+      metadata_state: components["schemas"]["MetadataState"];
       /** @description Image URLs; each null until the metadata providers have one. */
       artwork: components["schemas"]["ArtworkOut"];
       /** @description The active profile's progress. */
@@ -2210,6 +2232,8 @@ export interface components {
       age_rating: number | null;
       /** Duration Seconds */
       duration_seconds: number | null;
+      /** @description Where title, overview and artwork come from: `matched` to a provider entry, `needs_confirmation` (an administrator picks among candidates), `unmatched`, or `manual` (edited by an administrator). */
+      metadata_state: components["schemas"]["MetadataState"];
       /** @description Image URLs; each null until the metadata providers have one. */
       artwork: components["schemas"]["ArtworkOut"];
       /** @description The active profile's progress. */
@@ -2267,7 +2291,6 @@ export interface components {
       external_ids: {
         [key: string]: string;
       };
-      metadata_state: components["schemas"]["MetadataState"];
       /**
        * People
        * @description Cast in billing order, then directors, creators and writers. Movies and shows only.
@@ -2345,6 +2368,8 @@ export interface components {
       age_rating: number | null;
       /** Duration Seconds */
       duration_seconds: number | null;
+      /** @description Where title, overview and artwork come from: `matched` to a provider entry, `needs_confirmation` (an administrator picks among candidates), `unmatched`, or `manual` (edited by an administrator). */
+      metadata_state: components["schemas"]["MetadataState"];
       /** @description Image URLs; each null until the metadata providers have one. */
       artwork: components["schemas"]["ArtworkOut"];
       /** @description The active profile's progress. */
@@ -2761,7 +2786,7 @@ export interface components {
       provider_id: string | null;
       /**
        * Candidates
-       * @description What the last search found when no candidate was certain enough.
+       * @description `match-candidates`: what the last automatic search found when no candidate was certain enough. `match-search`: what the providers list for the administrator's query.
        */
       candidates: components["schemas"]["MatchCandidateOut"][];
     };
@@ -4158,6 +4183,11 @@ export interface components {
     SourceTaskErrorOut: {
       /** Code */
       code: string;
+      /**
+       * Reason
+       * @description Only for `item_unavailable`: `private`, `members_only`, `age_restricted`, `sign_in_required`, `geo_blocked`, `removed`, `not_yet_available` or `unsupported`; otherwise null.
+       */
+      reason?: string | null;
     };
     /**
      * SourceTaskKind
@@ -7492,6 +7522,8 @@ export interface operations {
         unwatched?: boolean;
         /** @description Title search. */
         q?: string | null;
+        /** @description Only items in these match states, e.g. `needs_confirmation` and `unmatched` for the movies and shows an administrator should check. */
+        metadata_state?: components["schemas"]["MetadataState"][] | null;
         sort?: "title" | "-added_at" | "-year" | "release_date" | "-last_played_at";
         limit?: number;
         cursor?: string | null;
@@ -8338,6 +8370,102 @@ export interface operations {
       };
       /** @description Unprocessable Content */
       422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": unknown;
+          "application/json": components["schemas"]["ProblemDetails"];
+        };
+      };
+    };
+  };
+  get_match_search: {
+    parameters: {
+      query: {
+        /** @description The title to look for. */
+        q: string;
+        year?: number | null;
+      };
+      header?: never;
+      path: {
+        item_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["MatchCandidatesOut"];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": unknown;
+          "application/json": components["schemas"]["ProblemDetails"];
+        };
+      };
+      /** @description Forbidden */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": unknown;
+          "application/json": components["schemas"]["ProblemDetails"];
+        };
+      };
+      /** @description Not Found */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": unknown;
+          "application/json": components["schemas"]["ProblemDetails"];
+        };
+      };
+      /** @description Conflict */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": unknown;
+          "application/json": components["schemas"]["ProblemDetails"];
+        };
+      };
+      /** @description Unprocessable Content */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": unknown;
+          "application/json": components["schemas"]["ProblemDetails"];
+        };
+      };
+      /** @description Too Many Requests */
+      429: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": unknown;
+          "application/json": components["schemas"]["ProblemDetails"];
+        };
+      };
+      /** @description Service Unavailable */
+      503: {
         headers: {
           [name: string]: unknown;
         };

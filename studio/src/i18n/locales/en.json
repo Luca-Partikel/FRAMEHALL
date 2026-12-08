@@ -574,6 +574,71 @@
       "starting": "Starting",
       "started": "Refreshing details for {{name}}"
     },
+    "match": {
+      "sectionTitle": "Titles to check",
+      "help": "FRAMEHALL couldn't match these titles for sure, so they have no artwork or description yet. Confirm the right entry or pick another one.",
+      "none": "Every film and series is matched.",
+      "more": "Showing the first {{count}}. Check these to see the others.",
+      "kinds": {
+        "movie": "Film",
+        "show": "Series"
+      },
+      "states": {
+        "needs_confirmation": "Needs your check",
+        "unmatched": "No match found"
+      },
+      "running": "Fetching details",
+      "check": "Check match",
+      "checkItem": "Check match for {{title}}",
+      "title": "Match {{title}}",
+      "loading": "Loading the entries found",
+      "state": {
+        "needs_confirmation": "FRAMEHALL found entries that might fit, but none for sure. Pick the right one.",
+        "unmatched": "FRAMEHALL found no entry for this title. Search for it, or paste the link of its page at TMDB or TVmaze.",
+        "matched": "Matched to {{provider}} entry {{id}}. Pick another entry if this one is wrong.",
+        "manual": "You changed this title's details by hand. Picking an entry replaces them."
+      },
+      "entries": "Entries",
+      "titleYear": "{{title}} ({{year}})",
+      "score": "{{score}} % fit",
+      "originalTitle": "Original title: {{title}}",
+      "other": "Another entry",
+      "otherHelp": "Paste the link of its page.",
+      "link": "Link or TMDB ID",
+      "linkHelp": {
+        "movie": "The address of the film's page at themoviedb.org, or its number there.",
+        "show": "The address of the series' page at themoviedb.org or tvmaze.com, or its TMDB number."
+      },
+      "linkUnreadable": "This isn't a link to a TMDB or TVmaze page.",
+      "linkWrongKind": {
+        "movie": "This link is for a series. Paste the link of a film.",
+        "show": "This link is for a film. Paste the link of a series."
+      },
+      "use": "Use this entry",
+      "using": "Starting",
+      "started": "Fetching details for {{title}}",
+      "done": "{{title}} is matched",
+      "failed": "Matching {{title}} didn't work",
+      "errors": {
+        "metadata_providers_disabled": "No metadata provider is set up on this server. Add a TMDB key to look titles up.",
+        "metadata_match_in_progress": "Another match for this title is still running. Try again when it has finished.",
+        "metadata_provider_unsupported": "This provider isn't set up on this server, or has no entries of this kind. TVmaze lists series only.",
+        "item_not_found": "This title is no longer in the library.",
+        "query_blank": "Enter a title to search for.",
+        "metadata_provider_unavailable": "The providers didn't answer. Try again in a moment.",
+        "item_not_matchable": "Only films and series are matched. Seasons and episodes follow their series."
+      },
+      "search": {
+        "title": "Search at the providers",
+        "query": "Title",
+        "year": "Year (optional)",
+        "yearInvalid": "Enter a year from 1800 to 2200, like 1999.",
+        "help": "Only the title and the year go to the providers: TMDB, and TVmaze for series.",
+        "submit": "Search",
+        "searching": "Searching",
+        "none": "Nothing found. Try another spelling, the original title, or leave out the year."
+      }
+    },
     "folders": {
       "title": "Folders",
       "help": "To add or remove folders, edit the library."
