@@ -219,7 +219,7 @@ means "shown, not run").
 | `rollback [BACKUP]` | Goes back to the version and data of a before-update backup (the latest by default) |
 | `repair` | Runs the installation again with the saved settings; keeps the data and the version |
 | `diagnose [--output FILE]` | Checks the installation and says what is wrong and what to do (read-only) |
-| `tmdb-key [--file FILE \| --remove]` | Stores a new TMDB key, asked for without showing it (or from a file or standard input), or removes it; restarts Core and the metadata worker, which read it only when they start |
+| `tmdb-key [--file FILE \| --remove]` | Stores a new TMDB key, asked for without showing it (or from a file or standard input), or removes it; restarts Core and the metadata worker, which read it only when they start. Use the prompt or `--file`: `echo <key> \|` would leave the key in the shell history |
 | `uninstall` | Removes the containers and forgets the installation; `--remove-data` also deletes the data except media, downloads and backups |
 
 ```sh
