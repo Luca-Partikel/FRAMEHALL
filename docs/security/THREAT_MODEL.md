@@ -2,7 +2,9 @@
 
 - Work package: WP-SEC1 ([TASKS.md](../TASKS.md) §4.6)
 - Owner: Security workstream
-- Version: 3, 2026-12-08 (statuses checked against `main` at 0b2b4c4)
+- Version: 4, 2026-12-08 (the download path checked against `main` at
+  5331113, see §10.2; every other status as checked for version 3 against
+  0b2b4c4)
 - Scope: the target architecture in [ARCHITECTURE.md](../ARCHITECTURE.md) and
   the ADRs, plus a review of the code on `main` at the time of writing (the
   Core skeleton: settings, logging, errors, health, system info, database
@@ -58,6 +60,9 @@ authorisation controls are specified in detail in
 - HTTPS is the default for every installation, including LAN-only ones;
   plain HTTP is an explicit, warned opt-in
   ([ADR-0015](../adr/0015-https-by-default.md), decision D-1).
+- Docker Engine 28.0 or later. FRAMEHALL's internal networks use gateway
+  mode `isolated` (CONT-08); install, update and repair refuse older
+  engines.
 - The host operating system, the Docker daemon and everyone with host root or
   membership of the `docker` group are trusted and out of FRAMEHALL's control.
 - Everyone who can write into a library folder is trusted for the content of
@@ -126,6 +131,8 @@ flowchart LR
     end
     subgraph TB3[TB3 Worker and untrusted-input processing]
       Worker[framehall-worker]
+      Downloader[downloader\nsources queue, yt-dlp, deno]
+      Gateway[egress gateway]
       Tools[FFmpeg, FFprobe, yt-dlp]
       Plugins[Plugins, Phase 9]
     end
@@ -148,6 +155,9 @@ flowchart LR
   Worker -->|argument lists, timeouts| Tools
   Tools -->|reads untrusted files| Media
   Worker -.->|outbound HTTP| Ext
+  Downloader -->|own role and Valkey user| PG & VK
+  Downloader -->|import root only| Media
+  Downloader -->|only route out| Gateway -.->|public addresses,\nports 80 and 443| Ext
   Core -.->|outbound HTTP| Ext
   Plugins -.-> Core
   Installer -->|writes Compose, secrets, config| Host
@@ -165,6 +175,7 @@ flowchart LR
 | TB7 Installer to host | Root operations, generated secrets, firewall and proxy changes | Signed releases, plan review, no silent overwrite, 0600 secrets |
 | TB8 Supply chain to repository and releases | Dependencies, actions, base images, release artefacts | Lock files with hashes, pinned action SHAs, audits, signing (SEC2, SEC8) |
 | TB9 Plugins to Core | Plugin code and its calls | Isolation and permission model (SEC7) |
+| TB10 Downloader to the rest of the server | Job rows, results, progress and error text it writes; files in the import root; outbound connections of yt-dlp and deno | Own database role with row-level security and column grants, own Valkey user without the event bus, own internal networks, egress only through the gateway; Core treats what it writes as untrusted (CONT-07, CONT-08, FILE-08, SRC-07) |
 
 ## 4. Cross-cutting controls
 
@@ -265,11 +276,11 @@ These controls apply to every component; the tables in §5 refer to them.
 | FILE-01 | I | Path traversal and symlink escapes (`..`, absolute paths, symlinks inside media roots) make scans, streaming, artwork or subtitle extraction read outside the configured roots. | M/H | High | Shared path helper (§4.3): resolve the real path, require containment in a configured root, explicit symlink policy, `O_NOFOLLOW` where possible; traversal and symlink fixtures in tests. | B9, S4, SEC3 | partial |
 | FILE-02 | E | An administrator sets a storage root to `/`, the FRAMEHALL `config` directory or the database directory and reads secrets or system files through the library (O3). | M/H | High | Refuse FRAMEHALL data directories and system paths as roots; containers mount only media directories; roots validated on the server. | B9, I3 | planned |
 | FILE-03 | T | Original media is modified or deleted by a feature (delete, rename, tag writing) or a failed import (O5). | L/H | Medium | Media mounted read-only by default; destructive operations only through an explicit authorisation flow; derived files in separate directories. | B10, I3 | partial |
-| FILE-04 | T | Download and import paths built from remote metadata (titles, channel names) escape the target directory or overwrite files. | M/H | High | Sanitised file name templates (no separators, no `..`, length and reserved-name limits), final containment check, exclusive create. | S5, SEC3 | partial |
+| FILE-04 | T | Download and import paths built from remote metadata (titles, channel names) escape the target directory or overwrite files. | M/H | High | Sanitised file name templates (no separators, no `..`, length and reserved-name limits), final containment check, exclusive create. | S5, SEC3 | implemented |
 | FILE-05 | D | Downloads, transcodes, artwork or logs fill the disk and stop PostgreSQL and the server. | M/H | High | Free-space checks before downloads and transcodes, per-directory limits, log rotation, database on its own volume where possible, alerts. | S5, M8, I3 | partial |
 | FILE-06 | T | Uploaded files (avatars, subtitles, backups to restore) are oversized, decompression bombs or polyglots. | M/M | Medium | Size and type limits, content sniffing, re-encoded images, `X-Content-Type-Options: nosniff`, served from non-executable locations. | B4, SEC4 | planned |
 | FILE-07 | T | Anyone who can write into a library folder (users of an SMB or NFS share, other accounts on the host) decides what the library holds: a file renamed to the title and year of a children's film becomes a version of it, links point into other libraries, and folders or links swapped while a scan runs make it list names outside the media folders. | M/M | Medium | Write access to library folders is trusted for content (§2.1). Links are followed only inside the media folders and checked again where they are used (LR-2); an `.nfo` file may raise an age rating but never lower it or lock the item; administrator edits are kept by scans; FIFOs and devices are never opened; FRAMEHALL mounts media read-only. | B9, B10 | partial |
-| FILE-08 | T | The downloader writes into a library folder (the import root): a compromised downloader plants or replaces files in that library, and whoever may rename entries in the import root swaps the staging folder for a link while a download runs and redirects the downloader's writes (DJ-7). | M/M | Medium | Import roots only from the server environment, each exactly one library's root inside a media root and never a link, recorded by Core with device and inode and compared by the downloader (IR-1 to IR-10); staging folders 0700 of the downloader's user; a root that group or others may write without the sticky bit, or that another user owns, is refused (DJ-7); finished files placed with exclusive create; library write access stays a trust boundary (FILE-07). | S5, I6 | planned |
+| FILE-08 | T | The downloader writes into a library folder (the import root): a compromised downloader plants or replaces files in that library, and whoever may rename entries in the import root or the folders above it swaps the staging folder for a link while a download runs and redirects the downloader's writes (DJ-7). | M/M | Medium | Import roots only from the server environment, each exactly one library's root inside a media root and never a link, recorded by Core with device and inode and compared by the downloader at run time (IR-1 to IR-10); staging folders 0700 of the downloader's user, checked through their descriptor before reuse (DJ-1); a root that group or others may write without the sticky bit, or that another user owns, is refused (DJ-7); providers write through the held descriptor of their work folder, and placement compares it with the folder opened from the root, so a replaced root or ancestor is refused (DJ-7b, DJ-7c); finished files linked into place from directory descriptors with exclusive create (DJ-2); library write access stays a trust boundary (FILE-07). | S5, I6 | implemented |
 
 ### 5.7 FFmpeg, FFprobe and worker jobs
 
@@ -287,12 +298,15 @@ These controls apply to every component; the tables in §5 refer to them.
 
 | ID | STRIDE | Threat | L/I | Risk | Mitigation | Owner | Status |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| SRC-01 | I | Server-side request forgery: user-supplied URLs, redirects or DNS rebinding make the worker reach internal services (PostgreSQL, Valkey, router administration, cloud metadata addresses, local admin interfaces). yt-dlp extractors open further connections on their own. | H/H | Critical | URL policy: `http` and `https` only; resolve and refuse loopback, private, link-local, multicast and reserved ranges for IPv4, IPv6 and IPv4-mapped addresses; check again on every redirect and connect to the checked address; explicit admin allowlist for LAN sources; egress control for the sources queue because yt-dlp cannot be routed through one client (SEC6). | S2, S3, SEC6 | partial |
+| SRC-01 | I | Server-side request forgery: user-supplied URLs, redirects or DNS rebinding make the worker reach internal services (PostgreSQL, Valkey, router administration, cloud metadata addresses, local admin interfaces). yt-dlp extractors open further connections on their own. | H/H | Critical | URL policy: `http` and `https` only; resolve and refuse loopback, private, link-local, multicast and reserved ranges for IPv4, IPv6 and IPv4-mapped addresses; check again on every redirect and connect to the checked address; explicit admin allowlist for LAN sources. yt-dlp cannot be routed through one client, so the sources queue runs in its own container (the downloader) on internal networks only, and its one route out is the egress gateway, which resolves every name itself and connects only to public addresses on ports 80 and 443 (D-5, DL-2, GW-1 to GW-7, CONT-08). | S2, S3, SEC6 | implemented |
 | SRC-02 | E | Option or template injection into yt-dlp (`exec`, `load-info-json`, config files, output templates, post-processors, external downloaders) leads to command execution or arbitrary file writes. | M/H | High | Python API with an options dictionary built in code; no user-supplied option names; output templates from a fixed internal set; no configuration files loaded; tests. | S3, SEC3 | implemented |
 | SRC-03 | T | yt-dlp updates itself or loads plugins at runtime and runs unreviewed code. | L/H | Medium | Version pinned in the lock file, self-update never invoked, plugin directories not loaded, updates through FRAMEHALL releases. | S3 | implemented |
 | SRC-04 | I | Provider credentials and cookies leak through logs, API responses or backups. | M/H | High | Write-only in the API, redacted in logs, encrypted at rest with a key stored outside the database so a database dump alone does not reveal them. | S2, B7, SEC3 | partial |
-| SRC-05 | D | Huge playlists, endless pagination or very large files exhaust disk, bandwidth or job capacity. | M/M | Medium | Limits per subscription, size caps, free-space checks, bandwidth limits, per-provider rate limits. | S5, S6 | partial |
+| SRC-05 | D | Huge playlists, endless pagination or very large files exhaust disk, bandwidth or job capacity. | M/M | Medium | Limits per subscription and per cycle, a cap on unfinished downloads, size caps, free-space checks, bandwidth limits, per-provider rate limits (SUB-6, PO-4, PO-5). | S5, S6 | partial |
 | SRC-06 | T | Malicious remote metadata (titles, descriptions, thumbnails) carries script payloads or path components. | H/M | High | Treated as untrusted text everywhere: escaped output in Studio and apps, sanitised file names (FILE-04), re-encoded images. | S3, F6, SEC4 | partial |
+| SRC-07 | T | What the downloader writes reaches users and administrators: job results, error codes and messages, progress, payload keys and listing titles. A compromised downloader shows spoofed instructions, control or bidi characters or oversized values in Studio, or makes Core act on ids it never asked for. | M/M | Medium | Core reads only jobs whose ids it recorded itself; results size-checked in SQL, parsed strictly and accepted only for what Core asked for; texts reduced to single-line printable text and capped before they are stored; clients get fixed error codes, never the downloader's message; the jobs API shows only checked values (S9-1 to S9-7, SUB-3, JA-1, JA-5). | S9, S6, B5 | partial |
+| SRC-08 | E | Subscriptions and automation rules download with nobody present: a subscription keeps downloading after its owner was disabled, demoted or deleted, a rule widens what a subscription fetches or where it stores files, or one subscription queues thousands of downloads at once. | M/M | Medium | Every cycle checks again that the owner exists, is active and holds `sources.manage`, otherwise the subscription pauses (`owner_lost`, audited); the owner foreign key cascades; each download carries its rights basis and who recorded it; caps on downloads created per cycle and on unfinished downloads in all; the cycle runs only in the worker, never on the downloader's queue; rules apply only to their owner's subscriptions, are never wider than the subscription and take options from a strict allowlist (SUB-1 to SUB-8, RU-1 to RU-7, OP-1 to OP-3, PO-1 to PO-7). | S6, S7 | partial |
+| SRC-09 | I | Download requests, their titles and progress, or another user's lookup tasks and subscriptions reach users without the Source Manager permission or child profiles, through the API, task ids or events. | M/M | Medium | `sources.manage` on every Source Manager route and child profiles refused; other users' tasks and subscriptions answer 404 (administrators see all); events about downloads, once there are any, only to holders of the permission (DJ-4, S9-3, SUB-7). | S9, B6 | implemented |
 
 ### 5.9 Metadata and artwork providers
 
@@ -324,8 +338,9 @@ These controls apply to every component; the tables in §5 refer to them.
 | CONT-03 | I | Secrets in environment variables are visible through `docker inspect`, `/proc` or support bundles. | M/M | Medium | `*_FILE` settings with Docker secrets or 0600 files; diagnostics bundles redact secrets. | I3, B7 | implemented |
 | CONT-04 | T | Released images contain vulnerable base image or OS packages. | H/M | High | Slim Debian base, scheduled rebuilds, image scanning in the security workflow once images exist, digest pinning. | I2, SEC2 | partial |
 | CONT-05 | E | GPU devices are mapped into the web container. | L/M | Low | Devices only for the transcode worker (ADR-0003). | I3 | planned |
-| CONT-06 | E | A tool process compromised by hostile input (FFmpeg, FFprobe, yt-dlp) reads its worker container's database and Valkey credentials and changes the database, for example by creating an administrator: workers use the same PostgreSQL superuser as Core. | L/H | Medium | Workers only on the internal network and without Core's configuration folder (exists); a database role for workers with rights on the job tables only, a Valkey ACL user limited to the job keys, tool processes without access to the secret files (separate user or sandbox). | SEC6, I6 | planned |
-| CONT-07 | E | A compromised downloader (it runs yt-dlp and deno on content from the internet) uses its database and Valkey access against the rest of the system: it reads or changes other queues' jobs, queues media jobs, or publishes events that the event hub delivers to every socket, because a bus message names its own audience. | M/H | High | Own database role `framehall_downloader` with grants on the job tables and the source tables only (DL-1), row-level security that limits it to the sources queue (DR-1) and column grants on libraries (DR-2); own Valkey user limited to `PING` and the job wake-up channel, never the event bus (DR-5); only its own credentials mounted; egress only through the gateway (DL-2). | SEC6, B5, I6 | planned |
+| CONT-06 | E | A tool process compromised by hostile input (FFmpeg, FFprobe, yt-dlp) reads its worker container's database and Valkey credentials and changes the database, for example by creating an administrator: workers use the same PostgreSQL superuser as Core. | L/H | Medium | Workers only on the internal network and without Core's configuration folder (exists); a database role for workers with rights on the job tables only, a Valkey ACL user limited to the job keys, tool processes without access to the secret files (separate user or sandbox). | SEC6, I6 | partial |
+| CONT-07 | E | A compromised downloader (it runs yt-dlp and deno on content from the internet) uses its database and Valkey access against the rest of the system: it reads or changes other queues' jobs, queues media jobs, or publishes events that the event hub delivers to every socket, because a bus message names its own audience. | M/H | High | Own database role `framehall_downloader` with grants on the job tables and the source tables only (DL-1), row-level security that limits it to the sources queue and the Source Manager's own job types, plus scans that are never full (DR-1, PJ-1, DR-6), and column grants on libraries (DR-2); own Valkey user limited to `PING` and the job wake-up channel, never the event bus (DR-5); only its own credentials mounted; its own internal network for PostgreSQL and Valkey, without Core or the other workers (GW-5); egress only through the gateway (DL-2). | SEC6, B5, I6 | implemented |
+| CONT-08 | E | A container that handles internet content reaches services on the host or the LAN through its network's bridge: Docker gives the host an address on every bridge, internal ones included, and filters only forwarded traffic, so sshd, a NAS interface or a router's administration answer a compromised downloader. | M/H | High | Internal networks in gateway mode `isolated`, so their bridges have no address on the host, and without IPv6; Docker Engine 28.0 or later required by install, update and repair (27 refuses the mode, 26 ignores it); the downloader only on internal networks, with the egress gateway as its only route out; the gateway refuses private, loopback and link-local addresses and its own networks (GW-7, II-1, II-2, DL-2). | I3, I6, SEC6 | partial |
 
 ### 5.12 Plugins (Phase 9)
 
@@ -403,7 +418,7 @@ pass pull request text through environment variables.
 | D-2 | How does Studio authenticate the WebSocket when its access token is an `HttpOnly` cookie (WS-01)? | **Implemented in B6** (53812a6): a one-time socket ticket from `POST /api/v1/events/ticket` (CSRF-protected, 30 seconds, stored hashed, rate-limited), sent as the first message (AUTH_REQUIREMENTS BR-6). | Decided |
 | D-3 | Is the setup token written to the log (ADR-0006) or only to the file (AUTH-03)? | **Implemented in B2:** file only (mode 0600); the log names the file and `framehall setup-token`, which prints a new token while no SUPERADMIN exists. Still open: a validity limit of 24 hours (AUTH-03 stays partial). | Backend, Installer/DevOps |
 | D-4 | Plugin isolation model (PLUG-01). | ADR before Phase 9 implementation (SEC7). | CTO, Security |
-| D-5 | Egress control for the sources queue, because yt-dlp opens its own connections (SRC-01). | **Decided:** a policy-enforcing egress proxy (`framehall.sources.egress`, on `main`, reviewed by Security) that checks every tool connection against the SRC-01 policy. Still open: the sources worker container that runs behind it, with egress only through the proxy (Installer/DevOps). | Decided |
+| D-5 | Egress control for the sources queue, because yt-dlp opens its own connections (SRC-01). | **Decided and implemented:** a policy-enforcing egress gateway (`framehall.sources.gateway`, the `gateway` service) checks every connection of the downloader against the SRC-01 policy. The downloader runs the sources queue on internal networks without a route of their own (gateway mode `isolated`, Docker Engine 28 or later, CONT-08). | Decided |
 | D-6 | What may administrators see of other users' activity (AUTHZ-04)? | Account and session management only; no viewing history of other accounts by default. | Owner |
 
 ## 8. High and critical risk register
@@ -446,6 +461,7 @@ checks that this table and §5 agree.
 | CONT-02 | High | Data services reachable | I3 |
 | CONT-04 | High | Vulnerable images | I2, SEC2 |
 | CONT-07 | High | Downloader access to jobs and the event bus | SEC6, B5, I6 |
+| CONT-08 | High | Host and LAN reachable from internet-facing containers | I3, I6, SEC6 |
 | PLUG-01 | Critical | In-process plugins | SEC7 |
 | PLUG-02 | High | Tampered plugin packages | SEC7 |
 | WEB-01 | High | Stored cross-site scripting | F6, SEC4 |
@@ -467,7 +483,7 @@ here.
 
 | WP | Work package | Covers | Proposed owner | Depends on |
 | --- | --- | --- | --- | --- |
-| SEC6 | Isolation of untrusted-input processing: FFmpeg and FFprobe protocol and demuxer allowlists, hostile-input fixtures, process and container limits, egress control for the sources queue (D-5), least-privilege database and Valkey credentials for workers, with Media Engine and Source Manager | MEDIA-01, MEDIA-02, MEDIA-03, SRC-01, CONT-06, CONT-07 | Security | M2, M4, S2, I2 |
+| SEC6 | Isolation of untrusted-input processing: FFmpeg and FFprobe protocol and demuxer allowlists, hostile-input fixtures, process and container limits, egress control for the sources queue (D-5), least-privilege database and Valkey credentials for workers, with Media Engine and Source Manager | MEDIA-01, MEDIA-02, MEDIA-03, SRC-01, CONT-06, CONT-07, CONT-08 | Security | M2, M4, S2, I2 |
 | SEC7 | Plugin security model ADR: isolation, permissions, signing and update policy, before any plugin loading is implemented | PLUG-01, PLUG-02 | Security with Backend | – |
 | SEC8 | Release integrity: SBOM, image signing and provenance, verification in the bootstrap, installer and updates, with Installer/DevOps | INST-01, INST-06, SUP-05 | Security | I1, I2 |
 
@@ -485,8 +501,12 @@ here.
 | 1 | 2026-12-08 | First version (WP-SEC1); D-1 decided in ADR-0015. |
 | 2 | 2026-12-08 | Statuses checked against `main` (0a7c990), evidence in §10.1; FILE-07 and CONT-06 added; D-3 implemented, D-5 decided. |
 | 3 | 2026-12-08 | Statuses checked against `main` (0b2b4c4): events, profiles, Studio sign-in, installer maintenance and the metadata providers count now; STR-06, STR-07, FILE-08, META-05 and CONT-07 added; D-2 implemented. |
+| 4 | 2026-12-08 | The download path checked against `main` (5331113), evidence in §10.2: downloader container, egress gateway, isolated networks and Docker Engine 28, import roots, Source Manager API, subscriptions. SRC-07, SRC-08, SRC-09, CONT-08 and trust boundary TB10 added; D-5 implemented. |
 
 ### 10.1 Status evidence (version 3)
+
+The statuses below were checked for version 3. Rows that §10.2 lists again
+were checked again for version 4.
 
 Statuses changed since version 1, each with what exists on `main` at 0b2b4c4
 and what is still missing. `implemented` means the whole mitigation exists and
@@ -546,3 +566,24 @@ services) do not count yet.
 Findings in §6 on `main` at 0b2b4c4: F-02 and F-04 are fixed. F-01 (API
 documentation loads Swagger UI from a CDN) and F-03 (`serve` binds `0.0.0.0`
 by default) are still open.
+
+### 10.2 Status evidence for the download path (version 4)
+
+Checked against `main` at 5331113. These are the controls that must exist
+before a release enables Source Manager downloads. Every Security condition
+from the reviews of the downloader, its credentials, the egress gateway, the
+import roots, the download jobs, the Source Manager API and the
+subscriptions is on `main`. The only gaps are the ones listed under Missing.
+
+| ID | Status | On `main` | Missing |
+| --- | --- | --- | --- |
+| SRC-01 | implemented | URL policy with checks on every redirect (S2). The downloader runs the `sources` queue on the internal networks `downloader-backend` and `downloader-gateway` only, with `FRAMEHALL_SOURCES_EGRESS_GATEWAY` as its only way out. The `gateway` service resolves every name itself, connects only to public addresses on ports 80 and 443, serves only the downloader's subnet and admits clients before they hold connection slots (`framehall.sources.gateway`, `tests/sources/test_gateway.py`, `tests/sources/test_egress.py`). `deploy/tests/compose-stack-test.sh` checks that the downloader reaches PostgreSQL, Valkey and the gateway but not Core or the other workers (GW-5) | Accepted: the gateway also reaches the server's own public address on ports 80 and 443, where Core requires authentication anyway (GW-3, II-5); an administrator deny list for public destinations is a later option |
+| SRC-05 | partial | Download manager limits, size caps and free-space checks wired into the download jobs (S5-1..3, IR-7). Subscriptions: at most 200 per server, 5,000 items each, 4 monitor jobs at once, 200 new downloads per cycle and none while 1,000 subscription downloads are unfinished (`framehall.sources.subscriptions.service`, SUB-6) | Bandwidth limits and concurrency caps of automation rules (S7, PO-4, PO-5; design reviewed, not built) |
+| SRC-07 | partial | Core reads only lookup and monitor jobs whose ids it stored itself. Results are size-checked in SQL and parsed strictly, and only ids Core asked for are accepted. Texts pass `strip_unsafe` and are capped before they are stored (S9-1, S9-2, SUB-3). Failed tasks answer only a fixed `error.code` (S9-7) | The jobs API shows the downloader's error messages, progress and event details unchecked (JA-1). This is fixed by Backend's job-events change, which is reviewed but not on `main`. Payload keys need the same check (JA-5, Backend) |
+| SRC-08 | partial | Subscriptions: the owner checked every cycle and paused as `owner_lost` with an audit event; owner foreign key `ON DELETE CASCADE`; rights basis and its recorder on every download; the cycle on the worker's `default` queue only, never claimable by the downloader, which has no grants on the subscription tables (SUB-1 to SUB-8, `tests/sources/test_subscriptions.py`, `tests/sources/test_lock_keys.py`) | Automation rules (S7; design reviewed with RU-1 to RU-7, OP-1 to OP-3 and PO-1 to PO-7, not built) |
+| SRC-09 | implemented | Every Source Manager route needs `sources.manage`. Nothing is allowed while a child profile is active. Other users' tasks and subscriptions answer 404. The route inventory fails on an uncovered endpoint (`tests/sources/test_api_authorisation.py`, `tests/sources/test_subscriptions_api.py`). The Source Manager sends no events yet | – |
+| FILE-04 | implemented | Sanitised names, containment and exclusive create in the download manager, wired into the download jobs with no-follow folder creation, `$` refused in folder names and cancellation on timeout (S5-1..3, `tests/sources/test_download_templates.py`, `tests/sources/test_download_storage.py`) | – |
+| FILE-08 | implemented | Import roots only from `FRAMEHALL_SOURCES_IMPORT_ROOTS`, each one library's root. The identity Core records (device and inode) is compared by the downloader at run time (`check_import_root`, `import_root_identity`, IR-1 to IR-10). Staging is checked through its descriptor (DJ-1), and roots that others may write are refused (DJ-7). `hold_work_directory` gives providers a descriptor path to their work folder, and placement refuses a replaced root or ancestor (DJ-7b to DJ-7e, `tests/sources/test_download_workdir.py`). A linked `Downloads/` folder is refused by the installer (IR-9) | – |
+| CONT-06 | partial | The downloader has its own role and Valkey user (CONT-07) | Core's worker, the transcoder and the metadata worker still use the database owner's URL (T-1, MW-1; release gate) |
+| CONT-07 | implemented | Role `framehall_downloader` with exactly its grants. Row-level security limits it to the `sources` queue and the Source Manager's job types, plus scans that are never full (migrations `b19017ef7648`, `3b7e41a3071a`, `36e6d6cb4379`, `f70518fad691`; `tests/library/test_downloader_role.py`: `test_the_role_has_exactly_its_grants`, `test_the_role_writes_exactly_the_job_types_of_its_queue`, `test_the_role_cannot_read_accounts_or_the_catalogue`). Its Valkey user may use only `PING` and `framehall:jobs:wake` (`deploy/scripts/init-data-root.sh`). The event publisher stops after `NOPERM` (DR-5). Only its own secrets are mounted | – |
+| CONT-08 | partial | Every internal network (`backend`, `downloader-backend`, `downloader-gateway`, `metadata-backend`) is `internal`, without IPv6, in gateway mode `isolated` (`deploy/compose.yaml`). The installer requires Docker Engine 28.0 for install, update and repair (`installer/tests/test_plan_checks.py`, `installer/tests/test_docker.py`). The stack test checks that the host has no address on the internal networks (GW-7) | The metadata worker's `metadata-egress` is an ordinary bridge, so it reaches the LAN and the host (MW-3). The metadata worker parses provider JSON and stores artwork without decoding it |
