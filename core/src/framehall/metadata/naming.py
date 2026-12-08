@@ -24,7 +24,8 @@ names, so parsing cannot open, follow or stat anything.
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass, field
+import unicodedata
+from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime
 from pathlib import PurePosixPath
 from typing import Final, Literal
@@ -101,6 +102,26 @@ _EDITION_WORDS: Final = frozenset(
     }
 )  # fmt: skip
 _GENERIC_STEMS: Final = frozenset({"movie", "film", "video", "main", "feature", "title"})
+# Language and version labels that broadcaster downloads (MediathekView) and
+# others put after the title: "Skyfall (Englisch)", "(OmU)", "- Hörfassung".
+# A trailing group is a label when all its words are in _TAG_WORDS and one of
+# them is in _TAG_STRONG (accents removed, lower case).
+_TAG_STRONG: Final = frozenset(
+    {
+        "englisch", "english", "deutsch", "german", "franzosisch", "french", "italienisch",
+        "spanisch", "deutsche", "deutschen", "englische", "englischen", "original",
+        "originalversion", "originalfassung", "originalton", "ov", "omu", "omeu", "ome",
+        "untertitel", "untertiteln", "ut", "audiodeskription", "ad", "horfassung",
+        "gebardensprache", "dgs", "vost", "vostfr", "vf", "vo", "synchronfassung",
+        "subtitles", "subtitled", "sprache",
+    }
+)  # fmt: skip
+_TAG_WORDS: Final = _TAG_STRONG | frozenset(
+    {"mit", "ohne", "und", "in", "fassung", "version", "klare", "leichte", "with", "and"}
+)
+_MAX_TAG_WORDS: Final = 6
+_TAG_WORD_SPLIT: Final = re.compile(r"[\W_]+")
+_TITLE_SEPARATORS: Final = (" - ", " \u2013 ")
 
 _ID_HINT: Final = re.compile(
     r"[\[{](imdb|imdbid|tmdb|tmdbid|tvdb|tvdbid)[-=]([a-z0-9]{1,16})[\]}]", re.IGNORECASE
@@ -297,6 +318,73 @@ def _is_stop_word(token: str) -> bool:
     return head in _STOP_WORDS and "-" in lowered
 
 
+def _is_version_tag(text: str) -> bool:
+    decomposed = unicodedata.normalize("NFKD", text[:200].casefold())
+    folded = "".join(char for char in decomposed if not unicodedata.combining(char))
+    words = [word for word in _TAG_WORD_SPLIT.split(folded) if word]
+    return (
+        0 < len(words) <= _MAX_TAG_WORDS
+        and all(word in _TAG_WORDS for word in words)
+        and any(word in _TAG_STRONG for word in words)
+    )
+
+
+def _strip_version_tags(text: str) -> str:
+    """``text`` without trailing language or version labels (``(Englisch)``,
+    ``[OmU]``, ``- Audiodeskription``); never leaves it empty."""
+    for _ in range(4):
+        shorter = _without_last_tag(text)
+        if shorter is None:
+            break
+        text = shorter
+    return text
+
+
+def _without_last_tag(text: str) -> str | None:
+    stripped = text.rstrip(" ._")
+    if stripped.endswith((")", "]")):
+        start = stripped.rfind("(" if stripped.endswith(")") else "[")
+        if start > 0 and _is_version_tag(stripped[start + 1 : -1]):
+            head = stripped[:start].rstrip(" ._-")
+            if head:
+                return head
+    for separator in _TITLE_SEPARATORS:
+        head, found, tail = stripped.rpartition(separator)
+        if found and head.strip(" ._-") and _is_version_tag(tail):
+            return head.rstrip(" ._-")
+    return None
+
+
+def title_fallbacks(title: str) -> tuple[str, ...]:
+    """Titles to try, in order, when ``title`` finds no match as a whole.
+
+    A title stored before language labels were dropped first loses them
+    (``Skyfall (Englisch)`` gives ``Skyfall``). A ``Series - Title`` name then
+    gives what follows the series: ``James Bond 007 - Skyfall`` gives
+    ``Skyfall``; ``A - B - C`` gives ``B - C`` and ``C``. Parts without a
+    letter, shorter than two characters or made only of edition words
+    (``Extended``) are left out.
+    """
+    cleaned = _strip_version_tags(title)
+    candidates = [cleaned] if cleaned != title else []
+    normalised = cleaned.replace(_TITLE_SEPARATORS[1], _TITLE_SEPARATORS[0])
+    parts = [part.strip() for part in normalised.split(_TITLE_SEPARATORS[0])]
+    if len(parts) >= 2 and parts[0]:
+        candidates += [_TITLE_SEPARATORS[0].join(parts[1:]), parts[-1]]
+    found: list[str] = []
+    for candidate in candidates:
+        words = candidate.lower().split()
+        if (
+            len(candidate) >= 2
+            and any(char.isalpha() for char in candidate)
+            and not all(word in _EDITION_WORDS for word in words)
+            and candidate != title
+            and candidate not in found
+        ):
+            found.append(candidate)
+    return tuple(found)
+
+
 def _take_ids(text: str) -> tuple[str, dict[str, str]]:
     found: dict[str, str] = {}
     for match in _ID_HINT.finditer(text):
@@ -314,8 +402,22 @@ class _Name:
     external_ids: dict[str, str] = field(default_factory=dict, hash=False)
 
 
-def _parse_name(text: str) -> _Name:
-    """Title, year, edition, part and id hints from a movie-like name."""
+def _parse_name(text: str, *, tags: bool = True) -> _Name:
+    """Title, year, edition, part and id hints from a movie-like name.
+
+    With ``tags``, trailing language and version labels are dropped, before
+    and after the year (``Skyfall (Englisch)``, ``Skyfall (OV) (2012)``).
+    """
+    if not tags:
+        return _parse_plain_name(text)
+    name = _parse_plain_name(_strip_version_tags(text))
+    if name.title is None:
+        return name
+    title = _strip_version_tags(name.title)
+    return name if title == name.title else replace(name, title=title)
+
+
+def _parse_plain_name(text: str) -> _Name:
     text, ids = _take_ids(text)
     edition: str | None = None
     if (hint := _EDITION_HINT.search(text)) is not None:
@@ -496,6 +598,8 @@ def _parse_episode(dirs: list[str], stem: str) -> ParsedMedia:
     show = _show_name(show_dir, prefix)
     file_ids = _take_ids(stem)[1]
     title = _episode_title(stem[found.end :]) if found is not None else _clean(stem)
+    if title is not None:
+        title = _strip_version_tags(title)
     season = found.season if found is not None else None
     if season is None:
         season = season_from_folder
@@ -533,7 +637,7 @@ def _album_name(text: str) -> tuple[str | None, int | None]:
         year = _valid_year(year_first.group(1))
         if year is not None:
             return _clean(year_first.group(2)), year
-    name = _parse_name(text)
+    name = _parse_name(text, tags=False)
     return name.title, name.year
 
 
@@ -581,7 +685,7 @@ def _parse_video(stem: str) -> ParsedMedia:
     aired: date | None = None
     if (match := _ISO_DATE.match(stem)) is not None:
         aired = _valid_date(match.group(1), match.group(2), match.group(3))
-    title = _clean(stem.replace("_", " "))
+    title = _clean(_strip_version_tags(stem.replace("_", " ")))
     return ParsedMedia(
         kind="video", title=title, year=aired.year if aired else None, air_date=aired
     )

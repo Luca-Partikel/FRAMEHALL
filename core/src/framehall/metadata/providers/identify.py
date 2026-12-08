@@ -5,7 +5,11 @@ show that is not matched yet. Order of evidence:
 
 1. an id of the provider itself from the file name or ``.nfo`` (trusted),
 2. another provider's id (``imdb``, ``tvdb``) looked up at the provider,
-3. a title search ranked by :func:`framehall.metadata.matching.choose`.
+3. a title search ranked by :func:`framehall.metadata.matching.choose`,
+4. when that finds no clear match, up to three more searches: the title
+   without language labels and the part after a series prefix (``Skyfall``
+   for ``James Bond 007 - Skyfall (Englisch)``, see
+   :func:`framehall.metadata.naming.title_fallbacks`).
 
 Providers are asked in the given order (TMDB first, TVmaze as the fallback
 for shows). Provider errors other than "not configured" propagate, so the
@@ -15,19 +19,22 @@ job retries later instead of recording a wrong "unmatched".
 from __future__ import annotations
 
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+from typing import Final
 
 import structlog
 
 from framehall.metadata.ids import EXTERNAL_ID_KEYS, clean_external_ids
 from framehall.metadata.matching import MatchQuery, MatchResult, MatchState, ScoredCandidate, choose
 from framehall.metadata.models import Candidate, MediaType
-from framehall.metadata.naming import ParsedMedia
+from framehall.metadata.naming import ParsedMedia, title_fallbacks
 from framehall.metadata.nfo import NfoData
 from framehall.metadata.providers.base import MetadataProvider
 from framehall.metadata.providers.errors import ProviderNotConfiguredError
 
 log = structlog.get_logger(__name__)
+
+_MAX_FALLBACKS: Final = 3
 
 
 @dataclass(frozen=True, slots=True)
@@ -76,6 +83,8 @@ def match_query(parsed: ParsedMedia, nfo: NfoData | None = None) -> MatchQuery |
         year=year,
         alternative_titles=alternatives,
         external_ids=clean_external_ids({**parsed.external_ids, **nfo_ids}),
+        # Parts of a file name only help when the title came from the file name.
+        fallback_titles=None if title == parsed.title else (),
     )
 
 
@@ -115,6 +124,36 @@ async def _identify_at(
             return Identification(
                 MatchState.MATCHED, provider.name, found[0].provider_id, (scored,)
             )
+    result = await _search_and_choose(query, provider, language=language)
+    if result.state is not MatchState.MATCHED:
+        for fallback in _fallbacks(query):
+            retry = replace(query, title=fallback, alternative_titles=(), fallback_titles=())
+            retried = await _search_and_choose(retry, provider, language=language)
+            if retried.state is MatchState.MATCHED or (
+                retried.state is MatchState.NEEDS_CONFIRMATION
+                and result.state is MatchState.UNMATCHED
+            ):
+                result = retried
+            if result.state is MatchState.MATCHED:
+                break
+    if result.state is MatchState.MATCHED and result.best is not None:
+        return Identification(
+            MatchState.MATCHED, provider.name, result.best.candidate.provider_id, result.ranked
+        )
+    return Identification(result.state, provider.name, None, result.ranked)
+
+
+def _fallbacks(query: MatchQuery) -> tuple[str, ...]:
+    titles = query.fallback_titles
+    if titles is None:
+        titles = title_fallbacks(query.title)
+    tried = {query.title, *query.alternative_titles}
+    return tuple(title for title in titles if title not in tried)[:_MAX_FALLBACKS]
+
+
+async def _search_and_choose(
+    query: MatchQuery, provider: MetadataProvider, *, language: str
+) -> MatchResult:
     candidates: list[Candidate] = []
     seen: set[str] = set()
     for title in (query.title, *query.alternative_titles):
@@ -124,9 +163,4 @@ async def _identify_at(
             if candidate.provider_id not in seen:
                 seen.add(candidate.provider_id)
                 candidates.append(candidate)
-    result: MatchResult = choose(query, candidates)
-    if result.state is MatchState.MATCHED and result.best is not None:
-        return Identification(
-            MatchState.MATCHED, provider.name, result.best.candidate.provider_id, result.ranked
-        )
-    return Identification(result.state, provider.name, None, result.ranked)
+    return choose(query, candidates)

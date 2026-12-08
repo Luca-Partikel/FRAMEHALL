@@ -31,6 +31,38 @@ Movies/The Matrix (1999) [imdbid-tt0133093]/The Matrix (1999).mkv
 - Provider id hints in a file or folder name are used for matching:
   `[imdbid-tt0133093]`, `[tmdbid-603]`, `{tmdb-603}`, `[tvdbid-81189]`.
 
+### Downloads from broadcaster libraries
+
+Files saved from TV broadcasters' online libraries (for example with
+MediathekView) often carry a language or accessibility label and a series
+name:
+
+```
+James Bond 007 - Skyfall (Englisch).mp4
+Das Boot (OmU) (1981).mkv
+Tatort - Borowski und der Wiedergänger - Hörfassung.mp4
+Der Bergdoktor - S01E02 - Zwischen den Welten (Audiodeskription).mp4
+```
+
+- A label at the end, in brackets or after ` - `, is dropped from movie,
+  episode and video titles when every word in it is a language or
+  accessibility word and at least one names a language version or an
+  accessible version: `(Englisch)`, `(Originalversion)`, `(OV)`, `(OmU)`,
+  `(mit Untertiteln)`, `(Englisch mit deutschen Untertiteln)`,
+  `(Audiodeskription)`, `(Klare Sprache)`, `- Hörfassung`. Up to four labels
+  in a row are dropped. Titles such as *Englisch für Anfänger* or
+  *Original* and labels such as `(Director's Cut)` stay. Music titles keep
+  their labels.
+- `Series - Title` keeps the whole name as the title. When a provider search
+  for it finds no clear match, the part after the first ` - ` and the last
+  part are searched as well (`Skyfall` for `James Bond 007 - Skyfall`), so
+  titles such as *Mission: Impossible - Fallout* still match as a whole.
+  Titles from an `.nfo` file are searched only as they are.
+- Items scanned before this rule keep their old title until their file
+  changes or the library is scanned in full. Fetching a library's metadata
+  again still matches them: a title that finds nothing is searched once more
+  without its labels, then with the part after the series name.
+
 ## Shows
 
 ```
