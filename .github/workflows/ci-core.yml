@@ -1,0 +1,80 @@
+name: Core
+
+on:
+  pull_request:
+    paths:
+      - "core/**"
+      - "deploy/compose.dev.yaml"
+      - ".github/workflows/ci-core.yml"
+  push:
+    branches: ["**"]
+    paths:
+      - "core/**"
+      - "deploy/compose.dev.yaml"
+      - ".github/workflows/ci-core.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: core-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  checks:
+    name: Lint, types and tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: core
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: framehall
+          POSTGRES_PASSWORD: framehall
+          POSTGRES_DB: framehall
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U framehall -d framehall"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 20
+      valkey:
+        image: valkey/valkey:8
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "valkey-cli ping"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 20
+    env:
+      FRAMEHALL_TEST_DATABASE_URL: postgresql+asyncpg://framehall:framehall@127.0.0.1:5432/framehall
+      FRAMEHALL_TEST_REDIS_URL: redis://127.0.0.1:6379/15
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+
+      - name: Install
+        run: uv sync --locked
+
+      - name: Lint
+        run: uv run ruff check .
+
+      - name: Format
+        run: uv run ruff format --check .
+
+      - name: Types
+        run: uv run mypy
+
+      - name: Tests
+        run: uv run pytest

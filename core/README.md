@@ -1,0 +1,85 @@
+# FRAMEHALL Core
+
+Python server and worker of FRAMEHALL (package `framehall`). Architecture:
+[`docs/ARCHITECTURE.md`](../docs/ARCHITECTURE.md); stack: [ADR-0004](../docs/adr/0004-backend-stack.md).
+
+## Status
+
+This is the **foundation skeleton**. It contains:
+
+- settings from `FRAMEHALL_*` environment variables (with `*_FILE` variants for secrets)
+- structured JSON logging with redaction of sensitive fields
+- the FastAPI application factory with request ids and RFC 9457 problem-details errors
+- `GET /health/live`, `GET /health/ready` (PostgreSQL, Redis, schema version)
+- `GET /api/v1/system/info` and the OpenAPI document at `/api/v1/openapi.json`
+- the async database layer, UUIDv7 ids and Alembic with an empty migration history
+- the CLI: `framehall serve | migrate | check-config`
+- a test suite that runs against real PostgreSQL and Redis
+
+It does **not** yet contain authentication, users, profiles, jobs, events or
+any media functionality. Those are the Backend, Media Engine and Source
+Manager work packages in [`docs/TASKS.md`](../docs/TASKS.md).
+
+## Development setup
+
+Requirements: Python 3.13, [uv](https://docs.astral.sh/uv/), Docker (for the
+development services) or a local PostgreSQL 16+ and Redis/Valkey.
+
+```sh
+docker compose -f ../deploy/compose.dev.yaml up -d   # PostgreSQL 17 + Valkey 8 on localhost
+uv sync                                              # create .venv from uv.lock
+
+export FRAMEHALL_DATABASE_URL=postgresql+asyncpg://framehall:framehall@127.0.0.1:5432/framehall
+export FRAMEHALL_LOG_FORMAT=console
+uv run framehall migrate
+uv run framehall serve --port 8080                   # http://127.0.0.1:8080/api/docs
+```
+
+## Checks
+
+```sh
+uv run ruff check .
+uv run ruff format --check .
+uv run mypy
+uv run pytest
+```
+
+The tests create a throwaway database per test session (the role in
+`FRAMEHALL_TEST_DATABASE_URL` needs `CREATEDB`) and use Redis database 15.
+
+| Variable | Default |
+| --- | --- |
+| `FRAMEHALL_TEST_DATABASE_URL` | `postgresql+asyncpg://framehall:framehall@127.0.0.1:5432/framehall` |
+| `FRAMEHALL_TEST_REDIS_URL` | `redis://127.0.0.1:6379/15` |
+
+## Migrations
+
+```sh
+uv run alembic revision --autogenerate -m "describe the change"
+uv run alembic upgrade head
+uv run alembic downgrade -1
+```
+
+Keep exactly one head: before merging, rebase on `main` and point the new
+revision's `down_revision` at the current head. `tests/test_migrations.py`
+fails on multiple heads. Deployments run `framehall migrate`, which holds a
+PostgreSQL advisory lock so concurrent starts do not race.
+
+## Configuration
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `FRAMEHALL_DATABASE_URL` | required | PostgreSQL URL (`postgresql+asyncpg://...`) |
+| `FRAMEHALL_DATABASE_URL_FILE` | – | File containing the database URL (instead of the variable above) |
+| `FRAMEHALL_REDIS_URL` | `redis://127.0.0.1:6379/0` | Redis/Valkey URL |
+| `FRAMEHALL_REDIS_URL_FILE` | – | File containing the Redis URL |
+| `FRAMEHALL_ENVIRONMENT` | `development` | `development`, `test` or `production` |
+| `FRAMEHALL_DATA_DIR` | `/srv/framehall` | Root of FRAMEHALL data |
+| `FRAMEHALL_CONFIG_DIR` | `/srv/framehall/config` | Configuration directory |
+| `FRAMEHALL_SERVER_NAME` | `FRAMEHALL` | Name shown to clients |
+| `FRAMEHALL_LOG_LEVEL` | `INFO` | `DEBUG`, `INFO`, `WARNING`, `ERROR` |
+| `FRAMEHALL_LOG_FORMAT` | `json` | `json` or `console` |
+| `FRAMEHALL_TRUSTED_PROXIES` | empty | Comma-separated proxy addresses whose `X-Forwarded-*` headers are trusted |
+
+`uv run framehall check-config` prints the effective settings with
+credentials masked.

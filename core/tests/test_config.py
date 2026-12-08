@@ -1,0 +1,81 @@
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import pytest
+from pydantic import ValidationError
+
+from framehall.config import Settings
+
+DB_URL = "postgresql+asyncpg://framehall:s3cret-pw@db.internal:5432/framehall"
+
+
+@pytest.fixture(autouse=True)
+def _clean_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    for name in (
+        "FRAMEHALL_DATABASE_URL",
+        "FRAMEHALL_DATABASE_URL_FILE",
+        "FRAMEHALL_REDIS_URL",
+        "FRAMEHALL_REDIS_URL_FILE",
+        "FRAMEHALL_SERVER_NAME",
+        "FRAMEHALL_TRUSTED_PROXIES",
+    ):
+        monkeypatch.delenv(name, raising=False)
+
+
+def test_reads_prefixed_environment(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("FRAMEHALL_DATABASE_URL", DB_URL)
+    monkeypatch.setenv("FRAMEHALL_SERVER_NAME", "Living Room")
+    monkeypatch.setenv("FRAMEHALL_TRUSTED_PROXIES", "10.0.0.1, 172.16.0.0/12")
+    settings = Settings()
+    assert settings.database_url.get_secret_value() == DB_URL
+    assert settings.server_name == "Living Room"
+    assert settings.trusted_proxies == ["10.0.0.1", "172.16.0.0/12"]
+
+
+def test_database_url_is_required(monkeypatch: pytest.MonkeyPatch) -> None:
+    with pytest.raises(ValidationError, match="database_url"):
+        Settings()
+
+
+def test_secret_files(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    db_file = tmp_path / "db_url"
+    db_file.write_text(DB_URL + "\n", encoding="utf-8")
+    redis_file = tmp_path / "redis_url"
+    redis_file.write_text("redis://:r3dis-pw@cache:6379/0", encoding="utf-8")
+    monkeypatch.setenv("FRAMEHALL_DATABASE_URL_FILE", str(db_file))
+    monkeypatch.setenv("FRAMEHALL_REDIS_URL_FILE", str(redis_file))
+    settings = Settings()
+    assert settings.database_url.get_secret_value() == DB_URL
+    assert settings.redis_url.get_secret_value() == "redis://:r3dis-pw@cache:6379/0"
+
+
+def test_value_and_file_together_is_rejected(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    db_file = tmp_path / "db_url"
+    db_file.write_text(DB_URL, encoding="utf-8")
+    monkeypatch.setenv("FRAMEHALL_DATABASE_URL", DB_URL)
+    monkeypatch.setenv("FRAMEHALL_DATABASE_URL_FILE", str(db_file))
+    with pytest.raises(ValidationError, match="not both"):
+        Settings()
+
+
+def test_non_postgres_database_is_rejected() -> None:
+    with pytest.raises(ValidationError, match="PostgreSQL"):
+        Settings(database_url="sqlite+aiosqlite:///x.db")
+
+
+def test_secrets_are_not_in_repr_or_redacted_output() -> None:
+    settings = Settings(
+        database_url=DB_URL,
+        redis_url="redis://user:r3dis-pw@cache:6379/0",
+    )
+    assert "s3cret-pw" not in repr(settings)
+    assert "r3dis-pw" not in repr(settings)
+    dumped = json.dumps(settings.redacted())
+    assert "s3cret-pw" not in dumped
+    assert "r3dis-pw" not in dumped
+    assert "db.internal" in dumped  # host stays visible for diagnostics
+    assert settings.redacted()["redis_url"] == "redis://user:***@cache:6379/0"
