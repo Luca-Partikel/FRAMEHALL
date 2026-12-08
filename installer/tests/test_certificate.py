@@ -13,8 +13,9 @@ from framehall_installer.plan.certificate import (
     file_fingerprint,
     fingerprint,
     root_ca_url,
+    short_fingerprint,
 )
-from tests.helpers import ROOT_CA, ROOT_CA_FINGERPRINT
+from tests.helpers import ROOT_CA, ROOT_CA_FINGERPRINT, ROOT_CA_SHORT_FINGERPRINT
 
 
 def test_the_fingerprint_is_the_sha256_of_the_der_certificate() -> None:
@@ -32,6 +33,16 @@ def test_the_fingerprint_reads_like_openssl() -> None:
         check=True,
     ).stdout
     assert output.strip().split("=", 1)[1] == fingerprint(ROOT_CA.read_text())
+
+
+def test_the_short_form_is_the_first_64_bits_in_four_groups() -> None:
+    # Security TR-1: short enough to compare on a TV, too long to find a match
+    # by creating certificates until one fits.
+    assert short_fingerprint(ROOT_CA_FINGERPRINT) == ROOT_CA_SHORT_FINGERPRINT
+    assert ROOT_CA_SHORT_FINGERPRINT.replace(" ", "") == ROOT_CA_FINGERPRINT.replace(":", "")[:16]
+    for text in ("", "E8:7D:05:0C", ROOT_CA_FINGERPRINT.lower(), ROOT_CA_SHORT_FINGERPRINT):
+        with pytest.raises(ValueError, match="not a SHA-256 fingerprint"):
+            short_fingerprint(text)
 
 
 def test_no_or_unreadable_certificate_has_no_fingerprint(tmp_path: Path) -> None:

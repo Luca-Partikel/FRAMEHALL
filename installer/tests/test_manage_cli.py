@@ -26,7 +26,7 @@ from framehall_installer.plan.ready import NotReadyError, ReadyTarget
 from framehall_installer.plan.state import InstallState, InstallStatus
 from framehall_installer.unattended import EXIT_BLOCKED, EXIT_FAILED, EXIT_OK
 from tests.fakes import FakeCommands
-from tests.helpers import ROOT_CA_FINGERPRINT
+from tests.helpers import ROOT_CA_FINGERPRINT, ROOT_CA_SHORT_FINGERPRINT
 from tests.manage_support import DEPLOY, make_commands, make_installation, make_settings
 from tests.tui_support import fixture_report
 
@@ -314,7 +314,11 @@ def test_a_healthy_installation_has_no_problems(tmp_path: Path) -> None:
     assert lines[-1] == "No problems found."
     assert "  [     ok] core: Up 2 minutes (healthy)" in lines
     assert any(
-        line.endswith(f"/root.crt, SHA-256 fingerprint {ROOT_CA_FINGERPRINT}") for line in lines
+        line.endswith(
+            f"/root.crt, SHA-256 fingerprint {ROOT_CA_FINGERPRINT} "
+            f"(short form {ROOT_CA_SHORT_FINGERPRINT})"
+        )
+        for line in lines
     )
 
 

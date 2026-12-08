@@ -19,7 +19,7 @@ from framehall_installer.detect.docker import DockerState
 from framehall_installer.detect.report import SystemReport
 from framehall_installer.manage.backup import RESERVE_BYTES, list_backups, size_text
 from framehall_installer.manage.maintenance import LEFTOVER_PATTERNS
-from framehall_installer.plan.certificate import file_fingerprint
+from framehall_installer.plan.certificate import file_fingerprint, short_fingerprint
 from framehall_installer.plan.commands import CommandFailedError, Commands
 from framehall_installer.plan.executor import compose_argv
 from framehall_installer.plan.ownership import OwnershipProblem
@@ -207,7 +207,10 @@ def _root_certificate(path: str | None) -> tuple[Finding, ...]:
                 "Caddy creates it when it starts: check the caddy service and its log",
             ),
         )
-    return (Finding(f"root certificate {path}, SHA-256 fingerprint {fingerprint}"),)
+    short = short_fingerprint(fingerprint)
+    return (
+        Finding(f"root certificate {path}, SHA-256 fingerprint {fingerprint} (short form {short})"),
+    )
 
 
 def _backups(data_root: str) -> Section:
