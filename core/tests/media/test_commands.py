@@ -665,12 +665,44 @@ def test_filters_run_in_order(source: Path, library: Path, output: Path) -> None
     graph = value_after(
         build(source, library, output, analysis, decision(plan)).argv, "-filter_complex"
     )
+    # The size changes in the first tone-mapping step, on the cheaper side.
     assert graph == (
         "[0:0]bwdif=mode=send_frame,"
-        "zscale=tin=smpte2084:pin=bt2020:min=bt2020nc:rin=tv:t=linear:npl=100,format=gbrpf32le,"
+        "zscale=w=1280:h=720:f=spline36:"
+        "tin=smpte2084:pin=bt2020:min=bt2020nc:rin=tv:t=linear:npl=100,format=gbrpf32le,"
         "zscale=p=bt709,tonemap=tonemap=hable:desat=0,zscale=t=bt709:m=bt709:r=tv,"
-        "scale=w=1280:h=720,fps=30/1,format=yuv420p[vout]"
+        "fps=30/1,format=yuv420p[vout]"
     )
+
+
+def test_tone_mapping_at_the_source_size(source: Path, library: Path, output: Path) -> None:
+    analysis = media(videos=(video(hdr_format=HdrFormat.HDR10, bit_depth=10),))
+    plan = decision(encode_video(tone_map=True, width=1920, height=1080))
+    graph = value_after(build(source, library, output, analysis, plan).argv, "-filter_complex")
+    assert graph.startswith("[0:0]zscale=tin=smpte2084:")
+    assert "scale=w=" not in graph
+    assert "zscale=w=" not in graph
+
+
+def test_tone_mapped_picture_subtitles_are_scaled_after_the_overlay(
+    source: Path, library: Path, output: Path
+) -> None:
+    subtitles = (SubtitleStream(index=2, codec="hdmv_pgs_subtitle", text_based=False),)
+    analysis = media(videos=(video(hdr_format=HdrFormat.HDR10, bit_depth=10),), subtitles=subtitles)
+    burn = SubtitlePlan(
+        stream_index=2, delivery=SubtitleDelivery.BURN_IN, format="hdmv_pgs_subtitle"
+    )
+    graph = value_after(
+        build(
+            source, library, output, analysis, decision(encode_video(tone_map=True), subtitle=burn)
+        ).argv,
+        "-filter_complex",
+    )
+    # The subtitle pictures are made for the source size: the frame keeps it
+    # until they are drawn.
+    assert graph.startswith("[0:0]zscale=tin=smpte2084:")
+    assert "zscale=w=" not in graph
+    assert graph.endswith("[sub]scale=w=1280:h=720,format=yuv420p[vout]")
 
 
 @pytest.mark.parametrize(
