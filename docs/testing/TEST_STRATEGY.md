@@ -38,27 +38,37 @@ strategy go through a pull request that touches `docs/testing/`.
 7. **Honest results.** Reports state the exact command, environment and
    counts. Nothing is called passing that was not run.
 
-## 2. Current state (verified 2026-12-08)
+## 2. Suites on `main` (checked 2026-12-08 at 17b2963)
 
-| Suite | Location | Runner | Tests | CI job | Result on `main` (605c4c7) |
+| Suite | Location | Runner | Size | CI job (workflow) | Runs for |
 | --- | --- | --- | --- | --- | --- |
-| Repository policy tooling | `tools/tests/` | `unittest` (standard library) | 28 | Repository policy / Attribution and secrets | 28 passed |
-| Core | `core/tests/` | pytest, pytest-asyncio, real PostgreSQL and Redis | 32 | Core / Lint, types and tests | 32 passed |
+| Repository policy tooling | `tools/tests/` | `unittest` (standard library) | 28 tests | Attribution and secrets (`repo-policy.yml`) | every pull request and push |
+| Core, including Media Engine, Source Manager, metadata and security tests | `core/tests/` | pytest against PostgreSQL 17, Valkey 8, FFmpeg and Landlock | 4,453 tests collected | Lint, types and tests (`ci-core.yml`) | changes in `core/`, `deploy/compose.dev.yaml` (workflow `paths` filter) |
+| Studio units and components | `studio/src/` | Vitest, Testing Library | 234 tests in 27 files | Types, lint, unit tests and build (`ci-studio.yml`) | changes in `studio/` (`paths`) |
+| Studio end-to-end and responsive | `studio/e2e/` | Playwright | 114 tests in 7 files (listed) | End-to-end and responsive checks (`ci-studio.yml`) | changes in `studio/` (`paths`) |
+| Installer | `installer/tests/` | pytest | 590 tests collected | Lint, types and tests (Python matrix), Detect on (image) (`ci-installer.yml`) | changes in `installer/`, `deploy/` (`paths`) |
+| Images and Compose | `deploy/`, `core/Dockerfile` | Docker, shell | – | Dockerfile, scripts and Compose files; Core image and production stack (`ci-deploy.yml`) | changes in `core/`, `deploy/`, `studio/` (`paths`) |
+| Apple | `apple/FramehallKit/Tests/` | Swift on Linux in CI; Xcode on the owner's Mac | – | FramehallKit tests (Linux) (`ci-apple.yml`) | changes in `apple/`, `core/openapi.json`, the Studio design tokens (`paths`) |
+| Security scans | dependency audit, licences, secret scanning, CodeQL | – | – | `security.yml` (five jobs) | every pull request, pushes to `main`, weekly |
+| End-to-end API flows | `e2e/tests/` | pytest, black box against the running server | 21 tests (35 with the Phase 1 flows in review) | API flows (`e2e.yml`) | every pull request and push; steps skip when `core/`, `e2e/` and `deploy/` are unchanged |
 
-Local run environment for the numbers above: Python 3.13.18, PostgreSQL 16,
-Redis 7.0.15. CI uses PostgreSQL 17 and Valkey 8.
+Results observed in this check (development container: Python 3.13.18,
+Node 22.23.5, PostgreSQL 16.15, Redis 7.0.15). CI is the reference for
+merging; these runs only confirm that the suites run outside CI too.
 
-Core coverage is not measured in CI yet. Measured locally with coverage.py
-7.18.0 (statements and branches, `source = framehall`):
-
-| Measurement | Result |
+| Command | Result |
 | --- | --- |
-| Without subprocess measurement | 83 % (`cli.py` shows 0 % because it only runs in subprocesses) |
-| With `patch = ["subprocess"]` | 93 % (506 statements, 62 branches) |
+| `python3 -m unittest discover -s tools/tests` | 28 tests, OK |
+| `npx vitest run` in `studio/` | 27 files, 234 passed |
+| `uv run pytest` in `installer/` | 589 passed, 1 skipped (a test that is skipped for root, which this container is) |
+| `uv run pytest` in `e2e/` | 21 passed |
+| `uv run pytest tests/auth tests/users` in `core/` | 576 passed in 345 s |
+| Full Core suite, Playwright, Apple | Not run here: the auth and users part alone took almost six minutes, so all 4,453 Core tests are a long run on this machine; Playwright needs a running Core and browsers; Apple needs the Swift toolchain |
 
-Not existing yet, so not tested yet: Studio, installer, production images and
-Compose, end-to-end suite, security CI, Apple apps, Media Engine and Source
-Manager code.
+**Coverage is not measured by any suite yet.** The 93 % recorded for Core
+in the first version of this strategy was measured when Core had 32 tests
+and says nothing about the current code. The first coverage run in CI sets
+the real baseline (section 12, follow-up 1).
 
 ## 3. Test levels
 
@@ -129,8 +139,8 @@ administrator → login → users → profiles → events. Later flows: library
 import with analysis (M2), playback decision and HLS (M3), subscription import
 (M4). Browser flows of Studio live in `studio/` (Frontend); `e2e/` holds the
 flows that cross module boundaries. The stack under test is Core started from
-source until the Core image and production Compose exist (WP-I2, WP-I3), then
-the Compose stack.
+source. The production Compose stack (WP-I3) can be tested in external mode;
+running the CI job against it is a QA follow-up (section 12).
 
 ## 4. Environments
 
@@ -191,7 +201,7 @@ excluded with `# pragma: no cover` need a reason in a comment.
 
 | Area | Target | Notes |
 | --- | --- | --- |
-| Core overall | 90 % | Baseline 93 % (section 2); the gate fails below the target |
+| Core overall | 90 % | The gate fails below the target; the baseline is not measured yet (section 2) |
 | `auth/`, permission dependencies, profile restrictions, path validation, outbound URL validation | 95 % of branches, every error branch tested | Security-critical; checked in review |
 | Playback decision engine, FFmpeg command builders | 100 % of branches | Pure functions ([ADR-0009](../adr/0009-media-engine.md)) |
 | Source Manager provider and download logic | 90 % | |
@@ -226,16 +236,17 @@ A pull request is merged only when every required check is green. The owner
 configures the list in the GitHub ruleset for `main`; hosted sessions cannot
 change repository settings.
 
-| Check (job name) | Workflow | Runs on | Required |
+| Check (job name) | Workflow | Runs for | Can be required today |
 | --- | --- | --- | --- |
-| Attribution and secrets | `repo-policy.yml` | every pull request and push | Yes, now |
-| Pull request text | `repo-policy.yml` | every pull request | Yes, now |
-| Lint, types and tests | `ci-core.yml` | changes in `core/`, `deploy/compose.dev.yaml` | Yes, after the path-filter change below |
-| Studio checks | `ci-studio.yml` | WP-F1 | When it exists |
-| End-to-end | `e2e.yml` | WP-Q2 | When it exists |
-| Security checks | `security.yml` | WP-SEC2 | When it exists |
-| Image and Compose checks | `ci-deploy.yml` | WP-I2, WP-I3 | When they exist |
-| OpenAPI export is current | `ci-core.yml` | WP-B8 | When it exists |
+| Attribution and secrets | `repo-policy.yml` | every pull request and push | Yes |
+| Pull request text | `repo-policy.yml` | every pull request | Yes |
+| API flows | `e2e.yml` | every pull request and push | Yes |
+| Python dependencies and security tests, Studio dependencies, Secret scanning, Select CodeQL languages, CodeQL (actions), CodeQL (python), CodeQL (javascript-typescript) | `security.yml` | every pull request | Yes |
+| Lint, types and tests | `ci-core.yml` | `paths` filter | No, see below |
+| Types, lint, unit tests and build; End-to-end and responsive checks | `ci-studio.yml` | `paths` filter | No |
+| Lint, types and tests (Python matrix); Detect on (image) | `ci-installer.yml` | `paths` filter | No |
+| Dockerfile, scripts and Compose files; Core image and production stack | `ci-deploy.yml` | `paths` filter | No |
+| FramehallKit tests (Linux) | `ci-apple.yml` | `paths` filter | No |
 
 **Path filters and required checks.** A required check whose workflow is
 skipped by a `paths` filter stays pending and blocks the merge; GitHub's
@@ -243,10 +254,11 @@ advice is to avoid requiring workflows that can be skipped ([GitHub docs:
 troubleshooting required status checks](https://docs.github.com/en/pull-requests/how-tos/merge-and-close-pull-requests/troubleshooting-required-status-checks)).
 A job skipped by an `if` condition reports success instead. Workflows that
 gate merging therefore run on every pull request, decide in a first job
-whether their area changed, and skip the expensive jobs with `if`. Today
-`ci-core.yml` uses workflow-level `paths` filters, so it cannot be a required
-check yet; the change is a Backend follow-up (section 12). New workflows owned
-by QA follow the pattern from the start.
+whether their area changed, and skip the expensive jobs with `if`.
+`e2e.yml` works this way. The five module workflows use workflow-level
+`paths` filters, so none of them can be a required check yet: until they
+change (section 12, follow-up 2), a red module check does not block a merge
+on its own, and whoever merges has to look at it.
 
 Recommended ruleset for `main` (owner decision): pull request required,
 required checks as above, branch up to date with `main` before merging (rebase
@@ -337,14 +349,15 @@ declares the tool as required.
 | CTO | Approves this strategy, quarantines, the required-check list |
 | Owner | Applies the ruleset in GitHub |
 
-Open follow-ups:
+Follow-ups (status on 2026-12-08 at 17b2963):
 
-| # | Follow-up | Owner |
-| --- | --- | --- |
-| 1 | Coverage step and gate in `ci-core.yml` (section 6) | Backend |
-| 2 | Replace workflow-level `paths` filters in `ci-core.yml` with a change-detection job so it can be required (section 7) | Backend |
-| 3 | Register the pytest markers `slow`, `media` and `destructive` in `core/pyproject.toml` (`--strict-markers` is on) | Backend |
-| 4 | Scheduled job against Redis 7.2 to back the compatibility claim in ADR-0004 | Backend, QA |
-| 5 | FFmpeg version parity: media integration tests run with the FFmpeg of the Core image, or report the version they used | Media Engine, Installer/DevOps |
-| 6 | Required checks in the `main` ruleset (section 7) | Owner |
-| 7 | Reference this strategy from `CONTRIBUTING.md` | CTO |
+| # | Follow-up | Owner | Status |
+| --- | --- | --- | --- |
+| 1 | Coverage step and gate in CI (section 6): Core first, then Studio and installer | Backend, Frontend, Installer/DevOps | Open |
+| 2 | Replace workflow-level `paths` filters with a change-detection step, as in `e2e.yml`, so the module checks can be required (section 7) | Backend (`ci-core.yml`), Frontend (`ci-studio.yml`), Installer/DevOps (`ci-installer.yml`, `ci-deploy.yml`), Apple (`ci-apple.yml`) | Open |
+| 3 | pytest markers `slow`, `media`, `destructive` | Backend | Not needed so far: no custom markers are in use, and Core fails instead of skipping in CI through `FRAMEHALL_TEST_REQUIRE_MEDIA_TOOLS` and `FRAMEHALL_TEST_REQUIRE_LANDLOCK`, as section 11 asks. Register the markers with the first test that needs one |
+| 4 | Scheduled job against Redis 7.2 to back the compatibility claim in ADR-0004 | Backend, QA | Open |
+| 5 | FFmpeg version parity: CI installs the FFmpeg of Ubuntu 24.04, the Core image the one of Debian; run media integration tests with the image's FFmpeg or report the version | Media Engine, Installer/DevOps | Open |
+| 6 | Required checks in the `main` ruleset (section 7) | Owner | Not visible from hosted sessions |
+| 7 | Reference this strategy from `CONTRIBUTING.md` | CTO | Done |
+| 8 | Run the end-to-end job against the production Compose stack built from the Core image | QA | Open |
