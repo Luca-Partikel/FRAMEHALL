@@ -143,9 +143,8 @@ class InvalidSetupTokenError(AppError):
         super().__init__(
             403,
             "invalid_setup_token",
-            "The setup token is not valid. It is in the server log and in the "
-            "setup-token file of the configuration directory; "
-            "`framehall setup-token` issues a new one.",
+            "The setup token is not valid. It is in the setup-token file of the "
+            "configuration directory; `framehall setup-token` issues a new one.",
         )
 
 

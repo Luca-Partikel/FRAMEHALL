@@ -86,6 +86,9 @@ async def test_wrong_setup_token_is_rejected(
     response = await client.post("/api/v1/setup", json=_setup_body("fhs_wrong"))
     assert response.status_code == 403
     assert response.json()["code"] == "invalid_setup_token"
+    # The hint points to where the token really is (never the log).
+    assert "setup-token file" in response.json()["detail"]
+    assert "log" not in response.json()["detail"]
     assert await fetch_value(db_engine, "SELECT count(*) FROM users") == 0
 
 
