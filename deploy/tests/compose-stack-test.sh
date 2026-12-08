@@ -11,7 +11,9 @@
 #      at the same path, read-only; the transcoder writes transcode/, which
 #      Core reads but cannot change, and has process and memory limits; the downloader takes the sources queue,
 #      is only on internal networks, has no route out and resolves no public
-#      name, writes downloads/ and sources/ and the import root
+#      name, shares no network with Core and the other workers and cannot
+#      reach them, only PostgreSQL and Valkey (Security GW-5), writes
+#      downloads/ and sources/ and the import root
 #      media/Downloads, which Core reads and cannot change, sees no other
 #      media, and has process and memory limits and no proxy or cookie
 #      settings; the egress gateway is alone on the egress network, serves
@@ -270,7 +272,7 @@ check_worker worker '"default": 2, "media": 1' backend
 compose exec -T worker ffprobe -hide_banner -version | sed -n 1p
 check_worker transcoder '"transcode": 16' backend
 compose exec -T transcoder ffmpeg -hide_banner -version | sed -n 1p
-check_worker downloader '"sources": 4' backend downloader-gateway
+check_worker downloader '"sources": 4' downloader-backend downloader-gateway
 check_worker metadata '"metadata": 1' metadata-backend metadata-egress
 compose exec -T downloader yt-dlp --version
 
@@ -291,8 +293,14 @@ subnets=$($sudo docker network inspect --format '{{range .IPAM.Config}}{{.Subnet
 [ "$subnets" = "$gateway_subnet " ] || fail "the downloader-gateway subnets are $subnets, not $gateway_subnet"
 [ "$(compose exec -T gateway printenv FRAMEHALL_GATEWAY_CLIENTS)" = "$gateway_subnet" ] \
     || fail "the gateway does not serve exactly $gateway_subnet"
-printf 'on egress: %s\non downloader-gateway (%s): %s\n' \
-    "$(members egress)" "$gateway_subnet" "$(members downloader-gateway)"
+[ "$($sudo docker network inspect --format '{{.Internal}}' "${project}_downloader-backend")" = true ] \
+    || fail "the downloader-backend network is not internal"
+expected="${project}-downloader-1 ${project}-postgres-1 ${project}-valkey-1 "
+[ "$(members downloader-backend)" = "$expected" ] \
+    || fail "downloader-backend holds $(members downloader-backend), not $expected"
+printf 'on egress: %s\non downloader-gateway (%s): %s\non downloader-backend: %s\n' \
+    "$(members egress)" "$gateway_subnet" "$(members downloader-gateway)" \
+    "$(members downloader-backend)"
 
 log "checking the egress gateway: no folders, secrets or database, its limits and health check"
 gateway_container=$(compose ps --quiet gateway)
@@ -499,10 +507,10 @@ while time.monotonic() < deadline:
         break
 '
 sleep 1
-# Positive controls: Core reaches the listener, the worker reaches Core.
-case $(connect_from core 18080 downloader) in
+# Positive controls: the gateway reaches the listener, the worker reaches Core.
+case $(connect_from gateway 18080 downloader) in
     "downloader open") ;;
-    *) fail "the reachability check does not work: Core cannot reach the downloader's listener" ;;
+    *) fail "the reachability check does not work: the gateway cannot reach the downloader's listener" ;;
 esac
 case $(connect_from worker 8080 core) in
     "core open") ;;
@@ -526,6 +534,28 @@ for name in downloader core worker transcoder; do
     fi
 done
 echo "the metadata worker resolves and reaches neither the downloader nor Core and the other workers"
+
+log "checking that the downloader reaches PostgreSQL and Valkey but not Core or the other workers (Security GW-5)"
+case $(connect_from downloader 5432 postgres) in
+    "postgres open") ;;
+    *) fail "the downloader cannot reach PostgreSQL (positive control)" ;;
+esac
+case $(connect_from downloader 6379 valkey) in
+    "valkey open") ;;
+    *) fail "the downloader cannot reach Valkey (positive control)" ;;
+esac
+# shellcheck disable=SC2046 # one argument per address
+reached=$(connect_from downloader 8080 $(ips core))
+printf 'downloader to Core: %s\n' "$(printf '%s' "$reached" | tr '\n' ',')"
+case $reached in
+    *open*) fail "the downloader reaches Core" ;;
+esac
+for name in core worker transcoder metadata migrate; do
+    if python_in downloader 'import socket, sys; socket.gethostbyname(sys.argv[1])' "$name" 2>/dev/null; then
+        fail "the downloader can resolve $name"
+    fi
+done
+echo "the downloader reaches PostgreSQL and Valkey, and resolves and reaches neither Core nor the other workers"
 
 log "checking the metadata worker's mounts, secrets, limits and settings"
 # shellcheck disable=SC2016 # a Go template, not shell
