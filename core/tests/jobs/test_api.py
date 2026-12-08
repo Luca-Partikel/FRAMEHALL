@@ -309,10 +309,10 @@ async def test_playback_jobs_do_not_say_who_watches_what(
         payload={"version_id": version_id, "key": "a" * 32},
         created_by=tom.id,
     )
-    scan = await _insert(
+    matching = await _insert(
         db_engine,
-        "library.scan",
-        "media",
+        "library.metadata",
+        "metadata",
         payload={"library_id": str(uuid.uuid4())},
         created_by=tom.id,
     )
@@ -320,7 +320,25 @@ async def test_playback_jobs_do_not_say_who_watches_what(
     assert jobs[str(subtitles)]["references"] == {}
     assert jobs[str(subtitles)]["created_by_user_id"] is None
     assert version_id not in json.dumps(jobs[str(subtitles)])
-    assert jobs[str(scan)]["created_by_user_id"] == str(tom.id)
+    assert jobs[str(matching)]["created_by_user_id"] == str(tom.id)
+
+
+@pytest.mark.parametrize(
+    ("job_type", "queue"), [("library.scan", "media"), ("sources.lookup", "sources")]
+)
+async def test_who_started_a_job_the_downloader_can_write_is_not_shown(
+    client: httpx.AsyncClient,
+    adam: Headers,
+    db_engine: AsyncEngine,
+    create_user: UserFactory,
+    job_type: str,
+    queue: str,
+) -> None:
+    """Security JA-6: the downloader's role could name any account as its creator."""
+    tom = await create_user("tom", role=UserRole.USER)
+    job_id = await _insert(db_engine, job_type, queue, created_by=tom.id)
+    shown = (await client.get(f"{JOBS}/{job_id}", headers=adam)).json()
+    assert shown["created_by_user_id"] is None
 
 
 async def test_only_ids_in_their_usual_form_are_references(
@@ -344,6 +362,29 @@ async def test_only_ids_in_their_usual_form_are_references(
     )
     shown = (await client.get(f"{JOBS}/{job_id}", headers=adam)).json()
     assert shown["references"] == {"library_id": str(library_id), "refresh": True, "piece": 3}
+
+
+async def test_only_keys_that_look_like_codes_are_shown_and_not_too_many(
+    client: httpx.AsyncClient, adam: Headers, db_engine: AsyncEngine
+) -> None:
+    """Security JA-5: the downloader's role writes the keys of its payloads too."""
+    payload: dict[str, Any] = {
+        "BIDI_MIRROR": "Mirror \u202egnp.exe",
+        "mirror\u202e_id": str(uuid.uuid4()),
+        "line\nbreak": 1,
+        "x" * 65: True,
+        "Upper": 2,
+        "": 3,
+        "1st": 4,
+    }
+    payload.update({f"n{number:02}": number for number in range(20)})
+    job_id = await _insert(db_engine, "sources.download", "sources", payload=payload)
+    shown = (await client.get(f"{JOBS}/{job_id}", headers=adam)).json()
+    assert set(shown["references"]) <= {f"n{number:02}" for number in range(20)}
+    assert len(shown["references"]) == 16
+    for key, value in shown["references"].items():
+        assert value == int(key[1:])
+    assert "\u202e" not in json.dumps(shown, ensure_ascii=False)
 
 
 async def test_jobs_are_filtered_and_paged(

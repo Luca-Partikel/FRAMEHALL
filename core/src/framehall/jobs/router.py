@@ -65,6 +65,8 @@ DbSession = Annotated[AsyncSession, Depends(get_session)]
 EVENTS_SHOWN = 50
 ERROR_CODE = re.compile(r"[a-z][a-z0-9_]{0,63}")
 UNKNOWN_CODE = "unknown"
+# References shown per job; their keys must look like codes (Security JA-5).
+REFERENCES_SHOWN = 16
 WORKER_NAME_MAX = 200
 _UUID = re.compile(r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}")
 # What workers write into job events (framehall.jobs.worker).
@@ -100,7 +102,7 @@ class JobOut(BaseModel):
     max_attempts: int
     references: dict[str, uuid.UUID | bool | int] = Field(
         description="The payload's ids (`*_id`), flags and whole numbers, such as "
-        "`library_id`; no text. Empty for playback jobs."
+        "`library_id`, at most 16 under lowercase keys; no text. Empty for playback jobs."
     )
     progress: JobProgressOut | None
     error: JobErrorOut | None = Field(description="The last failure, also after a retry.")
@@ -110,7 +112,8 @@ class JobOut(BaseModel):
     pause_requested: bool
     worker: str | None = Field(description="The worker running it.")
     created_by_user_id: uuid.UUID | None = Field(
-        description="Who asked for it; `null` for playback jobs."
+        description="Who asked for it; `null` for playback jobs, the Source Manager's jobs and "
+        "library scans."
     )
     created_at: datetime
     updated_at: datetime
@@ -152,11 +155,16 @@ def _problems(*codes: int) -> dict[int | str, dict[str, Any]]:
 
 
 def _references(payload: object) -> dict[str, uuid.UUID | bool | int]:
-    """Top-level flags and whole numbers, and UUIDs (36-character form) under ``*_id`` keys."""
+    """Top-level flags and whole numbers, and UUIDs (36-character form) under ``*_id``
+    keys; only keys that look like codes, at most ``REFERENCES_SHOWN``."""
     found: dict[str, uuid.UUID | bool | int] = {}
     if not isinstance(payload, dict):
         return found
     for key, value in payload.items():
+        if len(found) >= REFERENCES_SHOWN:
+            break
+        if not isinstance(key, str) or not ERROR_CODE.fullmatch(key):
+            continue
         if isinstance(value, bool | int):
             found[key] = value
         elif isinstance(value, str) and key.endswith("_id") and _UUID.fullmatch(value):
@@ -232,7 +240,10 @@ def _job_out(job: Job, job_type: JobType[Any] | None) -> dict[str, Any]:
         "cancel_requested": job.interruption == JobInterruption.CANCEL,
         "pause_requested": job.interruption == JobInterruption.PAUSE,
         "worker": _line(job.lease_owner),
-        "created_by_user_id": None if personal else job.created_by_user_id,
+        # The downloader's role could write any account here (Security JA-6).
+        "created_by_user_id": (
+            None if personal or _downloader_may_write(job) else job.created_by_user_id
+        ),
         "created_at": job.created_at,
         "updated_at": job.updated_at,
         "run_after": job.run_after,
