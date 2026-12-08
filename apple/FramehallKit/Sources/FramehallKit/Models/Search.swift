@@ -54,6 +54,8 @@ public enum CreditRole: String, Codable, Sendable, Equatable {
     }
 }
 
+/// A person in search results (up to 12 of their titles), or with every title and their
+/// roles once their page (`GET /people/{id}`) has loaded.
 public struct PersonMatch: Codable, Sendable, Equatable, Identifiable, Hashable {
     public var id: String
     public var name: String
@@ -62,10 +64,12 @@ public struct PersonMatch: Codable, Sendable, Equatable, Identifiable, Hashable 
     public var knownFor: CreditRole?
     public var itemCount: Int?
     public var items: [MediaItem]
+    /// From the person's page: what they did on each title. nil for a search result.
+    public var credits: [PersonCredit]?
 
     public init(
         id: String, name: String, image: String? = nil, knownFor: CreditRole? = nil, itemCount: Int? = nil,
-        items: [MediaItem] = []
+        items: [MediaItem] = [], credits: [PersonCredit]? = nil
     ) {
         self.id = id
         self.name = name
@@ -73,6 +77,14 @@ public struct PersonMatch: Codable, Sendable, Equatable, Identifiable, Hashable 
         self.knownFor = knownFor
         self.itemCount = itemCount
         self.items = items
+        self.credits = credits
+    }
+
+    /// The person's page as the apps show it.
+    public init(page: PersonPage) {
+        self.init(
+            id: page.id, name: page.name, image: page.image, knownFor: page.knownFor, itemCount: page.items.count,
+            items: page.items.map(\.item), credits: page.items)
     }
 
     public init(from decoder: any Decoder) throws {
@@ -83,9 +95,98 @@ public struct PersonMatch: Codable, Sendable, Equatable, Identifiable, Hashable 
         knownFor = try container.decodeIfPresent(CreditRole.self, forKey: .knownFor)
         itemCount = try container.decodeIfPresent(Int.self, forKey: .itemCount)
         items = try container.decodeIfPresent([MediaItem].self, forKey: .items) ?? []
+        credits = nil
     }
 
+    enum CodingKeys: String, CodingKey { case id, name, image, knownFor, itemCount, items }
+
     public func hash(into hasher: inout Hasher) { hasher.combine(id) }
+
+    /// The person's titles by what they did, the role they're known for first. Writing
+    /// credits leave out titles already listed as directed or created. Without roles (a
+    /// search result) one section with every title.
+    public var roleSections: [RoleSection] {
+        guard let credits, credits.contains(where: { !$0.roles.isEmpty }) else {
+            return items.isEmpty ? [] : [RoleSection(role: nil, items: items)]
+        }
+        var order: [CreditRole] = [.director, .creator, .writer, .cast]
+        if let knownFor, let index = order.firstIndex(of: knownFor) { order.insert(order.remove(at: index), at: 0) }
+        var behindTheCamera = Set<String>()
+        var sections: [RoleSection] = []
+        for role in order {
+            var found = credits.filter { $0.roles.contains(role) }.map(\.item)
+            if role == .writer { found.removeAll { behindTheCamera.contains($0.id) } }
+            if role == .director || role == .creator { behindTheCamera.formUnion(found.map(\.id)) }
+            if !found.isEmpty { sections.append(RoleSection(role: role, items: found)) }
+        }
+        let credited = Set(sections.flatMap { $0.items.map(\.id) })
+        let rest = credits.map(\.item).filter { !credited.contains($0.id) }
+        if !rest.isEmpty { sections.append(RoleSection(role: nil, items: rest)) }
+        return sections
+    }
+
+    /// The character played on `itemID`, from the person's page.
+    public func character(on itemID: String) -> String? {
+        credits?.first { $0.item.id == itemID }?.character
+    }
+
+    public struct RoleSection: Sendable, Equatable, Identifiable {
+        /// nil: titles without a known role.
+        public var role: CreditRole?
+        public var items: [MediaItem]
+        public var id: String { role?.rawValue ?? "other" }
+
+        public init(role: CreditRole?, items: [MediaItem]) {
+            self.role = role
+            self.items = items
+        }
+    }
+}
+
+/// `GET /people/{id}`: every title of a person the profile may see, newest first.
+public struct PersonPage: Codable, Sendable, Equatable {
+    public var id: String
+    public var name: String
+    public var image: String?
+    public var knownFor: CreditRole?
+    public var items: [PersonCredit]
+
+    public init(id: String, name: String, image: String? = nil, knownFor: CreditRole? = nil, items: [PersonCredit]) {
+        self.id = id
+        self.name = name
+        self.image = image
+        self.knownFor = knownFor
+        self.items = items
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decode(String.self, forKey: .id)
+        name = try container.decode(String.self, forKey: .name)
+        image = try container.decodeIfPresent(String.self, forKey: .image)
+        knownFor = try container.decodeIfPresent(CreditRole.self, forKey: .knownFor)
+        items = try container.decodeIfPresent([PersonCredit].self, forKey: .items) ?? []
+    }
+}
+
+/// A title on a person's page; an episode credit counts for its show.
+public struct PersonCredit: Codable, Sendable, Equatable {
+    public var item: MediaItem
+    public var roles: [CreditRole]
+    public var character: String?
+
+    public init(item: MediaItem, roles: [CreditRole], character: String? = nil) {
+        self.item = item
+        self.roles = roles
+        self.character = character
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        item = try container.decode(MediaItem.self, forKey: .item)
+        roles = try container.decodeIfPresent([CreditRole].self, forKey: .roles) ?? []
+        character = try container.decodeIfPresent(String.self, forKey: .character)
+    }
 }
 
 /// A year (`1999`) or a decade (`90s`, `90er`).

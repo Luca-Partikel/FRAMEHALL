@@ -248,37 +248,56 @@ struct PeopleRow: View {
     }
 }
 
-/// One person's films and series on this server.
+/// One person's films and series on this server, by what they did; the full page loads
+/// from the server when the person came from search.
 struct PersonView: View {
     let model: AppModel
     let person: PersonMatch
+    @State private var page: PersonMatch?
     @State private var opened: MediaItem?
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+
+    private var shown: PersonMatch { page ?? person }
 
     var body: some View {
         GeometryReader { proxy in
             let regular = horizontalSizeClass == .regular && proxy.size.width >= 700
             let gutter = regular ? max(Space.s10, proxy.size.width * 0.05) : Space.s4 + Space.s1
             ScrollView {
-                VStack(alignment: .leading, spacing: Space.s6) {
-                    VStack(alignment: .leading, spacing: Space.s1) {
-                        Text(person.name).textStyle(.title1, weight: 650).foregroundStyle(Color.fh.fg)
-                            .accessibilityAddTraits(.isHeader)
-                        Text(PersonText.summary(person)).textStyle(.body).foregroundStyle(Color.fh.fgMuted)
+                VStack(alignment: .leading, spacing: Space.s8) {
+                    HStack(spacing: Space.s4) {
+                        PersonPortrait(model: model, name: shown.name, path: shown.image, size: regular ? 96 : 72)
+                        VStack(alignment: .leading, spacing: Space.s1) {
+                            Text(shown.name).textStyle(.title1, weight: 650).foregroundStyle(Color.fh.fg)
+                                .accessibilityAddTraits(.isHeader)
+                            Text(PersonText.summary(shown)).textStyle(.body).foregroundStyle(Color.fh.fgMuted)
+                        }
                     }
-                    CoverGrid(
-                        model: model, items: person.items, width: proxy.size.width - 2 * gutter, regular: regular,
-                        onOpen: { opened = $0 })
+                    ForEach(shown.roleSections) { section in
+                        VStack(alignment: .leading, spacing: Space.s3) {
+                            Text(PersonText.sectionTitle(section.role)).textStyle(.title3, weight: 600)
+                                .foregroundStyle(Color.fh.fg)
+                                .accessibilityAddTraits(.isHeader)
+                            CoverGrid(
+                                model: model, items: section.items, width: proxy.size.width - 2 * gutter, regular: regular,
+                                captions: section.role == .cast ? PersonText.characters(shown, section.items) : [:],
+                                onOpen: { opened = $0 })
+                        }
+                    }
                 }
                 .padding(.horizontal, gutter)
                 .padding(.vertical, Space.s6)
             }
         }
         .background(Color.fh.canvas)
-        .navigationTitle(person.name)
+        .navigationTitle(shown.name)
         .navigationBarTitleDisplayMode(.inline)
         .navigationDestination(item: $opened) { item in
             ItemDetailView(model: model, item: item)
+        }
+        .task(id: person.id) {
+            guard person.credits == nil, let loaded = try? await model.loadPerson(person.id) else { return }
+            withAnimation(.fh(.base)) { page = loaded }
         }
     }
 }

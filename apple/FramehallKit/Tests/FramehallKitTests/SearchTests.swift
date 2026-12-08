@@ -69,6 +69,72 @@ struct SearchQueryTests {
     }
 }
 
+/// Person pages (`GET /people/{id}`) and their sections.
+struct PersonPageTests {
+    typealias Contract = ContractTests
+
+    static let page = #"""
+        {"id": "p1", "name": "Ilse Marten", "image": "/api/v1/people/p1/image?v=1", "known_for": "director",
+         "items": [
+            {"item": {"id": "a", "library_id": "l", "kind": "movie", "title": "Paper Harbour", "year": 2024},
+             "roles": ["director", "writer"], "character": null},
+            {"item": {"id": "b", "library_id": "l", "kind": "show", "title": "Night Ferry", "year": 2022},
+             "roles": ["writer"], "character": null},
+            {"item": {"id": "c", "library_id": "l", "kind": "movie", "title": "Cameo", "year": 2020},
+             "roles": ["cast"], "character": "Herself"},
+            {"item": {"id": "d", "library_id": "l", "kind": "movie", "title": "Odd", "year": 2019},
+             "roles": ["producer"], "character": null}]}
+        """#
+
+    @Test func readsAPageAndGroupsItByRole() throws {
+        let page = try JSONCoding.decoder().decode(PersonPage.self, from: Data(Self.page.utf8))
+        let person = PersonMatch(page: page)
+        #expect(person.knownFor == .director && person.itemCount == 4)
+        #expect(person.image == "/api/v1/people/p1/image?v=1")
+        let sections = person.roleSections
+        #expect(sections.map(\.role) == [.director, .writer, .cast, nil])
+        #expect(sections.map { $0.items.map(\.id) } == [["a"], ["b"], ["c"], ["d"]], "written leaves out what was directed")
+        #expect(person.character(on: "c") == "Herself" && person.character(on: "a") == nil)
+    }
+
+    @Test func theRoleThePersonIsKnownForComesFirst() {
+        let item = { (id: String) in MediaItem(id: id, libraryId: "l", kind: .movie, title: id) }
+        let person = PersonMatch(
+            id: "p", name: "N", knownFor: .cast, items: [item("x"), item("y")],
+            credits: [PersonCredit(item: item("x"), roles: [.director]), PersonCredit(item: item("y"), roles: [.cast])])
+        #expect(person.roleSections.map(\.role) == [.cast, .director])
+        #expect(PersonMatch(id: "p", name: "N").roleSections.isEmpty)
+    }
+
+    /// The fields the apps read exist in core/openapi.json once the server has search.
+    @Test func searchMatchesTheContract() throws {
+        func properties(_ name: String) throws -> Set<String> {
+            Set((try #require(Contract.schemas[name], "\(name)")["properties"] as? [String: Any] ?? [:]).keys)
+        }
+        #expect(try properties("SearchResults") == ["q", "items", "people", "year", "genre", "suggestions"])
+        #expect(try properties("PersonResult").isSuperset(of: ["id", "name", "image", "known_for", "item_count", "items"]))
+        #expect(try properties("YearResult") == ["from", "to", "items"])
+        #expect(try properties("GenreResult") == ["name", "items"])
+        #expect(try properties("Suggestions") == ["looked_up", "items"])
+        #expect(try properties("LookedUp").isSuperset(of: ["title", "year", "kind"]))
+        #expect(try properties("Suggestion") == ["item", "because"])
+        #expect(try properties("Reason") == ["kind", "role", "name"])
+        #expect(try properties("PersonPage") == ["id", "name", "image", "known_for", "items"])
+        #expect(try properties("PersonItem") == ["item", "roles", "character"])
+        for (path, schema) in [("/api/v1/search", "SearchResults"), ("/api/v1/people/{person_id}", "PersonPage")] {
+            let get = try #require(Contract.paths[path]?["get"] as? [String: Any], "\(path)")
+            let answer = (get["responses"] as? [String: Any])?["200"] as? [String: Any]
+            let ref = ((answer?["content"] as? [String: Any])?["application/json"] as? [String: Any])?["schema"] as? [String: Any]
+            #expect(ref?["$ref"] as? String == "#/components/schemas/\(schema)", "\(path)")
+        }
+        let parameters = try #require(Contract.paths["/api/v1/search"]?["get"] as? [String: Any])["parameters"] as? [[String: Any]]
+        let names = Set((parameters ?? []).compactMap { $0["name"] as? String })
+        let sent = Set(API.search("x", suggest: true).query.map(\.name))
+        #expect(sent.isSubset(of: names), "\(sent.subtracting(names))")
+        #expect(API.person(id: "p1").path == "/api/v1/people/p1")
+    }
+}
+
 @MainActor
 struct SearchTests {
     func signedIn(transport: (any HTTPTransport)? = nil) async throws -> AppModel {
@@ -139,6 +205,41 @@ struct SearchTests {
         #expect(search.results == nil)
     }
 
+    /// Cast and crew open the person's page, with every title and what they did on it.
+    @Test func aCastMemberOpensTheirPage() async throws {
+        let model = try await signedIn()
+        let films = try await model.loadItems(libraryID: DemoLibrary.filmsID)
+        let archive = try #require(films.items.first { $0.title == "The Quiet Archive" })
+        let detail = try await model.loadItem(archive.id)
+        let actor = try #require(detail.cast.first { $0.name == "Jonah Reyes" })
+        let person = try #require(try await model.person(for: actor))
+        #expect(person.id == actor.id && person.knownFor == .cast && person.credits != nil)
+        #expect(person.roleSections.map(\.role) == [.cast])
+        #expect(person.character(on: archive.id) == "Elias Brandt")
+        let years = person.items.map { $0.year ?? 0 }
+        #expect(years == years.sorted(by: >), "newest first")
+
+        let director = try #require(detail.directors.first)
+        let page = try #require(try await model.loadPerson(director.id))
+        #expect(page.roleSections.map(\.role) == [.director] && page.items.count == 3)
+        #expect(try await model.loadPerson("demo-person-nobody") == nil)
+        #expect(try await model.loadPerson(director.id) != nil, "an unknown person doesn't turn the pages off")
+    }
+
+    @Test func serversWithoutPersonPagesFindPeopleBySearch() async throws {
+        let demo = DemoTransport(core: DemoCore(), latency: .zero)
+        let model = try await signedIn(transport: WithoutSearch(inner: demo, missing: ["/api/v1/people/"]))
+        let films = try await model.loadItems(libraryID: DemoLibrary.filmsID)
+        let archive = try #require(films.items.first { $0.title == "The Quiet Archive" })
+        let director = try #require(try await model.loadItem(archive.id).directors.first)
+        let person = try #require(try await model.person(for: director))
+        #expect(person.credits == nil && person.items.count == 3)
+        #expect(person.roleSections.map(\.role) == [nil])
+
+        let old = try await signedIn(transport: WithoutSearch(inner: demo))
+        #expect(try await old.person(for: director) == nil)
+    }
+
     @Test func serversWithoutSearchAnswerFromTheItemList() async throws {
         let demo = DemoTransport(core: DemoCore(), latency: .zero)
         let model = try await signedIn(transport: WithoutSearch(inner: demo))
@@ -152,12 +253,16 @@ struct SearchTests {
     }
 }
 
-/// A server from before `GET /search`.
+/// A server from before `GET /search` and `GET /people/{id}`, or with search but no person
+/// pages.
 struct WithoutSearch: HTTPTransport {
     let inner: DemoTransport
+    var missing = ["/api/v1/search", "/api/v1/people/"]
 
     func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
-        guard let url = request.url, url.path == "/api/v1/search" else { return try await inner.send(request) }
+        guard let url = request.url, missing.contains(where: { url.path.hasPrefix($0) }) else {
+            return try await inner.send(request)
+        }
         let body = Data(#"{"type":"about:blank","title":"Not Found","status":404,"code":"not_found"}"#.utf8)
         let response = HTTPURLResponse(
             url: url, statusCode: 404, httpVersion: "HTTP/1.1", headerFields: ["Content-Type": "application/problem+json"])!

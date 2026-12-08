@@ -21,6 +21,24 @@
             }
         }
 
+        /// A section of a person's page: what they did on its titles.
+        public static func sectionTitle(_ role: CreditRole?) -> String {
+            switch role {
+            case .director: "Directed"
+            case .creator: "Created"
+            case .writer: "Written"
+            case .cast: "Acting"
+            case .unknown, nil: "On this server"
+            }
+        }
+
+        /// "as Elias Brandt" under each cover whose character the page names.
+        public static func characters(_ person: PersonMatch, _ items: [MediaItem]) -> [String: String] {
+            Dictionary(
+                items.compactMap { item in person.character(on: item.id).map { (item.id, "as \($0)") } },
+                uniquingKeysWith: { first, _ in first })
+        }
+
         /// "Director · 3 films and series on this server".
         public static func summary(_ person: PersonMatch) -> String {
             let count = person.itemCount ?? person.items.count

@@ -138,7 +138,7 @@
             if method == "GET", parts.count == 4, resource == "about", parts[3] == "attributions" {
                 return .json(Self.attributions)
             }
-            guard ["libraries", "home", "items", "playback", "watchlist", "search"].contains(resource) else { return nil }
+            guard ["libraries", "home", "items", "playback", "watchlist", "search", "people"].contains(resource) else { return nil }
             guard let profile else { return .problem(409, "profile_required") }
 
             switch (method, parts.count, resource) {
@@ -154,6 +154,9 @@
                 return .json(home(for: profile))
             case ("GET", 3, "search"):
                 return .json(search(query: query, profile: profile))
+            case ("GET", 4, "people"):
+                guard let page = person(id: parts[3], profile: profile) else { return .problem(404, "person_not_found") }
+                return .json(page)
             case ("GET", 3, "items"):
                 return .json(list(query: query, profile: profile))
             case ("GET", 4, "items"):
@@ -348,6 +351,29 @@
             case .show: return "s\(number)"
             default: return nil
             }
+        }
+
+        /// `GET /people/{id}`: the person's visible films and series, newest first; nil when
+        /// the profile may see none.
+        private func person(id: String, profile: Profile) -> PersonPage? {
+            var name: String?
+            var credits: [PersonCredit] = []
+            var counts: [CreditRole: Int] = [:]
+            let titles = visible(for: profile).filter { [.movie, .show].contains($0.kind) }
+                .sorted { ($0.year ?? 0, $1.title) > ($1.year ?? 0, $0.title) }
+            for item in titles {
+                guard let key = creditKey(item) else { continue }
+                let mine = (Self.credits[key] ?? []).filter { Self.personID($0.0) == id }
+                guard let first = mine.first else { continue }
+                name = first.0
+                let roles = mine.map(\.1)
+                for role in roles { counts[role, default: 0] += 1 }
+                credits.append(PersonCredit(
+                    item: decorated(item, profile), roles: roles, character: Self.characters["\(key)/\(first.0)"]))
+            }
+            guard let name else { return nil }
+            let knownFor = counts.max { ($0.value, $1.key.rawValue) < ($1.value, $0.key.rawValue) }?.key
+            return PersonPage(id: id, name: name, knownFor: knownFor, items: credits)
         }
 
         private func search(query: [URLQueryItem], profile: Profile) -> SearchResults {
