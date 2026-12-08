@@ -92,3 +92,6 @@ changes.
 - Test strategy and test review checklist (`docs/testing/`).
 - End-to-end test harness for a running stack (`e2e/`) and the `End-to-end`
   workflow.
+- README banner, three section images and a social preview image in the
+  Amethyst palette (`docs/assets/readme/`). The wordmark and tagline are set
+  in Mona Sans on top of the images.
