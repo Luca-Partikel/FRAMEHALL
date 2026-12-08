@@ -6187,6 +6187,12 @@
             "type": "boolean",
             "title": "Allow Direct Play",
             "default": true
+          },
+          "subtitle_renditions": {
+            "type": "boolean",
+            "title": "Subtitle Renditions",
+            "description": "HLS: list the text subtitles as renditions of the master playlist. Players that draw subtitles from the WebVTT URLs themselves turn this off.",
+            "default": true
           }
         },
         "additionalProperties": false,
