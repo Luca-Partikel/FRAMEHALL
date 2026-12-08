@@ -152,6 +152,51 @@ describe("createSessionFetch", () => {
     expect(core.seen.filter((r) => r.path === "/api/v1/things")).toHaveLength(1);
   });
 
+  it("refreshes when the browser has dropped the expired access cookie", async () => {
+    // After 15 minutes the access cookie is gone: Core sees no token at all.
+    let accessCookie = false;
+    const fetch = vi.fn((request: Request) => {
+      const path = new URL(request.url).pathname;
+      if (path === "/api/v1/auth/refresh") {
+        accessCookie = true;
+        return Promise.resolve(new Response(null, { status: 200 }));
+      }
+      return Promise.resolve(
+        accessCookie ? new Response("{}") : problemResponse(401, "not_authenticated"),
+      );
+    });
+    const onSignedOut = vi.fn();
+    const sessionFetch = createSessionFetch({
+      baseUrl: BASE,
+      fetch,
+      readCookies: () => "framehall_csrf=csrf-1",
+      onSignedOut,
+    });
+
+    expect((await sessionFetch(new Request(`${BASE}/api/v1/auth/me`))).status).toBe(200);
+    expect(fetch.mock.calls.map(([r]) => new URL(r.url).pathname)).toEqual([
+      "/api/v1/auth/me",
+      "/api/v1/auth/refresh",
+      "/api/v1/auth/me",
+    ]);
+    expect(onSignedOut).not.toHaveBeenCalled();
+  });
+
+  it("treats a missing token without session cookies as signed out", async () => {
+    const fetch = vi.fn(() => Promise.resolve(problemResponse(401, "not_authenticated")));
+    const onSignedOut = vi.fn();
+    const sessionFetch = createSessionFetch({
+      baseUrl: BASE,
+      fetch,
+      readCookies: () => "theme=dark",
+      onSignedOut,
+    });
+
+    expect((await sessionFetch(new Request(`${BASE}/api/v1/auth/me`))).status).toBe(401);
+    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(onSignedOut).toHaveBeenCalledWith("not_authenticated");
+  });
+
   it("reports signed-out codes on ordinary requests without refreshing", async () => {
     const onSignedOut = vi.fn();
     const fetch = vi.fn(() => Promise.resolve(problemResponse(401, "refresh_token_reused")));

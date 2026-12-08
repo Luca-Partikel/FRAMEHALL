@@ -52,6 +52,12 @@ export function readCookie(name: string, cookies: string): string | undefined {
   return undefined;
 }
 
+/** Whether a 401 with this code may be a cookie session whose access token is gone. */
+function canRefresh(code: string, cookies: string): boolean {
+  if (code === "token_expired") return true;
+  return code === "not_authenticated" && readCookie(CSRF_COOKIE, cookies) !== undefined;
+}
+
 function withCsrf(request: Request, cookies: string): Request {
   if (SAFE_METHODS.has(request.method.toUpperCase())) return request;
   const token = readCookie(CSRF_COOKIE, cookies);
@@ -64,7 +70,9 @@ function withCsrf(request: Request, cookies: string): Request {
  *
  * A 401 `token_expired` triggers `POST /api/v1/auth/refresh` (shared by all requests
  * that fail at the same time) and one replay of the original request with the renewed
- * CSRF token. A 409 `refresh_token_rotated` means another tab refreshed first: the
+ * CSRF token. So does a 401 `not_authenticated` while the CSRF cookie is present: the
+ * access cookie expires with its token after 15 minutes and the browser drops it, so
+ * Core sees no token at all, while the refresh and CSRF cookies live 30 days. A 409 `refresh_token_rotated` means another tab refreshed first: the
  * refresh is retried once with the newest cookies. Every other failure is returned
  * unchanged; signed-out codes are reported through `onSignedOut`.
  */
@@ -104,7 +112,7 @@ export function createSessionFetch(options: SessionFetchOptions = {}): Fetch {
     }
 
     const problem = await peekProblem(response);
-    if (problem.code !== "token_expired") {
+    if (!canRefresh(problem.code, readCookies())) {
       reportIfSignedOut(problem.code);
       return response;
     }

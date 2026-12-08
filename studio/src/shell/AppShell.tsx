@@ -7,6 +7,7 @@ import { cx } from "../design-system/cx";
 import { NavItem, NavSection } from "../design-system/Navigation";
 import { Sheet } from "../design-system/Sheet";
 import { Wordmark } from "../design-system/Wordmark";
+import { AccountMenu } from "./AccountMenu";
 import { isCurrentEntry, navigation } from "./navigation";
 import { ServerStatus } from "./ServerStatus";
 import { useShellLayout } from "./use-media-query";
@@ -78,6 +79,9 @@ export function AppShell() {
           />
           <span className="sr-only">FRAMEHALL Studio</span>
           <Wordmark />
+          <div className="ml-auto">
+            <AccountMenu variant="compact" placement="bottom end" />
+          </div>
           <Sheet title="Navigation" isOpen={isMenuOpen} onOpenChange={setMenuOpen}>
             {(close) => (
               <div className="flex min-h-full flex-col justify-between gap-6 p-3">
@@ -107,14 +111,18 @@ export function AppShell() {
             <MainNavigation compact={layout === "tablet"} />
           </div>
           {layout === "desktop" ? (
-            <div className="flex flex-col gap-5 pb-6">
+            <div className="flex flex-col gap-3 pb-6">
+              <AccountMenu />
               <ServerStatus />
               <p className="px-3 font-display text-title-3 text-fg-subtle italic">
                 Your Personal Cinema.
               </p>
             </div>
           ) : (
-            <ServerStatus compact />
+            <div className="flex flex-col items-center gap-1 pb-2">
+              <AccountMenu variant="compact" placement="right bottom" />
+              <ServerStatus compact />
+            </div>
           )}
         </aside>
       )}

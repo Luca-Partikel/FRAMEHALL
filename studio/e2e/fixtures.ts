@@ -1,57 +1,49 @@
 import { test as base, type Page } from "@playwright/test";
 
+import { FakeCore, type FakeCoreOptions } from "../src/test/fake-core";
+
 export { expect } from "@playwright/test";
-
-export const systemInfo = {
-  product: "FRAMEHALL",
-  version: "0.1.0",
-  api_version: "v1",
-  server_name: "Living room",
-};
-
-type CheckStatus = { status: "ok" } | { status: "error"; detail?: string };
-
-const allOk: Record<string, CheckStatus> = {
-  database: { status: "ok" },
-  redis: { status: "ok" },
-  migrations: { status: "ok" },
-};
+export { FakeCore };
 
 /**
- * A stand-in for FRAMEHALL Core's public endpoints, served through Playwright request
- * interception so browser tests do not need a running server. Change `state` (or the
- * failing checks) at any time; the next request sees the new answer.
+ * Answers Studio's requests to Core from the fake Core (src/test/fake-core.ts), through
+ * Playwright request interception, so browser tests need no running server.
  */
-export class FakeCore {
-  state: "healthy" | "not_ready" | "unreachable" = "healthy";
-  failingChecks: Record<string, CheckStatus> = {};
-
-  async install(page: Page) {
-    await page.route("**/api/v1/system/info", (route) =>
-      this.state === "unreachable"
-        ? route.abort("connectionrefused")
-        : route.fulfill({ json: systemInfo }),
-    );
-    await page.route("**/health/ready", (route) => {
-      if (this.state === "unreachable") return route.abort("connectionrefused");
-      const ready = this.state === "healthy";
-      return route.fulfill({
-        status: ready ? 200 : 503,
-        json: {
-          status: ready ? "ready" : "not_ready",
-          checks: ready ? allOk : { ...allOk, ...this.failingChecks },
-        },
-      });
+export async function serveFakeCore(page: Page, core: FakeCore) {
+  await page.route(/\/(api|health)\//, async (route) => {
+    const request = route.request();
+    const body = request.postData();
+    let response: Response;
+    try {
+      response = await core.handle(
+        new Request(request.url(), {
+          method: request.method(),
+          headers: request.headers(),
+          ...(body !== null && { body }),
+        }),
+      );
+    } catch {
+      await route.abort("connectionrefused");
+      return;
+    }
+    await route.fulfill({
+      status: response.status,
+      headers: Object.fromEntries(response.headers),
+      body: await response.text(),
     });
-  }
+  });
 }
 
-/** Every test starts with a healthy Core; `core` lets a test change that. */
-export const test = base.extend<{ core: FakeCore }>({
+/**
+ * Every test starts with a healthy Core, signed in as "anna" with an active profile.
+ * Tests that need another start set `coreOptions` with `test.use`, or change `core`.
+ */
+export const test = base.extend<{ coreOptions: FakeCoreOptions; core: FakeCore }>({
+  coreOptions: [{}, { option: true }],
   core: [
-    async ({ page }, use) => {
-      const core = new FakeCore();
-      await core.install(page);
+    async ({ page, coreOptions }, use) => {
+      const core = new FakeCore(coreOptions);
+      await serveFakeCore(page, core);
       await use(core);
     },
     { auto: true },

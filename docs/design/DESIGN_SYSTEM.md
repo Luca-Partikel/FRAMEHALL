@@ -303,7 +303,8 @@ axe check.
 | `Button` | Actions. Variants: `primary` (one per view), `secondary`, `ghost` (toolbars, dense lists), `danger` (destructive). Sizes `sm`, `md`, `lg` | Hover, pressed (settles to 98 %), keyboard focus ring, disabled, pending (keeps its width, shows a spinner, announces `pendingLabel`, ignores presses) |
 | `IconButton` | Icon-only actions | `aria-label` is required by its type |
 | `LinkButton` | Navigation that looks like a button | Real link (`href`), client-side routing |
-| `TextField` | Single-line input with label, description and error | Hover, focus, invalid (`aria-invalid`, error text linked as description), disabled; works with React Aria validation and with errors from Core |
+| `TextField` | Single-line input with label, description and error | Hover, focus, invalid (`aria-invalid`, error text linked as description), disabled; works with React Aria validation and with errors from Core; `verbatim` turns off capitalisation, correction and spell check (usernames, tokens) |
+| `PasswordField` | Passwords | Show and hide toggle (`aria-pressed`), `autoComplete` `current-password` or `new-password` for password managers, same states as `TextField` |
 | `SearchField` | Search input | Clear button and Escape clear the value; label may be visually hidden but is always present |
 | `Switch` | Setting that applies immediately | Keyboard (Space), selected, disabled, focus ring on the track |
 | `Checkbox` | Choice inside a form that is submitted | Selected, indeterminate, invalid, disabled |
@@ -318,6 +319,8 @@ axe check.
 | `Sheet` | Panel from the start edge (phone navigation, filters) | Same focus behaviour as dialogs |
 | `NavItem`, `NavSection` | Sidebar, rail and sheet navigation | Current page marked with the accent bar and `aria-current="page"`; compact mode shows icons with tooltips and keeps the label as accessible name |
 | `Tooltip` | Supplementary hint | Never the only name of a control |
+| `MenuTrigger`, `Menu`, `MenuItem`, `MenuSeparator` | A short list of actions (account menu) | Arrow keys move, Enter or Space runs an item, Escape closes and returns focus to the trigger; `danger` tone for actions that end something; menus hold actions, never navigation |
+| `Avatar` | A profile's initials on a tinted tile (`sm`, `md`, `lg`, `xl`) | Tone derived from the name, so a profile keeps its colour everywhere; optional lock badge for a PIN; decorative, the name is always shown or announced next to it |
 | `Skeleton`, `PosterCardSkeleton`, `LoadingRegion` | Loading placeholders | Skeletons are hidden from assistive technology; the region announces what is loading once and sets `aria-busy` |
 | `Spinner` | Short waits | Indeterminate progress bar with a label |
 | `ErrorState` | Something failed | Human explanation, problem `code` from Core for support, retry action (pending while `retrying`), optional `role="alert"` for errors that appear after an action |
@@ -339,6 +342,11 @@ axe check.
   (with a pending retry button) while Studio checks again, and old data stays
   on screen, marked as out of date, when a re-check fails.
 - Every screen designs loading, empty and error states before it is reviewed.
+- Screens before the shell (setup, sign-in, password change, profile choice)
+  share one layout: wordmark, serif title, one card, the server's name in the
+  footer. Errors that belong to a field (from Core's `errors` or a known
+  `code`) appear on that field; everything else appears above the form and is
+  announced. A wrong password or PIN empties its field.
 
 ## 4. Focus and keyboard
 

@@ -8,12 +8,12 @@ import { ServerOverview } from "./ServerOverview";
 
 const upcoming = [
   {
-    title: "First-run setup",
-    text: "Create the administrator with the one-time setup token and name your server.",
+    title: "Users, profiles and sessions",
+    text: "Invite people, manage their profiles and PINs, and sign out devices you no longer use.",
   },
   {
-    title: "Sign-in and profiles",
-    text: "Accounts, profile selection with PIN, sessions and devices.",
+    title: "Server settings",
+    text: "Name your server and choose how it is reached, once Core offers its settings.",
   },
   {
     title: "Server dashboard",
@@ -30,8 +30,9 @@ export function HomePage() {
         title="Your Personal Cinema."
         description={
           <p>
-            Studio is in early development. It shows your server&rsquo;s status and the design
-            system that every FRAMEHALL screen is built from. More appears here as Core provides it.
+            Studio is in early development. It signs you in with your profile, shows your
+            server&rsquo;s status and presents the design system that every FRAMEHALL screen is
+            built from. More appears here as Core provides it.
           </p>
         }
       />

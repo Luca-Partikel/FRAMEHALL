@@ -1,14 +1,17 @@
-import { Heart, Play, Plus, Settings, Trash2 } from "lucide-react";
+import { Heart, LogOut, Play, Plus, Settings, Trash2, UsersRound } from "lucide-react";
 import { useState } from "react";
 
 import { usePageTitle } from "../../app/use-page-title";
+import { Avatar } from "../../design-system/Avatar";
 import { BackdropCard } from "../../design-system/BackdropCard";
 import { Badge } from "../../design-system/Badge";
 import { Button, IconButton, LinkButton } from "../../design-system/Button";
 import { Checkbox } from "../../design-system/Checkbox";
 import { ConfirmDialog, Dialog, DialogTrigger } from "../../design-system/Dialog";
 import { Hero } from "../../design-system/Hero";
+import { Menu, MenuItem, MenuSeparator, MenuTrigger } from "../../design-system/Menu";
 import { NavItem, NavSection } from "../../design-system/Navigation";
+import { PasswordField } from "../../design-system/PasswordField";
 import { PosterCard } from "../../design-system/PosterCard";
 import { SearchField } from "../../design-system/SearchField";
 import { LoadingRegion, PosterCardSkeleton, Skeleton } from "../../design-system/Skeleton";
@@ -33,6 +36,7 @@ const contents = [
   ["motion", "Motion"],
   ["buttons", "Buttons"],
   ["inputs", "Inputs"],
+  ["profiles", "Profiles and menus"],
   ["artwork", "Artwork"],
   ["dialogs", "Dialogs"],
   ["navigation", "Navigation"],
@@ -357,6 +361,19 @@ export function DesignSystemPage() {
             errorMessage="Enter an email address, for example name@example.com."
           />
           <TextField label="Setup token" isDisabled defaultValue="Used" />
+          <PasswordField
+            label="Password"
+            autoComplete="new-password"
+            defaultValue="quiet lantern harbour"
+            description="The eye button shows what was typed."
+          />
+          <TextField
+            label="PIN"
+            type="password"
+            inputMode="numeric"
+            defaultValue="2468"
+            description="4 to 8 digits. Opens a profile, never signs in."
+          />
           <SearchField
             label="Search the library"
             placeholder="Titles, people, collections"
@@ -370,6 +387,44 @@ export function DesignSystemPage() {
           <Checkbox>Prefer original audio</Checkbox>
           <Checkbox isIndeterminate>All libraries</Checkbox>
         </div>
+      </Section>
+
+      <Section
+        id="profiles"
+        title="Profiles and menus"
+        description="Profiles are recognised by name and tone. Menus hold actions, never navigation."
+      >
+        <Specimen
+          title="Avatars"
+          note="Initials on a tone derived from the name. Decorative: the name is always next to it. The lock marks a PIN."
+        >
+          <div className="flex flex-wrap items-end gap-6">
+            <Avatar name="Anna Weber" size="xl" />
+            <Avatar name="Kids" size="xl" locked />
+            <Avatar name="Jonas" size="lg" />
+            <Avatar name="Guest" size="md" />
+            <Avatar name="Mila" size="sm" />
+          </div>
+        </Specimen>
+        <Specimen
+          title="Menu"
+          note="Arrow keys move between items; Escape closes and returns focus."
+        >
+          <MenuTrigger>
+            <Button variant="secondary" icon={<Avatar name="Anna Weber" size="sm" />}>
+              Anna Weber
+            </Button>
+            <Menu aria-label="Account" placement="bottom start">
+              <MenuItem id="switch" icon={<UsersRound aria-hidden="true" />}>
+                Switch profile
+              </MenuItem>
+              <MenuSeparator />
+              <MenuItem id="sign-out" tone="danger" icon={<LogOut aria-hidden="true" />}>
+                Sign out
+              </MenuItem>
+            </Menu>
+          </MenuTrigger>
+        </Specimen>
       </Section>
 
       <Section

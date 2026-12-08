@@ -1,29 +1,14 @@
 import { vi } from "vitest";
 
+import { FakeCore, json, type FakeCoreOptions } from "./fake-core";
+
+export { FakeCore, json, problem } from "./fake-core";
+
 /**
  * A fake FRAMEHALL Core for component and route tests. Routes are keyed by
  * "METHOD /path"; unknown requests fail like an unreachable server.
  */
 export type CoreHandler = (request: Request) => Response | Promise<Response>;
-
-export function json(body: unknown, status = 200, headers: Record<string, string> = {}): Response {
-  return new Response(JSON.stringify(body), {
-    status,
-    headers: { "Content-Type": "application/json", ...headers },
-  });
-}
-
-export function problem(
-  status: number,
-  code: string,
-  extra: Record<string, unknown> = {},
-  headers: Record<string, string> = {},
-): Response {
-  return new Response(
-    JSON.stringify({ type: "about:blank", title: `Problem ${code}`, status, code, ...extra }),
-    { status, headers: { "Content-Type": "application/problem+json", ...headers } },
-  );
-}
 
 export const systemInfo = {
   product: "FRAMEHALL",
@@ -60,4 +45,20 @@ export function mockCore(routes: Record<string, CoreHandler>) {
   });
   vi.stubGlobal("fetch", fetchMock);
   return fetchMock;
+}
+
+/**
+ * Replaces global fetch with a stateful fake Core (signed in as "anna" with an active
+ * profile unless options say otherwise) and returns it, to change its state or inspect
+ * requests.
+ */
+export function installFakeCore(options: FakeCoreOptions | FakeCore = {}): FakeCore {
+  const core = options instanceof FakeCore ? options : new FakeCore(options);
+  vi.stubGlobal(
+    "fetch",
+    vi.fn((input: RequestInfo | URL, init?: RequestInit) =>
+      core.handle(input instanceof Request ? input : new Request(input, init)),
+    ),
+  );
+  return core;
 }

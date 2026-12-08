@@ -31,6 +31,7 @@ test.describe("server status", () => {
       const sheet = page.getByRole("dialog", { name: "Navigation" });
       await expect(sheet.getByRole("status")).toHaveText("Online");
       await page.keyboard.press("Escape");
+      await expect(sheet).toBeHidden();
     }
 
     await expectNoAxeViolations(page);
@@ -48,34 +49,33 @@ test.describe("server status", () => {
     await expectNoAxeViolations(page);
   });
 
-  test("explains an unreachable server and recovers when asked to try again", async ({
+  test("explains an unreachable server at startup and recovers when asked to try again", async ({
     page,
     core,
   }) => {
     core.state = "unreachable";
     await page.goto("/");
 
-    const overview = page.getByRole("region", { name: "Your server" });
-    await expect(
-      overview.getByRole("heading", { level: 3, name: "Studio cannot reach the server" }),
-    ).toBeVisible({ timeout: UNREACHABLE_TIMEOUT });
+    // Without Core, Studio cannot know the session: the whole page explains the problem.
+    const main = page.getByRole("main");
+    const explanation = main.getByRole("heading", { name: "Studio cannot reach the server" });
+    await expect(explanation).toBeVisible({ timeout: UNREACHABLE_TIMEOUT });
     await expectNoAxeViolations(page);
     await expectNoHorizontalOverflow(page);
 
     // While the server is still down, a retry keeps the explanation on screen.
-    const retry = overview.getByRole("button", { name: "Try again" });
+    const retry = main.getByRole("button", { name: "Try again" });
     await retry.click();
-    await expect(overview.getByRole("progressbar", { name: "Trying again" })).toBeVisible();
-    await expect(overview.getByText("Loading server status")).toHaveCount(0);
-    await expect(overview.getByRole("progressbar")).toHaveCount(0, {
-      timeout: UNREACHABLE_TIMEOUT,
-    });
-    await expect(
-      overview.getByRole("heading", { level: 3, name: "Studio cannot reach the server" }),
-    ).toBeVisible();
+    await expect(main.getByRole("progressbar", { name: "Trying again" })).toBeVisible();
+    await expect(main.getByRole("progressbar")).toHaveCount(0, { timeout: UNREACHABLE_TIMEOUT });
+    await expect(explanation).toBeVisible();
 
     core.state = "healthy";
     await retry.click();
-    await expect(overview.getByRole("heading", { level: 3, name: "Living room" })).toBeVisible();
+    await expect(
+      page
+        .getByRole("region", { name: "Your server" })
+        .getByRole("heading", { level: 3, name: "Living room" }),
+    ).toBeVisible();
   });
 });

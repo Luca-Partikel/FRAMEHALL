@@ -7,17 +7,20 @@ Design system: [docs/design/DESIGN_SYSTEM.md](../docs/design/DESIGN_SYSTEM.md).
 
 ## Status
 
-| Part                                                          | Maturity            |
-| ------------------------------------------------------------- | ------------------- |
-| Scaffold, tooling, CI (WP-F1)                                 | implemented, tested |
-| Design system, app shell, gallery at `/design-system` (WP-F2) | implemented, tested |
-| API layer, session handling, server status (WP-F3)            | implemented, tested |
-| Onboarding (WP-F4), sign-in and profiles (WP-F5)              | planned             |
+| Part                                                                | Maturity            |
+| ------------------------------------------------------------------- | ------------------- |
+| Scaffold, tooling, CI (WP-F1)                                       | implemented, tested |
+| Design system, app shell, gallery at `/design-system` (WP-F2)       | implemented, tested |
+| API layer, session handling, server status (WP-F3)                  | implemented, tested |
+| First-run setup: setup token and administrator (WP-F4)              | implemented, tested |
+| Sign-in, temporary password change, profile choice with PIN (WP-F5) | implemented, tested |
+| Server name in setup (WP-F4, needs Core's server settings, B7)      | planned             |
+| User, profile and session management (WP-F5)                        | planned             |
 
-Studio talks to Core's public endpoints today: the shell and the overview show
-the server's name, version and readiness. The session handling for cookie
-sign-in is in place and tested against a fake Core, but there is no sign-in
-screen yet; that arrives with WP-F5 on top of Core's authentication endpoints.
+Studio needs Core's authentication endpoints (Backend WP-B2 to WP-B4). It
+is tested against a fake Core that follows `docs/API.md` (unit and browser
+tests); the end-to-end run against a real Core follows once those endpoints
+are on `main`.
 
 ## Requirements
 
@@ -71,9 +74,17 @@ All requests go through `src/api/`:
   `useSystemInfo` and `useReadiness` in `system.ts` are the only way
   components read server data.
 
-Tests never reach a real server: `src/test/core-mock.ts` replaces `fetch`
-in unit tests, and `e2e/fixtures.ts` intercepts the same endpoints in
-Playwright.
+Sessions: `auth.ts` holds the hooks for setup, sign-in, sign-out, password
+change, re-authentication and profiles. `useMe()` is the source of truth for
+the session (`null` when signed out). `src/app/session-gate.tsx` sends
+visitors to `/setup` while the server has no administrator, to `/sign-in`
+without a session, to `/change-password` while the password is temporary
+and to `/profiles` until the session has an active profile, and brings
+them back to the page they asked for afterwards.
+
+Tests never reach a real server: the stateful fake Core in
+`src/test/fake-core.ts` answers them in unit tests (as `fetch`) and in
+Playwright (through request interception, `e2e/fixtures.ts`).
 
 ## Layout
 
@@ -83,7 +94,7 @@ Playwright.
 | `src/api/`           | Core API client, session handling, error model, query hooks, OpenAPI snapshot |
 | `src/shell/`         | Application shell: navigation rail, top bar, mobile drawer, server status     |
 | `src/design-system/` | Tokens (`tokens.css`) and FRAMEHALL components built on React Aria Components |
-| `src/pages/`         | Route screens                                                                 |
+| `src/pages/`         | Route screens; `pages/auth/` for setup, sign-in, password and profile choice  |
 | `src/test/`          | Test setup and helpers (router rendering, axe, fake Core)                     |
 | `e2e/`               | Playwright end-to-end, responsive and accessibility tests                     |
 

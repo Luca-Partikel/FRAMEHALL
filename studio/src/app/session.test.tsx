@@ -1,0 +1,251 @@
+import { screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { describe, expect, it } from "vitest";
+
+import { expectNoAxeViolations } from "../test/axe";
+import { FakeCore, installFakeCore } from "../test/core-mock";
+import { renderRoutes } from "../test/render";
+import { routes } from "./routes";
+
+const OVERVIEW = { level: 1, name: "Your Personal Cinema." } as const;
+
+/** A signed-in session without an active profile, with a second, PIN-protected profile. */
+function coreWithKidsProfile() {
+  const core = new FakeCore({ profileSelected: false });
+  const anna = core.users[0];
+  if (!anna) throw new Error("fake Core has no user");
+  const profiles = core.profilesOf(anna);
+  const own = profiles[0];
+  if (!own) throw new Error("fake Core user has no profile");
+  const kids = core.makeProfile("Kids", { pin: "2468", isChild: true });
+  profiles.push(kids);
+  installFakeCore(core);
+  return { core, own, kids };
+}
+
+describe("first-run setup", () => {
+  it("sends visitors to setup while the server has no administrator", async () => {
+    installFakeCore({ setupRequired: true });
+    const { router, container } = renderRoutes(routes, "/");
+
+    expect(
+      await screen.findByRole("heading", { level: 1, name: "Set up your server." }),
+    ).toBeVisible();
+    expect(router.state.location.pathname).toBe("/setup");
+    await expectNoAxeViolations(container);
+  });
+
+  it("creates the administrator, signs in and opens Studio", async () => {
+    const user = userEvent.setup();
+    const core = installFakeCore({ setupRequired: true });
+    renderRoutes(routes, "/setup");
+
+    await user.type(await screen.findByLabelText("Setup token"), "fhs_wrong");
+    await user.click(screen.getByRole("button", { name: "Continue" }));
+
+    expect(
+      await screen.findByRole("heading", { level: 1, name: "Create the administrator." }),
+    ).toBeVisible();
+    await user.type(screen.getByLabelText("Username"), "Anna");
+    await user.type(screen.getByLabelText("Your name"), "Anna Weber");
+    await user.type(screen.getByLabelText("Password"), "too short");
+    await user.type(screen.getByLabelText("Repeat the password"), "too short");
+    await user.click(screen.getByRole("button", { name: "Create account and sign in" }));
+    expect(await screen.findByText("Use at least 15 characters.")).toBeVisible();
+    expect(core.requests).not.toContain("POST /api/v1/setup");
+
+    await user.clear(screen.getByLabelText("Password"));
+    await user.type(screen.getByLabelText("Password"), "quiet lantern harbour");
+    await user.clear(screen.getByLabelText("Repeat the password"));
+    await user.type(screen.getByLabelText("Repeat the password"), "quiet lantern harbour");
+    await user.click(screen.getByRole("button", { name: "Create account and sign in" }));
+
+    // The wrong token sends the user back to the first step, with the account kept.
+    const token = await screen.findByLabelText("Setup token");
+    expect(token).toHaveAccessibleDescription(/This setup token is not valid/);
+    await user.clear(token);
+    await user.type(token, core.setupToken);
+    await user.click(screen.getByRole("button", { name: "Continue" }));
+    expect(screen.getByLabelText("Username")).toHaveValue("Anna");
+    await user.click(screen.getByRole("button", { name: "Create account and sign in" }));
+
+    expect(await screen.findByRole("heading", OVERVIEW)).toBeVisible();
+    expect(core.currentUser?.username).toBe("anna");
+    expect(core.activeProfile).not.toBeNull();
+  });
+
+  it("sends people to sign-in when the server is already set up", async () => {
+    installFakeCore({ signedIn: false });
+    const { router } = renderRoutes(routes, "/setup");
+    expect(await screen.findByRole("heading", { level: 1, name: "Welcome back." })).toBeVisible();
+    expect(router.state.location.pathname).toBe("/sign-in");
+    expect(screen.getByRole("status")).toHaveTextContent("This server is already set up.");
+  });
+});
+
+describe("sign-in", () => {
+  it("signs in and returns to the page that was asked for", async () => {
+    const user = userEvent.setup();
+    const core = installFakeCore({ signedIn: false });
+    const { router, container } = renderRoutes(routes, "/design-system");
+
+    expect(await screen.findByRole("heading", { level: 1, name: "Welcome back." })).toBeVisible();
+    expect(router.state.location.search).toBe("?next=%2Fdesign-system");
+    await expectNoAxeViolations(container);
+
+    await user.type(screen.getByLabelText("Username"), "anna");
+    await user.type(screen.getByLabelText("Password"), "not the password");
+    await user.click(screen.getByRole("button", { name: "Sign in" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "The username or password is not correct.",
+    );
+    expect(screen.getByLabelText("Password")).toHaveValue("");
+
+    await user.type(screen.getByLabelText("Password"), "a-long-test-passphrase");
+    await user.click(screen.getByRole("button", { name: "Sign in" }));
+
+    expect(
+      await screen.findByRole(
+        "heading",
+        { level: 1, name: "The FRAMEHALL design language" },
+        { timeout: 5000 },
+      ),
+    ).toBeVisible();
+    expect(core.requests).toContain("POST /api/v1/auth/login");
+  });
+
+  it("explains a session that the server ended", async () => {
+    const core = installFakeCore();
+    core.sessionRevoked = true;
+    renderRoutes(routes, "/");
+    expect(await screen.findByRole("heading", { level: 1, name: "Welcome back." })).toBeVisible();
+    expect(screen.getByRole("status")).toHaveTextContent("Your session has ended.");
+  });
+
+  it("asks for a new password when the current one is temporary", async () => {
+    const user = userEvent.setup();
+    const core = installFakeCore();
+    const anna = core.currentUser;
+    if (!anna) throw new Error("not signed in");
+    anna.passwordChangeRequired = true;
+    const { router } = renderRoutes(routes, "/");
+
+    expect(
+      await screen.findByRole("heading", { level: 1, name: "Choose your own password." }),
+    ).toBeVisible();
+    expect(router.state.location.pathname).toBe("/change-password");
+
+    await user.type(screen.getByLabelText("Current password"), "wrong");
+    await user.type(screen.getByLabelText("New password"), "a fresh long passphrase");
+    await user.type(screen.getByLabelText("Repeat the new password"), "a fresh long passphrase");
+    await user.click(screen.getByRole("button", { name: "Save and continue" }));
+    expect(await screen.findByLabelText("Current password")).toHaveAccessibleDescription(
+      /This is not the current password/,
+    );
+
+    await user.type(screen.getByLabelText("Current password"), "a-long-test-passphrase");
+    await user.click(screen.getByRole("button", { name: "Save and continue" }));
+    expect(await screen.findByRole("heading", OVERVIEW)).toBeVisible();
+    expect(anna.password).toBe("a fresh long passphrase");
+  });
+
+  it("signs out from the account menu", async () => {
+    const user = userEvent.setup();
+    const core = installFakeCore();
+    const { router } = renderRoutes(routes, "/");
+    await screen.findByRole("heading", OVERVIEW);
+
+    await user.click(await screen.findByRole("button", { name: /Anna/ }));
+    await user.click(await screen.findByRole("menuitem", { name: "Sign out" }));
+
+    expect(await screen.findByRole("heading", { level: 1, name: "Welcome back." })).toBeVisible();
+    expect(router.state.location.pathname).toBe("/sign-in");
+    expect(core.session).toBeNull();
+  });
+});
+
+describe("profiles", () => {
+  it("selects the only profile without asking", async () => {
+    const core = installFakeCore({ profileSelected: false });
+    renderRoutes(routes, "/");
+    expect(await screen.findByRole("heading", OVERVIEW)).toBeVisible();
+    expect(core.requests.some((r) => r.endsWith("/select"))).toBe(true);
+  });
+
+  it("asks who is watching and checks the PIN of protected profiles", async () => {
+    const user = userEvent.setup();
+    const { core, kids } = coreWithKidsProfile();
+    const { container } = renderRoutes(routes, "/");
+
+    expect(
+      await screen.findByRole("heading", { level: 1, name: "Who is watching?" }),
+    ).toBeVisible();
+    const list = within(await screen.findByRole("list", { name: "Profiles" }));
+    expect(list.getAllByRole("button").map((b) => b.textContent)).toEqual([
+      "AAnna",
+      "KKidsPIN protected",
+    ]);
+    await expectNoAxeViolations(container);
+
+    await user.click(list.getByRole("button", { name: /Kids/ }));
+    const dialog = await screen.findByRole("dialog", { name: "Enter the PIN for Kids" });
+    await user.type(within(dialog).getByLabelText("PIN"), "1111");
+    await user.click(within(dialog).getByRole("button", { name: "Open profile" }));
+    expect(await within(dialog).findByText("That PIN is not correct. Try again.")).toBeVisible();
+
+    await user.type(within(dialog).getByLabelText("PIN"), "2468");
+    await user.click(within(dialog).getByRole("button", { name: "Open profile" }));
+
+    expect(await screen.findByRole("heading", OVERVIEW)).toBeVisible();
+    expect(core.activeProfile).toBe(kids.id);
+  });
+
+  it("unlocks a locked profile with the account password", async () => {
+    const user = userEvent.setup();
+    const { core, kids } = coreWithKidsProfile();
+    core.pinAttemptsBeforeLock = 2;
+    renderRoutes(routes, "/");
+
+    const list = within(await screen.findByRole("list", { name: "Profiles" }));
+    await user.click(list.getByRole("button", { name: /Kids/ }));
+    let dialog = await screen.findByRole("dialog", { name: "Enter the PIN for Kids" });
+    for (const pin of ["1111", "2222"]) {
+      await user.type(within(dialog).getByLabelText("PIN"), pin);
+      await user.click(within(dialog).getByRole("button", { name: "Open profile" }));
+    }
+
+    dialog = await screen.findByRole("dialog", { name: "Kids is locked" });
+    await user.type(within(dialog).getByLabelText("Account password"), "wrong password");
+    await user.click(within(dialog).getByRole("button", { name: "Unlock profile" }));
+    expect(await within(dialog).findByText("That password is not correct.")).toBeVisible();
+    await user.type(within(dialog).getByLabelText("Account password"), "a-long-test-passphrase");
+    await user.click(within(dialog).getByRole("button", { name: "Unlock profile" }));
+
+    dialog = await screen.findByRole("dialog", { name: "Enter the PIN for Kids" });
+    await user.type(within(dialog).getByLabelText("PIN"), "2468");
+    await user.click(within(dialog).getByRole("button", { name: "Open profile" }));
+    expect(await screen.findByRole("heading", OVERVIEW)).toBeVisible();
+    expect(core.activeProfile).toBe(kids.id);
+  });
+
+  it("switches profiles from the account menu and can keep the current one", async () => {
+    const user = userEvent.setup();
+    const { core, own } = coreWithKidsProfile();
+    core.activeProfile = own.id;
+    const { router } = renderRoutes(routes, "/");
+    await screen.findByRole("heading", OVERVIEW);
+
+    await user.click(await screen.findByRole("button", { name: /Anna/ }));
+    await user.click(await screen.findByRole("menuitem", { name: "Switch profile" }));
+    expect(
+      await screen.findByRole("heading", { level: 1, name: "Who is watching?" }),
+    ).toBeVisible();
+    await waitFor(() => {
+      expect(screen.getByRole("button", { name: /Anna/ })).toHaveTextContent("Current profile");
+    });
+
+    await user.click(screen.getByRole("button", { name: "Keep the current profile" }));
+    expect(await screen.findByRole("heading", OVERVIEW)).toBeVisible();
+    expect(router.state.location.pathname).toBe("/");
+  });
+});
