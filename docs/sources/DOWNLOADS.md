@@ -408,9 +408,11 @@ release enables download jobs:
   and `source_import_roots` and `SELECT`, `UPDATE` on `source_downloads`.
   A test runs an import attempt on that role. The Valkey user limited to
   the queue keys is DevOps' part.
-- **DL-2**: the downloader reaches the internet only through a separate
-  egress gateway service that allows public addresses on ports 80 and 443
-  (Source Manager and DevOps).
+- **DL-2**: the downloader reaches the internet only through the egress
+  gateway, which allows public addresses on ports 80 and 443
+  ([PROVIDER_INTERFACE.md](PROVIDER_INTERFACE.md) section 7). The gateway
+  is built; DevOps adds it as a service, moves the downloader to an
+  internal network and sets `FRAMEHALL_SOURCES_EGRESS_GATEWAY`.
 - **DJ-7**: destination roots that others may write to, or that belong to
   another user, are refused (section 10, DJ-7b); the installer creates them
   `0750` and owned by the downloader's user.
