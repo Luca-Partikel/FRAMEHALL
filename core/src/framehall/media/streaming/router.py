@@ -38,6 +38,7 @@ from pathlib import Path
 
 import anyio
 import anyio.to_thread
+import structlog
 from fastapi import APIRouter, Request, Response
 from redis.asyncio import Redis
 from sqlalchemy import update
@@ -56,7 +57,7 @@ from framehall.media.decision import Delivery
 from framehall.media.errors import MediaError
 from framehall.media.files import MediaRoot, OpenMediaFile, open_media_file
 from framehall.media.fmp4 import codec_strings
-from framehall.media.layout import PieceKind, StreamLayout
+from framehall.media.layout import MAX_PIECES_PER_SEGMENT, PieceKind, StreamLayout
 from framehall.media.playlists import HlsVariant, master_playlist, media_playlist
 from framehall.media.serving import (
     CacheMode,
@@ -74,6 +75,8 @@ from framehall.playback.models import EndedReason, PlaybackSession, PlaybackStat
 from framehall.playback.tokens import resolve_stream_request
 
 __all__ = ["MAX_WAIT_SECONDS", "REQUESTS_PER_SESSION", "router"]
+
+log = structlog.get_logger(__name__)
 
 router = APIRouter(prefix="/stream", include_in_schema=False)
 
@@ -364,6 +367,16 @@ async def stream_segment(request: Request, session_id: str, token: str, number: 
     if not _SEGMENT.fullmatch(number) or int(number) >= stream.plan.count:
         raise StreamNotFoundError
     pieces = stream.segment_pieces(int(number))
+    if len(pieces) > MAX_PIECES_PER_SEGMENT:
+        # Planning sends such files to a transcode (``densest_segment``); this
+        # keeps the open files of one answer bounded if one gets through.
+        log.warning(
+            "stream_segment_too_dense",
+            session_id=str(resolved.session.id),
+            segment=int(number),
+            pieces=len(pieces),
+        )
+        raise StreamNotFoundError
     release = SLOTS.take(resolved.session.id)
     try:
         files = await _Waiter(request, resolved, stream, layout).pieces(pieces)

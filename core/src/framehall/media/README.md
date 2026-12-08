@@ -460,7 +460,9 @@ The **transcode worker** owns the cache (`streaming/jobs.py`, queue
   `densest_segment(plan, keyframes)` above `MAX_PIECES_PER_SEGMENT` (64)
   means the session should be planned as a transcode:
   `decide_playback(..., copy_video=False)` gives
-  `video_keyframes_too_dense`.
+  `video_keyframes_too_dense`. The router answers a segment of more pieces
+  with the stream `404` (logged as `stream_segment_too_dense`) before it
+  opens any file.
 
 ## Serving files
 

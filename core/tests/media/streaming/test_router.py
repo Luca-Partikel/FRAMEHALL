@@ -11,6 +11,7 @@ from pathlib import Path
 import httpx
 import pytest
 from sqlalchemy import select, update
+from structlog.testing import capture_logs
 
 from framehall.config import Settings
 from framehall.jobs.models import Job, JobState
@@ -461,3 +462,35 @@ async def test_requests_of_one_seek_share_a_run(
     assert [job.payload["piece"] for job in live] == [5]
     row = await session_row(sessions, body["id"])
     assert row.transcode_job_id == live[0].id
+
+
+async def test_a_segment_of_too_many_pieces_is_refused(
+    client: httpx.AsyncClient,
+    viewer: dict[str, str],
+    films: Films,
+    sessions: Sessions,
+    settings: Settings,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Planning transcodes copied video with dense keyframes; a segment that
+    still needs more pieces than the cap is refused before any file opens."""
+    monkeypatch.setattr(stream_router, "MAX_PIECES_PER_SEGMENT", 0)
+    await select_profile(client, viewer)
+    body = await start_session(
+        client, viewer, sessions, settings, item_id=str(films.long), request=NO_DIRECT_PLAY
+    )
+    base = _base(body["url"])
+    async with sessions() as db:
+        jobs_before = len((await db.scalars(select(Job.id))).all())
+
+    with capture_logs() as logs:
+        segment = await client.get(f"{base}/segment_00000.m4s")
+
+    assert segment.status_code == 404
+    assert segment.json()["code"] == "stream_not_found"
+    assert [entry["event"] for entry in logs] == ["stream_segment_too_dense"]
+    assert logs[0]["segment"] == 0
+    assert logs[0]["pieces"] >= 1
+    assert SLOTS.open(uuid.UUID(body["id"])) == 0
+    async with sessions() as db:
+        assert len((await db.scalars(select(Job.id))).all()) == jobs_before
