@@ -49,6 +49,7 @@ def make_data_root(root: Path) -> None:
         "database",
         "cache",
         "transcode",
+        "sources",
         "logs",
     ):
         (root / directory).mkdir(parents=True, exist_ok=True)

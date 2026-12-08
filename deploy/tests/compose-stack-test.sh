@@ -9,7 +9,9 @@
 #      transcoder take jobs from their queues, have no route out and run
 #      FFprobe and FFmpeg; Core, the worker and the transcoder see the media
 #      at the same path, read-only; the transcoder writes transcode/, which
-#      Core reads but cannot change;
+#      Core reads but cannot change; the downloader takes the sources queue,
+#      is the only service on the egress network, writes downloads/ and
+#      sources/ and has no media;
 #   2. data survives `docker compose down` and a new `up`;
 #   3. managed Caddy mode: Core is unpublished and ready over HTTPS with a
 #      certificate from Caddy's internal CA, by host name and by IP address;
@@ -149,20 +151,22 @@ compose up --detach --wait --wait-timeout 180
     || fail "the migrate service did not exit with 0"
 check_ready "http://127.0.0.1:$core_port"
 
-log "checking that PostgreSQL, Valkey, the worker and the transcoder are not published"
+log "checking that PostgreSQL, Valkey and the workers are not published"
 check_unpublished postgres
 check_unpublished valkey
 check_unpublished worker
 check_unpublished transcoder
+check_unpublished downloader
 
 log "checking the container hardening (user, read-only, capabilities)"
 check_hardening core 10001
 check_hardening worker 10001
 check_hardening transcoder 10001
+check_hardening downloader 10001
 check_hardening postgres 999
 check_hardening valkey 999
 
-# check_worker SERVICE QUEUES_IN_THE_LOG
+# check_worker SERVICE QUEUES_IN_THE_LOG [NETWORK...]
 check_worker() {
     started=""
     for _ in $(seq 1 30); do
@@ -180,14 +184,43 @@ check_worker() {
         --format '{{range $name, $_ := .NetworkSettings.Networks}}{{$name}} {{end}}' \
         "$(compose ps --quiet "$1")")
     printf '%s networks: %s\n' "$1" "$networks"
-    [ "$networks" = "${project}_backend " ] || fail "$1 is on other networks than backend"
+    service=$1
+    shift 2
+    expected=""
+    for network in backend "$@"; do
+        expected="$expected${project}_$network "
+    done
+    [ "$networks" = "$expected" ] || fail "$service is on the networks $networks, not $expected"
 }
 
-log "checking the worker and the transcoder"
+log "checking the worker, the transcoder and the downloader"
 check_worker worker '"default": 2, "media": 1'
 compose exec -T worker ffprobe -hide_banner -version | sed -n 1p
 check_worker transcoder '"transcode": 2'
 compose exec -T transcoder ffmpeg -hide_banner -version | sed -n 1p
+check_worker downloader '"sources": 4' egress
+compose exec -T downloader yt-dlp --version
+
+log "checking the egress network: not internal, and only the downloader on it"
+[ "$($sudo docker network inspect --format '{{.Internal}}' "${project}_egress")" = false ] \
+    || fail "the egress network is internal"
+on_egress=$($sudo docker network inspect --format '{{range .Containers}}{{.Name}} {{end}}' \
+    "${project}_egress")
+printf 'on egress: %s\n' "$on_egress"
+case $on_egress in
+    "${project}-downloader-1 ") ;;
+    *) fail "other containers than the downloader are on the egress network" ;;
+esac
+
+log "checking that the downloader writes downloads/ and sources/ and has no media"
+for dir in downloads sources; do
+    compose exec -T downloader sh -c "printf 'x\n' > /srv/framehall/$dir/stack-test && rm /srv/framehall/$dir/stack-test" \
+        || fail "the downloader cannot write /srv/framehall/$dir"
+done
+if compose exec -T downloader test -e /srv/framehall/media; then
+    fail "the downloader has a media folder"
+fi
+echo "downloads/ and sources/ writable, no /srv/framehall/media"
 
 log "checking that the transcoder writes transcode/ and Core can only read it"
 compose exec -T transcoder sh -c 'printf "segment\n" > /srv/framehall/transcode/stack-test-segment'

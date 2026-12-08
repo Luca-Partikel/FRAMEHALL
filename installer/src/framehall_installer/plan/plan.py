@@ -182,8 +182,8 @@ def build_plan(settings: InstallSettings, report: SystemReport) -> Plan:
             title=f"Prepare {root}",
             details=(
                 "Create the missing directories (config, database, media, downloads, "
-                "metadata, transcode, cache, backups, logs), each owned by the service "
-                "that uses it",
+                "metadata, transcode, cache, sources, backups, logs), each owned by the "
+                "service that uses it",
                 f"Media directory: {media}"
                 + (" (existing directory, only read)" if settings.media_root else ""),
                 "Generate the database and Valkey passwords (256 bits each) into "

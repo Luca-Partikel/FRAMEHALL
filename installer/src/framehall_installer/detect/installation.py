@@ -17,12 +17,13 @@ STANDARD_DIRECTORIES = (
     "transcode",
     "metadata",
     "cache",
+    "sources",
     "backups",
     "logs",
 )
 # The directories FRAMEHALL fills itself; uninstall --remove-data deletes
 # them, so a media directory must never be inside one.
-MANAGED_DIRECTORIES = ("config", "database", "metadata", "cache", "transcode", "logs")
+MANAGED_DIRECTORIES = ("config", "database", "metadata", "cache", "transcode", "sources", "logs")
 DOCKER_PS_ARGV = (
     "docker",
     "ps",

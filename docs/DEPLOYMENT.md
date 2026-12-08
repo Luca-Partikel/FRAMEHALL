@@ -49,6 +49,7 @@ disks):
 ├── transcode/    temporary HLS segments
 ├── metadata/     artwork and metadata cache
 ├── cache/        other disposable caches
+├── sources/      Source Manager state: film-list index, yt-dlp cache
 ├── backups/      database dumps and configuration backups
 └── logs/         installer and service logs
 ```
@@ -187,6 +188,7 @@ hand with an image built from source (see [Manual setup](#manual-setup)).
 | `core` | Core image (`FRAMEHALL_IMAGE`) | uid 10001 | `framehall serve`; media mounted read-only |
 | `worker` | Core image | uid 10001 | `framehall worker` on the `default` (2 at a time) and `media` (1) queues, for example library scans with FFprobe; media mounted read-only; its health check only says the process is up, because it serves no HTTP |
 | `transcoder` | Core image | uid 10001 | `framehall worker` on the `transcode` queue (2 at a time): FFmpeg for HLS sessions writes segments into `transcode/`; media mounted read-only; the only service that will get GPU devices; health check as for `worker` |
+| `downloader` | Core image | uid 10001 | `framehall worker` on the `sources` queue (4 at a time): Source Manager downloads and film-list refreshes with yt-dlp and deno; the only worker with internet access; mounts `downloads/` and `sources/`, no media; health check as for `worker` |
 | `caddy` | `caddy:2`, pinned by digest | uid 10002 | Only in the managed HTTPS mode |
 
 Core, the worker and the transcoder see the media folder
@@ -195,8 +197,9 @@ path, `/srv/framehall/media`, mounted read-only in all three: FRAMEHALL never
 writes into it. `FRAMEHALL_MEDIA_ROOTS` tells Core that libraries may only use
 folders inside it. The worker also writes `metadata/` and `cache/`, like
 Core. Only the transcoder writes `transcode/`; Core serves the HLS segments
-from it and has it read-only. The `sources` queue (with `downloads/` and
-internet access) joins with its jobs; until then its jobs wait in the queue.
+from it and has it read-only. Only the downloader mounts `downloads/` (one
+volume, because a download is staged and hard-linked inside it) and
+`sources/`; it has no media folder.
 
 Every container runs as a non-root user with a read-only root filesystem
 (`tmpfs` where a service needs scratch space), all capabilities dropped and
@@ -208,8 +211,11 @@ container mounts the Docker socket. Logs use the `json-file` driver with three
 files of 10 MB per container; services restart `unless-stopped`.
 
 PostgreSQL, Valkey, the worker and the transcoder are only on the `backend`
-network, which is `internal` (no published ports, no route out). Core is on `backend` and
-`frontend`; Caddy only on `frontend`.
+network, which is `internal` (no published ports, no route out). Core is on
+`backend` and `frontend`; Caddy only on `frontend`. The downloader is on
+`backend` and on its own `egress` network, which reaches the internet and
+which no other service joins. It gets no proxy settings: the Source Manager
+sends yt-dlp's traffic through its own checks and ignores proxy variables.
 
 ### Access modes
 
@@ -370,7 +376,9 @@ checks:
   the transcoder are not published; Valkey refuses commands without its
   password; the worker starts on the `default` and `media` queues and the
   transcoder on `transcode`, both only on the `backend` network, running
-  FFprobe and FFmpeg; a file the transcoder writes into `transcode/` reads
+  FFprobe and FFmpeg; the downloader starts on `sources`, is on `backend`
+  and the non-internal `egress` network, which no other service joins,
+  writes `downloads/` and `sources/`, and has no media folder; a file the transcoder writes into `transcode/` reads
   back in Core, which cannot write there; Core, the worker and the
   transcoder read the same file in the media folder at
   `/srv/framehall/media` and cannot write there;

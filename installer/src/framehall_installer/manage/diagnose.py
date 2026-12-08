@@ -112,7 +112,9 @@ def _system(report: SystemReport, ownership: Sequence[OwnershipProblem]) -> Sect
 
 
 # Directories deploy/scripts/init-data-root.sh creates (media/ unless elsewhere).
-DATA_DIRECTORIES = ("config", "database", "metadata", "cache", "transcode", "downloads", "logs")
+DATA_DIRECTORIES = (
+    "config", "database", "metadata", "cache", "transcode", "downloads", "sources", "logs",
+)  # fmt: skip
 
 
 def _data_root(state: InstallState) -> Section:

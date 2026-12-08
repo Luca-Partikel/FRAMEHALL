@@ -218,7 +218,7 @@ def test_a_missing_directory_gets_the_owner_init_data_root_gives_it() -> None:
     script = (DEPLOY / "scripts/init-data-root.sh").read_text()
     assert 'make_dir "$root/config" root:root 0755' in script
     assert "CORE_UID=10001" in script
-    loop = 'for dir in metadata transcode cache; do\n    make_dir "$root/$dir"'
+    loop = 'for dir in metadata transcode cache sources; do\n    make_dir "$root/$dir"'
     assert f'{loop} "$CORE_UID:$CORE_UID" 0750' in script
 
 
