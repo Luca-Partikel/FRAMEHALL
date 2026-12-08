@@ -1,0 +1,192 @@
+"""Database tables of the Source Manager: provider settings and downloads.
+
+- ``source_providers``: the provider registry's persisted state (enabled,
+  settings). Settings are plain JSON: until secrets are encrypted at rest
+  (security review finding 3), no provider with secret settings may store
+  them (``store.PostgresProviderStateStore`` refuses).
+- ``source_downloads``: downloads as users see them. The state machine is
+  ``downloads.model.Download``; one ``sources.download`` job runs one attempt.
+
+The ``source_`` prefix keeps the names apart from the apps' offline
+downloads (``offline_downloads``).
+"""
+
+from __future__ import annotations
+
+import hashlib
+import uuid
+from datetime import datetime
+from typing import Any, Final
+
+from sqlalchemy import (
+    BigInteger,
+    Boolean,
+    CheckConstraint,
+    ForeignKey,
+    Index,
+    Integer,
+    SmallInteger,
+    String,
+    Text,
+    func,
+    text,
+)
+from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.orm import Mapped, mapped_column
+
+from framehall.db.base import Base, UUIDPrimaryKey, text_enum
+from framehall.jobs.models import Job
+from framehall.library.models import Library
+from framehall.sources.capabilities import RightsBasis
+from framehall.sources.downloads.model import DownloadState
+from framehall.users.models import USERNAME_MAX_LENGTH, User
+
+PROVIDER_ID_MAX_LENGTH: Final = 40
+EXTERNAL_ID_MAX_LENGTH: Final = 2048
+TITLE_MAX_LENGTH: Final = 500
+PATH_MAX_LENGTH: Final = 4096
+CODE_MAX_LENGTH: Final = 64
+ACTIVE_STATES: Final = (
+    DownloadState.QUEUED,
+    DownloadState.RUNNING,
+    DownloadState.PAUSED,
+    DownloadState.RETRY_SCHEDULED,
+)
+ACTIVE_WHERE: Final = "state IN ('queued', 'running', 'paused', 'retry_scheduled')"
+
+
+def target_key(provider_id: str, external_id: str, destination_root: str) -> str:
+    """The hex digest behind ``Download.idempotency_key``."""
+    text_value = "\0".join((provider_id, external_id, destination_root))
+    return hashlib.sha256(text_value.encode("utf-8")).hexdigest()
+
+
+class SourceProvider(Base):
+    __tablename__ = "source_providers"
+    __table_args__ = (
+        CheckConstraint(
+            f"provider_id ~ '^[a-z][a-z0-9-]{{1,{PROVIDER_ID_MAX_LENGTH - 1}}}$'",
+            name="provider_id_format",
+        ),
+    )
+
+    provider_id: Mapped[str] = mapped_column(String(PROVIDER_ID_MAX_LENGTH), primary_key=True)
+    enabled: Mapped[bool] = mapped_column(Boolean)
+    config: Mapped[dict[str, Any] | None] = mapped_column(JSONB(none_as_null=True))
+    updated_at: Mapped[datetime] = mapped_column(server_default=func.now())
+
+
+class SourceDownload(UUIDPrimaryKey, Base):
+    """One download from a provider into a destination folder.
+
+    ``destination_root`` is the resolved folder the file goes to: the
+    downloads folder, or an import root inside a library (``library_id``).
+    ``target_stem`` is the rendered file name template (folders and name,
+    without extension); ``relative_path`` is where the file ended up.
+    """
+
+    __tablename__ = "source_downloads"
+    __table_args__ = (
+        CheckConstraint(
+            f"char_length(external_id) BETWEEN 1 AND {EXTERNAL_ID_MAX_LENGTH}",
+            name="external_id_length",
+        ),
+        CheckConstraint(
+            f"char_length(title) BETWEEN 1 AND {TITLE_MAX_LENGTH}", name="title_length"
+        ),
+        CheckConstraint(
+            "left(destination_root, 1) = '/'"
+            f" AND char_length(destination_root) <= {PATH_MAX_LENGTH}",
+            name="destination_root_absolute",
+        ),
+        CheckConstraint(
+            f"char_length(target_stem) BETWEEN 1 AND {PATH_MAX_LENGTH}"
+            " AND left(target_stem, 1) <> '/'",
+            name="target_stem_relative",
+        ),
+        CheckConstraint(
+            f"relative_path IS NULL OR (char_length(relative_path) <= {PATH_MAX_LENGTH}"
+            " AND left(relative_path, 1) <> '/')",
+            name="relative_path_relative",
+        ),
+        CheckConstraint("priority BETWEEN 0 AND 2", name="priority_range"),
+        CheckConstraint(
+            "attempts >= 0 AND failures >= 0 AND failures <= attempts", name="counters"
+        ),
+        CheckConstraint(
+            "bytes_done >= 0 AND (bytes_total IS NULL OR bytes_total >= 0)"
+            " AND (expected_bytes IS NULL OR expected_bytes >= 0)",
+            name="sizes",
+        ),
+        CheckConstraint(
+            "(rights_basis IS NULL) = (rights_recorded_at IS NULL)", name="rights_recorded"
+        ),
+        CheckConstraint(
+            "state <> 'running' OR (started_at IS NOT NULL AND deadline_at IS NOT NULL)",
+            name="running_started",
+        ),
+        CheckConstraint(
+            "state <> 'retry_scheduled' OR next_attempt_at IS NOT NULL", name="retry_time"
+        ),
+        CheckConstraint(
+            "(failure_code IS NULL) = (failure_retryable IS NULL)", name="failure_complete"
+        ),
+        CheckConstraint("target_key ~ '^[0-9a-f]{64}$'", name="target_key_format"),
+        # One unfinished download per item and destination: partial files are
+        # keyed by them (``Download.target``). The key is a hash, because
+        # external ids (URLs) and paths are too long for a btree index.
+        Index(
+            "uq_source_downloads_active_target",
+            "target_key",
+            unique=True,
+            postgresql_where=text(ACTIVE_WHERE),
+        ),
+        Index("ix_source_downloads_state_priority", "state", "priority", "created_at"),
+    )
+
+    provider_id: Mapped[str] = mapped_column(String(PROVIDER_ID_MAX_LENGTH))
+    external_id: Mapped[str] = mapped_column(Text)
+    title: Mapped[str] = mapped_column(String(TITLE_MAX_LENGTH))
+    destination_root: Mapped[str] = mapped_column(Text)
+    # SHA-256 of (provider_id, external_id, destination_root): ``target_key``.
+    target_key: Mapped[str] = mapped_column(String(64))
+    library_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey(Library.id, ondelete="SET NULL"), index=True
+    )
+    target_stem: Mapped[str] = mapped_column(Text)
+    relative_path: Mapped[str | None] = mapped_column(Text)
+    options: Mapped[dict[str, Any] | None] = mapped_column(JSONB(none_as_null=True))
+    rights_basis: Mapped[RightsBasis | None] = mapped_column(
+        text_enum(RightsBasis, name="rights_basis")
+    )
+    rights_recorded_by_user_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey(User.id, ondelete="SET NULL"), index=True
+    )
+    rights_recorded_at: Mapped[datetime | None]
+    # Kept when the user is deleted, so the record of who decided survives (DJ-6).
+    rights_recorded_by_name: Mapped[str | None] = mapped_column(String(USERNAME_MAX_LENGTH))
+    priority: Mapped[int] = mapped_column(SmallInteger, default=1, server_default="1")
+    state: Mapped[DownloadState] = mapped_column(
+        text_enum(DownloadState, name="state"),
+        default=DownloadState.QUEUED,
+        server_default="queued",
+    )
+    attempts: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    failures: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    expected_bytes: Mapped[int | None] = mapped_column(BigInteger)
+    bytes_done: Mapped[int] = mapped_column(BigInteger, default=0, server_default="0")
+    bytes_total: Mapped[int | None] = mapped_column(BigInteger)
+    created_at: Mapped[datetime] = mapped_column(server_default=func.now())
+    started_at: Mapped[datetime | None]
+    deadline_at: Mapped[datetime | None]
+    next_attempt_at: Mapped[datetime | None]
+    finished_at: Mapped[datetime | None]
+    failure_code: Mapped[str | None] = mapped_column(String(CODE_MAX_LENGTH))
+    failure_reason: Mapped[str | None] = mapped_column(String(CODE_MAX_LENGTH))
+    failure_retryable: Mapped[bool | None] = mapped_column(Boolean)
+    job_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey(Job.id, ondelete="SET NULL"), index=True
+    )
+    created_by_user_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey(User.id, ondelete="SET NULL"), index=True
+    )

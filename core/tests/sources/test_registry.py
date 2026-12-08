@@ -189,6 +189,7 @@ async def test_configure_enable_disable_and_persist(
         enabled=True,
         config={"api_key": "k-123", "page_size": 20},
         updated_at=NOW,
+        has_secrets=True,
     )
 
     await registry.configure("video-site", {"api_key": "k-456"})

@@ -38,6 +38,8 @@ EXPECTED_TABLES = {
     "media_version_keyframes",
     "playback_sessions",
     "watchlist_entries",
+    "source_providers",
+    "source_downloads",
 }
 
 
