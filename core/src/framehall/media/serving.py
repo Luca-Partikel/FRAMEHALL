@@ -9,6 +9,11 @@ responses honour ``Range``, ``If-Range``, ``If-None-Match`` and ``HEAD``.
 file; :class:`MediaFileResponse` sends the chosen bytes from an
 :class:`~framehall.media.files.OpenMediaFile` descriptor and always closes it,
 also when the player disconnects halfway.
+
+File reads run in worker threads under their own limiter
+(:data:`MEDIA_READ_THREADS`), not the default pool that FastAPI uses for
+synchronous endpoints: a read from a network share that stalls (an NFS hard
+mount whose server is gone) then blocks other playback, never the API.
 """
 
 from __future__ import annotations
@@ -19,6 +24,7 @@ from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import PurePath
 
+import anyio
 import anyio.to_thread
 from starlette.responses import StreamingResponse
 from starlette.types import Receive, Scope, Send
@@ -28,15 +34,30 @@ from framehall.media.files import OpenMediaFile
 from framehall.media.ranges import ByteRange, if_range_matches, parse_range
 
 __all__ = [
+    "MEDIA_READ_THREADS",
     "CacheMode",
     "FileReply",
     "MediaFileResponse",
     "media_content_type",
+    "media_read_limiter",
     "plan_file_reply",
     "stream_headers",
 ]
 
 CHUNK_SIZE = 256 * 1024
+# Threads reading library files for responses at the same time.
+MEDIA_READ_THREADS = 16
+
+_limiter: anyio.CapacityLimiter | None = None
+
+
+def media_read_limiter() -> anyio.CapacityLimiter:
+    """The limiter every file response reads under (shared, created on first use)."""
+    global _limiter  # one limiter for the process
+    if _limiter is None:
+        _limiter = anyio.CapacityLimiter(MEDIA_READ_THREADS)
+    return _limiter
+
 
 # Extension -> Content-Type for files served as they are. Only media types:
 # nothing from a library is ever sent as HTML, script or another type a
@@ -196,17 +217,23 @@ class MediaFileResponse(StreamingResponse):
 
     The response owns ``file`` from construction on: it is closed when the
     response finishes, fails or the player disconnects, and also when the
-    response is never sent (call :meth:`discard` then).
+    response is never sent (call :meth:`discard` then). Reads run under
+    ``limiter`` (default :func:`media_read_limiter`).
     """
 
     def __init__(
-        self, file: OpenMediaFile, reply: FileReply, *, chunk_size: int = CHUNK_SIZE
+        self,
+        file: OpenMediaFile,
+        reply: FileReply,
+        *,
+        chunk_size: int = CHUNK_SIZE,
+        limiter: anyio.CapacityLimiter | None = None,
     ) -> None:
         if chunk_size <= 0:
             msg = "chunk_size must be positive"
             raise ValueError(msg)
         self._file = file
-        self._chunks = _read_range(file, reply.body, chunk_size)
+        self._chunks = _read_range(file, reply.body, chunk_size, limiter or media_read_limiter())
         super().__init__(self._chunks, status_code=reply.status, headers=dict(reply.headers))
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
@@ -222,14 +249,19 @@ class MediaFileResponse(StreamingResponse):
 
 
 async def _read_range(
-    file: OpenMediaFile, byte_range: ByteRange | None, chunk_size: int
+    file: OpenMediaFile,
+    byte_range: ByteRange | None,
+    chunk_size: int,
+    limiter: anyio.CapacityLimiter,
 ) -> AsyncGenerator[bytes]:
     if byte_range is None:
         return
     offset = byte_range.start
     remaining = byte_range.length
     while remaining > 0:
-        data = await anyio.to_thread.run_sync(os.pread, file.fd, min(chunk_size, remaining), offset)
+        data = await anyio.to_thread.run_sync(
+            os.pread, file.fd, min(chunk_size, remaining), offset, limiter=limiter
+        )
         if not data:
             # The file shrank after it was opened. The client sees a short
             # body against Content-Length and retries; never pad with zeros.

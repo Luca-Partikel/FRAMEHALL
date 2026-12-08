@@ -35,7 +35,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from framehall.media.containers import index_format, index_keyframe_times
 from framehall.media.errors import MediaError, MediaProbeError, MediaToolOutputError
-from framehall.media.files import open_media_file
+from framehall.media.files import open_media_file, pin_roots
 from framehall.media.paths import resolve_media_file
 from framehall.media.tools import MediaTools, clean_stderr, file_url, input_options, run_tool
 
@@ -325,7 +325,8 @@ async def _index_times(
         return None
 
     def read() -> tuple[float, ...] | None:
-        with open_media_file(path, allowed_roots) as file:
+        # Pinned now: the FFprobe calls of this read open the path by name.
+        with open_media_file(path, pin_roots(allowed_roots)) as file:
             return index_keyframe_times(
                 file.fd,
                 file.size,
