@@ -1,6 +1,6 @@
-# FRAMEHALL
-
-**Your Personal Cinema.**
+<h1>
+  <img src="docs/assets/readme/banner.jpg" width="100%" alt="FRAMEHALL. Your Personal Cinema.">
+</h1>
 
 FRAMEHALL is a free, open-source, self-hosted media and streaming platform.
 You run it on your own server, keep your own data, and use it without any
@@ -9,6 +9,31 @@ mandatory cloud service, account or subscription.
 > **Status: early development.** The architecture and the foundation are being
 > built. Nothing here is ready for use yet. See [docs/ROADMAP.md](docs/ROADMAP.md)
 > for what exists and what is planned.
+
+## What it is built for
+
+<table>
+  <tr>
+    <td width="33%" valign="top">
+      <img src="docs/assets/readme/server.jpg" width="100%" alt="A small black computer in a lit niche of a concrete wall.">
+      <p><strong>Your server</strong><br>
+      Runs on your own hardware with Docker Compose. Your library, accounts and
+      watch history stay with you.</p>
+    </td>
+    <td width="33%" valign="top">
+      <img src="docs/assets/readme/library.jpg" width="100%" alt="A row of film canisters in a recess of a concrete wall.">
+      <p><strong>Your library</strong><br>
+      Films and series from your own storage, with metadata, profiles and
+      watch progress in one place.</p>
+    </td>
+    <td width="33%" valign="top">
+      <img src="docs/assets/readme/screens.jpg" width="100%" alt="Three lit openings of different sizes in a dark concrete wall.">
+      <p><strong>Every screen</strong><br>
+      Studio in the browser and native apps for iPhone, iPad and Apple TV, with
+      Direct Play or HLS streaming.</p>
+    </td>
+  </tr>
+</table>
 
 ## Planned components
 
