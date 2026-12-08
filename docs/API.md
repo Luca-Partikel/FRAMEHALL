@@ -663,7 +663,11 @@ FIFOs, sockets and devices are skipped; depth (32 folders), path length
 (4,096 bytes) and walk time are limited. A missing root, or an empty root
 that held files (an unmounted share), is skipped and keeps its items.
 Samples, trailers and other extras are not items. File names that are not
-valid UTF-8 are skipped. The job result counts `files`, `added`, `updated`,
+valid UTF-8 are skipped. An `.nfo` file may set a missing age rating or raise
+one, never lower it, and its `lockdata` does not lock the item: anyone who
+can write into a share can write an `.nfo`. Only an administrator's edit
+(`PATCH /items/{id}`) sets `metadata_state` to `manual`, after which scans
+leave the item's metadata alone. The job result counts `files`, `added`, `updated`,
 `removed`, `failed` (analysis), `skipped` and `unavailable_roots`.
 
 ### Items (WP-B10)
