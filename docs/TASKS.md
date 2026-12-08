@@ -9,14 +9,15 @@ BACKLOG, PLANNED, IN_PROGRESS, IN_REVIEW, TESTING, BLOCKED, DONE.
 | Workstream | Branch prefix | State | Current focus |
 | --- | --- | --- | --- |
 | CTO / foundation | `foundation/` | DONE | Foundation merged; CTO reviews and integrates workstream bundles |
-| Backend | `backend/` | IN_PROGRESS | WP-B1 to WP-B5 and WP-B8 merged (database foundation, authentication, users and roles, profiles, job framework, OpenAPI export in `core/openapi.json`) |
+| Backend | `backend/` | IN_PROGRESS | WP-B1 to WP-B6 and WP-B8 merged (database foundation, authentication, users and roles, profiles, job framework, live events WebSocket, OpenAPI export in `core/openapi.json`); WP-B9 and WP-B10 (libraries, scans) next, on the library, playback and downloads contract agreed with Media Engine and Studio |
 | Media Engine | `media/` | IN_PROGRESS | WP-M1 to WP-M5 merged (analysis, playback decision, FFmpeg command builder, hardware acceleration) with the groundwork for M7 and M8 (segment plans, playlists, codec strings, byte ranges); M6 to M9 integration waits for B9 and B10 (the job framework B5 is merged) |
-| Source Manager | `sources/` | IN_PROGRESS | WP-S1 to WP-S4 merged, with the MediathekView provider (first part of WP-S8, private copies per ADR-0010), the egress proxy for tool connections and the WP-S5 download manager logic; next the job integration of downloads on the merged job framework; secret encryption still precedes the PostgreSQL state store |
-| Frontend | `studio/` | IN_PROGRESS | WP-F1 scaffold, WP-F2 design system and WP-F3 API layer merged; WP-F4 onboarding waits for B2 and B7 |
-| Installer/DevOps | `devops/` | IN_PROGRESS | WP-I1 to WP-I6 merged (distribution decision, Core image with FFmpeg and Deno, production Compose, detection library, interactive installer, deployment executor); WP-I7 update, repair and backup next |
-| Security | `security/` | IN_PROGRESS | WP-SEC1 threat model (with ADR-0015), WP-SEC2 security CI and WP-SEC5 disclosure policy merged; reviews of WP-S2 to WP-S5, the MediathekView provider, the egress proxy, WP-M4 filter graphs, WP-B2 to WP-B5 and WP-I6 done; WP-SEC6 to WP-SEC8 open |
+| Source Manager | `sources/` | IN_PROGRESS | WP-S1 to WP-S4 merged, with the MediathekView provider (first part of WP-S8, private copies per ADR-0010), the egress proxy for tool connections, the WP-S5 download manager logic and the SSRF-safe HTTP client exported for other modules; next the job integration of downloads on the merged job framework; secret encryption still precedes the PostgreSQL state store |
+| Frontend | `studio/` | IN_PROGRESS | WP-F1 to WP-F3 merged, with WP-F4 first-run setup (the server-name step waits for B7), the first part of WP-F5 (sign-in, temporary-password change, profile choice with PIN), the Amethyst design system and the brand intro (hall backdrop, intro with start sound, app icons); user, profile and session management next |
+| Installer/DevOps | `devops/` | IN_PROGRESS | WP-I1 to WP-I7 merged (distribution decision, Core image with FFmpeg and Deno, production Compose, detection library, interactive installer, deployment executor, maintenance: backup, restore, update with rollback, repair, diagnose, uninstall) and the internal root certificate for the apps; GPU support for the transcode worker next |
+| Security | `security/` | IN_PROGRESS | WP-SEC1 threat model (with ADR-0015), WP-SEC2 security CI and WP-SEC5 disclosure policy merged; reviews of WP-S2 to WP-S5, the MediathekView provider, the egress proxy, WP-M4 filter graphs, WP-B2 to WP-B6, Studio sign-in, WP-I6, WP-I7 and the root certificate endpoint done; Media Engine stream serving and the metadata parser in review; WP-SEC6 to WP-SEC8 open |
+| Metadata | `metadata/` | IN_PROGRESS | File and folder name parser, NFO reader and sidecar subtitle names in review; TMDB and TVmaze providers through the shared HTTP client next, then artwork checks and intro and credits detection |
 | QA | `qa/` | IN_PROGRESS | WP-Q1 test strategy merged; WP-Q2 end-to-end harness groundwork merged (partially implemented) |
-| Apple | `apple/` | BACKLOG | Starts on the owner's Mac once Phase 1 endpoints exist |
+| Apple | `apple/` | IN_PROGRESS | WP-A1 workspace and `FramehallKit` on the owner's Mac; library, playback and offline downloads wait for B9 to B14 and M6 to M9 |
 
 ## 2. Rules for every workstream
 
@@ -76,8 +77,8 @@ BACKLOG, PLANNED, IN_PROGRESS, IN_REVIEW, TESTING, BLOCKED, DONE.
 
 **Mission:** a secure, tested server core that every client and module builds
 on. **Owned paths:** `core/src/framehall/{app.py,config.py,logging.py,cli.py}`,
-`core/src/framehall/{db,api,health,auth,users,profiles,jobs,events,server,library,metadata}/`,
-`core/migrations/`, `core/tests/` (except `media/`, `sources/`, `security/`),
+`core/src/framehall/{db,api,health,auth,users,profiles,jobs,events,server,library}/`,
+`core/migrations/`, `core/tests/` (except `media/`, `sources/`, `security/`, `metadata/`, `markers/`),
 `core/pyproject.toml`, `.github/workflows/ci-core.yml`, `docs/API.md`,
 `docs/DATABASE.md`. **ADRs:** 0004, 0005, 0006, 0007.
 
@@ -187,8 +188,26 @@ on. **Owned paths:** `core/src/framehall/{app.py,config.py,logging.py,cli.py}`,
 | Q3 | Media and installer test matrices; release regression checklist | Documented and partly automated | M4, I6 |
 | Q4 | Test review on every PR: meaningful assertions, failure paths covered | Review comments in PRs | – |
 
-### 4.8 Apple (Phases 7 and 8) – BACKLOG
+### 4.8 Apple (Phases 7 and 8)
 
 Owned path `apple/`. Needs macOS with Xcode (runs on the owner's Mac).
 First WP when started: A1 workspace, `FramehallKit` package, minimum OS
 decision, API client against `core/openapi.json`, CI plan (macOS runner).
+
+### 4.9 Metadata and markers (Phase 2)
+
+**Mission:** recognise what a file is and find its metadata, without
+touching the library. **Owned paths:** `core/src/framehall/metadata/`,
+`core/src/framehall/markers/`, `core/tests/metadata/`,
+`core/tests/markers/`. Both are pure libraries: no file system walk and no
+database access. Backend keeps the migrations, tables, routes and job
+wiring (B9 to B14) and calls them; FFmpeg for markers runs only in the
+worker. Remote providers go through the Source Manager's `SafeHttpClient`
+with a host allowlist.
+
+| WP | Work package | Acceptance criteria | Depends on |
+| --- | --- | --- | --- |
+| MD1 | File and folder name parser (movies, shows, music, videos), NFO reader, sidecar subtitle names | Table-driven tests; samples, trailers and extras recognised; input sizes capped | Core skeleton |
+| MD2 | Metadata providers: TMDB with the administrator's own key, TVmaze; IMDb ratings only as the opt-in dataset import | Recorded fixtures without network access; provider attribution shown; terms in `docs/` | MD1, S2 |
+| MD3 | Artwork validation (type, size, dimensions) before the artwork cache | Malformed and oversized images rejected in tests | MD2, B9–B14 (artwork cache) |
+| MD4 | Intro and credits detection (markers) | Tests on generated media; runs in the worker only | MD1, M2, B5 |

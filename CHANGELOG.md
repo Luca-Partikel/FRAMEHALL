@@ -95,3 +95,19 @@ changes.
 - README banner, three section images and a social preview image in the
   Amethyst palette (`docs/assets/readme/`). The wordmark and tagline are set
   in Mona Sans on top of the images.
+- Studio: first-run setup, sign-in, temporary-password change, profile
+  choice with PIN and an account menu, in the Amethyst design system with
+  one typeface (`docs/design/DESIGN_SYSTEM.md`).
+- Live events: the `/api/v1/events` WebSocket with one-time tickets for
+  browsers, server-side audiences and sockets that close when their session
+  is revoked.
+- Installer maintenance: backup and restore, update with automatic
+  rollback, repair, diagnostics and an uninstall that keeps media.
+- The internal root certificate at `/.well-known/framehall/root-ca.crt` for
+  the apps to pin on first use; the installer and `diagnose` print its
+  SHA-256 fingerprint.
+- Studio brand: the hall backdrop on the screens before sign-in, an intro
+  with a start sound after sign-in (both can be turned off) and the app
+  icons.
+- Source Manager: the SSRF-safe HTTP client and JSON limits are part of the
+  module's public interface for other modules.
