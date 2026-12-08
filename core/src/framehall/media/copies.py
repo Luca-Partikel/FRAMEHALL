@@ -173,12 +173,16 @@ def plan_copy(
     """The copy of ``analysis``'s file in ``quality`` for a client.
 
     Without ``capabilities`` the copy is made for :data:`COPY_TARGET`. Raises
-    :class:`CopyNotPossibleError` for a file without video and for a client
-    that plays neither HEVC nor H.264.
+    :class:`CopyNotPossibleError` for a file without video or a known
+    duration (a finished copy is checked against it), and for a client that
+    plays neither HEVC nor H.264.
     """
     video = analysis.primary_video
     if video is None:
         msg = "a download copy needs a video stream"
+        raise CopyNotPossibleError(msg)
+    if not analysis.duration_seconds or analysis.duration_seconds <= 0:
+        msg = "a download copy needs a file with a known duration"
         raise CopyNotPossibleError(msg)
     client = capabilities or COPY_TARGET
     codec, support = _video_codec(quality, client)

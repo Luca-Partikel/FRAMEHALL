@@ -234,6 +234,11 @@ def test_text_subtitles_are_kept_and_picture_subtitles_left_out() -> None:
 def test_copies_that_cannot_be_made() -> None:
     with pytest.raises(CopyNotPossibleError, match="needs a video stream"):
         plan_copy(media(videos=()), Q.HIGH)
+    # Security DC-2: a copy cut short could not be told from a whole one.
+    for duration in (None, 0.0):
+        unknown = media().model_copy(update={"duration_seconds": duration})
+        with pytest.raises(CopyNotPossibleError, match="known duration"):
+            plan_copy(unknown, Q.HIGH)
     vp9_only = ClientCapabilities(
         containers=("mp4",), video_codecs=(VideoCodecSupport(codec="vp9"),)
     )

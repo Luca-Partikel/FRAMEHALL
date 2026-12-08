@@ -558,7 +558,8 @@ Backend's downloads of quality `high`, `medium`, `low` or `compatible`
   Every audio track becomes AAC-LC in stereo, or 5.1 when the source has
   more than two channels and the client plays 5.1; AAC-LC that fits is
   copied. Text subtitles become `mov_text`; picture subtitles are left out
-  and listed in `omitted_subtitles`.
+  and listed in `omitted_subtitles`. A file without a known duration gets no
+  copy, since a copy cut short could not be told from a whole one.
 - **Key.** `copy_key` hashes the version, the file's state (size and
   modification time) and the plan: downloads of the same copy by several
   profiles share one file, and a changed file never reuses an old copy.
@@ -571,7 +572,10 @@ Backend's downloads of quality `high`, `medium`, `low` or `compatible`
   `copies`, which the transcoder runs one at a time, so they never take a
   stream's slot; FFmpeg runs under `nice -n 10`, with keyframes every 4 s,
   `-movflags +faststart` and a size limit of three times the expected size
-  (2 to 200 GiB). The job needs twice the expected size plus 1 GiB free.
+  (2 to 200 GiB). The job needs twice the expected size plus 1 GiB free;
+  when the bitrates are unknown, the file's own size is the expected size.
+  The jobs view shows neither who asked for a copy nor its file
+  (`personal`, Security DC-1).
   It asks Backend's reporter every 30 s whether a download still wants the
   copy and stops when none does, and reports progress about once a second.
   The copy is checked with FFprobe (one video track, the planned audio and
