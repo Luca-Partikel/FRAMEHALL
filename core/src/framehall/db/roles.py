@@ -129,6 +129,19 @@ def grant_columns_to(role: str, table: str, privilege: str, *columns: str) -> No
     op.execute(f"GRANT {privilege} ({listed}) ON TABLE {table} TO {role}")
 
 
+def revoke_columns_from(role: str, table: str, privilege: str, *columns: str) -> None:
+    """In a downgrade: take ``privilege`` on these columns of ``table`` back."""
+    _checked(table, (privilege,))
+    if not columns or not all(_IDENTIFIER.fullmatch(column) for column in columns):
+        msg = f"not plain column names: {columns!r}"
+        raise ValueError(msg)
+    role = _role(role)
+    listed = ", ".join(columns)
+    op.execute(
+        _if_role_exists(role, f"'REVOKE {privilege} ({listed}) ON TABLE {table} FROM {role}'")
+    )
+
+
 def revoke_from(role: str, table: str) -> None:
     """In a downgrade: take every privilege on ``table`` back (the role stays)."""
     _checked(table, ("SELECT",))

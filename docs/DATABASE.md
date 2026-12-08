@@ -714,6 +714,11 @@ these `jobs` columns only: `state`, `attempts`, `run_after`, `lease_owner`,
 payload, priority or creator. Events are deleted with their job by the
 foreign key, which runs as the table owner.
 
+A role that may update some columns of a table may also update the columns
+the ORM sets on every change (`updated_at`), or each of its updates fails
+("permission denied"). `tests/test_worker_roles.py` checks this for every
+role and table.
+
 **`framehall_worker`** (`media`):
 
 | Table | Privileges | Why |
@@ -737,7 +742,7 @@ foreign key, which runs as the table owner.
 | --- | --- | --- |
 | `media_items` | `SELECT`; `UPDATE` of the descriptive and matching columns (`title`, `sort_title`, `original_title`, `year`, `release_date`, `overview`, `tagline`, `runtime_minutes`, `genres`, `studios`, `certification`, `age_rating`, `external_ids`, `metadata_state`, `metadata_provider`, `metadata_provider_id`, `metadata_checked_at`, `metadata_refreshed_at`, `match_candidates`, `updated_at`) | Match items and store what the provider says. Never an item's library, kind, parent or files |
 | `item_artwork` | `SELECT`, `INSERT`; `UPDATE` of `source`, `source_url`, `file_name`, `content_type`, `size_bytes`, `version`, `updated_at` | Provider artwork |
-| `people` | `SELECT`, `INSERT`; `UPDATE` of `name`, `image_file`, `image_content_type`, `image_source_url`, `image_version` | Cast and crew |
+| `people` | `SELECT`, `INSERT`; `UPDATE` of `name`, `image_file`, `image_content_type`, `image_source_url`, `image_version`, `updated_at` | Cast and crew |
 | `item_people`, `item_ratings` | `SELECT`, `INSERT`, `DELETE` | Credits and ratings, replaced on each refresh |
 
 **`framehall_subscriptions`** (`default`):
