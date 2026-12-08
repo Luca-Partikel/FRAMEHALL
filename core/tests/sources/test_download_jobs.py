@@ -12,12 +12,14 @@ from pathlib import Path
 import httpx
 import pytest
 from sqlalchemy import delete, func, select, update
+from sqlalchemy.ext.asyncio import create_async_engine
 
+from framehall.db.session import create_sessionmaker
 from framehall.jobs.models import Job, JobState
 from framehall.jobs.types import JobError
 from framehall.jobs.worker import Worker, WorkerConfig
 from framehall.library.jobs import SCAN
-from framehall.library.models import LibraryRoot
+from framehall.library.models import Library, LibraryRoot, ScanState
 from framehall.sources import RightsBasis
 from framehall.sources.downloads.model import DownloadState
 from framehall.sources.downloads.service import (
@@ -37,7 +39,13 @@ from tests.fixtures.media import CATALOG, MediaFixtureCache
 from tests.media.conftest import media_cache as media_cache
 from tests.media.conftest import media_tools as media_tools
 from tests.sources.conftest import FakeResolver
-from tests.sources.download_env import FILM_URL, DownloadEnv, Sessions, make_env
+from tests.sources.download_env import (
+    FILM_URL,
+    DownloadEnv,
+    Sessions,
+    make_env,
+    make_registry,
+)
 from tests.sources.fake_http import Handler, media_file
 
 REAL_URL = "https://videos.example.com/films/real.mp4"
@@ -258,6 +266,35 @@ async def test_an_import_root_that_is_not_what_core_sees_is_not_written(
     assert not done.failure_retryable
     assert list(env.import_root.iterdir()) == []
     assert not [request for request in env.server.seen if request.method == "GET"]
+
+
+async def test_an_import_needs_only_the_downloaders_grants(
+    env: DownloadEnv, film: bytes, downloader_url: str
+) -> None:
+    """DL-1: an attempt, its scan request and the next dispatch run as the
+    downloader's restricted database role."""
+    library_id = await env.add_library(env.import_root)
+    row = await _create(env, destination=env.import_root)
+    assert row.job_id is not None
+    engine = create_async_engine(downloader_url)
+    try:
+        sessions = create_sessionmaker(engine)
+        registry = await make_registry(sessions, env.resolver, env.server)
+        await run_attempt(
+            row.id,
+            env.context(row.job_id, sessions),
+            registry=registry,
+            settings=env.settings,
+            config=env.config,
+        )
+    finally:
+        await engine.dispose()
+    async with env.sessions() as db:
+        done = await db.get_one(SourceDownload, row.id)
+        library = await db.get_one(Library, library_id)
+    assert done.state == DownloadState.SUCCEEDED, done.failure_code
+    assert (env.import_root / "real.mp4").read_bytes() == film
+    assert library.scan_state == ScanState.QUEUED
 
 
 async def test_a_job_whose_attempt_was_paused_does_nothing(env: DownloadEnv) -> None:

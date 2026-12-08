@@ -4,9 +4,11 @@ Creates ``source_providers`` (the provider registry's state),
 ``source_downloads`` (downloads and their states; one ``sources.download``
 job runs one attempt) and ``source_import_roots`` (the folder Core sees at
 each import root, security note IR-10). Enumerations are text columns with
-check constraints (docs/DATABASE.md). The downgrade drops the tables and
-with them the download history; files already downloaded stay where they
-are.
+check constraints (docs/DATABASE.md). The downloader's role gets what its
+jobs use (Security DL-1): reading provider settings and import root
+records, reading and updating downloads; Core creates the downloads. The
+downgrade drops the tables, and with them their grants and the download
+history; files already downloaded stay where they are.
 
 Revision ID: 20a8d612299a
 Revises: b19017ef7648
@@ -19,10 +21,19 @@ import sqlalchemy as sa
 from alembic import op
 from sqlalchemy.dialects import postgresql
 
+from framehall.db.roles import grant_to_downloader
+
 revision: str = "20a8d612299a"
 down_revision: str | None = "b19017ef7648"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
+
+# What workers on the sources queue use (docs/DATABASE.md, Database roles).
+GRANTS: dict[str, tuple[str, ...]] = {
+    "source_providers": ("SELECT",),
+    "source_downloads": ("SELECT", "UPDATE"),
+    "source_import_roots": ("SELECT",),
+}
 
 
 def upgrade() -> None:
@@ -241,6 +252,8 @@ def upgrade() -> None:
         ),
         sa.PrimaryKeyConstraint("path", name=op.f("pk_source_import_roots")),
     )
+    for table, privileges in GRANTS.items():
+        grant_to_downloader(table, *privileges)
 
 
 def downgrade() -> None:

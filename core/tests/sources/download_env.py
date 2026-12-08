@@ -58,7 +58,7 @@ class DownloadEnv:
     def import_root(self) -> Path:
         return self.config.import_roots[0]
 
-    def context(self, job_id: uuid.UUID) -> JobContext:
+    def context(self, job_id: uuid.UUID, sessions: Sessions | None = None) -> JobContext:
         async def report(value: Progress) -> None:
             self.progress.append(value)
 
@@ -67,7 +67,7 @@ class DownloadEnv:
             job_type=DOWNLOAD.name,
             attempt=1,
             max_attempts=1,
-            sessions=self.sessions,
+            sessions=sessions or self.sessions,
             _report=report,
             _settings=lambda: self.settings,
         )
@@ -99,6 +99,15 @@ async def make_env(
         configure(values)
     config = SourcesSettings.model_validate(values)
     server = fake_server()
+    registry = await make_registry(sessions, resolver, server)
+    await registry.enable("direct-url")
+    return DownloadEnv(settings, config, sessions, server, resolver, registry)
+
+
+async def make_registry(
+    sessions: Sessions, resolver: FakeResolver, server: FakeServer
+) -> ProviderRegistry:
+    """The built-in providers with their stored settings, on the fake internet."""
     rules = NetworkRules(local_networks=frozenset({ipaddress.ip_network("192.168.1.0/24")}))
     registry = ProviderRegistry(
         PostgresProviderStateStore(sessions),
@@ -109,5 +118,4 @@ async def make_env(
     for cls in BUILTIN_PROVIDERS:
         registry.register(cls)
     await registry.load()
-    await registry.enable("direct-url")
-    return DownloadEnv(settings, config, sessions, server, resolver, registry)
+    return registry
