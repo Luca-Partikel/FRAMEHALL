@@ -376,7 +376,7 @@
                         let position = player.currentTime().seconds
                         player.replaceCurrentItem(with: StreamPlayerController.item(url: url, title: title))
                         if position.isFinite, position > 0 {
-                            player.seek(to: CMTime(seconds: position, preferredTimescale: 600))
+                            player.seek(to: CMTime(seconds: position, preferredTimescale: 600)) { _ in }
                         }
                         if wasPlaying { player.play() }
                         done()
