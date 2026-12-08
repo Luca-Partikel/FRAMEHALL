@@ -1,9 +1,11 @@
 # Deploying FRAMEHALL
 
 > **Status: not deployable yet.** There is no release, no published container
-> image and no production Compose file. This document describes the target
-> deployment and the current developer setup. The Installer/DevOps workstream
-> implements the production pieces (see [TASKS.md](TASKS.md), WP-I2 to WP-I7).
+> image and no production Compose file. The Core image can be built from
+> source and is tested in CI (see [Core image](#core-image)). This document
+> describes the target deployment, the image and the current developer setup.
+> The Installer/DevOps workstream implements the production pieces (see
+> [TASKS.md](TASKS.md), WP-I2 to WP-I7).
 
 ## Target deployment
 
@@ -56,6 +58,67 @@ deletes original media files without explicit authorisation.
 Backups cover the database dump plus `config/` and `metadata/`. Media is the
 user's responsibility unless they choose to include it. Updates take a backup
 first and keep a rollback path (WP-I7).
+
+## Core image
+
+Status: **implemented and tested in CI; not published yet** (WP-I2). The
+image is built from [`core/Dockerfile`](../core/Dockerfile):
+
+```sh
+docker build -t framehall-core:dev core/
+```
+
+| Property | Value |
+| --- | --- |
+| Base | `python:3.13-slim-trixie` (Debian 13), pinned by digest |
+| Build | Multi-stage. `uv sync --locked --no-dev --no-editable` installs the locked dependencies and the `framehall` package into `/opt/framehall/venv`; the runtime stage contains no uv, no source tree and no build cache |
+| User | uid/gid `10001` (`framehall`), never root. Another `--user` works too, because the image needs no passwd entry |
+| Entrypoint | `framehall`; default command `serve` on port 8080. `migrate` applies the migrations and exits; the worker command follows with WP-B5 |
+| Health check | `framehall-healthcheck` requests `GET /health/ready` on `127.0.0.1:8080` (override with `FRAMEHALL_HEALTHCHECK_URL`). Worker containers serve no HTTP and override the check in Compose |
+| Environment | `FRAMEHALL_ENVIRONMENT=production`; everything else as in [core/README.md](../core/README.md#configuration) |
+| Writes | None in the image. Runs with a read-only root filesystem; give it a `tmpfs` on `/tmp` |
+| Architectures | `linux/amd64` and `linux/arm64`, each built and tested on a native CI runner |
+
+The image does not contain FFmpeg yet. The Media Engine adds the runtime
+packages it needs with its integration work packages (WP-M6 to WP-M9).
+
+### Run options
+
+Recommended options (the production Compose file, WP-I3, will set them):
+
+- `read_only: true` with `tmpfs: [/tmp]`
+- `cap_drop: [ALL]` and `security_opt: ["no-new-privileges:true"]`
+- secrets as files: `FRAMEHALL_DATABASE_URL_FILE=/run/secrets/database_url`
+  (the file must be readable by the container user)
+- only Core's port published; PostgreSQL and Valkey stay on the internal
+  Compose network
+
+### Testing the image
+
+[`deploy/tests/core-image-smoke.sh`](../deploy/tests/core-image-smoke.sh)
+builds the image, starts PostgreSQL 17 and Valkey 8 with
+[`deploy/tests/compose.core-image.yaml`](../deploy/tests/compose.core-image.yaml),
+runs `framehall migrate` from the image, starts Core with the run options
+above and a random database password, and checks that the container is
+healthy, `/health/ready` reports every check `ok`, `/health/live` and
+`/api/v1/system/info` answer, Core runs as uid 10001 and its root filesystem is
+read-only. It removes its containers and volumes when it ends.
+
+```sh
+deploy/tests/core-image-smoke.sh                                # build and test
+FRAMEHALL_IMAGE=framehall-core:dev deploy/tests/core-image-smoke.sh   # test an existing image
+```
+
+CI runs the same script in the `Deploy` workflow
+([`.github/workflows/ci-deploy.yml`](../.github/workflows/ci-deploy.yml)) on
+amd64 and arm64 runners, after linting the Dockerfile (hadolint), the shell
+scripts (ShellCheck) and the Compose files.
+
+### Updating base images
+
+`PYTHON_IMAGE` and `UV_IMAGE` at the top of the Dockerfile name a tag and a
+digest. Update both together, rebuild and run the smoke test. Releases will
+reference the published image by digest (ADR-0014).
 
 ## Current developer setup
 
