@@ -39,7 +39,7 @@ _IS_CHILD = Field(
         "Only administrators set it; profiles of CHILD accounts are always child profiles."
     ),
 )
-_PIN = Field(pattern=PIN_PATTERN, description="4 to 8 digits.")
+_PIN = Field(pattern=PIN_PATTERN, description="4 digits.")
 
 
 class ProfileOut(BaseModel):
