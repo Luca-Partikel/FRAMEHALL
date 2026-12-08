@@ -87,7 +87,7 @@ docker build -t framehall-core:dev core/
 | Environment | `FRAMEHALL_ENVIRONMENT=production`; everything else as in [core/README.md](../core/README.md#configuration) |
 | Writes | None in the image. Runs with a read-only root filesystem; give it a `tmpfs` on `/tmp` |
 | Architectures | `linux/amd64` and `linux/arm64`, each built and tested on a native CI runner |
-| Media tools | `ffmpeg` and `ffprobe` from Debian (FFmpeg 7.1) with x264, x265, libvpx, SVT-AV1, Opus, LAME, zimg (tone mapping) and libass (subtitle burn-in); `fontconfig` with the DejaVu fonts and a font cache built into the image. Versions follow Debian trixie and its security updates at build time |
+| Media tools | `ffmpeg` and `ffprobe` from Debian (FFmpeg 7.1) with x264, x265, libvpx, SVT-AV1, Opus, LAME, zimg (tone mapping), libass (subtitle burn-in) and Chromaprint (audio fingerprints for intro and credits detection); `fontconfig` with the DejaVu fonts and a font cache built into the image. Versions follow Debian trixie and its security updates at build time |
 | JavaScript runtime | `deno` 2.9.8 from Deno's official `denoland/deno:bin` image, pinned by digest (about 96 MB). The YouTube provider's yt-dlp solves YouTube's JavaScript challenges in it, started without network, file, environment or process permissions; `DENO_NO_UPDATE_CHECK=1` |
 
 The Media Engine runs FFmpeg as the container user. It writes HLS segments
@@ -124,8 +124,9 @@ Before the stack starts, it runs
 [`deploy/tests/media-tools-check.sh`](../deploy/tests/media-tools-check.sh)
 in the image as uid 10001, with a read-only root filesystem, a `tmpfs` on
 `/tmp` and no network. The check runs every tool for real: FFmpeg and FFprobe
-6 or later, the encoders listed above plus AAC, AC-3 and E-AC-3, HDR to SDR
-tone mapping, subtitle burn-in (the frame must change, so a missing font
+6 or later, the encoders listed above plus AAC, AC-3 and E-AC-3, a
+Chromaprint fingerprint (the muxer must write one), HDR to SDR tone
+mapping, subtitle burn-in (the frame must change, so a missing font
 fails), a Matroska file read back with FFprobe and the HLS muxer. It also
 fails when fontconfig has no usable cache, because the container user cannot
 write one. The script runs on any host with FFmpeg too.
