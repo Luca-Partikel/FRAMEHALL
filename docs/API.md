@@ -58,7 +58,9 @@ Errors use RFC 9457 problem details with the media type
 
 - `code` is a stable, machine-readable identifier; clients branch on `code`,
   never on `title` or `detail`.
-- `errors` is present for validation failures.
+- `errors` is present for validation failures. Some problems carry more
+  members, named with the code: `reasons` on `playback_not_possible`,
+  `reason` on `playback_session_ended`.
 - Responses never contain stack traces, SQL, file system paths or other
   internal details. Unexpected failures return `500` with a generic problem
   document; details go to the server log.
@@ -299,6 +301,7 @@ stolen access token keeps an open socket (but no API access) until then.
 | `library.updated` | Every signed-in socket | `library_id`, `change`: `created`, `updated`, `deleted`, `scan_queued`, `scan_started`, `scan_finished` or `scan_failed` |
 | `items.changed` | Sockets whose active profile may see items of that age rating (one event per rating) | `library_id`, `item_ids` (at most 100), `change`: `added`, `updated` or `removed` |
 | `progress.updated` | The account's sockets | `profile_id`, `item_id`, `position_seconds`, `completed`. For a show, season, artist or album marked (un)watched, `item_id` is that item |
+| `playback.session.ended` | The sockets of the sign-in session that started it | `session_id`, `reason`: `profile_changed` (another profile was selected, or the profile's limit became stricter), `replaced`, `stopped` (from another device), `expired` or `idle`. Not sent when the player stopped it itself or the sign-in ended |
 
 Sessions that end inside the host command `framehall users reset-password`
 are announced too when it reaches Redis; otherwise their sockets close at
@@ -747,6 +750,58 @@ Progress belongs to the active profile; without one these endpoints answer
 
 `play_count` grows by one each time an item becomes completed.
 
+### Playback sessions (WP-B10)
+
+A playback session is one player playing one version of an item. Starting
+one needs an active profile (`409 profile_required`) and an item the profile
+may see (`404 item_not_found` otherwise, like a missing item). The media
+itself is served by the Media Engine under `/api/v1/stream/`.
+
+| Endpoint | Notes |
+| --- | --- |
+| `POST /api/v1/playback/sessions` | `{item_id, version_id?, start_seconds?, capabilities?, request?, replaces?}` → `201` `{id, item_id, version_id, mode, delivery, url, subtitles, duration_seconds, start_seconds, reasons, decision, expires_at}` |
+| `POST /api/v1/playback/sessions/{id}/progress` | `{position_seconds, state: playing\|paused\|buffering}` every 10 seconds: keeps the session alive and saves the watch progress. `204`; `410 playback_session_ended` with `reason` once it ended |
+| `DELETE /api/v1/playback/sessions/{id}` | Stop a session of the account, from any of its devices; its conversion stops. `204`, also when it had already ended |
+
+- `capabilities` is the Media Engine's `ClientCapabilities` (containers,
+  video and audio codecs with limits, subtitle formats, HLS); without it a
+  conservative baseline (H.264 up to 1080p, AAC, MP4, HLS). `request` is its
+  `PlaybackRequest` (`audio_stream_index`, `subtitle_stream_index`,
+  `audio_languages`, `max_bitrate`, `max_height`, `allow_direct_play`).
+  Unknown fields are refused.
+- Without `version_id` the server picks the analysed version that plays with
+  the least work (Direct Play, then remux, direct stream, transcode), then
+  the largest. `409 media_not_ready` while no version is analysed;
+  `404 version_not_found` for a version of another item.
+- `mode`: `direct_play` (`delivery: file`), `remux`, `direct_stream` or
+  `transcode` (`delivery: hls`). `decision` is the full `PlaybackDecision`
+  for a "playback info" view; `reasons` say why a cheaper mode was not
+  possible. `422 playback_not_possible` carries `reasons` when nothing
+  works, `422 playback_stream_not_found` names a track the file lacks.
+- `url` is `/api/v1/stream/{id}/{token}/file.<ext>` or `.../master.m3u8`. The
+  token (`fhp_` and 43 characters) in the path opens only this session's
+  files; only its SHA-256 is stored, and it never appears in Core's logs,
+  Uvicorn's access lines included. Clients never put the URL into the page
+  URL, history or storage and never show it. `subtitles` lists the file's
+  text subtitles as WebVTT (`.../subtitles/{index}.vtt`); in HLS they are
+  renditions of `master.m3u8` too, so changing one needs no new session.
+- Copied video (remux, direct stream) is cut at the file's keyframes. Until
+  they are read (job `library.keyframes`, queued after every analysis; the
+  container index takes seconds), starting answers `503 playback_preparing`
+  with `Retry-After: 5`.
+- Limits: `429 playback_session_limit` beyond 5 sessions per account;
+  `503 transcode_capacity` with `Retry-After: 30` beyond 2 transcodes or 10
+  copied streams on the server (Direct Play counts only for the account).
+  `replaces` ends one of the account's sessions first (`replaced`), for
+  example when the audio track changes.
+- A session ends when it is stopped, after 30 minutes without requests, at
+  `expires_at` (its duration plus 4 hours, at most 24 hours), when its
+  sign-in session ends (sign-out, revocation, password change, disabled
+  account), when the sign-in session selects another profile, and when its
+  profile's limit becomes stricter. Every stream request checks all of these
+  again; stream requests that find nothing are limited per client address
+  (30 per minute, then `429`).
+
 ### Account recovery
 
 When nobody who could reset a password can sign in, the host command
@@ -810,5 +865,5 @@ Work package ids refer to [TASKS.md](TASKS.md).
 | Jobs (status, cancellation): the job framework is in place; the endpoints follow | B5 |
 | Server settings, audit log, diagnostics | B7 |
 | Metadata providers and matching, artwork, collections | B11–B14 |
-| Playback decisions, direct play, HLS streaming, progress | M6–M9 |
+| Stream URLs: Direct Play files, HLS playlists, segments and subtitles | M7–M9 |
 | Sources, subscriptions, downloads, automations | S9 |
