@@ -10,7 +10,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 from dataclasses import dataclass
 from enum import StrEnum
-from typing import ClassVar
+from typing import ClassVar, Final
 
 from pydantic import ValidationError
 
@@ -142,12 +142,27 @@ class ProviderNotReadyError(SourceError):
         self.reason = reason
 
 
+ITEM_UNAVAILABLE_REASONS: Final = frozenset(
+    {
+        "private",
+        "members_only",
+        "age_restricted",
+        "sign_in_required",
+        "geo_blocked",
+        "removed",
+        "not_yet_available",
+        "unsupported",
+    }
+)
+"""The ``item_unavailable`` reasons a failed lookup task shows (API contract)."""
+
+
 class ItemUnavailableError(SourceError):
     """The operator does not offer the item (any more), or not to this server.
 
     ``reason`` is a stable code such as ``private``, ``removed``,
     ``geo_blocked``, ``age_restricted``, ``members_only`` or
-    ``sign_in_required``.
+    ``sign_in_required`` (:data:`ITEM_UNAVAILABLE_REASONS`).
     """
 
     code: ClassVar[str] = "item_unavailable"

@@ -15930,6 +15930,18 @@
           "code": {
             "type": "string",
             "title": "Code"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason",
+            "description": "Only for `item_unavailable`: `private`, `members_only`, `age_restricted`, `sign_in_required`, `geo_blocked`, `removed`, `not_yet_available` or `unsupported`; otherwise null."
           }
         },
         "type": "object",
