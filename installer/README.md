@@ -52,7 +52,10 @@ renders that state and collects choices; `unattended.py` prints the same
 events without a terminal UI. The executor (`plan/executor.py`) runs system
 commands through `plan/commands.py` (fixed argument lists, no shell, a time
 limit, a clean environment) and records progress in
-`/var/lib/framehall-installer/state.json`. Tests replace the commands with
+`/var/lib/framehall-installer/state.json`. Before the first step it checks,
+with `plan/ownership.py`, that no one but root (and, for the bundle, the
+administrator using sudo) can change the data directory or the deployment
+bundle. Tests replace the commands with
 fakes (`tests/test_executor.py`); `tests/e2e/install-on-this-machine.sh`
 installs for real on a disposable machine.
 

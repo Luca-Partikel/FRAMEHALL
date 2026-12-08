@@ -3,7 +3,8 @@
 An ``ERROR`` blocks the installation, a ``WARNING`` needs the administrator's
 attention, a ``NOTE`` explains what the installer will do. The checks only
 read the report and the settings; measuring free space for a path that the
-administrator typed is passed in as ``measure``.
+administrator typed is passed in as ``measure``, and looking at who owns the
+data directory as ``ownership`` (plan/ownership.py).
 """
 
 from __future__ import annotations
@@ -18,6 +19,8 @@ from framehall_installer.detect.docker import DockerState
 from framehall_installer.detect.osinfo import SupportLevel
 from framehall_installer.detect.report import SystemReport
 from framehall_installer.detect.storage import PathSpace
+from framehall_installer.plan.ownership import OwnershipProblem
+from framehall_installer.plan.plan import env_problems
 from framehall_installer.plan.settings import (
     AccessMode,
     InstallSettings,
@@ -80,6 +83,8 @@ class Finding:
 
 
 Measure = Callable[[str], PathSpace | None]
+# Data directory -> problems that would let someone else steer root.
+Ownership = Callable[[str], tuple[OwnershipProblem, ...]]
 
 
 def has_errors(findings: tuple[Finding, ...]) -> bool:
@@ -222,13 +227,20 @@ def _sentence(text: str) -> str:
 
 
 def check_settings(
-    settings: InstallSettings, report: SystemReport, measure: Measure, *, resuming: bool = False
+    settings: InstallSettings,
+    report: SystemReport,
+    measure: Measure,
+    *,
+    resuming: bool = False,
+    ownership: Ownership | None = None,
 ) -> tuple[Finding, ...]:
     """Findings about the chosen storage and network settings on this system.
 
     ``resuming``: while FRAMEHALL's own containers from the interrupted run
     are running, its ports are expected to be in use. They are held by
     ``docker-proxy``, or by an unknown process when ``ss`` cannot name it.
+    ``ownership``: checks the data directory on this machine (None when the
+    report is a replay from another machine).
     """
     existing = report.existing_installation
     own_ports = (
@@ -237,7 +249,16 @@ def check_settings(
         and any(container.state == "running" for container in existing.containers)
     )
     return (
-        *_check_storage(settings, measure),
+        *(
+            Finding(
+                severity=Severity.ERROR,
+                topic=Topic.STORAGE if problem.directory else Topic.NETWORK,
+                message=problem.message,
+                hint="Choose a value without it.",
+            )
+            for problem in env_problems(settings)
+        ),
+        *_check_storage(settings, measure, ownership),
         *_check_media(settings, measure),
         *_check_network(settings, report, own_ports=own_ports),
     )
@@ -263,11 +284,23 @@ def _check_path(label: str, path: str) -> Finding | None:
     return None
 
 
-def _check_storage(settings: InstallSettings, measure: Measure) -> list[Finding]:
+def _check_storage(
+    settings: InstallSettings, measure: Measure, ownership: Ownership | None
+) -> list[Finding]:
     found: list[Finding] = []
     problem = _check_path("data directory", settings.data_root)
     if problem is not None:
         return [problem]
+    if ownership is not None:
+        found.extend(
+            Finding(
+                severity=Severity.ERROR,
+                topic=Topic.STORAGE,
+                message=f"Not safe for the installer, which runs as root: {owned.message}",
+                hint=owned.hint,
+            )
+            for owned in ownership(settings.data_root)
+        )
     space = measure(settings.data_root)
     if space is None:
         found.append(

@@ -22,6 +22,7 @@ from framehall_installer.detect.installation import ContainerSummary, ExistingIn
 from framehall_installer.detect.ports import Listener, PortConflict, PortsInfo
 from framehall_installer.detect.storage import space_for_path
 from framehall_installer.plan.checks import Severity, check_settings, check_system
+from framehall_installer.plan.ownership import OwnershipProblem
 from framehall_installer.plan.plan import Plan
 from framehall_installer.plan.runner import EventKind, Outcome, PreviewRunner, RunEvent
 from framehall_installer.plan.settings import InstallMode, InstallSettings, default_settings
@@ -93,10 +94,28 @@ def _saved_state(**changes: object) -> InstallState:
     return InstallState(**values)  # type: ignore[arg-type]
 
 
+def _no_problems(_path: str) -> tuple[OwnershipProblem, ...]:
+    return ()
+
+
+@pytest.fixture(autouse=True)
+def _ownership_of_this_machine_is_not_tested_here(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Who owns this checkout and /srv depends on the test machine; the checks
+    themselves are tested in test_ownership.py, their use below with stubs."""
+    monkeypatch.setattr(cli, "bundle_problems", _no_problems)
+    monkeypatch.setattr(cli, "data_root_problems", _no_problems)
+
+
 # --- unattended ----------------------------------------------------------------------------
 
 
-def _unattended(runner: object, settings: InstallSettings | None = None) -> tuple[int, str]:
+def _unattended(
+    runner: object,
+    settings: InstallSettings | None = None,
+    *,
+    ownership: Callable[[str], tuple[OwnershipProblem, ...]] | None = None,
+    show_setup_token: bool = False,
+) -> tuple[int, str]:
     report, host = fixture_report()
     out = io.StringIO()
     code = run_unattended(
@@ -104,6 +123,8 @@ def _unattended(runner: object, settings: InstallSettings | None = None) -> tupl
         settings=settings or default_settings(report, InstallMode.STANDARD),
         measure=lambda path: space_for_path(host, path, report.mounts),
         runner=runner,  # type: ignore[arg-type]
+        ownership=ownership,
+        show_setup_token=show_setup_token,
         out=out,
     )
     return code, out.getvalue()
@@ -119,12 +140,54 @@ def test_unattended_preview_prints_findings_plan_and_progress() -> None:
     assert text.rstrip().endswith("Nothing was changed.")
 
 
-def test_unattended_install_prints_the_outcome_with_the_setup_token() -> None:
+def test_unattended_install_names_the_setup_token_file_but_not_the_token() -> None:
+    # Unattended output often lands in logs (security review I6-4).
     code, text = _unattended(OutcomeRunner())
     assert code == EXIT_OK
     assert "Open FRAMEHALL at:\n  https://" in text
-    assert f"Setup token: {TOKEN}" in text
+    assert "Setup token: in /srv/framehall/config/core/setup-token (root only)" in text
+    assert "sudo cat /srv/framehall/config/core/setup-token" in text
+    assert TOKEN not in text
     assert "Note: Devices trust" in text
+
+
+def test_unattended_install_prints_the_token_when_asked() -> None:
+    code, text = _unattended(OutcomeRunner(), show_setup_token=True)
+    assert code == EXIT_OK
+    assert f"Setup token: {TOKEN}" in text
+
+
+def test_a_data_root_another_user_controls_blocks_the_installation() -> None:
+    def ownership(path: str) -> tuple[OwnershipProblem, ...]:
+        return (OwnershipProblem(path, "belongs to uid 65534"),)
+
+    OutcomeRunner.plans.clear()
+    code, text = _unattended(OutcomeRunner(), ownership=ownership)
+    assert code == EXIT_BLOCKED
+    assert (
+        "✗ Not safe for the installer, which runs as root: /srv/framehall belongs to uid 65534."
+        in text
+    )
+    assert "chown root:root /srv/framehall && chmod go-w /srv/framehall" in text
+    assert OutcomeRunner.plans == []
+
+
+@pytest.mark.parametrize(
+    ("change", "message"),
+    [
+        ({"server_name": "home\nFRAMEHALL_IMAGE=evil"}, "contains a control character"),
+        ({"data_root": "/srv/it's"}, "contains a single quote"),
+        ({"media_root": "/mnt/a:b"}, "contains a colon"),
+    ],
+)
+def test_values_the_compose_settings_cannot_carry_block_the_installation(
+    change: dict[str, str], message: str
+) -> None:
+    report, _ = fixture_report()
+    settings = replace(default_settings(report, InstallMode.STANDARD), **change)  # type: ignore[arg-type]
+    code, text = _unattended(OutcomeRunner(), settings)
+    assert code == EXIT_BLOCKED
+    assert message in text
 
 
 def test_unattended_install_stops_on_error_findings() -> None:
@@ -248,6 +311,30 @@ def test_a_wrong_bundle_is_refused_before_anything_runs(
     assert "not a FRAMEHALL deployment bundle" in capsys.readouterr().err
 
 
+def test_a_bundle_another_user_can_change_is_refused(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    def bundle_problems(bundle: str) -> tuple[OwnershipProblem, ...]:
+        return (OwnershipProblem(f"{bundle}/scripts", "is writable by every user"),)
+
+    monkeypatch.setattr(os, "geteuid", lambda: 0)
+    monkeypatch.setattr(cli, "load_state", lambda: None)
+    monkeypatch.setattr(cli, "bundle_problems", bundle_problems)
+    monkeypatch.setattr(cli, "LocalHost", _replay_host)
+    monkeypatch.setattr(cli, "DeployRunner", OutcomeRunner)
+    OutcomeRunner.plans.clear()
+    assert cli.main(["install", "--yes"]) == 1
+    err = capsys.readouterr().err
+    assert "could be changed by another user" in err
+    assert "/scripts is writable by every user." in err
+    assert OutcomeRunner.plans == []
+
+
+def test_show_setup_token_is_only_for_unattended_runs(capsys: pytest.CaptureFixture[str]) -> None:
+    assert cli.main(["install", "--show-setup-token"]) == 1
+    assert "--show-setup-token is for --yes and --resume" in capsys.readouterr().err
+
+
 def test_unattended_install_from_the_command_line(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -278,7 +365,8 @@ def test_unattended_install_from_the_command_line(
     assert plan.settings.https_port == 8443
     assert plan.settings.core_image == "example/core:1"
     assert "https://framehall.test:8443/" in out
-    assert f"Setup token: {TOKEN}" in out
+    assert "Setup token: in /srv/fh/config/core/setup-token (root only)" in out
+    assert TOKEN not in out
 
 
 def test_resume_from_the_command_line_uses_the_saved_settings(
@@ -321,6 +409,8 @@ def test_the_interactive_installer_gets_the_real_runner_and_the_saved_state(
     (kwargs,) = created
     assert kwargs["resume"] == state
     assert getattr(kwargs["runner"], "preview", True) is False
+    # The data directory is checked on this machine (stubbed above).
+    assert kwargs["ownership"] is _no_problems
 
 
 # --- interactive -------------------------------------------------------------------------------

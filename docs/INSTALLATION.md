@@ -87,6 +87,27 @@ trust, and the one-time **setup token** for creating the first administrator
 in the browser (the token appears once on screen and is never logged; until
 setup is done Core keeps it in `<data>/config/core/setup-token`).
 
+The installer runs as root and acts on files that decide what root runs, so
+it refuses to start when another user could change them:
+
+- the data directory, every directory above it, and its `config`,
+  `config/compose` and `config/secrets` directories must belong to root and
+  must not be writable by group or others. Existing secret files must belong
+  to root or to the service that reads them. A new data directory under
+  `/srv` meets this;
+- the deployment bundle (`deploy/` of the checkout) and every directory above
+  it must belong to root or to the administrator who runs the installer with
+  `sudo`, and must not be writable by others. Group write is accepted only
+  for that administrator's own group, as a checkout under umask 002 has it.
+
+The finding names the directory and the fix, for example
+`chown root:root /srv/framehall && chmod go-w /srv/framehall`.
+
+Values that go into the Compose settings (`.env`) are written single-quoted,
+so Compose takes them literally (`$` and `#` included). A newline or other
+control character, a single quote, or a `:` in a directory (it would split
+Compose's volume definitions) is refused with a finding.
+
 Every run is logged to `/var/log/framehall-installer.log` (root only). The
 installer records the settings and its progress in
 `/var/lib/framehall-installer/state.json`; it holds no secrets.
@@ -124,6 +145,11 @@ sudo .venv/bin/framehall-installer install --help   # every option
 
 Exit codes: 0 installed, 1 failed (see the log), 3 not started because of
 error findings.
+
+The output of unattended runs often ends up in logs (cloud-init,
+configuration management, CI), so it names the file with the setup token
+(`Setup token: in <data>/config/core/setup-token (root only)`) instead of
+printing the token. `--show-setup-token` prints the token itself.
 
 ### Previewing
 

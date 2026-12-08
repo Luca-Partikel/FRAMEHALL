@@ -18,6 +18,7 @@ from framehall_installer.detect.report import SystemReport
 from framehall_installer.plan.checks import (
     Finding,
     Measure,
+    Ownership,
     Topic,
     check_settings,
     check_system,
@@ -62,10 +63,12 @@ class InstallerApp(App[None]):
         runner: Runner,
         core_image: str = DEVELOPMENT_CORE_IMAGE,
         resume: InstallState | None = None,
+        ownership: Ownership | None = None,
     ) -> None:
         super().__init__()
         self.report = report
         self.measure = measure
+        self.ownership = ownership
         self.runner = runner
         self.core_image = core_image
         # An interrupted installation that can continue with its saved settings.
@@ -104,7 +107,13 @@ class InstallerApp(App[None]):
 
     # --- state ------------------------------------------------------------------
     def settings_findings(self, topic: Topic | None = None) -> tuple[Finding, ...]:
-        found = check_settings(self.settings, self.report, self.measure, resuming=self.resuming)
+        found = check_settings(
+            self.settings,
+            self.report,
+            self.measure,
+            resuming=self.resuming,
+            ownership=self.ownership,
+        )
         return found if topic is None else findings_for(found, topic)
 
     def all_findings(self) -> tuple[Finding, ...]:

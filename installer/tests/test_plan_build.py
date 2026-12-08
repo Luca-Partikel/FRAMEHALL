@@ -27,8 +27,14 @@ DEPLOY = Path(__file__).resolve().parents[2] / "deploy"
 
 
 def _env(text: str) -> dict[str, str]:
+    """Variables of a .env file whose values are all single-quoted."""
     pairs = (line.split("=", 1) for line in text.splitlines() if line and not line.startswith("#"))
-    return {key: value for key, value in pairs}
+    values = {}
+    for key, value in pairs:
+        quoted = re.fullmatch(r"'([^']*)'", value)
+        assert quoted is not None, (key, value)
+        values[key] = quoted.group(1)
+    return values
 
 
 # --- settings ----------------------------------------------------------------------------

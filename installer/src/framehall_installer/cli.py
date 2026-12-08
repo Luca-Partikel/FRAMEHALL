@@ -33,6 +33,7 @@ from framehall_installer.detect.installation import DEFAULT_DATA_ROOT
 from framehall_installer.detect.ports import DEFAULT_PORTS
 from framehall_installer.detect.storage import PathSpace, space_for_path
 from framehall_installer.plan.executor import DeployRunner
+from framehall_installer.plan.ownership import bundle_problems, data_root_problems
 from framehall_installer.plan.project import BundleError, check_bundle
 from framehall_installer.plan.runner import PreviewRunner, Runner
 from framehall_installer.plan.settings import (
@@ -85,6 +86,12 @@ def build_parser() -> argparse.ArgumentParser:
         type=Path,
         metavar="FILE",
         help="use a recording from 'detect --record' instead of this system (preview only)",
+    )
+    install.add_argument(
+        "--show-setup-token",
+        action="store_true",
+        help="with --yes or --resume: print Core's one-time setup token instead of its file "
+        "(output that lands in logs would keep it)",
     )
     install.add_argument(
         "--image",
@@ -206,6 +213,8 @@ def _install(args: argparse.Namespace) -> int:
         return _fail("setting options need --yes (the interactive installer asks for them)")
     if args.resume and preview:
         return _fail("--resume continues a real installation; it cannot be a preview")
+    if args.show_setup_token and not unattended:
+        return _fail("--show-setup-token is for --yes and --resume (the screen shows the token)")
     if not preview and os.geteuid() != 0:
         return _fail("installing needs root: run it with sudo, or look around with --preview")
 
@@ -229,6 +238,15 @@ def _install(args: argparse.Namespace) -> int:
             check_bundle(bundle)
         except BundleError as exc:
             return _fail(str(exc))
+        unsafe = bundle_problems(bundle)
+        if unsafe:
+            details = " ".join(problem.message for problem in unsafe)
+            return _fail(
+                f"the deployment bundle {bundle} could be changed by another user, and the "
+                f"installer runs its files as root: {details} It must belong to root or to "
+                "you (sudo) and must not be writable by others: chmod -R go-w on it, or use "
+                "a copy of your own."
+            )
 
     host: Host
     if args.replay is not None:
@@ -253,6 +271,9 @@ def _install(args: argparse.Namespace) -> int:
     def measure(path: str) -> PathSpace | None:
         return space_for_path(host, path, report.mounts)
 
+    # Ownership on this machine; a replay describes another one.
+    ownership = None if args.replay is not None else data_root_problems
+
     runner: Runner
     if preview or bundle is None:
         runner = PreviewRunner(step_delay=0.0 if unattended else 0.4)
@@ -272,6 +293,8 @@ def _install(args: argparse.Namespace) -> int:
             measure=measure,
             runner=runner,
             resuming=args.resume,
+            ownership=ownership,
+            show_setup_token=args.show_setup_token,
         )
 
     # Textual loads only for the interactive installer.
@@ -283,7 +306,12 @@ def _install(args: argparse.Namespace) -> int:
             "framehall-installer-<version>.pyz, which contains it, or install with --yes"
         )
     app = InstallerApp(
-        report=report, measure=measure, runner=runner, core_image=args.image, resume=state
+        report=report,
+        measure=measure,
+        runner=runner,
+        core_image=args.image,
+        resume=state,
+        ownership=ownership,
     )
     app.run()
     return app.return_code or 0
