@@ -52,6 +52,21 @@ x-core-environment: &core-environment
   # opt-in for browser logins over plain HTTP on a local network.
   FRAMEHALL_COOKIE_SECURE: ${FRAMEHALL_COOKIE_SECURE:-always}
 
+x-worker-healthcheck: &worker-healthcheck
+  # Workers serve no HTTP, so the image's check (GET /health/ready) does not
+  # fit them. A disabled check is no answer either: such a container has no
+  # health state, and `docker compose up --wait` (the installer, the stack
+  # test) stops with "has no healthcheck configured". So a worker's check
+  # says what Compose's running state says: the process is up. A worker that
+  # exits stops its container, and Compose restarts it. A check of the
+  # worker's own state replaces this one once workers report it.
+  test: ["CMD", "true"]
+  interval: 30s
+  timeout: 5s
+  start_period: 10s
+  start_interval: 2s
+  retries: 3
+
 x-core: &core
   <<: *hardening
   image: ${FRAMEHALL_IMAGE:?set FRAMEHALL_IMAGE in .env}
@@ -168,10 +183,7 @@ services:
         condition: service_healthy
       valkey:
         condition: service_healthy
-    # The image's check asks the HTTP API, which the worker does not serve.
-    # Compose restarts the worker when it exits.
-    healthcheck:
-      disable: true
+    healthcheck: *worker-healthcheck
     # A running job gets FRAMEHALL_WORKER_SHUTDOWN_GRACE_SECONDS (30) to
     # finish before the worker hands it back to the queue.
     stop_grace_period: 45s
@@ -199,8 +211,7 @@ services:
         condition: service_healthy
       valkey:
         condition: service_healthy
-    healthcheck:
-      disable: true
+    healthcheck: *worker-healthcheck
     stop_grace_period: 45s
     networks: [backend]
     restart: unless-stopped
