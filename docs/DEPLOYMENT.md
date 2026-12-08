@@ -212,11 +212,16 @@ lies next to it: treat the directory like a secret and include it in
 backups, or every device has to trust a new root after a restore. Caddy
 renews the server certificates itself.
 
-Core trusts forwarded headers in this mode (`FRAMEHALL_TRUSTED_PROXIES=*`)
-because only containers on the Compose networks can reach it, and Caddy is
-the only HTTP client among them. Caddy replaces an `X-Forwarded-For` header
-sent by a client with the client's real address, so Core logs and
-rate-limits the real client.
+Core trusts forwarded headers in this mode from the private address ranges
+(`FRAMEHALL_TRUSTED_PROXIES=10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,fc00::/7`),
+which is where Docker takes container addresses from. Only containers on the
+Compose networks can reach Core, and Caddy is the only HTTP client among
+them. Core refuses `*` in production. Caddy replaces an `X-Forwarded-For`
+header sent by a client with the client's real address, so Core logs and
+rate-limits the real client. If Docker is configured to give networks
+public IPv6 addresses, Caddy may connect from one of them; Core then sees
+Caddy's address for every client, which shares the rate limits between all
+of them, but cannot be used to forge an address.
 
 **Direct port (`compose.yaml:compose.direct.yaml`).** Core is published on
 `FRAMEHALL_CORE_BIND:FRAMEHALL_CORE_PORT` (default `0.0.0.0:8080`). Two uses:
