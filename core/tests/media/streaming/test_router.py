@@ -121,6 +121,8 @@ async def test_every_refusal_is_the_same_404(
         f"{_base(other['url'])}/file.mkv",  # the other session is HLS
         f"{_base(other['url'])}/segment_00001.m4s",  # outside its plan
         f"{_base(other['url'])}/segment_x.m4s",
+        f"{_base(other['url'])}/segment_\u0660.m4s",  # Arabic-Indic 0 (Security SR-2)
+        f"{_base(other['url'])}/segment_\uff10.m4s",  # fullwidth 0
         "/api/v1/stream/",
     ]
     for url in refusals:

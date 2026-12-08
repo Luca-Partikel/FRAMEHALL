@@ -68,7 +68,7 @@ from framehall.media.serving import (
     plan_file_reply,
     stream_headers,
 )
-from framehall.media.streaming.jobs import request_run
+from framehall.media.streaming.jobs import RunStoppingError, request_run
 from framehall.media.streaming.streams import SessionStream, session_stream, stream_layout
 from framehall.playback.ending import end_sessions
 from framehall.playback.models import EndedReason, PlaybackSession, PlaybackState
@@ -97,7 +97,7 @@ _RUNS_PER_REQUEST = 2
 _BUSY_RETRY_AFTER = 1
 _NOT_READY_RETRY_AFTER = 2
 _DEFAULT_BANDWIDTH = 8_000_000
-_SEGMENT = re.compile(r"\d{1,9}")
+_SEGMENT = re.compile(r"[0-9]{1,9}")
 _PLAYLIST_TYPE = media_content_type("index.m3u8")
 _SEGMENT_TYPE = media_content_type("segment.m4s")
 _INIT_TYPE = media_content_type("init.mp4")
@@ -482,7 +482,13 @@ class _Waiter:
             def keep(current: Job) -> bool:
                 return missing is None or self._covers(current, missing)
 
-            self._watched = await request_run(db, self._session_id, piece, keep=keep)
+            try:
+                self._watched = await request_run(db, self._session_id, piece, keep=keep)
+            except RunStoppingError:
+                # The run replaced by the last seek has not stopped yet: ask again
+                # at the next check (not counted), or answer stream_not_ready.
+                await db.rollback()
+                return
             self._requested += 1
             await db.commit()
             redis: Redis = self._request.app.state.redis

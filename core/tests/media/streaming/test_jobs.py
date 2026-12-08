@@ -268,3 +268,84 @@ async def test_a_run_stops_when_its_session_row_is_deleted(
     [run] = layout.runs()
     written = layout.last_piece(run, 6)
     assert written is None or written < 5  # stopped before the end
+
+
+async def _claim(sessions: Sessions, job_id: uuid.UUID) -> None:
+    """What a worker does when it takes a job: running, with a lease."""
+    async with sessions() as db:
+        await db.execute(
+            update(Job)
+            .where(Job.id == job_id, Job.state == JobState.QUEUED)
+            .values(
+                state=JobState.RUNNING,
+                attempts=1,
+                lease_owner="test-worker",
+                lease_expires_at=datetime.now(UTC) + timedelta(minutes=1),
+                started_at=datetime.now(UTC),
+            )
+        )
+        await db.commit()
+
+
+async def _running_runs(sessions: Sessions, session_id: str) -> list[Job]:
+    async with sessions() as db:
+        return list(
+            await db.scalars(
+                select(Job).where(
+                    Job.type == STREAM.name,
+                    Job.state == JobState.RUNNING,
+                    Job.payload["session_id"].astext == session_id,
+                )
+            )
+        )
+
+
+async def test_seeking_never_holds_more_than_two_running_runs(
+    client: httpx.AsyncClient,
+    viewer: dict[str, str],
+    films: Films,
+    sessions: Sessions,
+    settings: Settings,
+) -> None:
+    """Security SR-1: a replaced run keeps its worker slot until it stops; a
+    session starts no further run until then."""
+    session_id, first = await _transcode_session(client, viewer, films, sessions, settings)
+    await _claim(sessions, first)
+    refused = 0
+    for seek in range(10):
+        piece = (seek % 5) + 1  # a different segment every time
+        async with sessions() as db:
+            try:
+                job_id = await stream_jobs.request_run(db, uuid.UUID(session_id), piece)
+            except stream_jobs.RunStoppingError:
+                await db.rollback()
+                refused += 1
+                job_id = None
+            else:
+                await db.commit()
+        if job_id is not None:
+            await _claim(sessions, job_id)  # a worker slot is free at once
+        running = await _running_runs(sessions, session_id)
+        assert len(running) <= 2, seek
+        if job_id is None:
+            # The replaced run notices at its next check and stops.
+            stopping = [job for job in running if job.interruption is not None]
+            assert len(stopping) == 1
+            async with sessions() as db:
+                await db.execute(
+                    update(Job)
+                    .where(Job.id == stopping[0].id)
+                    .values(
+                        state=JobState.SUCCEEDED,
+                        lease_owner=None,
+                        lease_expires_at=None,
+                        interruption=None,
+                        finished_at=datetime.now(UTC),
+                    )
+                )
+                await db.commit()
+    # Every second seek found the previous run still stopping.
+    assert refused == 5
+    row = await session_row(sessions, session_id)
+    current = await _running_runs(sessions, session_id)
+    assert row.transcode_job_id in {job.id for job in current}
