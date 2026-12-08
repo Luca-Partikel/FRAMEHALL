@@ -9,12 +9,12 @@ BACKLOG, PLANNED, IN_PROGRESS, IN_REVIEW, TESTING, BLOCKED, DONE.
 | Workstream | Branch prefix | State | Current focus |
 | --- | --- | --- | --- |
 | CTO / foundation | `foundation/` | DONE | Foundation merged; CTO reviews and integrates workstream bundles |
-| Backend | `backend/` | IN_PROGRESS | WP-B1 database foundation merged; WP-B2 authentication |
-| Media Engine | `media/` | IN_PROGRESS | WP-M1 test media, WP-M2 analysis |
-| Source Manager | `sources/` | IN_PROGRESS | WP-S1 research and WP-S2 provider interface merged (Security review of WP-S2 open); WP-S4 direct URL and local directory providers |
-| Frontend | `studio/` | IN_PROGRESS | WP-F1 scaffold, WP-F2 design system |
-| Installer/DevOps | `devops/` | IN_PROGRESS | WP-I1 distribution decision, WP-I2 image, WP-I4 detection library |
-| Security | `security/` | IN_PROGRESS | WP-SEC1 threat model, WP-SEC2 security CI |
+| Backend | `backend/` | IN_PROGRESS | WP-B1 database foundation merged; WP-B2 authentication; threat model findings F-01 to F-04 routed to Backend |
+| Media Engine | `media/` | IN_PROGRESS | WP-M1 test media and WP-M2 analysis merged (Core CI installs FFmpeg); WP-M3 playback decision |
+| Source Manager | `sources/` | IN_PROGRESS | WP-S1 research and WP-S2 provider interface merged with fixes for the Security review (yt-dlp egress control and secret encryption remain preconditions of WP-S3 and the PostgreSQL state store); WP-S4 direct URL and local directory providers |
+| Frontend | `studio/` | IN_PROGRESS | WP-F1 scaffold and WP-F2 design system merged; WP-F3 API layer |
+| Installer/DevOps | `devops/` | IN_PROGRESS | WP-I1 distribution decision, WP-I2 Core image and WP-I4 detection library merged; WP-I3 production Compose |
+| Security | `security/` | IN_PROGRESS | WP-SEC1 threat model (with ADR-0015), WP-SEC2 security CI and WP-SEC5 disclosure policy merged; review of WP-S2 done; WP-SEC6 to WP-SEC8 added |
 | QA | `qa/` | IN_PROGRESS | WP-Q1 test strategy merged; WP-Q2 end-to-end harness groundwork merged (partially implemented) |
 | Apple | `apple/` | BACKLOG | Starts on the owner's Mac once Phase 1 endpoints exist |
 
@@ -171,6 +171,9 @@ on. **Owned paths:** `core/src/framehall/{app.py,config.py,logging.py,cli.py}`,
 | SEC3 | Review of B2–B4 against ADR-0006 and OWASP ASVS L2; security tests in `core/tests/security/` (authorisation matrix, IDOR, path traversal, token handling) | Tests in CI; review notes in PRs | B2–B4 |
 | SEC4 | Hardening: security headers and CSP for Studio, CORS, request size limits, container hardening review | Header tests; documented settings | F1, I2 |
 | SEC5 | `SECURITY.md` process, supported versions, disclosure policy (owner enables private vulnerability reporting in GitHub settings) | Process documented | – |
+| SEC6 | Isolation of untrusted-input processing with Media Engine and Source Manager: FFmpeg and FFprobe protocol and demuxer allowlists, hostile-input fixtures, process and container limits, egress control for the sources queue (threat model MEDIA-01 to MEDIA-03, SRC-01) | Hostile-input and egress tests in CI; limits documented | M2, M4, S2, I2 |
+| SEC7 | Plugin security model ADR with Backend: isolation, permissions, signing and update policy (PLUG-01, PLUG-02) | ADR accepted before any plugin loading is implemented | – |
+| SEC8 | Release integrity with Installer/DevOps: SBOM, image signing and provenance, verification in the bootstrap, installer and updates (INST-01, INST-06, SUP-05) | Release artefacts signed and verified before use | I1, I2 |
 
 ### 4.7 QA (all phases)
 

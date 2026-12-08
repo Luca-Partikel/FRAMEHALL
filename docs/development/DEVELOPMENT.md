@@ -9,10 +9,10 @@ specific details live in each module's README (for Core:
 | Tool | Needed for | Notes |
 | --- | --- | --- |
 | Git | everything | Hooks in `.githooks/` must be active |
-| Python 3.13 and [uv](https://docs.astral.sh/uv/) | `core/`, later `installer/` | uv installs the Python version and the locked dependencies |
+| Python 3.13 and [uv](https://docs.astral.sh/uv/) | `core/`, `installer/` | uv installs the Python version and the locked dependencies |
 | Python 3.11+ (`python3`) | git hooks and policy checks | Standard library only |
 | Docker Engine with Compose | PostgreSQL and Valkey for development and tests | `deploy/compose.dev.yaml` |
-| Node.js 22 | `studio/` (once it exists, WP-F1) | |
+| Node.js 22 | `studio/` | npm installs the locked dependencies |
 | macOS with Xcode | `apple/` (Phases 7 and 8) | Not available in Linux environments |
 
 ## Clone setup
@@ -52,6 +52,18 @@ uv run mypy
 uv run pytest
 uv run alembic upgrade head
 uv run framehall serve
+
+# Installer (run inside installer/)
+uv sync
+uv run ruff check . && uv run ruff format --check .
+uv run mypy
+uv run pytest
+
+# Studio (run inside studio/)
+npm ci
+npm run check      # types, lint, format, unit tests
+npm run build
+npm run e2e        # Playwright, after npx playwright install chromium
 ```
 
 The test suite needs PostgreSQL and a Redis-compatible server; see

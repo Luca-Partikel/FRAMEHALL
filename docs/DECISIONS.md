@@ -11,7 +11,7 @@ Index of the ADRs in [`docs/adr/`](adr/). Template: [`0000-template.md`](adr/000
 | [0005](adr/0005-job-system.md) | Persistent job system on PostgreSQL | Accepted (library under evaluation) | Backend |
 | [0006](adr/0006-authentication-and-sessions.md) | Authentication, sessions and authorisation | Accepted | Backend, Security |
 | [0007](adr/0007-api-conventions.md) | API conventions | Accepted | Backend |
-| [0008](adr/0008-frontend-stack.md) | Studio frontend stack | Accepted (baseline) | Frontend |
+| [0008](adr/0008-frontend-stack.md) | Studio frontend stack | Accepted (WP-F1 details) | Frontend |
 | [0009](adr/0009-media-engine.md) | Media engine | Accepted (baseline) | Media Engine |
 | [0010](adr/0010-source-manager.md) | Source Manager provider model | Accepted (baseline) | Source Manager |
 | [0011](adr/0011-installer.md) | Installer technology | Accepted (distribution open) | Installer/DevOps |
