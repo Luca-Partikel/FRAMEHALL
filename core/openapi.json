@@ -9598,7 +9598,7 @@
           },
           "reasons": {
             "items": {
-              "$ref": "#/components/schemas/framehall__media__decision__Reason"
+              "$ref": "#/components/schemas/Reason"
             },
             "type": "array",
             "title": "Reasons",
@@ -9844,7 +9844,7 @@
           },
           "reasons": {
             "items": {
-              "$ref": "#/components/schemas/framehall__media__decision__Reason"
+              "$ref": "#/components/schemas/Reason"
             },
             "type": "array",
             "title": "Reasons"
@@ -10288,6 +10288,35 @@
           "checks"
         ],
         "title": "ReadyResponse"
+      },
+      "Reason": {
+        "properties": {
+          "code": {
+            "$ref": "#/components/schemas/ReasonCode"
+          },
+          "stream_index": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stream Index"
+          },
+          "message": {
+            "type": "string",
+            "title": "Message"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "code",
+          "message"
+        ],
+        "title": "Reason"
       },
       "ReasonCode": {
         "type": "string",
@@ -11979,7 +12008,7 @@
           },
           "because": {
             "items": {
-              "$ref": "#/components/schemas/framehall__library__search_schemas__Reason"
+              "$ref": "#/components/schemas/SuggestionReason"
             },
             "type": "array",
             "title": "Because",
@@ -11992,6 +12021,51 @@
           "because"
         ],
         "title": "Suggestion"
+      },
+      "SuggestionReason": {
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "same_title",
+              "person",
+              "genre",
+              "keyword",
+              "year",
+              "spelling"
+            ],
+            "title": "Kind",
+            "description": "Clients ignore kinds they do not know."
+          },
+          "role": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PersonRole"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "For `person`."
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name",
+            "description": "For `person` (the name), `genre` (in the server's metadata language) and `keyword`. Plain text."
+          }
+        },
+        "type": "object",
+        "required": [
+          "kind"
+        ],
+        "title": "SuggestionReason"
       },
       "Suggestions": {
         "properties": {
@@ -12883,80 +12957,6 @@
           "external"
         ],
         "title": "SubtitleOut"
-      },
-      "framehall__library__search_schemas__Reason": {
-        "properties": {
-          "kind": {
-            "type": "string",
-            "enum": [
-              "same_title",
-              "person",
-              "genre",
-              "keyword",
-              "year",
-              "spelling"
-            ],
-            "title": "Kind",
-            "description": "Clients ignore kinds they do not know."
-          },
-          "role": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/PersonRole"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "For `person`."
-          },
-          "name": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Name",
-            "description": "For `person` (the name), `genre` (in the server's metadata language) and `keyword`. Plain text."
-          }
-        },
-        "type": "object",
-        "required": [
-          "kind"
-        ],
-        "title": "Reason"
-      },
-      "framehall__media__decision__Reason": {
-        "properties": {
-          "code": {
-            "$ref": "#/components/schemas/ReasonCode"
-          },
-          "stream_index": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Stream Index"
-          },
-          "message": {
-            "type": "string",
-            "title": "Message"
-          }
-        },
-        "additionalProperties": false,
-        "type": "object",
-        "required": [
-          "code",
-          "message"
-        ],
-        "title": "Reason"
       },
       "framehall__playback__schemas__SubtitleOut": {
         "properties": {
