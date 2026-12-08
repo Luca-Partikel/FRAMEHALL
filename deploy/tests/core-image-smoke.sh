@@ -14,7 +14,8 @@
 #   - deno runs scripts the way yt-dlp starts it, without permissions
 #     (deploy/tests/js-runtime-check.sh),
 #   - the built Studio is in /opt/framehall/studio, root's and only readable
-#     by the container user.
+#     by the container user, and Core serves it from / with its security
+#     headers (deploy/tests/studio-check.sh).
 #
 # Usage: deploy/tests/core-image-smoke.sh
 # Needs: docker with the compose plugin, curl, python3. Leaves nothing
@@ -128,6 +129,9 @@ printf '\n'
 log "GET /api/v1/system/info"
 curl --fail --silent --show-error --max-time 10 "$base/api/v1/system/info"
 printf '\n'
+
+log "GET / and the Studio files (deploy/tests/studio-check.sh)"
+sh "$repo/deploy/tests/studio-check.sh" "$base" || fail "Core does not serve Studio as expected"
 
 log "checking the runtime user and the read-only root filesystem"
 uid=$(compose exec -T core id -u)
