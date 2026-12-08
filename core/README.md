@@ -95,12 +95,13 @@ PostgreSQL advisory lock so concurrent starts do not race.
 | `FRAMEHALL_LOG_LEVEL` | `INFO` | `DEBUG`, `INFO`, `WARNING`, `ERROR` |
 | `FRAMEHALL_LOG_FORMAT` | `json` | `json` or `console` |
 | `FRAMEHALL_TRUSTED_PROXIES` | empty | Comma-separated proxy addresses whose `X-Forwarded-*` headers are trusted |
-| `FRAMEHALL_COOKIE_SECURE` | `auto` | `Secure` flag of session cookies: `auto` (when the request used HTTPS), `always` or `never` |
+| `FRAMEHALL_COOKIE_SECURE` | `always` in production, else `auto` | `Secure` flag of session cookies: `always`, `auto` (when the request used HTTPS) or `never`. In production, `auto` or `never` is the explicit opt-in to browser sessions over plain HTTP and logs a warning at every start |
 
 ## First run
 
-On a fresh database the API logs a one-time setup token and writes it to
-`$FRAMEHALL_CONFIG_DIR/setup-token`. The setup wizard (or
+On a fresh database the API writes a one-time setup token to
+`$FRAMEHALL_CONFIG_DIR/setup-token` (mode 0600) and logs where it is; the
+token itself never appears in the log. The setup wizard (or
 `POST /api/v1/setup`) uses it to create the first SUPERADMIN; the token is
 then deleted. `uv run framehall setup-token` prints a new token while setup is
 still open.

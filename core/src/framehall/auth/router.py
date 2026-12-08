@@ -22,8 +22,10 @@ from framehall.auth.dependencies import (
     CSRF_HEADER,
     REFRESH_COOKIE,
     CurrentPrincipal,
+    check_same_origin,
     clear_auth_cookies,
     client_ip,
+    ensure_cookie_transport,
     get_rate_limiter,
     get_settings,
     request_id,
@@ -90,6 +92,7 @@ def _token_response(
         access_expires_at=issued.session.access_expires_at,
         refresh_token=None if use_cookies else issued.refresh_token,
         refresh_expires_at=issued.session.refresh_expires_at,
+        csrf_token=issued.csrf_token if use_cookies else None,
         user=UserSummary.of(issued.user),
         session=SessionInfo.of(issued.session, current_id=issued.session.id),
     )
@@ -117,6 +120,9 @@ async def post_setup(
     limiter: Limiter,
     settings: AppSettings,
 ) -> TokenResponse:
+    if body.use_cookies:
+        ensure_cookie_transport(request, settings)
+        check_same_origin(request)
     issued = await service.complete_setup(
         db,
         settings,
@@ -147,6 +153,9 @@ async def post_login(
     limiter: Limiter,
     settings: AppSettings,
 ) -> TokenResponse:
+    if body.use_cookies:
+        ensure_cookie_transport(request, settings)
+        check_same_origin(request)
     issued = await service.login(
         db,
         limiter,
@@ -184,6 +193,9 @@ async def post_refresh(
     token = request.cookies.get(REFRESH_COOKIE) if from_cookie else body_token
     if not token:
         raise service.InvalidRefreshTokenError
+    if from_cookie:
+        ensure_cookie_transport(request, settings)
+        check_same_origin(request)
     issued = await service.refresh(
         db,
         limiter,

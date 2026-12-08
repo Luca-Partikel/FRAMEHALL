@@ -10,9 +10,10 @@
   Security; rehash on login when parameters change. PINs are 4–8 digits,
   hashed, rate-limited and locked after repeated failures.
 - **First run:** no default credentials. When no SUPERADMIN exists, Core
-  generates a one-time setup token, writes it to `<config>/setup-token`
-  (mode 0600) and logs it once; creating the first SUPERADMIN requires it and
-  consumes it.
+  generates a one-time setup token and writes it to `<config>/setup-token`
+  (mode 0600). The log names the file, never the token; `framehall
+  setup-token` prints a new one. Creating the first SUPERADMIN requires it
+  and consumes it.
 - **Tokens:** opaque random tokens (256 bit) stored only as SHA-256 hashes.
   Access token TTL 15 minutes; refresh token TTL 30 days, rotated on every
   refresh; reuse of a rotated refresh token revokes the whole session
@@ -22,7 +23,10 @@
   (with a short Redis cache if profiling shows a need).
 - **Transport:** native apps send `Authorization: Bearer`. Studio receives the
   tokens in `HttpOnly; Secure; SameSite=Strict` cookies and sends a CSRF token
-  header on state-changing requests.
+  header on state-changing requests; cross-site cookie requests are rejected.
+  In production cookies are always `Secure` and browser sign-in over plain
+  HTTP fails with `https_required`, unless the administrator explicitly opts
+  in to plain HTTP (ADR-0015).
 - **Roles:** `superadmin`, `admin`, `user`, `child`. Permissions are a fixed
   set mapped from roles and checked by FastAPI dependencies on every endpoint.
   The last active SUPERADMIN cannot be demoted, disabled or deleted.
@@ -31,9 +35,12 @@
   stricter of the account role restrictions and the profile's
   `max_age_rating` (minimum age in years); `child` accounts can only use
   child profiles and cannot change restrictions.
-- **Brute force:** Redis-backed rate limits per client IP and per account on
-  login, refresh, PIN entry and setup; client IP from proxy headers only when
-  the proxy is in `FRAMEHALL_TRUSTED_PROXIES`.
+- **Brute force:** Redis-backed rate limits per client IP on login, refresh,
+  PIN entry and setup, and on failed logins per account and client IP (so an
+  attacker elsewhere cannot lock the owner out); client IP from proxy headers
+  only when the proxy is in `FRAMEHALL_TRUSTED_PROXIES`.
+- **Password policy:** 12–256 characters, 15 for SUPERADMIN and ADMIN; no
+  username or product name in the password.
 
 ## Alternatives considered
 
@@ -46,3 +53,10 @@
 
 One indexed lookup per request. Logout everywhere, device management and
 child restrictions are straightforward and enforced server-side.
+
+## Revisions
+
+- 2026-12-08: after Security's review of the first implementation the setup
+  token is no longer logged, the failed-login counter is keyed by account
+  and client IP, administrators need 15-character passwords, and production
+  defaults to HTTPS-only browser sessions (ADR-0015).

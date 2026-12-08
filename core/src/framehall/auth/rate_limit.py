@@ -48,7 +48,7 @@ class Limit:
 
 # Attempts per client address: every login attempt counts.
 LOGIN_PER_CLIENT = Limit("login-client", attempts=20, window_seconds=15 * 60)
-# Failed logins per account, from any address; a success clears the counter.
+# Failed logins per account and client address; a success clears the counter.
 LOGIN_FAILURES_PER_ACCOUNT = Limit("login-account", attempts=10, window_seconds=15 * 60)
 REFRESH_PER_CLIENT = Limit("refresh-client", attempts=60, window_seconds=60)
 SETUP_PER_CLIENT = Limit("setup-client", attempts=10, window_seconds=15 * 60)

@@ -6,6 +6,7 @@ from http.cookies import SimpleCookie
 
 import httpx
 import pytest
+from fastapi import FastAPI
 
 from framehall.app import create_app
 from tests.auth.conftest import UserFactory, login_body
@@ -182,3 +183,119 @@ async def test_bearer_requests_need_no_csrf_header(
         "/api/v1/auth/me", headers={"Authorization": f"Bearer {body['access_token']}"}
     )
     assert me.status_code == 401
+
+
+def _client_at(
+    app: FastAPI, address: str, base_url: str = "http://framehall.test"
+) -> httpx.AsyncClient:
+    transport = httpx.ASGITransport(app=app, client=(address, 50000))
+    return httpx.AsyncClient(transport=transport, base_url=base_url)
+
+
+async def test_csrf_token_is_also_in_the_body(
+    client: httpx.AsyncClient, create_user: UserFactory
+) -> None:
+    await create_user()
+    response = await _cookie_login(client)
+    assert response.json()["csrf_token"] == _cookie_header(response)["framehall_csrf"]
+    bearer_body = (await client.post("/api/v1/auth/login", json=login_body())).json()
+    assert bearer_body["csrf_token"] is None
+
+
+async def test_production_refuses_cookie_login_over_plain_http(
+    make_settings: SettingsFactory, create_user: UserFactory
+) -> None:
+    await create_user()
+    app = create_app(make_settings(environment="production"))
+    cookie_login = login_body(platform="web", use_cookies=True)
+    async with app.router.lifespan_context(app):
+        async with _client_at(app, "192.0.2.10") as lan:
+            refused = await lan.post("/api/v1/auth/login", json=cookie_login)
+            bearer_ok = await lan.post("/api/v1/auth/login", json=login_body())
+        async with _client_at(app, "192.0.2.10", "https://framehall.test") as tls:
+            https_ok = await tls.post("/api/v1/auth/login", json=cookie_login)
+        async with _client_at(app, "127.0.0.1") as local:
+            loopback_ok = await local.post("/api/v1/auth/login", json=cookie_login)
+    assert refused.status_code == 400
+    assert refused.json()["code"] == "https_required"
+    assert bearer_ok.status_code == 200
+    assert https_ok.status_code == 200
+    assert loopback_ok.status_code == 200
+    # Loopback HTTP still gets Secure cookies: browsers accept them from localhost.
+    assert _set_cookies(loopback_ok)["framehall_access"]["framehall_access"]["secure"] is True
+
+
+async def test_production_can_opt_in_to_plain_http_with_a_warning(
+    make_settings: SettingsFactory,
+    create_user: UserFactory,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    await create_user()
+    app = create_app(make_settings(environment="production", cookie_secure="auto"))
+    async with app.router.lifespan_context(app), _client_at(app, "192.0.2.10") as lan:
+        response = await lan.post(
+            "/api/v1/auth/login", json=login_body(platform="web", use_cookies=True)
+        )
+    assert response.status_code == 200
+    assert not _set_cookies(response)["framehall_access"]["framehall_access"]["secure"]
+    assert "plain_http_cookies_allowed" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(
+    "headers",
+    [
+        {"Origin": "https://evil.example"},
+        {"Origin": "null"},
+        {"Sec-Fetch-Site": "cross-site"},
+    ],
+)
+async def test_cross_site_cookie_writes_are_rejected(
+    client: httpx.AsyncClient, create_user: UserFactory, headers: dict[str, str]
+) -> None:
+    await create_user()
+    cookies = _cookie_header(await _cookie_login(client))
+    client.cookies.clear()
+    request_headers = _send(cookies, "framehall_access", "framehall_csrf")
+    request_headers["X-CSRF-Token"] = cookies["framehall_csrf"]
+    request_headers.update(headers)
+    response = await client.post("/api/v1/auth/logout", headers=request_headers)
+    assert response.status_code == 403
+    assert response.json()["code"] == "csrf_failed"
+    assert response.json()["detail"] == "The request came from another site."
+
+
+@pytest.mark.parametrize(
+    "headers",
+    [{"Origin": "https://evil.example"}, {"Sec-Fetch-Site": "cross-site"}],
+)
+async def test_cross_site_cookie_sign_in_is_rejected(
+    client: httpx.AsyncClient, create_user: UserFactory, headers: dict[str, str]
+) -> None:
+    await create_user()
+    client.cookies.clear()
+    response = await client.post(
+        "/api/v1/auth/login",
+        json=login_body(platform="web", use_cookies=True),
+        headers=headers,
+    )
+    assert response.status_code == 403
+    assert response.json()["code"] == "csrf_failed"
+    assert "set-cookie" not in response.headers
+
+
+async def test_same_origin_cookie_writes_are_accepted(
+    client: httpx.AsyncClient, create_user: UserFactory
+) -> None:
+    await create_user()
+    cookies = _cookie_header(await _cookie_login(client))
+    client.cookies.clear()
+    headers = _send(cookies, "framehall_access", "framehall_csrf")
+    headers.update(
+        {
+            "X-CSRF-Token": cookies["framehall_csrf"],
+            "Origin": "http://framehall.test",
+            "Sec-Fetch-Site": "same-origin",
+        }
+    )
+    response = await client.post("/api/v1/auth/logout", headers=headers)
+    assert response.status_code == 204

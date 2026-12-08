@@ -25,7 +25,7 @@ from framehall.auth.models import (
     RotatedRefreshToken,
     SessionRevocationReason,
 )
-from framehall.auth.passwords import hash_password, verify_password
+from framehall.auth.passwords import check_password_policy, hash_password, verify_password
 from framehall.auth.rate_limit import (
     LOGIN_FAILURES_PER_ACCOUNT,
     LOGIN_PER_CLIENT,
@@ -58,7 +58,7 @@ REFRESH_TOKEN_TTL = timedelta(days=30)
 # theft: the request fails with 409 and the session stays valid.
 REFRESH_REUSE_GRACE = timedelta(seconds=10)
 # last_seen_at is written at most this often per session.
-LAST_SEEN_INTERVAL = timedelta(seconds=60)
+LAST_SEEN_INTERVAL = timedelta(minutes=5)
 # pg_advisory_xact_lock key serialising first-run setup.
 SETUP_LOCK_KEY = 0x46484E53  # "FHNS"
 
@@ -129,8 +129,8 @@ class RefreshTokenRotatedError(AppError):
 
 
 class CsrfError(AppError):
-    def __init__(self) -> None:
-        super().__init__(403, "csrf_failed", "The CSRF token is missing or does not match.")
+    def __init__(self, detail: str = "The CSRF token is missing or does not match.") -> None:
+        super().__init__(403, "csrf_failed", detail)
 
 
 class SetupCompletedError(AppError):
@@ -260,6 +260,7 @@ async def complete_setup(
         raise InvalidSetupTokenError
 
     name = normalize_username(username)
+    check_password_policy(password, username=name, role=UserRole.SUPERADMIN)
     user = User(
         id=uuid7(),
         username=name,
@@ -300,7 +301,10 @@ async def login(
 ) -> IssuedTokens:
     await limiter.hit(LOGIN_PER_CLIENT, client.origin.rate_limit_subject)
     name = normalize_username(username)
-    await limiter.check(LOGIN_FAILURES_PER_ACCOUNT, name)
+    # Failures count per account *and* client address: an attacker elsewhere
+    # cannot lock the owner out by sending wrong passwords.
+    account_subject = f"{name}|{client.origin.rate_limit_subject}"
+    await limiter.check(LOGIN_FAILURES_PER_ACCOUNT, account_subject)
 
     user = await db.scalar(select(User).where(User.username == name))
     verification = await verify_password(user.password_hash if user else None, password)
@@ -314,7 +318,7 @@ async def login(
             details={"username": name, "reason": "invalid_credentials"},
         )
         await db.commit()
-        await limiter.hit(LOGIN_FAILURES_PER_ACCOUNT, name)
+        await limiter.hit(LOGIN_FAILURES_PER_ACCOUNT, account_subject)
         raise InvalidCredentialsError
     if user.is_disabled:
         record_audit_event(
@@ -328,7 +332,7 @@ async def login(
         await db.commit()
         raise AccountDisabledError
 
-    await limiter.reset(LOGIN_FAILURES_PER_ACCOUNT, name)
+    await limiter.reset(LOGIN_FAILURES_PER_ACCOUNT, account_subject)
     if verification.needs_rehash:
         user.password_hash = await hash_password(password)
     user.last_login_at = _now()

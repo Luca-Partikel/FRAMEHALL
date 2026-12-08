@@ -63,7 +63,7 @@ async def test_last_seen_is_updated_on_use(
     body = await login(client)
     await execute(
         db_engine,
-        "UPDATE auth_sessions SET last_seen_at = now() - interval '5 minutes', ip_address = NULL",
+        "UPDATE auth_sessions SET last_seen_at = now() - interval '10 minutes', ip_address = NULL",
     )
     me = await client.get("/api/v1/auth/me", headers=bearer(body["access_token"]))
     assert me.status_code == 200
@@ -272,3 +272,27 @@ async def test_other_users_sessions_are_invisible(
         f"/api/v1/auth/sessions/{uuid.uuid4()}", headers=bearer(anna["access_token"])
     )
     assert missing.status_code == 404
+
+
+async def test_recent_use_does_not_rewrite_last_seen(
+    client: httpx.AsyncClient, create_user: UserFactory, db_engine: AsyncEngine
+) -> None:
+    await create_user()
+    body = await login(client)
+    await execute(db_engine, "UPDATE auth_sessions SET last_seen_at = now() - interval '1 minute'")
+    before = await fetch_value(db_engine, "SELECT last_seen_at FROM auth_sessions")
+    await client.get("/api/v1/auth/me", headers=bearer(body["access_token"]))
+    assert await fetch_value(db_engine, "SELECT last_seen_at FROM auth_sessions") == before
+
+
+async def test_api_responses_are_not_cached(
+    client: httpx.AsyncClient, create_user: UserFactory
+) -> None:
+    await create_user()
+    body = await login(client)
+    me = await client.get("/api/v1/auth/me", headers=bearer(body["access_token"]))
+    denied = await client.get("/api/v1/auth/me")
+    assert me.headers["Cache-Control"] == "no-store"
+    assert denied.headers["Cache-Control"] == "no-store"
+    health = await client.get("/health/live")
+    assert "Cache-Control" not in health.headers

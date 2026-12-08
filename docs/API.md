@@ -78,13 +78,21 @@ are kept in Redis; when Redis is unreachable, the limited endpoints answer
 
 | Endpoint | Limit |
 | --- | --- |
-| `POST /api/v1/auth/login` | 20 attempts per client address per 15 minutes; 10 failed attempts per account per 15 minutes (from any address; a successful login clears it) |
+| `POST /api/v1/auth/login` | 20 attempts per client address per 15 minutes; 10 failed attempts per account and client address per 15 minutes (a successful login from that address clears it) |
 | `POST /api/v1/auth/refresh` | 60 per client address per minute |
 | `POST /api/v1/setup` | 10 per client address per 15 minutes |
 | PIN entry | Planned with WP-B4 |
 
 The client address is the TCP peer, or the forwarded address when the
-request came through a proxy listed in `FRAMEHALL_TRUSTED_PROXIES`.
+request came through a proxy listed in `FRAMEHALL_TRUSTED_PROXIES`. The
+failure counter is kept per account and address so that someone guessing
+passwords from elsewhere cannot lock the owner out of their own account.
+
+### Caching
+
+API responses carry `Cache-Control: no-store` unless an endpoint sets its
+own caching (for example artwork or media segments later), because they
+contain tokens and personal data.
 
 ### Authentication
 
@@ -100,12 +108,24 @@ Implemented in WP-B2 (ADR-0006). Tokens never appear in URLs.
   | `framehall_refresh` | Refresh token | `HttpOnly`, `SameSite=Strict`, `Path=/api/v1/auth`, 30 days |
   | `framehall_csrf` | CSRF token | readable by the page, `SameSite=Strict`, `Path=/`, 30 days |
 
+  The login, setup and refresh responses also return the CSRF token in the
+  `csrf_token` field, so the page does not have to read the cookie.
   Every state-changing request (anything but `GET`, `HEAD`, `OPTIONS`) that
   authenticates with the cookie must send the CSRF token in the
   `X-CSRF-Token` header; otherwise it fails with `403 csrf_failed`. The CSRF
-  token belongs to the session and changes on every refresh. Cookies are
-  marked `Secure` when the request arrived over HTTPS (`FRAMEHALL_COOKIE_SECURE=auto`,
-  the default; `always` and `never` override it).
+  token belongs to the session and changes on every refresh. Such requests,
+  and cookie sign-in and refresh, also fail with `403 csrf_failed` when the
+  browser marks them as cross-site (`Sec-Fetch-Site: cross-site`) or their
+  `Origin` header does not match the scheme, host and port of the request.
+- **HTTPS for browser sessions:** in production (`FRAMEHALL_ENVIRONMENT=production`)
+  cookies are always marked `Secure`, and cookie sign-in, setup and refresh
+  over plain HTTP fail with `400 https_required` (ADR-0015). Clients on the
+  loopback address are exempt, because browsers accept `Secure` cookies from
+  `http://localhost`. An administrator who must serve browsers over plain
+  HTTP opts in with `FRAMEHALL_COOKIE_SECURE=auto` (`Secure` only when the
+  request used HTTPS) or `never`; the server then logs the warning
+  `plain_http_cookies_allowed` at every start. Outside production the default
+  is `auto`. Bearer clients are not affected.
 - Tokens are opaque random strings with a kind prefix (`fha_` access,
   `fhr_` refresh, `fhc_` CSRF, `fhs_` setup). The server stores only their
   SHA-256 hashes. Access tokens live 15 minutes, refresh tokens 30 days.
@@ -178,9 +198,9 @@ server before signing in.
 ### First-run setup
 
 While no SUPERADMIN account exists, the server keeps a one-time setup token
-in `<FRAMEHALL_CONFIG_DIR>/setup-token` (file mode 0600) and logs it once
-when it is created. `framehall setup-token` issues a new one. There are no
-default credentials.
+in `<FRAMEHALL_CONFIG_DIR>/setup-token` (file mode 0600). The log names the
+file but never contains the token. `framehall setup-token` prints a new one.
+There are no default credentials.
 
 #### `GET /api/v1/setup`
 
@@ -193,15 +213,24 @@ token, and signs the new account in. Body:
 
 | Field | Notes |
 | --- | --- |
-| `setup_token` | From the setup-token file or the server log |
+| `setup_token` | From the setup-token file or `framehall setup-token` |
 | `username` | 3–32 characters: letters, digits, `.`, `_`, `-`; stored in lowercase |
-| `password` | 12–256 characters |
+| `password` | 15–256 characters (administrator policy, see below) |
 | `display_name` | Optional name of the first profile (defaults to the username) |
 | `device_name`, `platform`, `client_version`, `use_cookies` | As for login |
 
-`201` with the login response. Errors: `403 invalid_setup_token`,
-`409 setup_completed` (also for a second attempt with the same token),
-`422 validation_error`, `429 rate_limited`.
+`201` with the login response. Errors: `400 https_required`,
+`403 invalid_setup_token`, `409 setup_completed` (also for a second attempt
+with the same token), `422 validation_error`, `422 weak_password`,
+`429 rate_limited`.
+
+#### Password policy
+
+Passwords have 12 to 256 characters; SUPERADMIN and ADMIN accounts need at
+least 15. A password must not contain the username or the word
+"framehall" (case-insensitive). Passwords are compared after Unicode NFKC
+normalisation. Violations fail with `422 weak_password`; the `detail` says
+which rule failed.
 
 ### Authentication
 
@@ -220,6 +249,7 @@ characters, shown in the session list), `platform` (`web`, `ios`, `ipados`,
   "access_expires_at": "2026-12-08T09:45:00Z",
   "refresh_token": "fhr_...",
   "refresh_expires_at": "2027-01-07T09:30:00Z",
+  "csrf_token": null,
   "user": { "id": "...", "username": "anna", "role": "user" },
   "session": {
     "id": "...", "device_name": "iPhone", "platform": "ios", "client_version": "1.0",
@@ -229,18 +259,20 @@ characters, shown in the session list), `platform` (`web`, `ios`, `ipados`,
 }
 ```
 
-With `use_cookies` the two token fields are `null` and the cookies carry the
-tokens. Errors: `401 invalid_credentials` (same answer for an unknown user
-and a wrong password), `403 account_disabled` (only after a correct
-password), `429 rate_limited`, `503 rate_limiter_unavailable`.
+With `use_cookies` the two token fields are `null`, the cookies carry the
+tokens and `csrf_token` holds the CSRF token. Errors: `400 https_required`,
+`401 invalid_credentials` (same answer for an unknown user and a wrong
+password), `403 account_disabled` (only after a correct password),
+`403 csrf_failed` (cross-site cookie sign-in), `429 rate_limited`,
+`503 rate_limiter_unavailable`.
 
 #### `POST /api/v1/auth/refresh`
 
 Body `{"refresh_token": "fhr_..."}`, or no body when the refresh token is in
 the cookie (then the `X-CSRF-Token` header is required). Returns the same
-shape as login. Errors: `401 invalid_refresh_token`,
-`401 refresh_token_reused` (session signed out), `409 refresh_token_rotated`,
-`403 csrf_failed`, `429 rate_limited`.
+shape as login. Errors: `400 https_required` (cookie refresh only),
+`401 invalid_refresh_token`, `401 refresh_token_reused` (session signed out),
+`409 refresh_token_rotated`, `403 csrf_failed`, `429 rate_limited`.
 
 #### `POST /api/v1/auth/logout` (authenticated)
 
@@ -266,6 +298,7 @@ other users' sessions is part of WP-B3.
 
 | Status | `code` | Meaning |
 | --- | --- | --- |
+| 400 | `https_required` | Browser (cookie) sign-in, setup or refresh over plain HTTP on a server that requires HTTPS |
 | 401 | `not_authenticated` | No access token sent |
 | 401 | `invalid_token` | Unknown token, session signed out or account disabled |
 | 401 | `token_expired` | Access token expired: refresh |
@@ -273,10 +306,11 @@ other users' sessions is part of WP-B3.
 | 401 | `invalid_refresh_token` | Unknown, expired or signed-out refresh token |
 | 401 | `refresh_token_reused` | An exchanged refresh token was used again; the session is signed out |
 | 403 | `account_disabled` | Correct password, but the account is disabled |
-| 403 | `csrf_failed` | Cookie request without the matching `X-CSRF-Token` header |
+| 403 | `csrf_failed` | Cookie request without the matching `X-CSRF-Token` header, or a cross-site cookie request |
 | 403 | `invalid_setup_token` | Setup token missing or wrong |
 | 409 | `refresh_token_rotated` | Refresh raced with another request; retry with the newest token |
 | 409 | `setup_completed` | The server is already set up |
+| 422 | `weak_password` | The password breaks the password policy |
 | 429 | `rate_limited` | See rate limits |
 | 503 | `rate_limiter_unavailable` | Redis unreachable |
 

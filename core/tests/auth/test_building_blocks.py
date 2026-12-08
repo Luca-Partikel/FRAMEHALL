@@ -10,7 +10,13 @@ from redis.asyncio import Redis
 
 from framehall.api.errors import AppError
 from framehall.api.pagination import decode_cursor, encode_cursor
-from framehall.auth.passwords import hash_secret, verify_password, verify_secret
+from framehall.auth.passwords import (
+    WeakPasswordError,
+    check_password_policy,
+    hash_secret,
+    verify_password,
+    verify_secret,
+)
 from framehall.auth.rate_limit import (
     Limit,
     RateLimitedError,
@@ -18,6 +24,7 @@ from framehall.auth.rate_limit import (
     RateLimiterUnavailableError,
 )
 from framehall.auth.tokens import ACCESS_TOKEN_PREFIX, hash_token, new_token, tokens_equal
+from framehall.users.models import UserRole
 
 
 def test_password_hash_round_trip() -> None:
@@ -104,3 +111,28 @@ async def test_rate_limiter_reports_an_unreachable_redis() -> None:
             await limiter.check(Limit("unit-test", 1, 60), "alice")
     finally:
         await redis.aclose()
+
+
+def test_passwords_are_compared_after_unicode_normalisation() -> None:
+    composed = "Café au lait, bitte!"
+    decomposed = "Café au lait, bitte!"
+    assert verify_secret(hash_secret(composed), decomposed).valid
+
+
+@pytest.mark.parametrize(
+    ("password", "role", "allowed"),
+    [
+        ("twelve chars", UserRole.USER, True),
+        ("eleven char", UserRole.USER, False),
+        ("twelve chars", UserRole.ADMIN, False),
+        ("fifteen chars!!", UserRole.SUPERADMIN, True),
+        ("my name is anna, ok", UserRole.USER, False),
+        ("i like FrameHall a lot", UserRole.CHILD, False),
+    ],
+)
+def test_password_policy(password: str, role: UserRole, allowed: bool) -> None:
+    if allowed:
+        check_password_policy(password, username="anna", role=role)
+    else:
+        with pytest.raises(WeakPasswordError):
+            check_password_policy(password, username="anna", role=role)

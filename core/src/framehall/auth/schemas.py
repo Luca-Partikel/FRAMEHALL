@@ -149,6 +149,12 @@ class TokenResponse(BaseModel):
     access_expires_at: datetime
     refresh_token: str | None
     refresh_expires_at: datetime
+    csrf_token: str | None = Field(
+        description=(
+            "Cookie sessions only: the value for the X-CSRF-Token header (also in the "
+            "framehall_csrf cookie). Changes on every refresh."
+        )
+    )
     user: UserSummary
     session: SessionInfo
 
