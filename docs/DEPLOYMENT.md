@@ -189,7 +189,8 @@ hand with an image built from source (see [Manual setup](#manual-setup)).
 | `core` | Core image (`FRAMEHALL_IMAGE`) | uid 10001 | `framehall serve`; media mounted read-only |
 | `worker` | Core image | uid 10001 | `framehall worker` on the `default` (2 at a time) and `media` (1) queues, for example library scans with FFprobe; media mounted read-only; its health check only says the process is up, because it serves no HTTP |
 | `transcoder` | Core image | uid 10001 | `framehall worker` on the `transcode` queue (16 at a time): every playing HLS session holds one long job there, copy runs and transcodes alike; Core's session limits allow at most 12 live runs (2 CPU transcodes, 10 copy runs), and the rest leaves room for runs still stopping after a seek and for the stream sweep; FFmpeg writes the segments into `transcode/`; media mounted read-only; at most 1024 processes (threads count) and 8 GiB of memory without swap (`FRAMEHALL_TRANSCODER_MEMORY_LIMIT`; the installer sets half the server's memory, from 2 to 8 GiB); the only service that will get GPU devices; health check as for `worker` |
-| `downloader` | Core image | uid 10001 | `framehall worker` on the `sources` queue (4 at a time): Source Manager downloads and film-list refreshes with yt-dlp and deno; with internet access through its own network; mounts `downloads/`, `sources/` and, read-write, the import root `media/Downloads`, no other media; at most 512 processes and 2 GiB of memory without swap (`FRAMEHALL_DOWNLOADER_MEMORY_LIMIT`); only the settings every process needs (database, Valkey, folders, name, log level) plus the media and import roots; health check as for `worker` |
+| `downloader` | Core image | uid 10001 | `framehall worker` on the `sources` queue (4 at a time): Source Manager downloads and film-list refreshes with yt-dlp and deno; only on internal networks, it reaches the internet through `gateway` alone; mounts `downloads/`, `sources/` and, read-write, the import root `media/Downloads`, no other media; at most 512 processes and 2 GiB of memory without swap (`FRAMEHALL_DOWNLOADER_MEMORY_LIMIT`); only the settings every process needs (database, Valkey, folders, name, log level) plus the media and import roots; health check as for `worker` |
+| `gateway` | Core image | uid 10001 | The egress gateway (`python -m framehall.sources.gateway`), the downloader's only way out: resolves every name itself and connects only to public addresses on ports 80 and 443; serves only the downloader's network; no folders, secrets, database or Valkey; at most 64 processes and 128 MiB of memory without swap; health check `--check` (`/healthz` over loopback) |
 | `metadata` | Core image | uid 10001 | `framehall worker` on the `metadata` queue (1 at a time): asks TMDB and TVmaze for titles, people and artwork of movies and shows and stores the images in `metadata/`, which Core serves; mounts only `metadata/`, no media; the TMDB key as a secret; on its own networks, see below; at most 128 processes and 512 MiB of memory without swap (`FRAMEHALL_METADATA_MEMORY_LIMIT`); health check as for `worker` |
 | `caddy` | `caddy:2`, pinned by digest | uid 10002 | Only in the managed HTTPS mode |
 
@@ -234,10 +235,25 @@ files of 10 MB per container; services restart `unless-stopped`.
 
 PostgreSQL, Valkey, the worker and the transcoder are only on the `backend`
 network, which is `internal` (no published ports, no route out). Core is on
-`backend` and `frontend`; Caddy only on `frontend`. The downloader is on
-`backend` and on its own `egress` network, which reaches the internet and
-which no other service joins. It gets no proxy settings: the Source Manager
-sends yt-dlp's traffic through its own checks and ignores proxy variables.
+`backend` and `frontend`; Caddy only on `frontend`.
+
+The downloader runs parsers on content from the internet (yt-dlp, deno,
+FFmpeg), so it gets no route out of its own: it is on `backend` and on the
+`internal` network `downloader-gateway`, which only the egress gateway joins
+besides it. The gateway is also on `egress`, the one network with a route to
+the internet, and alone there. Every connection of a download goes to
+`FRAMEHALL_SOURCES_EGRESS_GATEWAY` (`gateway:3128`) after the Source
+Manager's own checks; the gateway resolves the name and connects only to
+public addresses on ports 80 and 443. It refuses loopback, private,
+link-local (such as `169.254.169.254`), shared and reserved addresses, its
+own networks and the host's bridge addresses, and answers only clients from
+`downloader-gateway`. That network has a fixed subnet,
+`FRAMEHALL_GATEWAY_SUBNET` (default `10.217.38.0/28`), which is also the
+gateway's client list. If your network already uses those addresses, set
+another free private `/28` in `.env` before the first start (the subnet of
+an existing network changes only after `docker compose down`). Downloads
+cannot reach addresses on your local network. The downloader gets no proxy
+settings: the Source Manager ignores proxy variables.
 
 The metadata worker also talks to the internet, so it shares no network with
 the downloader, Core or the other workers and cannot reach them: it reaches
@@ -485,9 +501,9 @@ checks:
   the transcoder are not published; Valkey refuses commands without its
   password; the worker starts on the `default` and `media` queues and the
   transcoder on `transcode`, both only on the `backend` network, running
-  FFprobe and FFmpeg; the downloader starts on `sources`, is on `backend`
-  and the non-internal `egress` network, which no other service joins,
-  writes `downloads/` and `sources/`, sees only `Downloads/` of the media
+  FFprobe and FFmpeg; the downloader starts on `sources`, is only on
+  `backend` and `downloader-gateway` (internal), writes `downloads/` and
+  `sources/`, sees only `Downloads/` of the media
   folder, is limited to 512 processes and 2 GiB of memory without swap, has
   the media and import roots but no proxy or cookie settings; a file the
   downloader writes into the import root reads back in Core, which cannot
@@ -496,6 +512,18 @@ checks:
   back in Core, which cannot write there; Core, the worker and the
   transcoder read the same file in the media folder at
   `/srv/framehall/media` and cannot write there;
+- the egress gateway (Security DL-2): it is the only container on `egress`
+  (not internal); `downloader-gateway` is internal, holds only the downloader
+  and the gateway and has exactly the subnet the gateway serves; the gateway
+  runs hardened as uid 10001, unpublished, without mounts, secrets or
+  settings other than its own, with at most 64 processes and 128 MiB without
+  swap, and is healthy; the downloader has no default route (the gateway
+  has one), a direct connection fails with "network unreachable", public
+  names do not resolve and the gateway's name does; Core and the metadata
+  worker cannot connect to the gateway; through the gateway, the host's
+  bridge addresses, Core's addresses and `169.254.169.254` are refused with
+  `address_not_allowed` and ports other than 80 and 443 with
+  `port_not_allowed`, while a public address on port 443 is let through;
 - a row written before `docker compose down` is still there after the next
   `up`;
 - managed HTTPS mode: Core is not published; Caddy runs hardened as uid

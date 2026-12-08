@@ -26,9 +26,11 @@
 #
 # Every container runs as a non-root user with a read-only root filesystem,
 # no capabilities and no-new-privileges. The Docker socket is never mounted.
-# PostgreSQL and Valkey are reachable only on internal networks. Of the
-# workers, only the downloader and the metadata worker can reach the internet,
-# each through its own network, and they share none.
+# PostgreSQL and Valkey are reachable only on internal networks. Two
+# services reach the internet, each through its own network, and they share
+# none: the metadata worker, and the egress gateway, which is the downloader's
+# only way out (public addresses, ports 80 and 443). The downloader itself is
+# only on internal networks.
 
 name: framehall
 
@@ -264,10 +266,10 @@ services:
   downloader:
     <<: *core
     # The sources queue (Source Manager): downloads and film-list refreshes,
-    # with yt-dlp and deno from the image. It reaches the internet through
-    # its own egress network, and it is the only one that mounts downloads/,
-    # sources/ and, read-write, the import root media/Downloads. No other
-    # media.
+    # with yt-dlp and deno from the image. It reaches the internet only
+    # through the egress gateway, and it is the only one that mounts
+    # downloads/, sources/ and, read-write, the import root media/Downloads.
+    # No other media.
     command: ["worker"]
     environment:
       # What every process needs, the media roots and the import root, which
@@ -282,6 +284,9 @@ services:
       FRAMEHALL_MEDIA_ROOTS: /srv/framehall/media
       FRAMEHALL_SOURCES_IMPORT_ROOTS: /srv/framehall/media/Downloads
       FRAMEHALL_WORKER_QUEUES: sources=4
+      # Every connection of a download goes through the egress gateway
+      # (Security DL-2): the downloader has no route out of its own.
+      FRAMEHALL_SOURCES_EGRESS_GATEWAY: gateway:3128
     # Only its own credentials: not the database owner's URL or Valkey's
     # default user.
     secrets: [downloader_database_url, downloader_redis_url]
@@ -302,6 +307,8 @@ services:
         condition: service_healthy
       valkey:
         condition: service_healthy
+      gateway:
+        condition: service_healthy
     healthcheck: *worker-healthcheck
     # An interrupted download goes back to the queue and resumes later.
     stop_grace_period: 45s
@@ -310,8 +317,42 @@ services:
     pids_limit: 512
     mem_limit: ${FRAMEHALL_DOWNLOADER_MEMORY_LIMIT:-2g}
     memswap_limit: ${FRAMEHALL_DOWNLOADER_MEMORY_LIMIT:-2g}
-    networks: [backend, egress]
+    # Internal networks only: PostgreSQL and Valkey, and the egress gateway.
+    networks: [backend, downloader-gateway]
     restart: unless-stopped
+
+  gateway:
+    <<: *hardening
+    image: ${FRAMEHALL_IMAGE:?set FRAMEHALL_IMAGE in .env}
+    # The egress gateway, the downloader's only way out (Security DL-2). It
+    # resolves every name itself and connects only to public addresses on
+    # ports 80 and 443; private, loopback, link-local and its own networks
+    # are refused, and only the downloader's network may use it. No
+    # database, Valkey, secrets or folders: Python from the Core image only.
+    entrypoint: ["python", "-m", "framehall.sources.gateway"]
+    init: true
+    tmpfs: [/tmp]
+    environment:
+      FRAMEHALL_GATEWAY_LISTEN: 0.0.0.0:3128
+      # Exactly the downloader-gateway network below.
+      FRAMEHALL_GATEWAY_CLIENTS: ${FRAMEHALL_GATEWAY_SUBNET:-10.217.38.0/28}
+      FRAMEHALL_LOG_LEVEL: ${FRAMEHALL_LOG_LEVEL:-INFO}
+    healthcheck:
+      # Asks the gateway for /healthz over loopback.
+      test: ["CMD", "python", "-m", "framehall.sources.gateway", "--check"]
+      interval: 30s
+      timeout: 5s
+      start_period: 10s
+      start_interval: 2s
+      retries: 3
+    # About 55 MB while idle; connections are bytes passed through.
+    pids_limit: 64
+    mem_limit: 128m
+    memswap_limit: 128m
+    # Alone on egress, so the only way to it is the downloader's network.
+    networks: [downloader-gateway, egress]
+    restart: unless-stopped
+    logging: *logging
 
   metadata:
     <<: *core
@@ -350,8 +391,17 @@ networks:
     # No published ports and no route to the outside.
     internal: true
   frontend: {}
-  # Internet access for the downloader only.
+  # Internet access for the egress gateway only.
   egress: {}
+  # The downloader and the egress gateway, without a route out. The subnet is
+  # fixed because the gateway serves exactly this network; set
+  # FRAMEHALL_GATEWAY_SUBNET in .env if it is in use where FRAMEHALL runs.
+  downloader-gateway:
+    internal: true
+    enable_ipv6: false
+    ipam:
+      config:
+        - subnet: ${FRAMEHALL_GATEWAY_SUBNET:-10.217.38.0/28}
   # PostgreSQL and Valkey for the metadata worker, without Core or the other
   # workers on it.
   metadata-backend:
