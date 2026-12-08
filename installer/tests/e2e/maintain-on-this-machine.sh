@@ -174,7 +174,9 @@ grep -q '^No problems found\.$' "$work/diagnose.out" || fail "diagnose after rep
 [ "$(stat -c %a "$work/report.txt")" = 600 ] || fail "the report is not mode 600"
 secrets=$data_root/config/secrets
 for secret in "$(cat "$secrets/postgres_password")" \
-    "$(sed -n 's/^requirepass //p' "$secrets/valkey.conf")"; do
+    "$(sed -n 's/^requirepass //p' "$secrets/valkey.conf")" \
+    "$(cat "$secrets/downloader_db_password")" \
+    "$(sed -n 's|^redis://downloader:\(.*\)@valkey:6379/0$|\1|p' "$secrets/downloader_redis_url")"; do
     [ -n "$secret" ] || fail "a secret is empty"
     if grep -qF "$secret" "$work/report.txt"; then fail "the report holds a password"; fi
 done

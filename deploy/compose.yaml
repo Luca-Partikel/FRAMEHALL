@@ -122,8 +122,9 @@ services:
     # losing Valkey data loses no durable state). The password is in the
     # config file, not on the command line.
     user: "999:999"
-    command: ["valkey-server", "/run/secrets/valkey_conf"]
-    secrets: [valkey_conf]
+    # valkey_users adds the downloader's own user (Security DL-1).
+    command: ["valkey-server", "/run/secrets/valkey_conf", "--include", "/run/secrets/valkey_users"]
+    secrets: [valkey_conf, valkey_users]
     tmpfs: [/data]
     healthcheck:
       test:
@@ -144,7 +145,12 @@ services:
     <<: *core
     command: ["migrate"]
     # One-shot: applies the migrations (under a PostgreSQL advisory lock),
-    # then exits. Core starts only after it succeeded.
+    # then exits. Core starts only after it succeeded. It also gives the
+    # downloader's database role framehall_downloader its password.
+    environment:
+      <<: *core-environment
+      FRAMEHALL_DOWNLOADER_DB_PASSWORD_FILE: /run/secrets/downloader_db_password
+    secrets: [database_url, redis_url, downloader_db_password]
     restart: "no"
     depends_on:
       postgres:
@@ -256,9 +262,17 @@ services:
       # it checks against them (Security IR-1, IR-2); no proxy or cookie
       # settings (DL-4).
       <<: *base-environment
+      # Its own database role and Valkey user (Security DL-1), not the
+      # owner's: it can use only the job tables, its libraries and the job
+      # wake-up channel.
+      FRAMEHALL_DATABASE_URL_FILE: /run/secrets/downloader_database_url
+      FRAMEHALL_REDIS_URL_FILE: /run/secrets/downloader_redis_url
       FRAMEHALL_MEDIA_ROOTS: /srv/framehall/media
       FRAMEHALL_SOURCES_IMPORT_ROOTS: /srv/framehall/media/Downloads
       FRAMEHALL_WORKER_QUEUES: sources=4
+    # Only its own credentials: not the database owner's URL or Valkey's
+    # default user.
+    secrets: [downloader_database_url, downloader_redis_url]
     volumes:
       # One volume: a download is staged and hard-linked inside it, and its
       # free space is what the download manager checks.
@@ -304,3 +318,11 @@ secrets:
     file: ${FRAMEHALL_DATA_ROOT}/config/secrets/redis_url
   valkey_conf:
     file: ${FRAMEHALL_DATA_ROOT}/config/secrets/valkey.conf
+  valkey_users:
+    file: ${FRAMEHALL_DATA_ROOT}/config/secrets/valkey_users.conf
+  downloader_db_password:
+    file: ${FRAMEHALL_DATA_ROOT}/config/secrets/downloader_db_password
+  downloader_database_url:
+    file: ${FRAMEHALL_DATA_ROOT}/config/secrets/downloader_database_url
+  downloader_redis_url:
+    file: ${FRAMEHALL_DATA_ROOT}/config/secrets/downloader_redis_url

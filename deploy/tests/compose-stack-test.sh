@@ -87,6 +87,12 @@ trap 'exit 130' INT TERM
 log "preparing the data root"
 $sudo "$repo/deploy/scripts/init-data-root.sh" "$root"
 secrets_before=$($sudo sh -c "cd '$root/config/secrets' && sha256sum *")
+# The downloader's own credentials: readable only by the service that uses them.
+for secret in valkey_users.conf:999 downloader_db_password:10001 \
+    downloader_database_url:10001 downloader_redis_url:10001; do
+    [ "$($sudo stat -c '%u %a' "$root/config/secrets/${secret%%:*}")" = "${secret#*:} 400" ] \
+        || fail "config/secrets/${secret%%:*} is not owned by ${secret#*:} with mode 0400"
+done
 
 # Install the project the way the installer does: compose files and Caddyfile
 # into config/compose, settings into .env.
@@ -310,6 +316,83 @@ case $reply in
     *NOAUTH*) printf 'valkey without password: %s\n' "$reply" ;;
     *) fail "Valkey answered without authentication: $reply" ;;
 esac
+
+log "checking the downloader's own database role and Valkey user (Security DL-1)"
+mounted=$(compose exec -T downloader ls /run/secrets | tr '\n' ' ')
+[ "$mounted" = "downloader_database_url downloader_redis_url " ] \
+    || fail "the downloader has other secrets: $mounted"
+compose logs migrate | grep -q '"event": "database_role_login_set"' \
+    || fail "migrate did not give the downloader's database role its password"
+# shellcheck disable=SC2016 # Python, not shell
+roles=$(compose exec -T downloader /opt/framehall/venv/bin/python -c '
+import asyncio, pathlib, asyncpg
+url = pathlib.Path("/run/secrets/downloader_database_url").read_text().strip()
+async def main():
+    conn = await asyncpg.connect(url.replace("postgresql+asyncpg://", "postgresql://", 1))
+    print(await conn.fetchval("SELECT current_user"), end=" ")
+    print("jobs:" + str(await conn.fetchval("SELECT count(*) FROM jobs") >= 0), end=" ")
+    for table in ("users", "auth_sessions", "profiles", "playback_sessions"):
+        try:
+            await conn.fetchval("SELECT count(*) FROM " + table)
+            print(table + ":readable", end=" ")
+        except asyncpg.InsufficientPrivilegeError:
+            print(table + ":denied", end=" ")
+    await conn.close()
+asyncio.run(main())
+')
+printf 'downloader database role: %s\n' "$roles"
+[ "$roles" = "framehall_downloader jobs:True users:denied auth_sessions:denied profiles:denied playback_sessions:denied " ] \
+    || fail "the downloader's database role is not limited as expected"
+# The worker connected and subscribed without hitting a refusal; then what the
+# user may not do. Passwords go through the environment, never the command line.
+owner_password=$($sudo sed -n 's/^requirepass //p' "$root/config/secrets/valkey.conf")
+downloader_password=$($sudo sed -n 's|^redis://downloader:\(.*\)@valkey:6379/0$|\1|p' \
+    "$root/config/secrets/downloader_redis_url")
+[ -n "$downloader_password" ] || fail "downloader_redis_url has an unexpected form"
+as_owner() { compose exec -T -e REDISCLI_AUTH="$owner_password" valkey valkey-cli "$@"; }
+as_downloader() {
+    compose exec -T -e REDISCLI_AUTH="$downloader_password" valkey valkey-cli --user downloader "$@"
+}
+# as_downloader_for SECONDS COMMAND...: for a command that waits.
+as_downloader_for() {
+    seconds=$1
+    shift
+    compose exec -T -e REDISCLI_AUTH="$downloader_password" valkey \
+        timeout "$seconds" valkey-cli --user downloader "$@"
+}
+denied=$(as_owner ACL LOG | grep -c downloader || true)
+[ "$denied" = 0 ] || { as_owner ACL LOG; fail "Valkey refused something the downloader's worker did"; }
+[ "$(as_downloader PING)" = PONG ] || fail "the downloader's Valkey user cannot connect"
+reply=$(as_downloader PUBLISH framehall:jobs:wake stack-test 2>&1)
+case $reply in
+    [0-9]*) printf 'downloader %-40s %s\n' "PUBLISH framehall:jobs:wake:" "$reply" ;;
+    *) fail "the downloader may not wake the workers: $reply" ;;
+esac
+# A subscription waits for messages: give it two seconds.
+reply=$(as_downloader_for 2 SUBSCRIBE framehall:jobs:wake 2>&1 || true)
+case $reply in
+    *subscribe*framehall:jobs:wake*) printf 'downloader %-40s %s\n' "SUBSCRIBE framehall:jobs:wake:" ok ;;
+    *) fail "the downloader may not subscribe to the wake-up channel: $reply" ;;
+esac
+# Not the event bus: its messages name their audience (Security DR-5).
+reply=$(as_downloader_for 2 SUBSCRIBE framehall:events:0 2>&1 || true)
+case $reply in
+    *NOPERM*) printf 'downloader %-40s %s\n' "SUBSCRIBE framehall:events:0:" NOPERM ;;
+    *) fail "the downloader may read the event bus: $reply" ;;
+esac
+set -f # "KEYS *" is a command, not a file pattern
+for refused in "PUBLISH framehall:events:0 x" "PUBLISH framehall:other x" "SET stack-test x" \
+    "GET stack-test" "KEYS *" \
+    "CONFIG GET requirepass" "FLUSHALL" "ACL LIST"; do
+    # shellcheck disable=SC2086 # the command's words
+    reply=$(as_downloader $refused 2>&1 || true)
+    case $reply in
+        NOPERM*) printf 'downloader %-40s %s\n' "$refused:" "${reply%% to *}" ;;
+        *) fail "the downloader's Valkey user may $refused: $reply" ;;
+    esac
+done
+set +f
+unset owner_password downloader_password
 
 # --- 2. persistence --------------------------------------------------------------
 log "writing a marker row, then down and up again"

@@ -56,6 +56,10 @@ SECRET_OWNERS = {
     "config/secrets/database_url": 10001,
     "config/secrets/valkey.conf": 999,
     "config/secrets/redis_url": 10001,
+    "config/secrets/valkey_users.conf": 999,
+    "config/secrets/downloader_db_password": 10001,
+    "config/secrets/downloader_database_url": 10001,
+    "config/secrets/downloader_redis_url": 10001,
 }
 
 

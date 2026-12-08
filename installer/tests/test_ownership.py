@@ -67,6 +67,10 @@ def tree(changes: dict[str, Entry] | None = None) -> FakeTree:
         "/srv/framehall/config/secrets/database_url": Entry(FILE | 0o400, 10001, 10001),
         "/srv/framehall/config/secrets/valkey.conf": Entry(FILE | 0o400, 999, 999),
         "/srv/framehall/config/secrets/redis_url": Entry(FILE | 0o400, 10001, 10001),
+        "/srv/framehall/config/secrets/valkey_users.conf": Entry(FILE | 0o400, 999, 999),
+        "/srv/framehall/config/secrets/downloader_db_password": Entry(FILE | 0o400, 10001, 10001),
+        "/srv/framehall/config/secrets/downloader_database_url": Entry(FILE | 0o400, 10001, 10001),
+        "/srv/framehall/config/secrets/downloader_redis_url": Entry(FILE | 0o400, 10001, 10001),
     }
     entries.update(changes or {})
     return FakeTree(entries)
@@ -173,6 +177,23 @@ def test_secret_files_must_belong_to_root_or_their_service() -> None:
     ) == [
         (f"{SECRETS}/postgres_password", "belongs to uid 1000"),
         (f"{SECRETS}/valkey.conf", "is not a regular file"),
+    ]
+
+
+def test_the_downloaders_secrets_belong_to_root_or_their_service() -> None:
+    assert problems(
+        tree(
+            {
+                f"{SECRETS}/valkey_users.conf": Entry(FILE | 0o400, 10001, 10001),
+                f"{SECRETS}/downloader_redis_url": Entry(FILE | 0o400, 999, 999),
+                f"{SECRETS}/downloader_database_url": Entry(LINK | 0o777),
+                f"{SECRETS}/downloader_db_password": Entry(FILE | 0o400),
+            }
+        )
+    ) == [
+        (f"{SECRETS}/valkey_users.conf", "belongs to uid 10001"),
+        (f"{SECRETS}/downloader_database_url", "is not a regular file"),
+        (f"{SECRETS}/downloader_redis_url", "belongs to uid 999"),
     ]
 
 
