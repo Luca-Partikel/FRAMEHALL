@@ -28,7 +28,7 @@ struct ItemDetailView: View {
 
     /// The status bar and the navigation bar over the picture: the title starts below them
     /// and counts as under the bar once it scrolls up into them.
-    private static let barClearance: CGFloat = 120
+    nonisolated private static let barClearance: CGFloat = 120
 
     var body: some View {
         GeometryReader { proxy in
