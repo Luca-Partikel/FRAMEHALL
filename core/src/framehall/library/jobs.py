@@ -25,6 +25,9 @@ class ScanResult(BaseModel):
     failed: int = 0
     skipped: int = 0
     unavailable_roots: int = 0
+    # Images next to the files (framehall.library.local_artwork).
+    artwork_stored: int = 0
+    artwork_removed: int = 0
 
 
 # One scan per library at a time (idempotency key ``library:<id>``). The media

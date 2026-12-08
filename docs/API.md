@@ -677,7 +677,28 @@ one, never lower it (an episode's own `.nfo` may rate it above its show), and it
 can write into a share can write an `.nfo`. Only an administrator's edit
 (`PATCH /items/{id}`) sets `metadata_state` to `manual`, after which scans
 leave the item's metadata alone. The job result counts `files`, `added`, `updated`,
-`removed`, `failed` (analysis), `skipped` and `unavailable_roots`.
+`removed`, `failed` (analysis), `skipped`, `unavailable_roots`, and
+`artwork_stored` / `artwork_removed` (images next to the files, below).
+
+**Images next to the files.** Every scan also takes artwork from image files
+in the media folders, without a provider or key, and serves it like provider
+artwork (`GET /items/{id}/artwork/{kind}`):
+
+| Item | Folder-wide names (only in a folder of that one item) | Names with the file's own name |
+| --- | --- | --- |
+| Movie, video | `poster`, `folder`, `cover`; `fanart`, `backdrop`, `background`; `clearlogo`, `logo`; `landscape`, `thumb` | `<file>-poster` or `<file>`; `<file>-fanart`, `<file>-backdrop`; `<file>-clearlogo`, `<file>-logo`; `<file>-landscape`, `<file>-thumb` |
+| Show | the same four kinds in the show's folder | |
+| Season | `poster`, `folder`, `cover` in the season's folder; `season01-poster` (`season-specials-poster`) in the show's folder | |
+| Episode | | `<file>-thumb` or `<file>` (still, `thumb`) |
+| Album | `cover`, `folder`, `front`, `album`, `poster` (also above `CD1`/`Disc 1` folders) | |
+
+Names are matched without case, as `.jpg`, `.jpeg`, `.png` or `.webp` (in
+that order); the order in each cell is the preference. Only JPEG, PNG and
+WebP by their first bytes, at most 20 MiB, regular files inside the media
+folders. An image next to the files wins over a provider's image of the same
+kind. When it goes away, a matched movie or show gets the provider's images
+again (the scan queues `library.metadata` for it). An unchanged file (same
+path, size and time) is not copied again.
 
 ### Items (WP-B10)
 
@@ -795,7 +816,8 @@ days.
   provider's text unless the `.nfo` is locked.
 - A result found while someone picked a match for the same item is dropped.
 - Images are downloaded and served by Core; clients never contact a
-  provider. Every URL carries `v`, which changes with the image: cache by
+  provider. An image next to the media files (see "Scanning") wins over the
+  provider's image of the same kind. Every URL carries `v`, which changes with the image: cache by
   URL for good. Send the same `Authorization` (or cookies) as for the API.
 
 | Endpoint | Notes |

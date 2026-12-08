@@ -49,6 +49,7 @@ from framehall.jobs.types import JobContext, JobError, PermanentJobError
 from framehall.library import artwork as store
 from framehall.library.items import announce_items, propagate_rating
 from framehall.library.jobs import METADATA, MetadataPayload, MetadataResult
+from framehall.library.local_artwork import is_local
 from framehall.library.models import (
     MAX_MATCH_CANDIDATES,
     TITLE_MAX_LENGTH,
@@ -443,8 +444,9 @@ class _Run:
     async def _image(
         self, source: str, image: Image | None, kind: ImageKind, known: str | None
     ) -> _Stored | None:
-        """Download ``image`` unless it is the one stored already (``known`` URL)."""
-        if image is None:
+        """Download ``image`` unless it is the one stored already (``known`` URL)
+        or the item has an image next to its files there (it wins)."""
+        if image is None or is_local(known):
             return None
         url = store.sized_url(image.url, kind)
         if url == known:
@@ -806,10 +808,14 @@ async def _store_ratings(db: AsyncSession, item_id: uuid.UUID, details: Details)
 async def _store_artwork(
     db: AsyncSession, images: dict[tuple[uuid.UUID, ArtworkKind], _Stored]
 ) -> list[str]:
-    """Rows for downloaded images; returns the files they replace."""
+    """Rows for downloaded images; returns the files they replace. An image
+    next to the files that a scan stored meanwhile stays (its row wins; the
+    downloaded file is left to the caller's orphan cleanup)."""
     replaced: list[str] = []
     for (item_id, kind), stored in images.items():
         row = await db.get(ItemArtwork, (item_id, kind), with_for_update=True)
+        if row is not None and is_local(row.source_url):
+            continue
         if row is None:
             db.add(
                 ItemArtwork(

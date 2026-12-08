@@ -58,6 +58,7 @@ from framehall.library.jobs import (
     metadata_idempotency_key,
 )
 from framehall.library.keyframes import schedule_keyframes
+from framehall.library.local_artwork import apply_local_artwork, image_extension, is_artwork_name
 from framehall.library.models import (
     MAX_PATH_LENGTH,
     TITLE_MAX_LENGTH,
@@ -114,10 +115,12 @@ class FileInfo:
 
 @dataclass
 class Walk:
-    """What one root holds: media files and, per folder, sidecar file names."""
+    """What one root holds: media files, per folder sidecar file names, and
+    the images that may be artwork (``framehall.library.local_artwork``)."""
 
     files: dict[str, FileInfo] = field(default_factory=dict)
     sidecars: dict[str, list[str]] = field(default_factory=lambda: defaultdict(list))
+    images: dict[str, FileInfo] = field(default_factory=dict)
     skipped: int = 0
 
 
@@ -194,6 +197,8 @@ def _list_folder(
     except OSError:
         walk.skipped += 1
         return
+    media_stems: set[str] = set()
+    images: list[tuple[str, FileInfo]] = []
     for entry in entries:
         name = entry.name
         if name.startswith("."):
@@ -227,8 +232,14 @@ def _list_folder(
         extension = _extension(name)
         if extension in extensions:
             walk.files[relative.as_posix()] = FileInfo(mode.st_size, mode.st_mtime_ns)
+            media_stems.add(name.rpartition(".")[0].lower())
         elif extension in _SIDECAR_EXTENSIONS:
             walk.sidecars[relative_dir.as_posix()].append(name)
+        elif image_extension(name) is not None:
+            images.append((name, FileInfo(mode.st_size, mode.st_mtime_ns)))
+    for image_name, image_info in images:
+        if is_artwork_name(image_name, media_stems):
+            walk.images[(relative_dir / image_name).as_posix()] = image_info
 
 
 def read_small_file(path: Path, allowed: Sequence[Path], limit: int) -> bytes | None:
@@ -822,6 +833,25 @@ async def _scan_root(
     if gone:
         async with context.sessions() as db:
             await db.execute(delete(MediaVersion).where(MediaVersion.id.in_(gone)))
+            await db.commit()
+    artwork = await apply_local_artwork(
+        context.sessions,
+        context.settings,
+        library_id=library.id,
+        root_id=root.id,
+        root=real,
+        images=walk.images,
+        allowed=allowed,
+        read=read_small_file,
+    )
+    result.artwork_stored += artwork.stored
+    result.artwork_removed += artwork.removed
+    result.skipped += artwork.unreadable
+    if artwork.changed:
+        async with context.sessions() as db:
+            changes = _Changes()
+            changes.updated |= artwork.changed
+            await changes.publish(db, library.id)
             await db.commit()
 
 

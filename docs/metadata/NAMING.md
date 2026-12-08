@@ -105,6 +105,27 @@ Asian ones); anything else is read as UTF-8. At most 30 genres, studios and
 directors and 100 actors are kept, and multi-episode files give up to 50
 episode numbers.
 
+## Artwork next to the files
+
+```
+Movies/Inception (2010)/poster.jpg                  poster (also folder.jpg, cover.jpg)
+Movies/Inception (2010)/fanart.jpg                  background (also backdrop.jpg)
+Movies/Inception (2010)/clearlogo.png               logo (also logo.png)
+Movies/Inception (2010)/Inception (2010)-poster.jpg poster, in any folder (also "Inception (2010).jpg")
+Shows/Dark (2017)/poster.jpg                        show poster; fanart.jpg, clearlogo.png as above
+Shows/Dark (2017)/season01-poster.jpg               season poster (season-specials-poster.jpg)
+Shows/Dark (2017)/Season 02/folder.jpg              season poster (also poster.jpg, cover.jpg)
+Shows/Dark (2017)/Season 01/Dark - S01E01-thumb.jpg episode still (also "Dark - S01E01.jpg")
+Music/Band/Album/cover.jpg                          album cover (also folder.jpg, front.jpg)
+```
+
+Every scan picks these up, with or without a metadata provider, and they win
+over a provider's images. Names like `poster.jpg` count only in a folder that
+holds one movie, one show, one season or one album; names that start with the
+video's file name count anywhere. `.jpg`, `.jpeg`, `.png` and `.webp` are
+read (JPEG, PNG and WebP content, up to 20 MiB each). Delete the file and the
+provider's image comes back after the next scan.
+
 ## Ignored files
 
 Hidden files and folders (starting with `.`), NAS housekeeping folders
