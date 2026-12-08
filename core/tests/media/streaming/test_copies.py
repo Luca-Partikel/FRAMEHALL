@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import os
 import shutil
 import stat
@@ -14,6 +15,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
+import httpx
 import pytest
 from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -23,7 +25,7 @@ from framehall.jobs.models import Job, JobState
 from framehall.jobs.registry import JOB_MODULES
 from framehall.jobs.types import PermanentJobError
 from framehall.library.models import AnalysisState, MediaVersion
-from framehall.media import TranscodeError
+from framehall.media import TranscodeError, build_copy_command
 from framehall.media.capabilities import ClientCapabilities, VideoCodecSupport
 from framehall.media.copies import CopyNotPossibleError, CopyQuality, mark_subtitle_tracks
 from framehall.media.errors import MediaError, MediaPathError
@@ -226,6 +228,8 @@ FORCED = 0x40000000
 def test_the_jobs_are_registered() -> None:
     assert "framehall.media.streaming.copy_jobs" in JOB_MODULES
     assert (COPY.name, COPY.queue, COPY.max_attempts) == ("media.download", "copies", 2)
+    assert COPY.personal
+    assert not COPY.cancellable  # Backend's downloads own them
     assert (COPY_SWEEP.name, COPY_SWEEP.queue) == ("media.download.sweep", "transcode")
     assert COPY_SWEEP.every is not None
 
@@ -541,6 +545,63 @@ async def test_a_copy_needs_free_space(
         await run_copy_job(sessions, settings, queued.job_id)
     assert failed.value.code == "copy_no_space"
     assert reporter.reports() == [("failed", queued.key, "copy_no_space")]
+
+
+async def test_the_jobs_view_does_not_say_who_downloads_what(
+    client: httpx.AsyncClient,
+    admin: dict[str, str],
+    films: Films,
+    sessions: Sessions,
+    settings: Settings,
+    anna: uuid.UUID,
+) -> None:
+    """Security DC-1: like playback, a copy is one person's business."""
+    queued = await request(sessions, settings, films.hevc, Q.LOW, anna)
+    response = await client.get("/api/v1/jobs", headers=admin)
+    assert response.status_code == 200, response.text
+    [job] = [job for job in response.json()["items"] if job["id"] == str(queued.job_id)]
+    assert job["type"] == "media.download"
+    assert job["references"] == {}
+    assert job["created_by_user_id"] is None
+    version = await _version(sessions, films.hevc)
+    assert str(version.id) not in json.dumps(job)
+    assert str(anna) not in json.dumps(job)
+
+
+async def test_without_bitrates_the_file_size_is_the_estimate(
+    films: Films,
+    sessions: Sessions,
+    settings: Settings,
+    anna: uuid.UUID,
+    reporter: Reporter,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Security DC-2: the space check and FFmpeg's size limit always apply."""
+    version = await _version(sessions, films.short)
+    monkeypatch.setattr(copy_jobs, "estimated_copy_bytes", lambda *_: None)
+    limits: list[int] = []
+    build = build_copy_command
+
+    def recording(*args: Any, **options: Any) -> Any:
+        limits.append(options["max_file_bytes"])
+        return build(*args, **options)
+
+    monkeypatch.setattr(copy_jobs, "build_copy_command", recording)
+    needed = version.size_bytes * copy_jobs.COPY_SPACE_FACTOR + copy_jobs.COPY_SPACE_MARGIN
+    monkeypatch.setattr(copy_jobs, "free_bytes", lambda _: needed - 1)
+    first = await request(sessions, settings, films.short, Q.COMPATIBLE, anna)
+    assert first.job_id is not None
+    with pytest.raises(PermanentJobError) as failed:
+        await run_copy_job(sessions, settings, first.job_id)
+    assert failed.value.code == "copy_no_space"
+    assert limits == []
+
+    monkeypatch.setattr(copy_jobs, "free_bytes", lambda _: needed)
+    monkeypatch.setattr(copy_jobs, "COPY_MIN_SIZE_LIMIT", 1)
+    second = await request(sessions, settings, films.short, Q.MEDIUM, anna)
+    assert second.job_id is not None
+    await run_copy_job(sessions, settings, second.job_id)
+    assert limits == [version.size_bytes * copy_jobs.COPY_SIZE_LIMIT_FACTOR]
 
 
 async def test_ffmpeg_stops_a_copy_at_the_size_limit(

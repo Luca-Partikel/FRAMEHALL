@@ -171,6 +171,8 @@ COPY = JobType(
     queue=COPIES_QUEUE,
     max_attempts=2,
     timeout=COPY_TIME_LIMIT,
+    # The jobs view must not tell who downloads what (Security DC-1).
+    personal=True,
 )
 
 
@@ -323,6 +325,7 @@ async def make_download_copy(payload: CopyPayload, context: JobContext) -> CopyR
         root = await db.get_one(LibraryRoot, version.root_id)
         root_path = Path(root.path)
         source = root_path / version.relative_path
+        source_bytes = version.size_bytes
         analysis = MediaAnalysis.model_validate(version.analysis)
     if not await _wanted(context, key):
         return CopyResult(skipped="unwanted")
@@ -338,12 +341,13 @@ async def make_download_copy(payload: CopyPayload, context: JobContext) -> CopyR
         msg = "The library folder of this file is not available."
         raise PermanentJobError(msg, code="media_root_unavailable")
     expected = estimated_copy_bytes(analysis, payload.plan)
-    if expected is not None:
-        needed = expected * COPY_SPACE_FACTOR + COPY_SPACE_MARGIN
-        if await asyncio.to_thread(free_bytes, cache) < needed:
-            await _report_failed(context, key, "copy_no_space")
-            msg = "There is not enough free space for this download copy."
-            raise PermanentJobError(msg, code="copy_no_space")
+    if expected is None:  # bitrates unknown: a copy is rarely larger than its file
+        expected = source_bytes
+    needed = expected * COPY_SPACE_FACTOR + COPY_SPACE_MARGIN
+    if await asyncio.to_thread(free_bytes, cache) < needed:
+        await _report_failed(context, key, "copy_no_space")
+        msg = "There is not enough free space for this download copy."
+        raise PermanentJobError(msg, code="copy_no_space")
 
     started = time.monotonic()
     try:
@@ -416,9 +420,7 @@ async def _run(
         raise CopyTimeoutError(msg) from exc
 
 
-def _size_limit(expected: int | None) -> int:
-    if expected is None:
-        return COPY_MAX_SIZE_LIMIT
+def _size_limit(expected: int) -> int:
     return min(max(expected * COPY_SIZE_LIMIT_FACTOR, COPY_MIN_SIZE_LIMIT), COPY_MAX_SIZE_LIMIT)
 
 
