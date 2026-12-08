@@ -23,7 +23,12 @@ from framehall.server.models import AuditEvent
 from framehall.sources import jobs as jobs_module
 from framehall.sources import tasks as tasks_module
 from framehall.sources.downloads.jobtypes import DOWNLOAD
-from framehall.sources.errors import ItemUnavailableError, UrlRejectedError
+from framehall.sources.errors import (
+    ItemUnavailableError,
+    ProviderNotReadyError,
+    UrlRejectedError,
+    UrlRejection,
+)
 from framehall.sources.tables import SourceDownload, SourceTask
 from framehall.sources.tasktypes import LOOKUP, REFRESH, LookupPayload, SourceTaskKind
 from framehall.users.models import UserRole
@@ -532,7 +537,7 @@ async def test_results_are_checked_before_they_are_shown(
 
     def failed(body: dict[str, Any], code: str) -> None:
         assert body["state"] == "failed", body
-        assert body["error"] == {"code": code}
+        assert body["error"] == {"code": code, "reason": None}
         assert body["items"] is None
 
     huge = json.dumps({"items": [item_json(title="x" * 400)] * 2, "pad": "y" * 600_000})
@@ -584,18 +589,33 @@ async def test_failed_tasks_show_only_an_error_code(
     await enable(sessions, resolver, "direct-url")
     admin = callers.headers["admin"]
     message = "/srv/framehall/secret https://x.example/?key=1"
-    failures = (
-        (describe_failure(ItemUnavailableError("removed")), "item_unavailable"),
-        (describe_failure(PermanentJobError(message, code="provider_changed")), "provider_changed"),
-        (describe_failure(RuntimeError(message)), "internal_error"),
-        (error_details("Bad Code!", message), "lookup_failed"),
-        ({"code": "item_unavailable"}, "lookup_failed"),
+    unavailable = "item_unavailable"
+    failures: tuple[tuple[object, str, str | None], ...] = (
+        (describe_failure(ItemUnavailableError("removed")), unavailable, "removed"),
+        (
+            describe_failure(ItemUnavailableError("sign_in_required")),
+            unavailable,
+            "sign_in_required",
+        ),
+        (describe_failure(ItemUnavailableError("invalid_id")), unavailable, None),  # not listed
+        (
+            describe_failure(PermanentJobError(message, code="provider_changed")),
+            "provider_changed",
+            None,
+        ),
+        (describe_failure(RuntimeError(message)), "internal_error", None),
+        (error_details("Bad Code!", message), "lookup_failed", None),
+        ({"code": unavailable}, "lookup_failed", None),
+        # What a downloader could write: only listed reasons of item_unavailable show.
+        ({"type": unavailable, "message": "", "reason": message}, unavailable, None),
+        ({"type": unavailable, "message": "", "reason": ["removed"]}, unavailable, None),
+        ({"type": "fetch_failed", "message": "", "reason": "removed"}, "fetch_failed", None),
     )
-    for error, shown in failures:
+    for error, shown, reason in failures:
         task = await url_lookup(client, admin)
         await downloader.finish(task["id"], state=JobState.FAILED, error=error)
         response = await client.get(f"{SOURCES}/tasks/{task['id']}", headers=admin)
-        assert response.json()["error"] == {"code": shown}
+        assert response.json()["error"] == {"code": shown, "reason": reason}, error
         assert "secret" not in response.text
         assert "key=1" not in response.text
     task = await url_lookup(client, admin)
@@ -606,7 +626,21 @@ async def test_failed_tasks_show_only_an_error_code(
         await db.commit()
     lost = await client.get(f"{SOURCES}/tasks/{task['id']}", headers=admin)
     assert lost.json()["state"] == "failed"
-    assert lost.json()["error"] == {"code": "task_lost"}
+    assert lost.json()["error"] == {"code": "task_lost", "reason": None}
+
+
+def test_the_worker_records_only_reason_codes() -> None:
+    assert describe_failure(ItemUnavailableError("sign_in_required")) == {
+        "type": "item_unavailable",
+        "message": "The item is not available: sign_in_required.",
+        "reason": "sign_in_required",
+    }
+    assert describe_failure(UrlRejectedError(UrlRejection.CREDENTIALS))["reason"] == (
+        "credentials_in_url"
+    )
+    # Free text is not a reason code.
+    assert "reason" not in describe_failure(ProviderNotReadyError("no state directory configured"))
+    assert "reason" not in describe_failure(PermanentJobError("x", code="provider_changed"))
 
 
 async def test_self_tests_and_index_refreshes_run_in_the_downloader(

@@ -259,6 +259,12 @@ class SourceItemOut(BaseModel):
 
 class SourceTaskErrorOut(BaseModel):
     code: str
+    reason: str | None = Field(
+        default=None,
+        description="Only for `item_unavailable`: `private`, `members_only`, `age_restricted`, "
+        "`sign_in_required`, `geo_blocked`, `removed`, `not_yet_available` or `unsupported`; "
+        "otherwise null.",
+    )
 
 
 class SourceTaskOut(BaseModel):
@@ -289,7 +295,9 @@ class SourceTaskOut(BaseModel):
             state=task.state,
             created_at=task.created_at,
             created_by=task.user_id,
-            error=None if task.error_code is None else SourceTaskErrorOut(code=task.error_code),
+            error=None
+            if task.error_code is None
+            else SourceTaskErrorOut(code=task.error_code, reason=task.error_reason),
             items=items,
             next_cursor=task.next_cursor,
             total=task.total,

@@ -42,7 +42,11 @@ from framehall.jobs.models import Job, JobState
 from framehall.jobs.service import database_now, enqueue
 from framehall.metadata.text import strip_unsafe
 from framehall.sources.capabilities import Capability
-from framehall.sources.errors import CapabilityNotSupportedError
+from framehall.sources.errors import (
+    ITEM_UNAVAILABLE_REASONS,
+    CapabilityNotSupportedError,
+    ItemUnavailableError,
+)
 from framehall.sources.locks import TASK_LOCK
 from framehall.sources.models import RemoteItem
 from framehall.sources.providers.mediathekview.provider import MediathekViewProvider
@@ -317,6 +321,7 @@ class TaskView:
     created_at: datetime
     state: SourceTaskState
     error_code: str | None = None
+    error_reason: str | None = None
     items: tuple[RemoteItem, ...] = ()
     next_cursor: str | None = None
     total: int | None = None
@@ -383,6 +388,16 @@ def error_code(error: object) -> str:
     return UNKNOWN_FAILURE
 
 
+def error_reason(code: str, error: object) -> str | None:
+    """The reason of an ``item_unavailable`` failure, such as
+    ``sign_in_required``; only the codes of :data:`ITEM_UNAVAILABLE_REASONS`
+    are shown, anything else the downloader wrote is ``None`` (PJ-1)."""
+    if code != ItemUnavailableError.code or not isinstance(error, dict):
+        return None
+    reason = error.get("reason")
+    return reason if isinstance(reason, str) and reason in ITEM_UNAVAILABLE_REASONS else None
+
+
 async def read_result(
     db: AsyncSession, job_id: uuid.UUID, *, max_bytes: int = RESULT_MAX_BYTES
 ) -> str | None:
@@ -415,7 +430,10 @@ async def view(db: AsyncSession, task: SourceTask) -> TaskView:
         return replace(base, state=SourceTaskState.FAILED, error_code="task_lost")
     state = _STATES.get(row.state, SourceTaskState.FAILED)
     if state is SourceTaskState.FAILED:
-        return replace(base, state=state, error_code=error_code(row.error))
+        code = error_code(row.error)
+        return replace(
+            base, state=state, error_code=code, error_reason=error_reason(code, row.error)
+        )
     if state is not SourceTaskState.SUCCEEDED:
         return replace(base, state=state)
     raw = await read_result(db, job_id)

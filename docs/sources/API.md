@@ -103,7 +103,12 @@ downloaded without a rights basis and why (not) (`reason`, a
 `DownloadReason`). A failed task carries only an error code (`error.code`,
 for example `item_unavailable`, `provider_not_ready`, `timeout`,
 `result_invalid`), never a message from the downloader, which can carry
-paths and URLs (S9-7).
+paths and URLs (S9-7). For `item_unavailable`, `error.reason` says why:
+`private`, `members_only`, `age_restricted`, `sign_in_required` (the
+operator wants a login, for example YouTube's bot check),
+`geo_blocked`, `removed`, `not_yet_available` or `unsupported`. Core
+shows only these codes; anything else the downloader recorded, and the
+reason of every other error, is `null`.
 
 Limits (S9-6), counted from `source_tasks`, never from the jobs (S9-1):
 

@@ -18,6 +18,7 @@ import asyncio
 import contextlib
 import enum
 import os
+import re
 import secrets
 import signal
 import socket
@@ -72,6 +73,7 @@ INTERNAL_ERROR = "internal_error"
 INTERNAL_ERROR_MESSAGE = (
     "The job failed because of an internal error. The server log has the details."
 )
+_REASON = re.compile(r"[a-z][a-z0-9_]{0,63}")
 _RECOVERY_BATCH = 100
 HEALTH_REPORT_INTERVAL = 1.0
 _WORKER_NAME_MAX = 200
@@ -145,8 +147,11 @@ def default_worker_name() -> str:
     return name[-_WORKER_NAME_MAX:]
 
 
-def error_details(kind: str, message: str) -> dict[str, str]:
-    return {"type": kind, "message": message[:ERROR_MESSAGE_MAX]}
+def error_details(kind: str, message: str, *, reason: str | None = None) -> dict[str, str]:
+    details = {"type": kind, "message": message[:ERROR_MESSAGE_MAX]}
+    if reason is not None and _REASON.fullmatch(reason):
+        details["reason"] = reason
+    return details
 
 
 class Worker:
@@ -661,7 +666,14 @@ def describe_failure(exc: Exception) -> dict[str, str]:
     Only exceptions that declare a public code and message keep them. Any other
     text can carry SQL parameters, tokens, URLs or server paths.
     """
-    if isinstance(exc, JobError | SourceError):
+    if isinstance(exc, SourceError):
+        # A stable reason code, such as item_unavailable's sign_in_required;
+        # free text in ``reason`` does not match the pattern and is left out.
+        reason = getattr(exc, "reason", None)
+        return error_details(
+            exc.code, exc.message, reason=str(reason) if isinstance(reason, str) else None
+        )
+    if isinstance(exc, JobError):
         return error_details(exc.code, exc.message)
     if isinstance(exc, AppError):
         return error_details(exc.code, exc.detail or exc.title)
