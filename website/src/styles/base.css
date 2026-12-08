@@ -1,0 +1,422 @@
+/*
+ * FRAMEHALL websites: shared base.
+ * Values follow the Amethyst design system (docs/design/DESIGN_SYSTEM.md,
+ * studio/src/design-system/tokens.css): graphite surfaces, one amethyst accent,
+ * Mona Sans only (width 125 for display titles). No gradients except scrims on
+ * imagery, no glows, no glass, no uppercase labels, no icon tiles.
+ */
+
+@font-face {
+  font-family: "Mona Sans Variable";
+  font-style: normal;
+  font-display: swap;
+  font-weight: 200 900;
+  font-stretch: 75% 125%;
+  src: url("@asset/mona-sans-latin-ext.woff2") format("woff2-variations");
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308,
+    U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113,
+    U+2C60-2C7F, U+A720-A7FF;
+}
+
+@font-face {
+  font-family: "Mona Sans Variable";
+  font-style: normal;
+  font-display: swap;
+  font-weight: 200 900;
+  font-stretch: 75% 125%;
+  src: url("@asset/mona-sans-latin.woff2") format("woff2-variations");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304,
+    U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
+:root {
+  color-scheme: dark;
+  --canvas: #0b0b0d;
+  --surface: #121114;
+  --raised: #1a191c;
+  --overlay: #232226;
+  --fg: #f2f1f5;
+  --muted: #bebcc3;
+  --subtle: #a2a0a8;
+  --accent: #c2a1f4;
+  --accent-solid: #7c49b8;
+  --accent-solid-hover: #8754c4;
+  --accent-solid-pressed: #7040a7;
+  --accent-subtle: rgb(124 73 184 / 0.24);
+  --focus: #d5bef9;
+  --fill: rgb(242 241 245 / 0.07);
+  --fill-hover: rgb(242 241 245 / 0.12);
+  --line: rgb(242 241 245 / 0.09);
+  --line-strong: rgb(242 241 245 / 0.18);
+  --danger: #f47b74;
+  --success: #71d6a3;
+  --warning: #f2b966;
+  --info: #8ebff3;
+
+  --font: "Mona Sans Variable", ui-sans-serif, system-ui, sans-serif;
+  --mono: ui-monospace, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace;
+
+  --radius-sm: 0.25rem;
+  --radius-md: 0.375rem;
+  --radius-lg: 0.5rem;
+  --radius-xl: 0.75rem;
+  --shadow-artwork: 0 18px 40px -14px rgb(0 0 0 / 0.85);
+  --ease: cubic-bezier(0.2, 0, 0, 1);
+  --ease-enter: cubic-bezier(0.05, 0.7, 0.1, 1);
+  --fast: 140ms;
+  --base: 220ms;
+
+  --gutter: 1rem;
+  --content: 77.5rem;
+  --head: 4rem;
+}
+
+@media (min-width: 40rem) {
+  :root {
+    --gutter: 1.5rem;
+  }
+}
+@media (min-width: 64rem) {
+  :root {
+    --gutter: 2.5rem;
+  }
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+  min-width: 0;
+}
+
+html {
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+  scroll-padding-top: calc(var(--head) + 1rem);
+}
+
+body {
+  margin: 0;
+  background: var(--canvas);
+  color: var(--fg);
+  font: 400 1rem/1.6 var(--font);
+  font-synthesis: none;
+  text-rendering: optimizeLegibility;
+  -webkit-font-smoothing: antialiased;
+  overflow-x: clip;
+}
+
+img,
+video,
+svg {
+  display: block;
+  max-width: 100%;
+}
+img,
+video {
+  height: auto;
+}
+
+a {
+  color: var(--accent);
+  text-decoration-thickness: 1px;
+  text-underline-offset: 0.2em;
+}
+a:hover {
+  text-decoration-thickness: 2px;
+}
+
+:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+  border-radius: var(--radius-sm);
+}
+
+::selection {
+  background: var(--accent-solid);
+  color: #fff;
+}
+
+h1,
+h2,
+h3,
+h4 {
+  margin: 0;
+  font-weight: 600;
+  text-wrap: balance;
+}
+
+p {
+  margin: 0;
+}
+
+.display {
+  font-stretch: 125%;
+  font-weight: 650;
+  letter-spacing: -0.03em;
+  line-height: 1.04;
+}
+
+.wrap {
+  width: 100%;
+  max-width: calc(var(--content) + 2 * var(--gutter));
+  margin-inline: auto;
+  padding-inline: var(--gutter);
+}
+
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.skip {
+  position: absolute;
+  left: var(--gutter);
+  top: 0.75rem;
+  z-index: 50;
+  padding: 0.625rem 1rem;
+  border-radius: var(--radius-md);
+  background: var(--overlay);
+  color: var(--fg);
+  transform: translateY(-200%);
+}
+.skip:focus-visible {
+  transform: none;
+}
+
+/* Brand mark and wordmark (logo A: frame corners with F). */
+.brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.75rem;
+  color: var(--fg);
+  text-decoration: none;
+  border-radius: var(--radius-sm);
+}
+.brand svg {
+  width: 2rem;
+  height: 2rem;
+  flex: none;
+}
+.brand .mark-frame {
+  stroke: var(--accent);
+}
+.brand .wordmark {
+  font-weight: 600;
+  font-stretch: 125%;
+  letter-spacing: 0.32em;
+  font-size: 0.9375rem;
+  line-height: 1;
+  white-space: nowrap;
+}
+.brand .site-name {
+  color: var(--muted);
+  font-weight: 500;
+  font-size: 0.9375rem;
+  padding-left: 0.75rem;
+  border-left: 1px solid var(--line-strong);
+  line-height: 1.2;
+}
+
+/* Buttons */
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  min-height: 2.75rem;
+  padding: 0.625rem 1.125rem;
+  border: 0;
+  border-radius: var(--radius-md);
+  font: 600 0.9375rem/1.2 var(--font);
+  text-decoration: none;
+  cursor: pointer;
+  transition:
+    background-color var(--fast) var(--ease),
+    color var(--fast) var(--ease);
+}
+.btn svg {
+  width: 1.125rem;
+  height: 1.125rem;
+}
+.btn-primary {
+  background: var(--accent-solid);
+  color: #fff;
+}
+.btn-primary:hover {
+  background: var(--accent-solid-hover);
+}
+.btn-primary:active {
+  background: var(--accent-solid-pressed);
+}
+.btn-secondary {
+  background: var(--fill);
+  color: var(--fg);
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+.btn-secondary:hover {
+  background: var(--fill-hover);
+}
+.btn-lg {
+  min-height: 3rem;
+  padding-inline: 1.375rem;
+  font-size: 1rem;
+}
+
+/* Code */
+code,
+kbd,
+pre {
+  font-family: var(--mono);
+  font-size: 0.875em;
+}
+:not(pre) > code {
+  padding: 0.1em 0.35em;
+  border-radius: var(--radius-sm);
+  background: var(--fill);
+  color: var(--fg);
+  overflow-wrap: anywhere;
+}
+pre {
+  margin: 0;
+  overflow-x: auto;
+  line-height: 1.55;
+  tab-size: 2;
+}
+
+.code {
+  position: relative;
+  margin: 1.25rem 0;
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+.code pre {
+  padding: 1rem 1.125rem;
+}
+.code .copy {
+  position: absolute;
+  top: 0.5rem;
+  right: 0.5rem;
+  min-height: 2rem;
+  padding: 0.25rem 0.625rem;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: var(--overlay);
+  color: var(--muted);
+  font: 500 0.8125rem/1.2 var(--font);
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity var(--fast) var(--ease);
+}
+.code:hover .copy,
+.code .copy:focus-visible,
+.code .copy[data-state="done"] {
+  opacity: 1;
+}
+@media (hover: none) {
+  .code .copy {
+    opacity: 1;
+  }
+}
+
+/* Syntax colours: amethyst for keywords, muted tones for the rest. */
+.hljs-comment,
+.hljs-quote {
+  color: var(--subtle);
+}
+.hljs-keyword,
+.hljs-selector-tag,
+.hljs-built_in,
+.hljs-literal,
+.hljs-type {
+  color: var(--accent);
+}
+.hljs-string,
+.hljs-attr,
+.hljs-symbol,
+.hljs-template-variable {
+  color: #a9d9c0;
+}
+.hljs-number,
+.hljs-meta {
+  color: #f0c999;
+}
+.hljs-title,
+.hljs-section,
+.hljs-name {
+  color: #b9d4f5;
+}
+.hljs-variable,
+.hljs-params {
+  color: var(--fg);
+}
+.hljs-deletion {
+  color: var(--danger);
+}
+.hljs-addition {
+  color: var(--success);
+}
+
+/* Footer */
+.site-foot {
+  border-top: 1px solid var(--line);
+  padding-block: 3rem 2.5rem;
+  color: var(--muted);
+  font-size: 0.875rem;
+}
+.foot-grid {
+  display: grid;
+  gap: 2rem;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 10rem), 1fr));
+}
+.foot-grid h2 {
+  margin-bottom: 0.75rem;
+  color: var(--fg);
+  font-size: 0.875rem;
+}
+.foot-grid ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 0.5rem;
+}
+.foot-grid a {
+  color: var(--muted);
+  text-decoration: none;
+}
+.foot-grid a:hover {
+  color: var(--fg);
+  text-decoration: underline;
+}
+.foot-brand {
+  display: grid;
+  gap: 1rem;
+  align-content: start;
+}
+.foot-small {
+  margin-top: 2.5rem;
+  padding-top: 1.5rem;
+  border-top: 1px solid var(--line);
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem 1.5rem;
+  justify-content: space-between;
+  color: var(--subtle);
+  font-size: 0.8125rem;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    transition-duration: 0ms !important;
+    animation-duration: 0ms !important;
+    scroll-behavior: auto !important;
+  }
+}

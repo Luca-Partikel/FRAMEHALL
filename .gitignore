@@ -57,3 +57,7 @@ GEMINI.md
 .idea/
 .vscode/
 *.swp
+
+# Website: preview build and the operator's details for the legal notice
+website/dist-preview/
+website/legal.json

@@ -134,3 +134,9 @@ changes.
   open as doors and the PIN entry beside the chosen profile.
 - Threat model version 2: every status checked against `main`, and two new
   risks (FILE-07 library folder content, CONT-06 tool process credentials).
+- Websites (`website/`): the product site framehall.de in German and English,
+  the documentation site doc.framehall.de built from the repository's Markdown
+  with search and a quick start in both languages, and the API reference
+  api.framehall.de built from `core/openapi.json`. They are static files that
+  run under a strict Content-Security-Policy, checked by the `Website`
+  workflow.

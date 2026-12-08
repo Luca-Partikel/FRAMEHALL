@@ -49,6 +49,7 @@ strategy go through a pull request that touches `docs/testing/`.
 | Installer | `installer/tests/` | pytest | 590 tests collected | Lint, types and tests (Python matrix), Detect on (image), Install Docker on (system), Install, maintain and remove on the runner (`ci-installer.yml`) | changes in `installer/`, `deploy/` |
 | Images and Compose | `deploy/`, `core/Dockerfile` | Docker, shell | – | Dockerfile, scripts and Compose files; Core image and production stack (`ci-deploy.yml`) | changes in `core/`, `deploy/`, `studio/` |
 | Apple | `apple/FramehallKit/Tests/` | Swift on Linux in CI; Xcode on the owner's Mac | – | FramehallKit tests (Linux) (`ci-apple.yml`) | changes in `apple/`, `core/openapi.json`, the Studio design tokens |
+| Websites (framehall.de, doc., api.) | `website/test/` | `node --test`, builds all three sites | 9 tests | Build and check the sites (`ci-website.yml`) | changes in `website/`, `docs/`, the Markdown files the documentation site renders, `core/openapi.json`, the Studio icons and brand images |
 | Security scans | dependency audit, licences, secret scanning, CodeQL | – | – | `security.yml` (five jobs) | every pull request, pushes to `main`, weekly |
 | End-to-end API flows | `e2e/tests/` | pytest, black box against the running server | 35 tests (21 stack, 14 harness) | API flows (`e2e.yml`) | every pull request and push; steps skip when `core/`, `e2e/` and `deploy/` are unchanged |
 
@@ -247,7 +248,8 @@ change repository settings.
 | Installer result | `ci-installer.yml` | every pull request and push | Yes |
 | Deploy result | `ci-deploy.yml` | every pull request and push | Yes |
 | Apple result | `ci-apple.yml` | every pull request and push | Yes |
-| Detect changes and the module jobs (Lint, types and tests; Types, lint, unit tests and build; and so on) | the five module workflows | every pull request and push; skipped when their area is unchanged | No: require the result job of their workflow |
+| Website result | `ci-website.yml` | every pull request and push | Yes |
+| Detect changes and the module jobs (Lint, types and tests; Types, lint, unit tests and build; and so on) | the six module workflows | every pull request and push; skipped when their area is unchanged | No: require the result job of their workflow |
 
 **Path filters and required checks.** A required check whose workflow is
 skipped by a `paths` filter stays pending and blocks the merge; GitHub's
@@ -271,7 +273,8 @@ job), with the same rules everywhere:
   workflow's list includes the workflow file and `tools/ci_changes.py`.
 
 **Result jobs.** Each module workflow ends in a result job (`Core result`,
-`Studio result`, `Installer result`, `Deploy result`, `Apple result`). It
+`Studio result`, `Installer result`, `Deploy result`, `Apple result`,
+`Website result`). It
 needs every other job of its workflow, runs even when they fail or are
 cancelled, and passes only when each of them succeeded or was skipped; a
 failed `changes` job fails it too. Require the result jobs, not the jobs
