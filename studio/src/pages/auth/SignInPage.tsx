@@ -15,6 +15,7 @@ import {
 import { ApiProblem, describeError } from "../../api/problem";
 import { usePageTitle } from "../../app/use-page-title";
 import { safeNext } from "../../app/next-path";
+import { playStart, prepareStart } from "../../brand/start";
 import { StartupScreen } from "../../app/StartupScreen";
 import { Button } from "../../design-system/Button";
 import { PasswordField } from "../../design-system/PasswordField";
@@ -69,10 +70,12 @@ export function SignInPage() {
 
   const submit = (event: SyntheticEvent<HTMLFormElement>) => {
     event.preventDefault();
+    prepareStart();
     signIn.mutate(
       { username: username.trim(), password },
       {
         onSuccess: () => {
+          playStart();
           void navigate(next, { replace: true });
         },
         onError: () => {

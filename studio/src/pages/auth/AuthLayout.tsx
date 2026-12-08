@@ -1,6 +1,7 @@
 import { type ReactNode } from "react";
 
 import { useSystemInfo } from "../../api/system";
+import { HallBackdrop } from "../../brand/HallBackdrop";
 import { cx } from "../../design-system/cx";
 import { Wordmark } from "../../design-system/Wordmark";
 
@@ -13,8 +14,8 @@ export interface AuthLayoutProps {
    */
   context?: ReactNode;
   /**
-   * `form`: title and form side by side on wide screens, stacked on narrow ones.
-   * `wide`: one column for content that needs the width (the profile choice).
+   * `form`: one narrow column on the hall backdrop, on its dark left side on wide screens.
+   * `wide`: one column for content that needs the width (the profile choice), without backdrop.
    */
   width?: "form" | "wide";
   children: ReactNode;
@@ -33,22 +34,25 @@ export function AuthLayout({
 }: AuthLayoutProps) {
   const info = useSystemInfo();
   return (
-    <div className="flex min-h-dvh flex-col bg-canvas text-fg">
+    <div className="relative isolate flex min-h-dvh flex-col bg-canvas text-fg">
+      {width === "form" && <HallBackdrop />}
       <header className="flex items-center justify-between gap-4 px-6 pt-6 sm:px-10 sm:pt-8">
         <span className="sr-only">FRAMEHALL Studio</span>
         <Wordmark />
         {context && <p className="text-right text-body-sm text-fg-muted">{context}</p>}
       </header>
-      <main id="main" className="flex flex-1 items-center px-6 py-12 sm:px-10 lg:py-16">
-        <div
-          className={cx(
-            "mx-auto w-full",
-            width === "form"
-              ? "grid max-w-5xl gap-10 lg:grid-cols-[minmax(0,1fr)_26rem] lg:gap-20"
-              : "max-w-4xl",
-          )}
-        >
-          <div className={cx(width === "form" && "lg:pt-2")}>
+      <main
+        id="main"
+        className={cx(
+          "flex flex-1 px-6 sm:px-10",
+          // Narrow screens: the content starts below the doorway in the backdrop band.
+          width === "form"
+            ? "items-start pt-52 pb-12 sm:pt-64 lg:items-center lg:py-16"
+            : "items-center py-12 lg:py-16",
+        )}
+      >
+        <div className={cx("mx-auto w-full", width === "form" ? "max-w-6xl" : "max-w-4xl")}>
+          <div className={cx(width === "form" && "max-w-md")}>
             <h1 className="font-display text-display-3 text-balance text-fg sm:text-display-2">
               {title}
             </h1>
@@ -57,8 +61,8 @@ export function AuthLayout({
                 {description}
               </div>
             )}
+            <div className="mt-10">{children}</div>
           </div>
-          <div className={cx(width === "wide" && "mt-10")}>{children}</div>
         </div>
       </main>
       <footer className="border-t border-line px-6 py-4 text-caption text-fg-subtle sm:px-10">
