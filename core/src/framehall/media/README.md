@@ -301,6 +301,17 @@ Cues fail that check and the full packet scan runs instead; MPEG-TS, AVI and
 other containers always use the scan. `KeyframeIndex.source` says which one
 was used. `use_index=False` forces the scan.
 
+The index comes from a file anyone with access to a library can write, so
+reading it is bounded (Security M7-1, M7-2): entry counts are checked against
+the box and against fixed caps (5 million samples, 1 million keyframes)
+before anything is read; tables are packed arrays of four bytes per value and
+only the keyframes get a time; and every call stops at 2 million box and
+element headers (all nesting levels together), 40 million table entries or 20
+seconds. The largest tables accepted (80 MiB) take about 140 MiB of memory
+and 2 seconds; anything beyond falls back to the packet scan, which runs
+under FFprobe's time limit. `read_keyframes` belongs in a worker job, never
+in a playback request.
+
 ### Notes for M8: seeking in copied video
 
 Transcodes restart exactly at any segment, because every boundary is a forced
@@ -330,13 +341,26 @@ seek point.
 
 ## Serving files
 
-`open_media_file(path, allowed_roots)` (`files.py`) opens a library file the
-way every stream and download request must (Security LR-2):
-1. `resolve_media_file` resolves links and checks the result lies in a root.
-2. The resolved path is opened again component by component from the root's
-   directory with `O_NOFOLLOW`, so a directory or file swapped for a link in
-   between makes the open fail instead of leaving the root.
-3. The last component opens with `O_NONBLOCK` (a FIFO swapped in cannot hang
+Library roots are pinned as `MediaRoot` (Security M7-3): `MediaRoot.pin(path)`
+takes an absolute path without links and records the directory's device and
+inode. Pin the folder the administrator chose, resolved once, when the
+library is configured, store its real path, and pin that stored path again
+when the server starts (device numbers of network and removable mounts can
+change when they are mounted again). A root folder renamed and replaced by a
+link is then refused, and so is another folder moved into its place.
+`pin_roots()` pins at call time for code that also passes the same paths to
+FFprobe by name.
+
+`open_media_file(path, roots)` (`files.py`) opens a library file the way every
+stream and download request must (Security LR-2):
+1. `resolve_media_file` resolves links and checks the result is a regular
+   file; it must lie inside a pinned root's stored path.
+2. The root is opened by walking that stored path from `/` with `O_NOFOLLOW`
+   on every component, and must still be the pinned directory.
+3. The resolved path is opened below it component by component with
+   `O_NOFOLLOW`, so a directory or file swapped for a link in between makes
+   the open fail instead of leaving the root.
+4. The last component opens with `O_NONBLOCK` (a FIFO swapped in cannot hang
    the server) and must be a regular file.
 
 The result holds the descriptor, size, modification time, a strong `etag`
@@ -347,8 +371,18 @@ analysis. Everything afterwards reads from the descriptor.
 touching the file: `304` for a matching `If-None-Match`, `206` for one
 satisfiable range on `GET` (with `If-Range` absent or matching), `416` with
 `Content-Range: bytes */size`, otherwise `200`. `MediaFileResponse` sends
-the chosen bytes from the descriptor in 256 KiB reads on worker threads and
-closes the file when the response ends, fails or the player disconnects.
+the chosen bytes from the descriptor in 256 KiB reads and closes the file
+when the response ends, fails or the player disconnects. The reads run on
+worker threads under their own limiter, `media_read_limiter()` with
+`MEDIA_READ_THREADS` (16), not FastAPI's default pool: a share that stalls
+blocks other playback, never the API (Security M7-4).
+
+The stream router (M7, with B10) adds what the session knows: it answers
+every refusal (bad token, ended session, missing or swapped file, a file
+outside the roots) with the same `404` and no text, logs paths and tokens
+only redacted (ST-1, M7-5), serves only versions that passed analysis
+(M7-6), and caps the file responses open at once for each session (M7-4,
+ST-7), since each one holds a descriptor.
 
 Every stream response carries `stream_headers()` (Security ST-6):
 `Referrer-Policy: no-referrer`, `X-Content-Type-Options: nosniff`,
@@ -374,8 +408,11 @@ HTML, script or image type.
   truncated (64 KiB). On timeout, error or cancellation of the caller, the tool
   is killed and reaped before the exception propagates.
 - **Open at use:** files that are served are opened with
-  `open_media_file()`, which checks containment again while opening and then
-  reads only from the descriptor (see "Serving files").
+  `open_media_file()` below pinned roots, which checks containment again
+  while opening and then reads only from the descriptor (see "Serving
+  files").
+- **Bounded index reads:** container indexes are read with fixed caps, one
+  work budget and a deadline per call (see "Keyframe index").
 - **Read-only:** analysis never writes to media files. FFmpeg commands open
   the original only as input; their output directory (or subtitle file) must
   exist outside every library root, also through symbolic links, and a

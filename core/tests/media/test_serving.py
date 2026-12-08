@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import anyio
 import httpx
 import pytest
 from starlette.applications import Starlette
@@ -16,8 +17,10 @@ from framehall.media import (
     CacheMode,
     FileReply,
     MediaFileResponse,
+    MediaRoot,
     OpenMediaFile,
     media_content_type,
+    media_read_limiter,
     open_media_file,
     plan_file_reply,
     stream_headers,
@@ -185,7 +188,7 @@ FILE_CONTENT = bytes(range(256)) * 4000  # 1,024,000 bytes, several chunks
 
 @pytest.fixture
 def media_file(tmp_path: Path) -> Path:
-    root = tmp_path / "library"
+    root = tmp_path.resolve() / "library"
     root.mkdir()
     path = root / "film.mkv"
     path.write_bytes(FILE_CONTENT)
@@ -194,7 +197,7 @@ def media_file(tmp_path: Path) -> Path:
 
 def _app(path: Path, opened: list[OpenMediaFile]) -> Starlette:
     async def serve(request: Request) -> Response:
-        file = open_media_file(path, [path.parent])
+        file = open_media_file(path, [MediaRoot.pin(path.parent)])
         opened.append(file)
         answer = plan_file_reply(
             method=request.method,
@@ -243,7 +246,7 @@ async def test_response_sends_the_file_and_closes_it(media_file: Path) -> None:
 
 
 async def test_disconnect_closes_the_file(media_file: Path) -> None:
-    file = open_media_file(media_file, [media_file.parent])
+    file = open_media_file(media_file, [MediaRoot.pin(media_file.parent)])
     answer = plan_file_reply(
         method="GET",
         size=file.size,
@@ -268,7 +271,7 @@ async def test_disconnect_closes_the_file(media_file: Path) -> None:
 
 
 async def test_discard_closes_an_unsent_response(media_file: Path) -> None:
-    file = open_media_file(media_file, [media_file.parent])
+    file = open_media_file(media_file, [MediaRoot.pin(media_file.parent)])
     answer = plan_file_reply(
         method="GET", size=file.size, etag=file.etag, last_modified=DATE, content_type="video/mp4"
     )
@@ -279,7 +282,7 @@ async def test_discard_closes_an_unsent_response(media_file: Path) -> None:
 
 
 async def test_shrunken_file_stops_early(media_file: Path) -> None:
-    file = open_media_file(media_file, [media_file.parent])
+    file = open_media_file(media_file, [MediaRoot.pin(media_file.parent)])
     answer = plan_file_reply(
         method="GET", size=file.size, etag=file.etag, last_modified=DATE, content_type="video/mp4"
     )
@@ -293,7 +296,36 @@ async def test_shrunken_file_stops_early(media_file: Path) -> None:
 
 
 def test_chunk_size_must_be_positive(media_file: Path) -> None:
-    with open_media_file(media_file, [media_file.parent]) as file:
+    with open_media_file(media_file, [MediaRoot.pin(media_file.parent)]) as file:
         answer = reply()
         with pytest.raises(ValueError, match="positive"):
             MediaFileResponse(file, answer, chunk_size=0)
+
+
+async def test_reads_run_under_the_media_limiter(media_file: Path) -> None:
+    assert media_read_limiter() is media_read_limiter()
+    assert media_read_limiter().total_tokens == 16
+    limiter = anyio.CapacityLimiter(1)
+    file = open_media_file(media_file, [MediaRoot.pin(media_file.parent)])
+    answer = plan_file_reply(
+        method="GET", size=file.size, etag=file.etag, last_modified=DATE, content_type="video/mp4"
+    )
+    response = MediaFileResponse(file, answer, chunk_size=4096, limiter=limiter)
+    chunks = aiter(response.body_iterator)
+    # While another read holds the only thread, the response waits.
+    other_read = object()
+    await limiter.acquire_on_behalf_of(other_read)
+    received: list[object] = []
+
+    async def read_one() -> None:
+        received.append(await anext(chunks))
+
+    async with anyio.create_task_group() as group:
+        group.start_soon(read_one)
+        await anyio.sleep(0.2)
+        assert received == []
+        assert limiter.statistics().tasks_waiting == 1
+        limiter.release_on_behalf_of(other_read)
+    assert received == [FILE_CONTENT[:4096]]
+    await response.discard()
+    assert file.closed

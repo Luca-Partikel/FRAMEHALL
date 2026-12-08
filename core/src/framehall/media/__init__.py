@@ -66,7 +66,13 @@ from framehall.media.errors import (
     TranscodeError,
     UnsupportedMediaError,
 )
-from framehall.media.files import OpenMediaFile, file_fingerprint, open_media_file
+from framehall.media.files import (
+    MediaRoot,
+    OpenMediaFile,
+    file_fingerprint,
+    open_media_file,
+    pin_roots,
+)
 from framehall.media.fmp4 import MAX_INIT_SEGMENT_BYTES, CodecStrings, codec_strings
 from framehall.media.hwaccel import (
     DEFAULT_CHECK_TIMEOUT,
@@ -124,10 +130,12 @@ from framehall.media.segments import (
     read_keyframes,
 )
 from framehall.media.serving import (
+    MEDIA_READ_THREADS,
     CacheMode,
     FileReply,
     MediaFileResponse,
     media_content_type,
+    media_read_limiter,
     plan_file_reply,
     stream_headers,
 )
@@ -154,6 +162,7 @@ __all__ = [
     "HLS_PLAYLIST",
     "HLS_SEGMENT_PATTERN",
     "MAX_INIT_SEGMENT_BYTES",
+    "MEDIA_READ_THREADS",
     "SOFTWARE_VIDEO_ENCODERS",
     "SUBTITLE_FORMATS",
     "AudioCodecSupport",
@@ -196,6 +205,7 @@ __all__ = [
     "MediaKind",
     "MediaPathError",
     "MediaProbeError",
+    "MediaRoot",
     "MediaToolError",
     "MediaToolNotFoundError",
     "MediaToolOutputError",
@@ -248,11 +258,13 @@ __all__ = [
     "master_playlist",
     "media_content_type",
     "media_playlist",
+    "media_read_limiter",
     "normalize_language",
     "open_media_file",
     "output_directory",
     "parse_probe_output",
     "parse_range",
+    "pin_roots",
     "plan_file_reply",
     "preferred_video_codecs",
     "read_keyframes",

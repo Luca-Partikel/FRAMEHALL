@@ -7,13 +7,18 @@ data); the fixture tests compare the reader with FFprobe on real files.
 from __future__ import annotations
 
 import os
+import random
 import struct
-from collections.abc import Iterator, Sequence
+import sys
+import tracemalloc
+from array import array
+from collections.abc import Callable, Iterable, Iterator, Sequence
 from contextlib import contextmanager
 from pathlib import Path
 
 import pytest
 
+from framehall.media import containers
 from framehall.media.containers import index_format, index_keyframe_times
 
 # --------------------------------------------------------------------------
@@ -62,13 +67,17 @@ def trak(
     stss: Sequence[int] | None = (1, 6),
     elst: Sequence[tuple[int, int]] | None = None,
     elst_rate: int = 1,
+    before_tkhd: bytes = b"",
+    tables: Sequence[bytes] | None = None,
 ) -> bytes:
     stbl = [table(b"stts", stts, ">II")]
     if ctts is not None:
         stbl.append(table(b"ctts", ctts, ">Ii", ctts_version))
     if stss is not None:
         stbl.append(table(b"stss", [(n,) for n in stss], ">I"))
-    parts = [tkhd(track_id)]
+    if tables is not None:
+        stbl = list(tables)
+    parts = [before_tkhd, tkhd(track_id)]
     if elst is not None:
         entries = [(duration, media_time, elst_rate, 0) for duration, media_time in elst]
         parts.append(box(b"edts", table(b"elst", entries, ">IihH")))
@@ -343,3 +352,202 @@ def test_matroska_without_usable_index(tmp_path: Path, data: bytes) -> None:
 
 def test_unknown_container(tmp_path: Path) -> None:
     assert read(tmp_path, mp4(trak()), "mpegts") is None
+
+
+# Limits --------------------------------------------------------------------
+
+
+def _reference_times(
+    stts: Sequence[tuple[int, int]],
+    ctts: Sequence[tuple[int, int]],
+    stss: Sequence[int] | None,
+    scale: int,
+) -> tuple[tuple[float, ...], int]:
+    """Keyframe times and earliest composition time, sample by sample."""
+    decode: list[int] = []
+    time = 0
+    for count, delta in stts:
+        for _ in range(count):
+            decode.append(time)
+            time += delta
+    offsets = [offset for count, offset in ctts for _ in range(count)]
+    offsets += [0] * (len(decode) - len(offsets))
+    compositions = [d + o for d, o in zip(decode, offsets, strict=True)]
+    keys = range(len(decode)) if stss is None else [number - 1 for number in stss]
+    times = sorted({round(compositions[k] / scale, 6) for k in keys})
+    return tuple(times), min(compositions)
+
+
+def test_mp4_run_walk_matches_a_sample_by_sample_walk(tmp_path: Path) -> None:
+    rng = random.Random(7)  # noqa: S311 - test data, not security
+    for _ in range(300):
+        stts = [
+            (rng.randint(1, 5), rng.choice([0, 1, 40, 41, 1001])) for _ in range(rng.randint(1, 8))
+        ]
+        samples = sum(count for count, _ in stts)
+        ctts: list[tuple[int, int]] = []
+        while rng.random() < 0.8 and sum(count for count, _ in ctts) < samples:
+            left = samples - sum(count for count, _ in ctts)
+            ctts.append((rng.randint(1, left), rng.randint(-3000, 3000)))
+        stss = None
+        if rng.random() < 0.7:
+            stss = sorted(rng.sample(range(1, samples + 1), rng.randint(1, samples)))
+        expected, earliest = _reference_times(stts, ctts, stss, 1000)
+        track = trak(stts=stts, ctts=ctts or None, stss=stss)
+        assert read(tmp_path, mp4(track), "mp4") == expected
+        if earliest >= 0:
+            # An edit may start at the earliest composition time, never after it.
+            exact = trak(stts=stts, ctts=ctts or None, stss=stss, elst=((0, earliest),))
+            shifted = tuple(sorted({round(t - earliest / 1000, 6) for t in expected}))
+            assert read(tmp_path, mp4(exact), "mp4") == shifted
+            late = trak(stts=stts, ctts=ctts or None, stss=stss, elst=((0, earliest + 1),))
+            assert read(tmp_path, mp4(late), "mp4") is None
+
+
+def _big_table(kind: bytes, count: int, entries: bytes) -> bytes:
+    """A full box that claims ``count`` entries and holds ``entries``."""
+    return full_box(kind, 0, struct.pack(">I", count) + entries)
+
+
+def _sample_table_file(path: Path, *tables: bytes) -> None:
+    path.write_bytes(mp4(trak(tables=tables)))
+
+
+def _be32(values: Iterable[int], code: str = "I") -> bytes:
+    packed = array(code, values)
+    if sys.byteorder == "little":
+        packed.byteswap()
+    return packed.tobytes()
+
+
+@pytest.mark.parametrize(
+    "tables",
+    [
+        pytest.param(
+            lambda: (
+                _big_table(
+                    b"stts", containers._MAX_SAMPLES + 1, bytes(8 * (containers._MAX_SAMPLES + 1))
+                ),
+            ),
+            id="stts-more-runs-than-samples-allowed",
+        ),
+        pytest.param(
+            lambda: (_big_table(b"stts", 2, struct.pack(">IIII", 3, 1, 0, 1)),),
+            id="stts-zero-count-run",
+        ),
+        pytest.param(
+            lambda: (
+                _big_table(b"stts", 1, struct.pack(">II", 10, 1)),
+                _big_table(b"ctts", 11, struct.pack(">Ii", 1, 0) * 11),
+            ),
+            id="ctts-more-runs-than-samples",
+        ),
+        pytest.param(
+            lambda: (
+                _big_table(b"stts", 1, struct.pack(">II", 10, 1)),
+                _big_table(b"ctts", 2, struct.pack(">IiIi", 4, 0, 0, 0)),
+            ),
+            id="ctts-zero-count-run",
+        ),
+        pytest.param(
+            lambda: (
+                _big_table(b"stts", 1, struct.pack(">II", 10, 1)),
+                _big_table(b"stss", 11, _be32(range(1, 12))),
+            ),
+            id="stss-more-entries-than-samples",
+        ),
+        pytest.param(
+            lambda: (_big_table(b"stts", 1, struct.pack(">II", containers._MAX_SAMPLES + 1, 1)),),
+            id="too-many-samples",
+        ),
+        pytest.param(
+            lambda: (_big_table(b"stts", 1, struct.pack(">II", containers._MAX_KEYFRAMES + 1, 1)),),
+            id="too-many-keyframes-without-stss",
+        ),
+    ],
+)
+def test_mp4_table_counts_are_checked_before_reading(
+    tmp_path: Path, tables: Callable[[], tuple[bytes, ...]]
+) -> None:
+    path = tmp_path / "file"
+    _sample_table_file(path, *tables())
+    fd = os.open(path, os.O_RDONLY)
+    try:
+        tracemalloc.start()
+        result = index_keyframe_times(fd, os.fstat(fd).st_size, container="mp4", stream_index=0)
+        _, peak = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+        os.close(fd)
+    assert result is None
+    assert peak < 1 << 20
+
+
+def test_mp4_largest_accepted_tables_use_bounded_memory(tmp_path: Path) -> None:
+    # The largest tables the reader accepts: one run per sample in stts and
+    # ctts (80 MiB). The keyframes come early, so the walk stops soon; the
+    # memory for keyframe times is bounded by _MAX_KEYFRAMES on its own.
+    samples = containers._MAX_SAMPLES
+    stts = _big_table(b"stts", samples, struct.pack(">II", 1, 40) * samples)
+    ctts = _big_table(b"ctts", samples, struct.pack(">Ii", 1, 80) * samples)
+    stss = _big_table(b"stss", 1000, _be32(range(1, 1001)))
+    path = tmp_path / "file"
+    _sample_table_file(path, stts, ctts, stss)
+    del stts, ctts
+    fd = os.open(path, os.O_RDONLY)
+    try:
+        tracemalloc.start()
+        result = index_keyframe_times(fd, os.fstat(fd).st_size, container="mp4", stream_index=0)
+        _, peak = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+        os.close(fd)
+    assert result is not None
+    assert len(result) == 1000
+    assert result[:2] == (0.08, 0.12)
+    # The tables take 80 MiB as packed arrays; tuples took about 17 times more.
+    assert peak < 128 << 20
+
+
+def _junk_boxes(count: int) -> bytes:
+    return struct.pack(">I4s", 8, b"free") * count
+
+
+def test_mp4_header_budget_counts_every_box(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Ten tracks with 300 junk boxes before their tkhd: about 3,000 headers
+    # to find the last one by id.
+    tracks = [trak(track_id=n, before_tkhd=_junk_boxes(300)) for n in range(1, 11)]
+    data = mp4(*tracks)
+    assert read(tmp_path, data, "mp4", stream_index=9, stream_id="0xa") == (0.0, 0.5)
+    monkeypatch.setattr(containers, "HEADER_BUDGET", 2_500)
+    assert read(tmp_path, data, "mp4", stream_index=9, stream_id="0xa") is None
+
+
+def test_mp4_entry_budget(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    data = mp4(trak(stts=[(1, 100)] * 10, stss=None))
+    assert read(tmp_path, data, "mp4") is not None
+    monkeypatch.setattr(containers, "ENTRY_BUDGET", 15)
+    assert read(tmp_path, data, "mp4") is None
+
+
+def test_deadline_stops_a_long_read(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    moov_junk = _junk_boxes(containers._CLOCK_EVERY + 10)
+    data = box(b"ftyp", b"isom" + bytes(4)) + box(b"moov", moov_junk, mvhd(1000), trak())
+    assert read(tmp_path, data, "mp4") == (0.0, 0.5)
+    monkeypatch.setattr(containers, "DEADLINE_SECONDS", -1.0)
+    assert read(tmp_path, data, "mp4") is None
+
+
+def test_matroska_header_budget_counts_all_levels(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # 200 points of 4 elements each (point, time, positions, track).
+    points = [(1000 * n, [1]) for n in range(200)]
+    data = matroska(cue_points=points)
+    result = read(tmp_path, data, "matroska")
+    assert result is not None
+    assert len(result) == 200
+    monkeypatch.setattr(containers, "HEADER_BUDGET", 700)
+    assert read(tmp_path, data, "matroska") is None

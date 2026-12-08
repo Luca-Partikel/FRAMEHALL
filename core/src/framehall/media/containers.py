@@ -19,7 +19,12 @@ check the index against a few packet windows before trusting it, because a
 Matroska muxer may also write sparse Cues.
 
 Every size read from the file is checked against the file and against fixed
-limits before anything is allocated.
+limits before anything is allocated. Tables are kept as packed arrays (four
+bytes per value) and walked run by run, and only the keyframes get a time.
+Every call has one budget of box and element headers, counted over all
+nesting levels, one budget of table entries, and a deadline, so a hostile
+file costs bounded memory and time. Call it from a worker, never while
+answering a request.
 """
 
 from __future__ import annotations
@@ -27,8 +32,11 @@ from __future__ import annotations
 import itertools
 import os
 import struct
+import sys
+import time
+from array import array
 from collections.abc import Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from fractions import Fraction
 
 __all__ = ["CONTAINER_INDEX_FORMATS", "index_format", "index_keyframe_times"]
@@ -43,6 +51,18 @@ _MAX_TOP_LEVEL = 100_000
 _MAX_NESTED = 1_000_000
 # 5 million samples: 23 hours at 60 frames per second.
 _MAX_SAMPLES = 5_000_000
+# Keyframes returned; an all-intra film of 2 hours at 60 fps has 432,000.
+_MAX_KEYFRAMES = 1_000_000
+# Work per call. Headers: MP4 boxes and Matroska elements read, over all
+# nesting levels. Entries: table values read plus run steps walked; the
+# largest tables allowed above need about 30 million.
+HEADER_BUDGET = 2_000_000
+ENTRY_BUDGET = 40_000_000
+DEADLINE_SECONDS = 20.0
+_CLOCK_EVERY = 65_536
+# Table values are read in pieces of this size, so the bytes are never held
+# twice.
+_READ_CHUNK = 1 << 20
 
 # FFprobe prints times with six decimals.
 _DECIMALS = 6
@@ -71,9 +91,17 @@ def index_keyframe_times(
     of :data:`CONTAINER_INDEX_FORMATS`, ``stream_index`` the FFprobe stream
     index and ``stream_id`` FFprobe's ``id`` of that stream (the MP4 track
     id, for example ``0x1``). Returns ascending times in seconds rounded like
-    FFprobe prints them, or ``None`` when the index cannot be used.
+    FFprobe prints them, or ``None`` when the index cannot be used or reading
+    it would pass :data:`HEADER_BUDGET`, :data:`ENTRY_BUDGET` or
+    :data:`DEADLINE_SECONDS`. It blocks while it reads: run it in a worker.
     """
-    reader = _Reader(fd, size)
+    reader = _Reader(
+        fd,
+        size,
+        deadline=time.monotonic() + DEADLINE_SECONDS,
+        headers=HEADER_BUDGET,
+        entries=ENTRY_BUDGET,
+    )
     try:
         if container == "mp4":
             times = _mp4_keyframes(reader, stream_index, stream_id)
@@ -87,10 +115,14 @@ def index_keyframe_times(
     return tuple(result) or None
 
 
-@dataclass(frozen=True, slots=True)
+@dataclass(slots=True)
 class _Reader:
     fd: int
     size: int
+    deadline: float
+    headers: int
+    entries: int
+    _until_clock: int = field(default=_CLOCK_EVERY, repr=False)
 
     def read(self, offset: int, length: int, *, limit: int = _MAX_TABLE_BYTES) -> bytes:
         if length < 0 or offset < 0 or length > limit or offset + length > self.size:
@@ -99,6 +131,44 @@ class _Reader:
         if len(data) != length:
             raise _UnsupportedError
         return data
+
+    def header(self) -> None:
+        """Count one box or element header."""
+        self.headers -= 1
+        if self.headers < 0:
+            raise _UnsupportedError
+        self._tick(1)
+
+    def spend(self, units: int = 1) -> None:
+        """Count table entries read or walked."""
+        self.entries -= units
+        if self.entries < 0:
+            raise _UnsupportedError
+        self._tick(units)
+
+    def _tick(self, units: int) -> None:
+        self._until_clock -= units
+        if self._until_clock <= 0:
+            self._until_clock = _CLOCK_EVERY
+            if time.monotonic() > self.deadline:
+                raise _UnsupportedError
+
+    def uint32s(self, offset: int, count: int, *, signed: bool = False) -> array[int]:
+        """``count`` big-endian 32-bit integers, packed (4 bytes each)."""
+        length = 4 * count
+        if count < 0 or offset < 0 or length > _MAX_TABLE_BYTES or offset + length > self.size:
+            raise _UnsupportedError
+        self.spend(count)
+        values = array("i" if signed else "I")
+        if values.itemsize != 4:  # pragma: no cover - every supported platform
+            raise _UnsupportedError
+        position = offset
+        while position < offset + length:
+            values.frombytes(self.read(position, min(_READ_CHUNK, offset + length - position)))
+            position += _READ_CHUNK
+        if sys.byteorder == "little":
+            values.byteswap()
+        return values
 
 
 # --------------------------------------------------------------------------
@@ -113,6 +183,7 @@ def _boxes(reader: _Reader, start: int, end: int) -> Iterator[tuple[bytes, int, 
             return
         if end - position < 8:
             raise _UnsupportedError
+        reader.header()
         size, kind = struct.unpack(">I4s", reader.read(position, 8))
         header = 8
         if size == 1:
@@ -153,15 +224,13 @@ def _timescale(reader: _Reader, box: tuple[int, int]) -> int:
     return int(scale)
 
 
-def _table(reader: _Reader, box: tuple[int, int], entry: str) -> list[tuple[int, ...]]:
-    """Entries of a full box that holds a 32-bit count and then ``entry`` structs."""
+def _entry_count(reader: _Reader, box: tuple[int, int], width: int, maximum: int) -> int:
+    """Entry count of a full box with ``width``-byte entries, checked against the box."""
     payload, end = box
     (count,) = struct.unpack(">I", reader.read(payload + 4, 4))
-    width = struct.calcsize(entry)
-    if payload + 8 + count * width > end:
+    if count > maximum or payload + 8 + count * width > end:
         raise _UnsupportedError
-    data = reader.read(payload + 8, count * width)
-    return list(struct.iter_unpack(entry, data))
+    return int(count)
 
 
 def _mp4_keyframes(reader: _Reader, stream_index: int, stream_id: str | None) -> list[float]:
@@ -178,26 +247,43 @@ def _mp4_keyframes(reader: _Reader, stream_index: int, stream_id: str | None) ->
     scale = _timescale(reader, _need(_child(reader, *mdia, b"mdhd")))
     stbl = _need(_child(reader, *_need(_child(reader, *mdia, b"minf")), b"stbl"))
 
-    decode_runs = _table(reader, _need(_child(reader, *stbl, b"stts")), ">II")
-    ctts = _child(reader, *stbl, b"ctts")
-    # FFmpeg reads composition offsets as signed in both box versions.
-    offset_runs = _table(reader, ctts, ">Ii") if ctts is not None else []
-    stss = _child(reader, *stbl, b"stss")
-    sample_count = sum(count for count, _ in decode_runs)
+    # Decoding times: (sample count, delta) runs.
+    stts = _need(_child(reader, *stbl, b"stts"))
+    decode = reader.uint32s(stts[0] + 8, 2 * _entry_count(reader, stts, 8, _MAX_SAMPLES))
+    sample_count = _run_total(decode)
     if sample_count == 0 or sample_count > _MAX_SAMPLES:
         raise _UnsupportedError
-    sync: list[int] | None = None
-    if stss is not None:
-        sync = [number - 1 for (number,) in _table(reader, stss, ">I")]
-        if not sync or any(b <= a for a, b in itertools.pairwise(sync)):
-            raise _UnsupportedError
-        if sync[0] < 0 or sync[-1] >= sample_count:
+
+    # Composition offsets, signed as FFmpeg reads them in both box versions.
+    offsets: array[int] = array("i")
+    ctts = _child(reader, *stbl, b"ctts")
+    if ctts is not None:
+        count = _entry_count(reader, ctts, 8, sample_count)
+        offsets = reader.uint32s(ctts[0] + 8, 2 * count, signed=True)
+        if _run_total(offsets) > sample_count:
             raise _UnsupportedError
 
-    compositions = _composition_times(decode_runs, offset_runs, sample_count)
-    shift, end = _edit_shift(reader, trak, compositions, scale, movie_scale)
-    keys = range(sample_count) if sync is None else sync
-    times = [(compositions[number] + shift) / scale for number in keys]
+    # Sync samples (1-based), read only now that the sample count is known.
+    stss = _child(reader, *stbl, b"stss")
+    if stss is not None:
+        count = _entry_count(reader, stss, 4, min(sample_count, _MAX_KEYFRAMES))
+        sync = reader.uint32s(stss[0] + 8, count)
+        if not sync or sync[0] < 1 or sync[-1] > sample_count:
+            raise _UnsupportedError
+        if any(later <= earlier for earlier, later in itertools.pairwise(sync)):
+            raise _UnsupportedError
+        keys: array[int] | range = sync
+    elif sample_count <= _MAX_KEYFRAMES:
+        keys = range(sample_count)  # every sample is a keyframe (intra-only codecs)
+    else:
+        raise _UnsupportedError
+
+    first = 0 if stss is None else 1  # stss numbers samples from 1
+    compositions = _composition_times(reader, decode, offsets, keys, first=first)
+    earliest = _earliest_composition(reader, decode, offsets, sample_count)
+    del decode, offsets, keys
+    shift, end = _edit_shift(reader, trak, earliest, scale, movie_scale)
+    times = [(composition + shift) / scale for composition in compositions]
     if end is not None:
         times = [time for time in times if time < end]
     return times
@@ -224,32 +310,95 @@ def _find_track(
     raise _UnsupportedError
 
 
+def _runs(values: array[int]) -> Iterator[tuple[int, int]]:
+    """``(count, value)`` pairs of a packed run table."""
+    pairs = iter(values)
+    return zip(pairs, pairs, strict=True)
+
+
+def _run_total(values: array[int]) -> int:
+    """Samples covered by a packed run table; every run must hold at least one."""
+    counts = values[0::2]
+    if 0 in counts or min(counts, default=1) < 0:
+        raise _UnsupportedError
+    return sum(counts)
+
+
 def _composition_times(
-    decode_runs: list[tuple[int, ...]], offset_runs: list[tuple[int, ...]], count: int
-) -> list[int]:
-    """Composition time of every sample: decoding time plus its offset."""
-    times = [0] * count
-    number = 0
-    decode = 0
-    for run_count, delta in decode_runs:
-        for _ in range(run_count):
-            times[number] = decode
-            decode += delta
-            number += 1
-    number = 0
-    for run_count, offset in offset_runs:
-        for _ in range(run_count):
-            if number >= count:
+    reader: _Reader,
+    decode: array[int],
+    offsets: array[int],
+    keys: array[int] | range,
+    *,
+    first: int,
+) -> array[int]:
+    """Composition times of the samples ``keys``, walking the runs once.
+
+    ``keys`` are ascending sample numbers that start at ``first``.
+    """
+    decode_runs = _runs(decode)
+    offset_runs = _runs(offsets)
+    run_first = 0  # first sample of the current decoding run
+    run_count, delta = 0, 0
+    run_start = 0  # decoding time of that sample
+    offset_first = 0
+    offset_count, offset = 0, 0
+    result = array("q")
+    for number in keys:
+        sample = number - first
+        reader.spend()
+        while sample >= run_first + run_count:
+            run_start += run_count * delta
+            run_first += run_count
+            run_count, delta = next(decode_runs, (0, 0))
+            if run_count == 0:
                 raise _UnsupportedError
-            times[number] += offset
-            number += 1
-    return times
+        while sample >= offset_first + offset_count:
+            offset_first += offset_count
+            offset_count, offset = next(offset_runs, (0, 0))
+            if offset_count == 0:  # no (more) offsets: they are 0
+                offset_count, offset = _MAX_SAMPLES + 1, 0
+        result.append(run_start + (sample - run_first) * delta + offset)
+    return result
+
+
+def _earliest_composition(
+    reader: _Reader, decode: array[int], offsets: array[int], sample_count: int
+) -> int:
+    """Smallest composition time of any sample.
+
+    Decoding times only grow, so within a stretch where both the decoding
+    delta and the offset stay the same the first sample is the earliest, and
+    the walk ends once the decoding time plus the smallest offset of the
+    table cannot beat the earliest time found.
+    """
+    smallest_offset = min(offsets[1::2], default=0)
+    if sum(offsets[0::2]) < sample_count:
+        smallest_offset = min(smallest_offset, 0)  # samples past the table have 0
+    decode_runs = _runs(decode)
+    offset_runs = _runs(offsets)
+    decode_left, delta = next(decode_runs, (0, 0))
+    offset_left, offset = next(offset_runs, (_MAX_SAMPLES + 1, 0))
+    earliest = offset  # the first sample is decoded at time 0
+    time = 0
+    while decode_left and time + smallest_offset < earliest:
+        reader.spend()
+        earliest = min(earliest, time + offset)
+        step = min(decode_left, offset_left)
+        time += step * delta
+        decode_left -= step
+        offset_left -= step
+        if decode_left == 0:
+            decode_left, delta = next(decode_runs, (0, 0))
+        if offset_left == 0:
+            offset_left, offset = next(offset_runs, (_MAX_SAMPLES + 1, 0))
+    return earliest
 
 
 def _edit_shift(
     reader: _Reader,
     trak: tuple[int, int],
-    compositions: list[int],
+    earliest: int,
     scale: int,
     movie_scale: int,
 ) -> tuple[int, float | None]:
@@ -264,7 +413,10 @@ def _edit_shift(
         return 0, None
     elst = _need(_child(reader, *edts, b"elst"))
     version = reader.read(elst[0], 1)[0]
-    entries = _table(reader, elst, ">QqhH" if version == 1 else ">IihH")
+    entry = ">QqhH" if version == 1 else ">IihH"
+    count = _entry_count(reader, elst, struct.calcsize(entry), 16)
+    data = reader.read(elst[0] + 8, count * struct.calcsize(entry))
+    entries = list(struct.iter_unpack(entry, data))
     empty = 0
     if entries and entries[0][1] == -1:
         empty = entries[0][0]
@@ -272,7 +424,7 @@ def _edit_shift(
     if len(entries) != 1:
         raise _UnsupportedError
     duration, media_time, rate, fraction = entries[0]
-    if rate != 1 or fraction != 0 or media_time < 0 or media_time > min(compositions):
+    if rate != 1 or fraction != 0 or media_time < 0 or media_time > earliest:
         raise _UnsupportedError
     # FFmpeg rescales the empty edit to the track timescale, rounding half up.
     empty_ticks = (empty * scale + movie_scale // 2) // movie_scale
@@ -307,7 +459,7 @@ _VIDEO_TRACK = 1
 _UNKNOWN = -1
 
 
-def _vint(data: bytes, position: int, *, keep_marker: bool) -> tuple[int, int]:
+def _vint(data: bytes | memoryview, position: int, *, keep_marker: bool) -> tuple[int, int]:
     """EBML variable-size integer at ``position``: ``(value, length)``; unknown size is -1."""
     if position >= len(data):
         raise _UnsupportedError
@@ -329,29 +481,32 @@ def _vint(data: bytes, position: int, *, keep_marker: bool) -> tuple[int, int]:
 
 def _element_header(reader: _Reader, position: int) -> tuple[int, int, int]:
     """``(id, payload start, payload size or -1)`` of the element at ``position``."""
+    reader.header()
     head = reader.read(position, min(12, reader.size - position))
     element_id, id_length = _vint(head, 0, keep_marker=True)
     size, size_length = _vint(head, id_length, keep_marker=False)
     return element_id, position + id_length + size_length, size
 
 
-def _children(data: bytes) -> Iterator[tuple[int, bytes]]:
-    """Child elements of an element already read into memory."""
+def _children(reader: _Reader, data: bytes | memoryview) -> Iterator[tuple[int, memoryview]]:
+    """Child elements of an element already read into memory (views, not copies)."""
+    view = memoryview(data)
     position = 0
     for _ in range(_MAX_NESTED):
-        if position >= len(data):
+        if position >= len(view):
             return
-        element_id, id_length = _vint(data, position, keep_marker=True)
-        size, size_length = _vint(data, position + id_length, keep_marker=False)
+        reader.header()
+        element_id, id_length = _vint(view, position, keep_marker=True)
+        size, size_length = _vint(view, position + id_length, keep_marker=False)
         start = position + id_length + size_length
-        if size == _UNKNOWN or start + size > len(data):
+        if size == _UNKNOWN or start + size > len(view):
             raise _UnsupportedError
-        yield element_id, data[start : start + size]
+        yield element_id, view[start : start + size]
         position = start + size
     raise _UnsupportedError
 
 
-def _uint(data: bytes) -> int:
+def _uint(data: bytes | memoryview) -> int:
     if len(data) > 8:
         raise _UnsupportedError
     return int.from_bytes(data, "big")
@@ -381,7 +536,7 @@ def _matroska_keyframes(reader: _Reader, stream_index: int) -> list[float]:
             limit = _MAX_TABLE_BYTES if element_id == _CUES else _MAX_HEADER_ELEMENT_BYTES
             found[element_id] = reader.read(start, size, limit=limit)
             if element_id == _SEEK_HEAD:
-                seek.update(_seek_entries(found[element_id], segment))
+                seek.update(_seek_entries(reader, found[element_id], segment))
         position = start + size
 
     for element_id in (_INFO, _TRACKS, _CUES):
@@ -395,39 +550,45 @@ def _matroska_keyframes(reader: _Reader, stream_index: int) -> list[float]:
         raise _UnsupportedError
 
     scale = 1_000_000
-    for element_id, data in _children(found.get(_INFO, b"")):
+    for element_id, data in _children(reader, found.get(_INFO, b"")):
         if element_id == _TIMESTAMP_SCALE:
             scale = _uint(data)
     if scale <= 0:
         raise _UnsupportedError
-    track = _matroska_track(found[_TRACKS], stream_index)
+    track = _matroska_track(reader, found[_TRACKS], stream_index)
 
     # FFmpeg's time base for Matroska streams is TimestampScale / 1e9.
     base = Fraction(scale, 1_000_000_000)
-    times = []
-    for element_id, point in _children(found[_CUES]):
+    times: list[float] = []
+    for element_id, point in _children(reader, found[_CUES]):
         if element_id != _CUE_POINT:
             continue
         time: int | None = None
-        tracks: list[int] = []
-        for child_id, child in _children(point):
+        listed = False
+        for child_id, child in _children(reader, point):
             if child_id == _CUE_TIME:
                 time = _uint(child)
-            elif child_id == _CUE_TRACK_POSITIONS:
-                tracks += [_uint(d) for i, d in _children(child) if i == _CUE_TRACK]
-        if time is not None and track in tracks:
+            elif child_id == _CUE_TRACK_POSITIONS and not listed:
+                listed = any(
+                    _uint(value) == track
+                    for kind, value in _children(reader, child)
+                    if kind == _CUE_TRACK
+                )
+        if time is not None and listed:
+            if len(times) >= _MAX_KEYFRAMES:
+                raise _UnsupportedError
             times.append(time * base.numerator / base.denominator)
     return times
 
 
-def _seek_entries(data: bytes, segment: int) -> dict[int, int]:
+def _seek_entries(reader: _Reader, data: bytes, segment: int) -> dict[int, int]:
     entries: dict[int, int] = {}
-    for element_id, entry in _children(data):
+    for element_id, entry in _children(reader, data):
         if element_id != _SEEK:
             continue
         target: int | None = None
         position: int | None = None
-        for child_id, child in _children(entry):
+        for child_id, child in _children(reader, entry):
             if child_id == _SEEK_ID:
                 target = _uint(child)
             elif child_id == _SEEK_POSITION:
@@ -437,16 +598,16 @@ def _seek_entries(data: bytes, segment: int) -> dict[int, int]:
     return entries
 
 
-def _matroska_track(data: bytes, stream_index: int) -> int:
+def _matroska_track(reader: _Reader, data: bytes, stream_index: int) -> int:
     """Track number of FFmpeg's stream ``stream_index`` (tracks with a codec, in order)."""
     tracks: list[tuple[int | None, int | None]] = []
-    for element_id, entry in _children(data):
+    for element_id, entry in _children(reader, data):
         if element_id != _TRACK_ENTRY:
             continue
         number: int | None = None
         kind: int | None = None
         has_codec = False
-        for child_id, child in _children(entry):
+        for child_id, child in _children(reader, entry):
             if child_id == _TRACK_NUMBER:
                 number = _uint(child)
             elif child_id == _TRACK_TYPE:
