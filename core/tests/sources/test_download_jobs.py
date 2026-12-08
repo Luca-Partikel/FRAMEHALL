@@ -155,6 +155,34 @@ async def test_an_import_lands_in_the_library_and_is_scanned(env: DownloadEnv, f
     assert scan.queue == "media"
 
 
+async def test_a_placed_download_is_offered_for_a_language_version_join(
+    env: DownloadEnv, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """After placing its file the job looks for the other language version
+    (docs/sources/LANGUAGE_VERSIONS.md). A join that went wrong keeps the
+    work directory: it may hold a file that is not the download's own."""
+    calls: list[tuple[uuid.UUID, str]] = []
+
+    async def join(
+        _sessions: object,
+        _registry: object,
+        _config: object,
+        download_id: uuid.UUID,
+        work: Path,
+        _identity: object,
+    ) -> bool:
+        calls.append((download_id, str(work)))
+        return True
+
+    monkeypatch.setattr(jobs_module, "join_language_versions", join)
+    row = await _create(env)
+    done = await _attempt(env, row)
+    assert done.state == DownloadState.SUCCEEDED
+    assert [download_id for download_id, _ in calls] == [row.id]
+    assert calls[0][1].startswith(f"/proc/{os.getpid()}/fd/")  # the held work directory
+    assert _workdir(env.downloads, row).is_dir()
+
+
 async def test_the_extension_comes_from_the_file(env: DownloadEnv, film: bytes) -> None:
     env.server.route(
         "videos.example.com",

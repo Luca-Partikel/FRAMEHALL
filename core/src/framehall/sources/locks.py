@@ -19,3 +19,6 @@ CYCLE_LOCK: Final = 0x46484359
 """One subscriptions cycle at a time ("FHCY")."""
 CYCLE_SCHEDULE_LOCK: Final = 0x46484353
 """Keeping one waiting cycle job ("FHCS")."""
+LANGUAGE_PAIR_LOCK: Final = 0x46484C56
+"""First key of the two-key lock on one pair of language versions ("FHLV");
+the second is the pair's hash (``downloads.versions.pair_lock_key``)."""

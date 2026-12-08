@@ -69,6 +69,10 @@ class SourcesSettings(BaseSettings):
     max_attempts: int = Field(default=5, ge=1, le=100)
     min_free_gib: int = Field(default=2, ge=0, le=100_000)
     min_free_percent: int = Field(default=2, ge=0, le=50)
+    join_language_versions: bool = False
+    """Join a MediathekView film's German and original version into one file
+    and remove the two downloaded files (docs/sources/LANGUAGE_VERSIONS.md).
+    Off unless the administrator turns it on (security condition C7)."""
     egress_gateway: Annotated[GatewayAddress | None, NoDecode] = None
     """``host:port`` of the egress gateway; set in the ``downloader``
     container, which has no other way out (security review DL-2)."""

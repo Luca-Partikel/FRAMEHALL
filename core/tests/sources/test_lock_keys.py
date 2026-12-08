@@ -74,6 +74,6 @@ def test_advisory_locks_take_named_keys() -> None:
 
 def test_the_source_manager_keys_are_its_own() -> None:
     mine = [locks.TASK_LOCK, locks.DISPATCH_LOCK, locks.SUBSCRIPTIONS_LOCK]
-    mine += [locks.CYCLE_LOCK, locks.CYCLE_SCHEDULE_LOCK]
+    mine += [locks.CYCLE_LOCK, locks.CYCLE_SCHEDULE_LOCK, locks.LANGUAGE_PAIR_LOCK]
     assert len(set(mine)) == len(mine)
     assert SUPERADMIN_LOCK_KEY not in mine
