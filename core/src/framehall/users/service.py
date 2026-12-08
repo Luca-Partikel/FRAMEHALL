@@ -145,12 +145,9 @@ async def create_user(
     if not can_manage(actor.role, role):
         raise RoleNotAssignableError
     check_password_policy(password, username=username, role=role)
-    user = User(
-        id=uuid7(),
-        username=username,
-        role=role,
-        password_hash=await hash_password(password),
-    )
+    await db.commit()  # no pooled connection is held while Argon2 runs
+    password_hash = await hash_password(password)
+    user = User(id=uuid7(), username=username, role=role, password_hash=password_hash)
     db.add(user)
     db.add(Profile(id=uuid7(), user_id=user.id, display_name=display_name or username))
     record_audit_event(
