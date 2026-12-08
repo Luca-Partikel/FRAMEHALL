@@ -14,6 +14,7 @@ import pytest
 from framehall.media import (
     HLS_INIT_SEGMENT,
     MAX_INIT_SEGMENT_BYTES,
+    MAX_PIECES_PER_SEGMENT,
     MAX_RUNS,
     GopStart,
     HlsOptions,
@@ -25,6 +26,7 @@ from framehall.media import (
     RunStart,
     SegmentNotReadyError,
     StreamLayout,
+    densest_segment,
     fixed_segment_plan,
     keyframe_segment_plan,
     open_piece,
@@ -448,3 +450,36 @@ def test_lookups_read_only_the_newest_runs(gop_stream: StreamLayout) -> None:
         record = {"number": number, "first": 0, "valid_from": 0}
         (directory / "run.json").write_text(json.dumps(record), encoding="utf-8")
     assert [run.number for run in gop_stream.runs()] == list(range(3, MAX_RUNS + 3))
+
+
+def test_how_far_a_run_has_come(gop_stream: StreamLayout) -> None:
+    run = gop_stream.create_run(5)
+    assert gop_stream.last_piece(run, 100) is None
+    write_run(gop_stream, run, range(4, 6))
+    assert gop_stream.last_piece(run, 100) == 5
+    write_run(gop_stream, run, range(6, 61))
+    assert gop_stream.last_piece(run, 100) == 60
+    assert gop_stream.last_piece(run, 30) == 29
+    assert StreamLayout(gop_stream.directory / "gone", PieceKind.GOP).last_piece(run, 9) is None
+
+
+def test_the_first_missing_piece(gop_stream: StreamLayout) -> None:
+    run = gop_stream.create_run(0)
+    assert gop_stream.first_missing(range(0, 3)) == 0
+    write_run(gop_stream, run, range(0, 2))
+    assert gop_stream.first_missing(range(0, 3)) == 2
+    assert gop_stream.first_missing(range(1, 2)) is None
+    assert (
+        StreamLayout(gop_stream.directory / "gone", PieceKind.GOP).first_missing(range(4, 6)) == 4
+    )
+
+
+def test_the_densest_segment_of_a_plan() -> None:
+    index = KeyframeIndex(stream_index=0, times=KEYFRAMES)
+    plan = keyframe_segment_plan(index, end=32.0, segment_seconds=6)
+    assert densest_segment(plan, KEYFRAMES) == 3  # 25.5, 27 and 29
+    every_frame = tuple(n / 25 for n in range(25 * 20))
+    dense = keyframe_segment_plan(
+        KeyframeIndex(stream_index=0, times=every_frame), end=20.0, segment_seconds=6
+    )
+    assert densest_segment(dense, every_frame) == 150 > MAX_PIECES_PER_SEGMENT

@@ -125,6 +125,7 @@ class ReasonCode(StrEnum):
     VIDEO_INTERLACED_UNSUPPORTED = "video_interlaced_unsupported"
     VIDEO_CODEC_TAG_UNSUPPORTED = "video_codec_tag_unsupported"
     VIDEO_NOT_STREAMABLE = "video_not_streamable"
+    VIDEO_KEYFRAMES_TOO_DENSE = "video_keyframes_too_dense"
     AUDIO_CODEC_UNSUPPORTED = "audio_codec_unsupported"
     AUDIO_CHANNELS_UNSUPPORTED = "audio_channels_unsupported"
     AUDIO_SAMPLE_RATE_UNSUPPORTED = "audio_sample_rate_unsupported"
@@ -197,8 +198,16 @@ def decide_playback(
     client: ClientCapabilities,
     request: PlaybackRequest | None = None,
     settings: TranscodeSettings | None = None,
+    *,
+    copy_video: bool = True,
 ) -> PlaybackDecision:
     """Choose how ``analysis``'s file is delivered to ``client``.
+
+    ``copy_video=False`` when the file's keyframes are too close together to
+    cut copied video into HLS pieces (more than
+    :data:`~framehall.media.layout.MAX_PIECES_PER_SEGMENT` in a segment, see
+    :func:`~framehall.media.layout.densest_segment`): streamed video is then
+    transcoded. Direct Play is not affected.
 
     Raises :class:`PlaybackStreamNotFoundError` for a requested stream that
     does not exist and :class:`PlaybackNotPossibleError` (with all reasons)
@@ -297,6 +306,13 @@ def decide_playback(
                 ReasonCode.VIDEO_NOT_STREAMABLE,
                 video.index,
                 f"{video.codec} cannot be copied into HLS segments",
+            )
+            video_transcode = True
+        if video is not None and not video_transcode and not copy_video:
+            reasons.add(
+                ReasonCode.VIDEO_KEYFRAMES_TOO_DENSE,
+                video.index,
+                "the keyframes are too close together to cut the video into segments unchanged",
             )
             video_transcode = True
         if audio is not None and not audio_transcode and audio.codec not in HLS_AUDIO_CODECS:

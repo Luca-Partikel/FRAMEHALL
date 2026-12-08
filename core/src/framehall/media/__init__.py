@@ -101,7 +101,16 @@ from framehall.media.hwaccel import (
     preferred_video_codecs,
 )
 from framehall.media.languages import language_tag, normalize_language
-from framehall.media.layout import MAX_RUNS, PieceKind, RunStart, StreamLayout, open_piece
+from framehall.media.layout import (
+    MAX_PIECES_PER_SEGMENT,
+    MAX_RUNS,
+    PieceKind,
+    RunStart,
+    StreamLayout,
+    densest_segment,
+    open_piece,
+    segment_pieces,
+)
 from framehall.media.models import (
     ANALYSIS_VERSION,
     AudioStream,
@@ -172,6 +181,7 @@ __all__ = [
     "HLS_SEGMENT_PATTERN",
     "HLS_TIMELINE_OFFSET",
     "MAX_INIT_SEGMENT_BYTES",
+    "MAX_PIECES_PER_SEGMENT",
     "MAX_RUNS",
     "MEDIA_READ_THREADS",
     "SOFTWARE_VIDEO_ENCODERS",
@@ -262,6 +272,7 @@ __all__ = [
     "container_name",
     "cpu_fallback",
     "decide_playback",
+    "densest_segment",
     "detect_hardware",
     "encoder_check_command",
     "file_fingerprint",
@@ -293,6 +304,7 @@ __all__ = [
     "run_ffmpeg",
     "run_stream",
     "run_tool",
+    "segment_pieces",
     "stream_ffmpeg",
     "stream_headers",
     "tool_version",
