@@ -1,6 +1,6 @@
 """Command line interface.
 
-``framehall serve | migrate | check-config | setup-token | users reset-password``.
+``framehall serve | worker | migrate | check-config | setup-token | users reset-password``.
 """
 
 from __future__ import annotations
@@ -14,7 +14,7 @@ from collections.abc import Sequence
 from pydantic import ValidationError
 
 from framehall import __version__
-from framehall.config import Settings, get_settings
+from framehall.config import Settings, get_settings, parse_worker_queues
 from framehall.logging import configure_logging
 
 
@@ -107,6 +107,52 @@ def _reset_password(settings: Settings, username: str, *, enable: bool) -> int:
     return 0
 
 
+def _worker(settings: Settings, queues_spec: str | None, *, burst: bool) -> int:
+    from datetime import timedelta
+
+    from redis.asyncio import Redis
+
+    from framehall.db.session import create_engine, create_sessionmaker
+    from framehall.jobs.registry import load_job_types
+    from framehall.jobs.worker import WorkerConfig, run_worker
+
+    try:
+        queues = (
+            parse_worker_queues(queues_spec, settings.worker_queues)
+            if queues_spec
+            else settings.worker_queues
+        )
+    except ValueError as exc:
+        print(f"Invalid --queues: {exc}", file=sys.stderr)
+        return 2
+    configure_logging(settings)
+    config = WorkerConfig(
+        queues=queues,
+        lease=timedelta(seconds=settings.job_lease_seconds),
+        poll_interval=settings.job_poll_seconds,
+        shutdown_grace=settings.worker_shutdown_grace_seconds,
+        retention=timedelta(days=settings.job_retention_days),
+    )
+
+    async def work() -> None:
+        engine = create_engine(settings)
+        redis = Redis.from_url(settings.redis_url.get_secret_value())
+        try:
+            await run_worker(
+                create_sessionmaker(engine),
+                config,
+                registry=load_job_types(),
+                redis=redis,
+                burst=burst,
+            )
+        finally:
+            await redis.aclose()
+            await engine.dispose()
+
+    asyncio.run(work())
+    return 0
+
+
 def _check_config(settings: Settings) -> int:
     print(json.dumps(settings.redacted(), indent=2, sort_keys=True))
     return 0
@@ -120,6 +166,14 @@ def build_parser() -> argparse.ArgumentParser:
     serve = sub.add_parser("serve", help="run the API server")
     serve.add_argument("--host", default="0.0.0.0", help="bind address (default: 0.0.0.0)")  # noqa: S104 - server inside a container
     serve.add_argument("--port", type=int, default=8080, help="port (default: 8080)")
+
+    worker = sub.add_parser("worker", help="run background jobs")
+    worker.add_argument(
+        "--queues",
+        help="queues with concurrency, e.g. 'default=2,media=1' or 'transcode' "
+        "(default: FRAMEHALL_WORKER_QUEUES)",
+    )
+    worker.add_argument("--burst", action="store_true", help="exit when no job is ready")
 
     sub.add_parser("migrate", help="apply database migrations up to the latest revision")
     sub.add_parser("check-config", help="print the effective settings with secrets masked")
@@ -146,6 +200,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 2
     if args.command == "serve":
         return _serve(settings, args.host, args.port)
+    if args.command == "worker":
+        return _worker(settings, args.queues, burst=args.burst)
     if args.command == "migrate":
         return _migrate(settings)
     if args.command == "setup-token":
