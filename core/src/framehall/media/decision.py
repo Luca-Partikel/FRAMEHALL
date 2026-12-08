@@ -56,11 +56,12 @@ HLS_AUDIO_CODECS = frozenset({"aac", "ac3", "eac3", "mp3", "flac", "opus", "alac
 _MP4_FAMILY = frozenset({"mp4", "m4v", "m4a", "mov", "3gp"})
 _SAMPLE_ENTRIES = {"h264": "avc1", "hevc": "hvc1"}
 
-# Encoder limits (channels, highest sample rate) of FFmpeg's encoders.
+# Encoder limits (channels, highest sample rate) of FFmpeg's encoders. FFmpeg's
+# E-AC-3 encoder, like its AC-3 encoder, writes at most 5.1.
 _AUDIO_ENCODER_LIMITS = {
     "aac": (8, 96_000),
     "opus": (8, 48_000),
-    "eac3": (8, 48_000),
+    "eac3": (6, 48_000),
     "ac3": (6, 48_000),
     "mp3": (2, 48_000),
     "flac": (8, 192_000),
@@ -582,7 +583,7 @@ def _video_plan(
         bitrate = min(budget, _ladder_bitrate(encoder, box.quality_height(video)))
     if analysis.bitrate is not None:
         bitrate = max(min(bitrate, analysis.bitrate), _MIN_VIDEO_BITRATE)
-    width, height = _scaled(video, box.width, box.height)
+    width, height = _even(*_scaled(video, box.width, box.height))
 
     return VideoPlan(
         stream_index=video.index,
@@ -729,6 +730,14 @@ def _scaled(
     width = max(2, round(video.width * scale / 2) * 2)
     height = max(2, round(video.height * scale / 2) * 2)
     return width, height
+
+
+def _even(width: int | None, height: int | None) -> tuple[int | None, int | None]:
+    """Round down to even sizes: encoders reject odd sizes with 4:2:0 chroma."""
+    return (
+        None if width is None else max(2, width - width % 2),
+        None if height is None else max(2, height - height % 2),
+    )
 
 
 def _quality_width(height: int) -> int:
