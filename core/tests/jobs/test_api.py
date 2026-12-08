@@ -609,5 +609,7 @@ async def test_json_python_refuses_does_not_break_the_jobs_view(
 
 def test_json_from_the_database_is_read_as_python_reads_it() -> None:
     assert load_json('{"a": [1, 2.5, "x", null, true]}') == {"a": [1, 2.5, "x", None, True]}
-    for value in UNDECODABLE.values():
+    # Python 3.15's decoder handles the 10,000 levels above, which is about as deep as
+    # PostgreSQL accepts, so the nesting case here goes far deeper than any Python decodes.
+    for value in (UNDECODABLE["long_integer"], '{"a": ' + "[" * 1_000_000 + "]" * 1_000_000 + "}"):
         assert load_json(value) is None
