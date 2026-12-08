@@ -31,8 +31,15 @@ traces of an existing installation. Details:
 Supported systems: Debian 12 and 13 on amd64 or arm64. Ubuntu LTS 22.04 or
 newer and other Debian derivatives are best effort (expected to work, not
 tested). Provisional minimums until measurements on real systems exist:
-Docker Engine 26.1 and Compose 2.26, 1 GiB of memory (2 GiB recommended), and
+Docker Engine 28.0 and Compose 2.26, 1 GiB of memory (2 GiB recommended), and
 5 GiB free for the data directory without media (20 GiB recommended).
+
+Docker Engine 28.0 is the first that keeps containers on FRAMEHALL's internal
+networks away from services on the server, so the installer refuses an older
+Engine. Debian 13's own `docker.io` package (26.1) is older: remove it
+(`apt remove docker.io`) and run the installer again, which then installs the
+current Docker Engine from Docker's APT repository, as it does on a system
+without Docker.
 
 ## Installing from source
 
@@ -197,8 +204,9 @@ the clash; a custom installation shows both fields on its network screen.
 
 In direct mode, a reverse proxy on the same server reaches Core from the
 first address of the network between Caddy and Core (`10.217.37.1` by
-default), not from `127.0.0.1`: give that address to `--trusted-proxy`. The
-installer warns about a loopback address there.
+default), not from `127.0.0.1`: give that address to `--trusted-proxy`, and
+`--core-bind 127.0.0.1` so that other machines cannot go around the proxy and
+its TLS. The installer warns about a loopback address there.
 
 `--tmdb-key-file FILE` reads the TMDB key from a file (one line), so it stays
 out of the command line and the shell history; the installer checks it

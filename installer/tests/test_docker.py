@@ -92,7 +92,10 @@ def test_distribution_docker_package() -> None:
         }
     )
     distribution = (Package(name="docker.io", version="26.1.5+dfsg1-9+b1", installed=True),)
-    assert detect_docker(host, distribution).source == "distribution"
+    docker = detect_docker(host, distribution)
+    assert docker.source == "distribution"
+    # Too old for isolated internal networks (Engine 28, Security GW-7).
+    assert "Docker Engine 26.1.5 is older than 28.0.0" in docker.problems
     lookalike = (Package(name="docker.io-doc", version="26.1.5+dfsg1-9+b1", installed=True),)
     assert detect_docker(host, lookalike).source == "unknown"
 
@@ -114,7 +117,7 @@ def test_old_engine_legacy_compose_and_podman() -> None:
     assert docker.compose.variant is ComposeVariant.LEGACY
     assert docker.nvidia_runtime
     assert docker.problems == (
-        "Docker Engine 20.10.24 is older than 26.1.0",
+        "Docker Engine 20.10.24 is older than 28.0.0",
         "the docker command comes from Podman, which FRAMEHALL does not support",
         "Docker Compose 1.29.2 (v1) is no longer supported",
     )

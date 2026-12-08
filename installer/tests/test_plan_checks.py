@@ -14,6 +14,7 @@ from framehall_installer.detect.ports import Listener, PortsInfo
 from framehall_installer.detect.report import SectionError, SystemReport
 from framehall_installer.detect.services import CaddyInfo
 from framehall_installer.detect.storage import Mount, PathSpace
+from framehall_installer.detect.versions import Version
 from framehall_installer.plan.checks import (
     GIB,
     Finding,
@@ -129,6 +130,36 @@ def test_rootless_docker_is_an_error(report: SystemReport) -> None:
     assert report.docker is not None
     findings = check_system(replace(report, docker=replace(report.docker, rootless=True)))
     assert "Rootless Docker is not supported." in _messages(findings, Severity.ERROR)
+
+
+@pytest.mark.parametrize(
+    ("version", "source", "refused"),
+    [
+        (Version(26, 1, 5), "distribution", True),  # Debian 13's docker.io
+        (Version(27, 5, 1), "docker-repository", True),
+        (Version(28, 0, 0), "docker-repository", False),
+        (Version(29, 9, 3), "distribution", False),
+    ],
+)
+def test_docker_engine_28_is_required_for_isolated_internal_networks(
+    report: SystemReport, version: Version, source: str, refused: bool
+) -> None:
+    assert report.docker is not None
+    problems = (f"Docker Engine {version} is older than 28.0.0",) if refused else ()
+    docker = replace(report.docker, server_version=version, source=source, problems=problems)
+    findings = [f for f in check_system(replace(report, docker=docker)) if f.topic is Topic.DOCKER]
+    if not refused:
+        assert findings == []
+        return
+    (finding,) = findings
+    assert finding.severity is Severity.ERROR
+    assert finding.message == f"Docker Engine {version} is older than 28.0.0."
+    assert "Docker Engine 28.0 or later" in finding.hint
+    if source == "distribution":
+        assert "apt remove docker.io" in finding.hint
+        assert "Docker's APT repository" in finding.hint
+    else:
+        assert "https://docs.docker.com/engine/install/" in finding.hint
 
 
 def test_existing_installation_blocks_a_new_one(report: SystemReport) -> None:
@@ -360,7 +391,10 @@ def test_a_proxy_on_loopback_gets_the_bridge_address(
         f"Core never sees a proxy at {named}: Docker forwards connections from this server "
         f"to Core from {bridge}."
     )
-    assert finding.hint == f"For a reverse proxy on this server, enter {bridge} as its address."
+    assert finding.hint == (
+        f"For a reverse proxy on this server, enter {bridge} as its address and let Core "
+        "listen on 127.0.0.1, so that other machines cannot go around the proxy."
+    )
 
 
 @pytest.mark.parametrize("proxies", [("10.217.37.1",), ("192.168.1.2", "fd00::1"), ("not one",)])

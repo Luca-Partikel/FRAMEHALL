@@ -77,7 +77,8 @@ Devices that connect by IP address get the certificate named under
 proxy you already run (enter its address), or allow plain HTTP. Plain HTTP
 sends passwords unencrypted: anyone on the same network can read them. A
 proxy on this server reaches Core from 10.217.37.1, the first address of the
-network between Caddy and Core, not from 127.0.0.1: enter that address.
+network between Caddy and Core, not from 127.0.0.1: enter that address, and
+let Core listen on 127.0.0.1 so that other machines cannot go around the proxy.
 
 **Internal networks.** Two small private networks have fixed addresses:
 the one between Caddy and Core (10.217.37.0/28), from which alone Core

@@ -61,6 +61,13 @@ if [ "$(id -u)" -ne 0 ]; then
     sudo="sudo"
 fi
 
+# compose.yaml puts the internal networks in gateway mode "isolated", which
+# needs Docker Engine 28.0, FRAMEHALL's minimum.
+engine=$($sudo docker version --format '{{.Server.Version}}')
+case $engine in
+    1[0-9].* | 2[0-7].*) fail "Docker Engine $engine is older than 28.0, FRAMEHALL's minimum" ;;
+esac
+
 free_port() {
     python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])'
 }
@@ -93,6 +100,9 @@ cleanup() {
     log "removing the test stack and $root"
     if [ -d "$compose_dir" ]; then
         compose down --volumes --remove-orphans >/dev/null 2>&1 || true
+    fi
+    if [ -n "${host_listener:-}" ]; then
+        kill "$host_listener" 2>/dev/null || true
     fi
     # The read-only media check mounts a tmpfs inside the data root.
     $sudo umount "$root/elsewhere/read-only" 2>/dev/null || true
@@ -212,6 +222,20 @@ networks_of() {
     $sudo docker inspect \
         --format '{{range $name, $_ := .NetworkSettings.Networks}}{{$name}} {{end}}' \
         "$(compose ps --quiet "$1")"
+}
+
+# network_value NETWORK GO_TEMPLATE
+network_value() {
+    $sudo docker network inspect --format "$2" "${project}_$1"
+}
+# first_hosts NETWORK...: the first address of each subnet, which is the
+# bridge's own address in gateway mode nat.
+first_hosts() {
+    for network in "$@"; do
+        python3 -c 'import ipaddress, sys
+print(next(ipaddress.ip_network(sys.argv[1]).hosts()))' \
+            "$(network_value "$network" '{{range .IPAM.Config}}{{.Subnet}}{{end}}')"
+    done
 }
 
 # --- 1. direct mode ----------------------------------------------------------
@@ -429,8 +453,9 @@ for target in sys.argv[1:]:
     print(target, status, reason)
 ' "$@"
 }
-host_addresses=$($sudo docker network inspect --format '{{range .IPAM.Config}}{{.Gateway}} {{end}}' \
-    "${project}_egress" "${project}_downloader-gateway")
+# The host's addresses on egress and, in gateway mode nat, downloader-gateway;
+# in mode isolated the host has none there (GW-7, checked below).
+host_addresses="$(network_value egress '{{range .IPAM.Config}}{{.Gateway}}{{end}}') $(first_hosts downloader-gateway)"
 targets=""
 for address in $host_addresses $(ips core) 169.254.169.254; do
     targets="$targets $address:443"
@@ -575,6 +600,75 @@ for name in core worker transcoder metadata migrate; do
     fi
 done
 echo "the downloader reaches PostgreSQL and Valkey, and resolves and reaches neither Core nor the other workers"
+
+# Docker gives the host an address on every bridge and filters only forwarded
+# traffic, so without gateway mode "isolated" a container reaches services on
+# the host that listen on all addresses (Security GW-7).
+log "checking that the internal networks give the host no address (Security GW-7)"
+host_port=$(free_port)
+python3 -c '
+import socket, sys, time
+server = socket.create_server(("0.0.0.0", int(sys.argv[1])))
+server.settimeout(120)
+deadline = time.monotonic() + 120
+while time.monotonic() < deadline:
+    try:
+        server.accept()[0].close()
+    except TimeoutError:
+        break
+' "$host_port" &
+host_listener=$!
+sleep 1
+for network in backend downloader-backend downloader-gateway metadata-backend; do
+    modes=$(network_value "$network" \
+        '{{index .Options "com.docker.network.bridge.gateway_mode_ipv4"}} {{index .Options "com.docker.network.bridge.gateway_mode_ipv6"}}')
+    [ "$modes" = "isolated isolated" ] || fail "$network has the gateway modes '$modes'"
+    bridge="br-$(network_value "$network" '{{.Id}}' | cut -c1-12)"
+    address=$(python3 -c '
+import fcntl, socket, struct, sys
+with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
+    try:
+        reply = fcntl.ioctl(probe.fileno(), 0x8915, struct.pack("256s", sys.argv[1].encode()[:15]))
+        print(socket.inet_ntoa(reply[20:24]))
+    except OSError:
+        print("none")
+' "$bridge")
+    printf '%s (%s): host address %s\n' "$network" "$bridge" "$address"
+    [ "$address" = none ] || fail "the host has the address $address on $network"
+done
+# Positive control: the gateway reaches the listener over egress (mode nat).
+egress_host=$(network_value egress '{{range .IPAM.Config}}{{.Gateway}}{{end}}')
+case $(connect_from gateway "$host_port" "$egress_host") in
+    "$egress_host open") ;;
+    *) fail "the check does not work: the gateway cannot reach the host at $egress_host" ;;
+esac
+# no_host SERVICE ADDRESS...: the service reaches the host's listener at none.
+no_host() {
+    service=$1
+    shift
+    reached=$(connect_from "$service" "$host_port" "$@")
+    printf '%s to the host: %s\n' "$service" "$(printf '%s' "$reached" | tr '\n' ',')"
+    case $reached in
+        *open*) fail "$service reaches a service on the host" ;;
+    esac
+}
+# shellcheck disable=SC2046 # one argument per address
+no_host downloader $(first_hosts downloader-backend downloader-gateway) "$egress_host"
+# shellcheck disable=SC2046 # one argument per address
+no_host worker $(first_hosts backend) "$egress_host"
+# shellcheck disable=SC2046 # one argument per address
+no_host transcoder $(first_hosts backend) "$egress_host"
+# The metadata worker has a way out, metadata-egress, and through it every
+# address of the host is reachable (MW-3, below).
+# shellcheck disable=SC2046 # one argument per address
+no_host metadata $(first_hosts metadata-backend)
+# Not internal, so not isolated: the metadata worker's own way out (MW-3).
+metadata_host=$(network_value metadata-egress '{{range .IPAM.Config}}{{.Gateway}}{{end}}')
+printf 'metadata to the host over metadata-egress (not internal, MW-3): %s\n' \
+    "$(connect_from metadata "$host_port" "$metadata_host")"
+kill "$host_listener" 2>/dev/null || true
+host_listener=""
+echo "no internal network gives the host an address; the downloader and the workers do not reach it"
 
 log "checking the metadata worker's mounts, secrets, limits and settings"
 # shellcheck disable=SC2016 # a Go template, not shell
