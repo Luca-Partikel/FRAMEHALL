@@ -145,13 +145,35 @@ def _data_root(state: InstallState) -> Section:
             "Data root",
             (Finding(f"the media directory {media} is missing", True, "Mount or create it"),),
         )
+    downloads = os.path.join(root, "downloads")
     return Section(
         "Data root",
         (
             Finding(f"{root} has every directory FRAMEHALL uses"),
+            *_shared_writes(downloads, "the downloads folder"),
             _import_root(os.path.join(state.settings.effective_media_root, IMPORT_ROOT)),
         ),
     )
+
+
+def _shared_writes(path: str, what: str) -> tuple[Finding, ...]:
+    """The downloader refuses a folder that group or others may write to
+    without the sticky bit (Security DJ-7): they could change a download
+    before it is imported."""
+    try:
+        mode = stat.S_IMODE(os.lstat(path).st_mode)
+    except OSError:
+        return ()
+    if mode & (stat.S_IWGRP | stat.S_IWOTH) and not mode & stat.S_ISVTX:
+        return (
+            Finding(
+                f"{what} {path} has mode {mode:o}: group or others may write to it, so the "
+                "downloader refuses it",
+                True,
+                f"chmod 0750 {path}",
+            ),
+        )
+    return ()
 
 
 def _import_root(path: str) -> Finding:
@@ -184,6 +206,9 @@ def _import_root(path: str) -> Finding:
             True,
             f"chown {CORE_UID}:{CORE_UID} {path} && chmod 0750 {path}",
         )
+    shared = _shared_writes(path, "the import root")
+    if shared:
+        return shared[0]
     return Finding(f"import root {path} (written by the downloader)")
 
 
