@@ -81,6 +81,7 @@ are kept in Redis; when Redis is unreachable, the limited endpoints answer
 | `POST /api/v1/auth/login` | 20 attempts per client address per 15 minutes; 10 failed attempts per account and client address per 15 minutes (a successful login from that address clears it) |
 | `POST /api/v1/auth/refresh` | 60 per client address per minute |
 | `POST /api/v1/setup` | 10 per client address per 15 minutes |
+| `POST /api/v1/auth/password`, `POST /api/v1/auth/reauthenticate` | 5 wrong passwords per account per 15 minutes, both endpoints together |
 | PIN entry | Planned with WP-B4 |
 
 The client address is the TCP peer, or the forwarded address when the
@@ -146,6 +147,38 @@ Implemented in WP-B2 (ADR-0006). Tokens never appear in URLs.
 - Every authenticated request checks the session in the database, so
   signing a session out takes effect immediately.
 - Clients should refresh when a request fails with `401 token_expired`.
+- **Absolute lifetime:** a session ends at `expires_at` however often it
+  refreshes, by default 90 days after sign-in for browsers and 365 days for
+  apps (`FRAMEHALL_SESSION_MAX_AGE_WEB_DAYS`, `..._APP_DAYS`). Token expiries
+  never pass it; afterwards the user signs in again.
+- **Temporary passwords:** when someone else chose the password (an
+  administrator created the account or reset its password, or the host
+  recovery command ran), `user.password_change_required` is `true`. The
+  account can then only read `GET /auth/me`, sign out and change its
+  password with `POST /auth/password`; every other endpoint answers
+  `403 password_change_required`.
+- **Re-authentication:** creating or promoting administrators needs the
+  password entered in the same session within the last 10 minutes (sign-in,
+  password change or `POST /auth/reauthenticate`); otherwise the request
+  fails with `403 reauthentication_required`. Refreshing does not renew it.
+
+### Roles and permissions
+
+Permissions follow from the account role and are checked on the server for
+every request, so a role change applies to running sessions at once.
+
+| Permission | SUPERADMIN | ADMIN | USER | CHILD |
+| --- | --- | --- | --- | --- |
+| `users.read`: list and read accounts | yes | yes | no | no |
+| `users.manage`: create, change, disable, delete accounts | yes | USER and CHILD accounts | no | no |
+| `sessions.manage`: list and sign out other accounts' sessions | yes | of USER and CHILD accounts | no | no |
+
+Only a SUPERADMIN creates, changes or assigns SUPERADMIN and ADMIN accounts.
+Missing permissions answer `403 permission_denied`; a permission without
+authority over the target account answers `403 cannot_manage_user` or
+`403 role_not_assignable`. The authorisation matrix test in
+`core/tests/users/test_authorisation_matrix.py` calls every endpoint with
+every role.
 
 ### Events (WebSocket)
 
@@ -172,8 +205,9 @@ Planned in WP-B6:
 
 ## Implemented endpoints
 
-Status: Core skeleton, first-run setup and authentication (WP-B2). Endpoints
-marked "authenticated" need a valid access token (bearer header or cookie).
+Status: Core skeleton, first-run setup and authentication (WP-B2), users,
+roles and permissions (WP-B3). Endpoints marked "authenticated" need a valid
+access token (bearer header or cookie).
 
 ### `GET /health/live`
 
@@ -234,10 +268,14 @@ with the same token), `422 validation_error`, `422 weak_password`,
 #### Password policy
 
 Passwords have 12 to 256 characters; SUPERADMIN and ADMIN accounts need at
-least 15. A password must not contain the username or the word
-"framehall" (case-insensitive). Passwords are compared after Unicode NFKC
-normalisation. Violations fail with `422 weak_password`; the `detail` says
-which rule failed.
+least 15. A password must not contain the username, the server name (when it
+has 4 or more characters) or the word "framehall", and must not be on the
+bundled list of 10,000 common passwords. Comparisons are case-insensitive
+and use Unicode NFKC normalisation. Violations fail with
+`422 weak_password`; the `detail` says which rule failed.
+
+Usernames are NFKC-normalised and case-folded before they are checked or
+looked up, so `Anna` and full-width `Ａｎｎａ` are the same account.
 
 ### Authentication
 
@@ -257,11 +295,12 @@ characters, shown in the session list), `platform` (`web`, `ios`, `ipados`,
   "refresh_token": "fhr_...",
   "refresh_expires_at": "2027-01-07T09:30:00Z",
   "csrf_token": null,
-  "user": { "id": "...", "username": "anna", "role": "user" },
+  "user": { "id": "...", "username": "anna", "role": "user", "password_change_required": false },
   "session": {
     "id": "...", "device_name": "iPhone", "platform": "ios", "client_version": "1.0",
     "ip_address": "192.0.2.10", "profile_id": null, "created_at": "...",
-    "last_seen_at": "...", "refresh_expires_at": "...", "current": true
+    "last_seen_at": "...", "refresh_expires_at": "...", "expires_at": "2027-12-08T09:30:00Z",
+    "current": true
   }
 }
 ```
@@ -283,11 +322,28 @@ shape as login. Errors: `400 https_required` (cookie refresh only),
 
 #### `POST /api/v1/auth/logout` (authenticated)
 
-Signs the current session out and clears the cookies. `204`.
+Signs the current session out and clears the cookies. `204`. Also allowed
+while the password must be changed.
 
 #### `GET /api/v1/auth/me` (authenticated)
 
-`{"user": {...}, "session": {...}}` for the caller.
+`{"user": {...}, "session": {...}}` for the caller. Also allowed while the
+password must be changed.
+
+#### `POST /api/v1/auth/password` (authenticated)
+
+Body `{"current_password": "...", "new_password": "..."}`. Changes the
+caller's password, clears `password_change_required`, counts as a fresh
+password entry for this session and signs out every other session of the
+account. `204`. Errors: `403 invalid_current_password`,
+`422 weak_password` (policy, or the same password again),
+`429 rate_limited`. Also allowed while the password must be changed.
+
+#### `POST /api/v1/auth/reauthenticate` (authenticated)
+
+Body `{"password": "..."}`. Confirms the password in the running session
+for sensitive operations (10 minutes). `204`. Errors:
+`403 invalid_current_password`, `429 rate_limited`.
 
 #### `GET /api/v1/auth/sessions` (authenticated)
 
@@ -298,10 +354,74 @@ malformed cursor.
 #### `DELETE /api/v1/auth/sessions/{session_id}` (authenticated)
 
 Signs out one of the caller's own sessions. `204`; `404 session_not_found`
-for unknown, already ended or other users' sessions. Admin management of
-other users' sessions is part of WP-B3.
+for unknown, already ended or other users' sessions.
 
-### Authentication error codes
+### Users (WP-B3)
+
+All endpoints need `users.read` or `users.manage` (see roles and
+permissions); account objects look like this:
+
+```json
+{
+  "id": "...", "username": "anna", "role": "user", "disabled": false,
+  "disabled_at": null, "password_change_required": false,
+  "last_login_at": "...", "created_at": "...", "updated_at": "..."
+}
+```
+
+#### `GET /api/v1/users`
+
+Accounts in creation order, paginated (`limit`, `cursor`), optional `role`
+filter. `users.read`.
+
+#### `POST /api/v1/users`
+
+Body: `username`, `password` (temporary: the owner must change it at the
+first sign-in), optional `role` (default `user`), optional `display_name`
+of the first profile (defaults to the username). `201` with the account.
+Creating an ADMIN or SUPERADMIN needs a SUPERADMIN with a recent password
+entry. Errors: `403 role_not_assignable`, `403 reauthentication_required`,
+`409 username_taken`, `422 weak_password`, `422 validation_error`.
+
+#### `GET /api/v1/users/{user_id}`
+
+One account. `404 user_not_found`.
+
+#### `PATCH /api/v1/users/{user_id}`
+
+Any of `role`, `disabled` (`true` signs out every session of the account),
+`password` (a temporary password; signs out every session). `200` with the
+account. Promoting to ADMIN or SUPERADMIN needs a recent password entry.
+Errors: `403 cannot_manage_user`, `403 role_not_assignable`,
+`403 reauthentication_required`, `404 user_not_found`,
+`409 last_superadmin` (the last active SUPERADMIN cannot be demoted or
+disabled), `409 own_account` (nobody disables their own account or resets
+their own password here), `422 weak_password`.
+
+#### `DELETE /api/v1/users/{user_id}`
+
+Deletes the account with its profiles and sessions. `204`. Errors:
+`403 cannot_manage_user`, `404 user_not_found`, `409 cannot_delete_self`,
+`409 last_superadmin`.
+
+#### `GET /api/v1/users/{user_id}/sessions`
+
+The account's active sessions, paginated. `sessions.manage` and authority
+over the account.
+
+#### `DELETE /api/v1/users/{user_id}/sessions/{session_id}`
+
+Signs out one session of the account. `204`; `404 session_not_found` when
+the session does not belong to that account or has ended.
+
+### Account recovery
+
+When nobody who could reset a password can sign in, the host command
+`framehall users reset-password <username> [--enable]` sets a temporary
+password, prints it once and signs out the account's sessions (no API
+endpoint; shell access to the server is the authorisation).
+
+### Authentication and account error codes
 
 | Status | `code` | Meaning |
 | --- | --- | --- |
@@ -315,8 +435,20 @@ other users' sessions is part of WP-B3.
 | 403 | `account_disabled` | Correct password, but the account is disabled |
 | 403 | `csrf_failed` | Cookie request without the matching `X-CSRF-Token` header, or a cross-site cookie request |
 | 403 | `invalid_setup_token` | Setup token missing or wrong |
+| 403 | `permission_denied` | The caller's role lacks the permission |
+| 403 | `cannot_manage_user` | The caller's role cannot change this account |
+| 403 | `role_not_assignable` | The caller's role cannot assign this role |
+| 403 | `invalid_current_password` | The password entered in the session is wrong |
+| 403 | `reauthentication_required` | Confirm the password first (`POST /auth/reauthenticate`) |
+| 403 | `password_change_required` | The password is temporary: change it first |
+| 404 | `user_not_found` | No such account |
+| 404 | `session_not_found` | No such active session for this account |
 | 409 | `refresh_token_rotated` | Refresh raced with another request; retry with the newest token |
 | 409 | `setup_completed` | The server is already set up |
+| 409 | `username_taken` | Another account has this username |
+| 409 | `last_superadmin` | The change would leave no active SUPERADMIN |
+| 409 | `own_account` | Disabling one's own account or resetting one's own password through `/users` |
+| 409 | `cannot_delete_self` | Deleting one's own account |
 | 422 | `weak_password` | The password breaks the password policy |
 | 429 | `rate_limited` | See rate limits |
 | 503 | `rate_limiter_unavailable` | Redis unreachable |
@@ -330,8 +462,6 @@ Work package ids refer to [TASKS.md](TASKS.md).
 
 | Area | Work package |
 | --- | --- |
-| Admin management of other users' sessions | B3 |
-| Users, roles and permissions, password change | B3 |
 | Profiles, PINs, profile selection, child restrictions | B4 |
 | Jobs (status, cancellation) | B5 |
 | Events WebSocket | B6 |

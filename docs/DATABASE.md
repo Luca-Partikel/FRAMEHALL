@@ -93,7 +93,8 @@ the identity, session, server and audit tables described under
 
 ## Implemented schema
 
-Revisions `ae1695b47301` (WP-B1) and `1bef4a907893` (WP-B2). All ids are
+Revisions `ae1695b47301` (WP-B1), `1bef4a907893` (WP-B2) and `5c1e0a7d2f43`
+(WP-B3). All ids are
 UUIDv7, all timestamps `timestamptz`.
 
 ### `server_instance`
@@ -121,10 +122,13 @@ Code: `framehall.server.models.ServerInstance`,
 | `password_hash` | text | Argon2id PHC string; the check `ck_users_password_hash_argon2id` rejects anything else, so a plain password can never be stored by mistake |
 | `disabled_at` | timestamptz, null | Set when an admin disables the account |
 | `last_login_at` | timestamptz, null | |
+| `password_change_required` | boolean | Default `false`. `true` while the password is a temporary one chosen by someone else (account creation by an administrator, reset, recovery command) |
 | `created_at`, `updated_at` | timestamptz | |
 
-The rule that the last active SUPERADMIN cannot be demoted, disabled or
-deleted is enforced in the service layer (WP-B3).
+Usernames are stored NFKC-normalised and case-folded; the API normalises
+input the same way before lookups. The rule that the last active SUPERADMIN
+cannot be demoted, disabled or deleted is enforced in the service layer
+under a transaction-level advisory lock (WP-B3).
 
 ### `profiles`
 
@@ -154,6 +158,8 @@ old refresh token hash in `auth_rotated_refresh_tokens`.
 | `access_expires_at` | timestamptz | |
 | `refresh_token_hash` | bytea | SHA-256 of the refresh token: unique, exactly 32 bytes |
 | `refresh_expires_at` | timestamptz | |
+| `expires_at` | timestamptz | Absolute end of the session, however often it refreshes; `ck_auth_sessions_tokens_within_lifetime` keeps both token expiries at or before it |
+| `password_verified_at` | timestamptz, null | Last time the account password was entered in this session (sign-in, password change, re-authentication); sensitive operations need it within 10 minutes |
 | `csrf_token_hash` | bytea, null | SHA-256 of the CSRF token of a cookie (browser) session, exactly 32 bytes; `NULL` for bearer sessions |
 | `device_name` | varchar(100) | 1–100 characters |
 | `platform` | varchar(32) | `web`, `ios`, `ipados`, `tvos`, `other` |
