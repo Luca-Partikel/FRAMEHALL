@@ -83,14 +83,27 @@ def kept_env_lines(current: str) -> list[str]:
     return kept
 
 
-def env_content(plan: Plan) -> str:
-    """The .env for ``plan``: the settings, then the installation's own lines."""
+def _current_env(plan: Plan) -> str:
     path = Path(compose_directory(plan.settings.data_root), ".env")
     try:
-        current = path.read_text(encoding="utf-8")
+        return path.read_text(encoding="utf-8")
     except (FileNotFoundError, NotADirectoryError):
-        current = ""
-    kept = kept_env_lines(current)
+        return ""
+
+
+def kept_env_names(plan: Plan) -> list[str]:
+    """The variables the installation's .env sets that the installer keeps as they are."""
+    names = []
+    for line in kept_env_lines(_current_env(plan)):
+        match = _ENV_ASSIGNMENT.match(line)
+        if match is not None and match.group(1) not in names:
+            names.append(match.group(1))
+    return names
+
+
+def env_content(plan: Plan) -> str:
+    """The .env for ``plan``: the settings, then the installation's own lines."""
+    kept = kept_env_lines(_current_env(plan))
     if not kept:
         return plan.env_file
     lines = (plan.env_file.rstrip("\n"), "", KEPT_ENV_HEADER, *kept)

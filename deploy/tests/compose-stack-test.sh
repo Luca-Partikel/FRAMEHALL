@@ -620,9 +620,12 @@ while time.monotonic() < deadline:
 host_listener=$!
 sleep 1
 for network in backend downloader-backend downloader-gateway metadata-backend; do
+    # IPv6 off too (Security II-2): a daemon whose default network options
+    # turn it on would otherwise give containers link-local addresses on the
+    # bridge.
     modes=$(network_value "$network" \
-        '{{index .Options "com.docker.network.bridge.gateway_mode_ipv4"}} {{index .Options "com.docker.network.bridge.gateway_mode_ipv6"}}')
-    [ "$modes" = "isolated isolated" ] || fail "$network has the gateway modes '$modes'"
+        '{{index .Options "com.docker.network.bridge.gateway_mode_ipv4"}} {{index .Options "com.docker.network.bridge.gateway_mode_ipv6"}} IPv6 {{.EnableIPv6}}')
+    [ "$modes" = "isolated isolated IPv6 false" ] || fail "$network has the gateway modes '$modes'"
     bridge="br-$(network_value "$network" '{{.Id}}' | cut -c1-12)"
     address=$(python3 -c '
 import fcntl, socket, struct, sys
@@ -668,6 +671,16 @@ printf 'metadata to the host over metadata-egress (not internal, MW-3): %s\n' \
     "$(connect_from metadata "$host_port" "$metadata_host")"
 kill "$host_listener" 2>/dev/null || true
 host_listener=""
+# Only internal networks, IPv6 off: no IPv6 address but the loopback's.
+for service in downloader worker transcoder; do
+    interfaces=$(compose exec -T "$service" sh -c 'cat /proc/net/if_inet6 2>/dev/null || true' \
+        | awk '{ print $6 }' | sort -u | tr '\n' ' ')
+    printf '%s IPv6 interfaces: %s\n' "$service" "${interfaces:-none}"
+    case $interfaces in
+        "" | "lo ") ;;
+        *) fail "$service has IPv6 addresses on $interfaces" ;;
+    esac
+done
 echo "no internal network gives the host an address; the downloader and the workers do not reach it"
 
 log "checking the metadata worker's mounts, secrets, limits and settings"

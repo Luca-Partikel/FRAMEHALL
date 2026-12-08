@@ -30,11 +30,17 @@ from framehall_installer.manage.metadata import compose_services, tmdb_key_opera
 from framehall_installer.manage.operation import Operation, run_operation
 from framehall_installer.manage.restore import backup_operation, restore_operation
 from framehall_installer.manage.update import project_changes, update_operation
+from framehall_installer.plan.checks import engine_problem
 from framehall_installer.plan.commands import CommandFailedError, LocalCommands
 from framehall_installer.plan.executor import DeployRunner
 from framehall_installer.plan.ownership import bundle_hint, bundle_problems, data_root_problems
 from framehall_installer.plan.plan import build_plan, env_problems
-from framehall_installer.plan.project import BundleError, check_bundle, compose_directory
+from framehall_installer.plan.project import (
+    BundleError,
+    check_bundle,
+    compose_directory,
+    kept_env_names,
+)
 from framehall_installer.plan.ready import check_ready
 from framehall_installer.plan.runlog import LOG_PATH
 from framehall_installer.plan.runner import RunEvent
@@ -190,9 +196,15 @@ def load_installation(
             commands=LocalCommands(),
             planner=lambda settings: build_plan(settings, report),
             bundle=bundle,
+            report=report,
         ),
         None,
     )
+
+
+def engine_refusal(installation: Installation) -> str | None:
+    """Why update and repair do not run on this Docker Engine, if they do not."""
+    return None if installation.report is None else engine_problem(installation.report)
 
 
 def print_tasks(operation: Operation, say: Printer) -> None:
@@ -325,6 +337,9 @@ def update_command(args: argparse.Namespace, default_bundle: DefaultBundle) -> i
     installation, problem = load_installation(args, default_bundle)
     if installation is None:
         return _fail(problem or "no installation")
+    refused = engine_refusal(installation)
+    if refused:
+        return _fail(refused)
     settings = installation.settings
     if args.image:
         settings = dataclasses.replace(settings, core_image=args.image)
@@ -347,6 +362,10 @@ def update_command(args: argparse.Namespace, default_bundle: DefaultBundle) -> i
         "FRAMEHALL stops for the backup and the switch; if the new version does not "
         "become ready, the update rolls back to this version and its data.",
     ]
+    kept = kept_env_names(plan)
+    if kept:
+        # Such a line wins over the bundle, image digests included (II-3).
+        notes.append(f"Kept as set in .env, over the bundle's defaults: {', '.join(kept)}")
     return confirm_or_show(update_operation(installation, plan), args, notes)
 
 
@@ -354,6 +373,9 @@ def repair_command(args: argparse.Namespace, default_bundle: DefaultBundle) -> i
     installation, problem = load_installation(args, default_bundle)
     if installation is None:
         return _fail(problem or "no installation")
+    refused = engine_refusal(installation)
+    if refused:
+        return _fail(refused)
     plan = installation.plan
     changes = project_changes(installation, plan)
     notes = [

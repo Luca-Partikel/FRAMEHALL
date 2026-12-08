@@ -402,9 +402,12 @@ services:
 # that listen on all addresses (sshd, a NAS interface). In gateway mode
 # "isolated" an internal network's bridge gets no address on the host
 # (Security GW-7). It needs Docker Engine 28.0, FRAMEHALL's minimum: 27
-# refuses the mode and 26 ignores it.
+# refuses the mode and 26 ignores it. IPv6 stays off even where the daemon's
+# default network options turn it on, so containers get no link-local address
+# on the bridge either (II-2).
 x-internal-network: &internal-network
   internal: true
+  enable_ipv6: false
   driver_opts:
     com.docker.network.bridge.gateway_mode_ipv4: isolated
     com.docker.network.bridge.gateway_mode_ipv6: isolated
@@ -433,7 +436,6 @@ networks:
   # FRAMEHALL_GATEWAY_SUBNET in .env if it is in use where FRAMEHALL runs.
   downloader-gateway:
     <<: *internal-network
-    enable_ipv6: false
     ipam:
       config:
         - subnet: ${FRAMEHALL_GATEWAY_SUBNET:-10.217.38.0/28}
