@@ -71,7 +71,7 @@ for library in movies series documentaries music personal; do
     make_dir "$root/media/$library" root:root 0755
 done
 make_dir "$root/downloads" "$CORE_UID:$CORE_UID" 0750
-for dir in metadata transcode cache; do
+for dir in metadata transcode cache sources; do
     make_dir "$root/$dir" "$CORE_UID:$CORE_UID" 0750
 done
 make_dir "$root/backups" root:root 0700

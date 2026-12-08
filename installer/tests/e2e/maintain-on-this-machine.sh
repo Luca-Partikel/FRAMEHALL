@@ -209,7 +209,7 @@ log "7. uninstall deleting the data, then the data back from its backup"
 echo film >"$data_root/media/movies/e2e.mkv"
 maintain uninstall --remove-data --yes | tee "$work/remove.out"
 [ "$(cat "$data_root/media/movies/e2e.mkv")" = film ] || fail "media was deleted"
-for gone in config database metadata cache transcode logs; do
+for gone in config database metadata cache transcode sources logs; do
     [ ! -e "$data_root/$gone" ] || fail "$data_root/$gone is still there"
 done
 last=$(backup_named before-uninstall)

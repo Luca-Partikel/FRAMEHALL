@@ -283,7 +283,7 @@ Data and version stay.
 directory stays, and installing again with `install --yes --reuse-data`
 continues with it. `uninstall --remove-data` first makes a
 `before-uninstall` backup (`--no-backup` skips it), then deletes `config/`,
-`database/`, `metadata/`, `cache/`, `transcode/` and `logs/`. It keeps
+`database/`, `metadata/`, `cache/`, `transcode/`, `sources/` and `logs/`. It keeps
 `media/`, `downloads/`, `backups/` and a media directory elsewhere, also
 when the data directory is reached through a link. The installer refuses a
 media directory inside one of the deleted directories. Docker stays

@@ -16,13 +16,15 @@
 #   database/        PostgreSQL data                                    999
 #   media/           the user's media, read-only for Core and worker   root
 #                    (FRAMEHALL_MEDIA_ROOT puts it elsewhere, e.g. a NAS)
-#   metadata/ transcode/ cache/ downloads/                            10001
-#                    (transcode/: written by the transcoder, read-only for Core)
+#   metadata/ transcode/ cache/ downloads/ sources/                   10001
+#                    (transcode/: written by the transcoder, read-only for Core;
+#                    downloads/ and sources/: only the downloader mounts them)
 #   backups/ logs/                                                     root
 #
 # Every container runs as a non-root user with a read-only root filesystem,
 # no capabilities and no-new-privileges. The Docker socket is never mounted.
-# PostgreSQL and Valkey are reachable only on the internal network.
+# PostgreSQL and Valkey are reachable only on the internal network. Of the
+# workers, only the downloader can reach the internet.
 
 name: framehall
 
@@ -166,8 +168,7 @@ services:
   worker:
     <<: *core
     # Background jobs (ADR-0003, ADR-0005), such as library scans, which run
-    # FFprobe here. The sources queue (downloads/ and internet access) joins
-    # with its jobs.
+    # FFprobe here.
     command: ["worker"]
     environment:
       <<: *core-environment
@@ -216,11 +217,42 @@ services:
     networks: [backend]
     restart: unless-stopped
 
+  downloader:
+    <<: *core
+    # The sources queue (Source Manager): downloads and film-list refreshes,
+    # with yt-dlp and deno from the image. The only worker with internet
+    # access, through its own egress network, and the only one that mounts
+    # downloads/ and sources/. No media: it never reads or writes libraries.
+    command: ["worker"]
+    environment:
+      <<: *core-environment
+      FRAMEHALL_WORKER_QUEUES: sources=4
+    volumes:
+      # One volume: a download is staged and hard-linked inside it, and its
+      # free space is what the download manager checks.
+      - ${FRAMEHALL_DATA_ROOT}/downloads:/srv/framehall/downloads
+      # Provider state: the film-list index and yt-dlp's cache.
+      - ${FRAMEHALL_DATA_ROOT}/sources:/srv/framehall/sources
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      postgres:
+        condition: service_healthy
+      valkey:
+        condition: service_healthy
+    healthcheck: *worker-healthcheck
+    # An interrupted download goes back to the queue and resumes later.
+    stop_grace_period: 45s
+    networks: [backend, egress]
+    restart: unless-stopped
+
 networks:
   backend:
     # No published ports and no route to the outside.
     internal: true
   frontend: {}
+  # Internet access for the downloader only.
+  egress: {}
 
 secrets:
   postgres_password:
