@@ -220,6 +220,13 @@ services:
     volumes:
       - ${FRAMEHALL_MEDIA_ROOT:-${FRAMEHALL_DATA_ROOT}/media}:/srv/framehall/media:ro
       - ${FRAMEHALL_DATA_ROOT}/transcode:/srv/framehall/transcode
+    # FFmpeg decodes files from the media folder: cap processes and memory.
+    # Threads count as processes; FFmpeg picks its thread count from the CPU
+    # cores, so two transcodes on a large server use a few hundred. Memory:
+    # two transcodes of up to about 3 GiB each (4K HDR tone mapping on a
+    # 16-core server), 14 copy runs of about 50 MB and the worker itself.
+    pids_limit: 1024
+    mem_limit: ${FRAMEHALL_TRANSCODER_MEMORY_LIMIT:-8g}
     depends_on:
       migrate:
         condition: service_completed_successfully

@@ -9,7 +9,7 @@
 #      transcoder take jobs from their queues, have no route out and run
 #      FFprobe and FFmpeg; Core, the worker and the transcoder see the media
 #      at the same path, read-only; the transcoder writes transcode/, which
-#      Core reads but cannot change; the downloader takes the sources queue,
+#      Core reads but cannot change, and has process and memory limits; the downloader takes the sources queue,
 #      is the only service on the egress network, writes downloads/ and
 #      sources/ and the import root media/Downloads, which Core reads and
 #      cannot change, sees no other media, and has process and memory limits
@@ -258,6 +258,12 @@ for variable in FRAMEHALL_TRUSTED_PROXIES FRAMEHALL_COOKIE_SECURE; do
     fi
 done
 echo "no proxy or cookie settings in the downloader"
+
+log "checking the transcoder's limits"
+limits=$($sudo docker inspect --format '{{.HostConfig.PidsLimit}} {{.HostConfig.Memory}}' \
+    "$(compose ps --quiet transcoder)")
+printf 'transcoder pids and memory limits: %s\n' "$limits"
+[ "$limits" = "1024 8589934592" ] || fail "the transcoder is not limited to 1024 processes and 8 GiB"
 
 log "checking that the transcoder writes transcode/ and Core can only read it"
 compose exec -T transcoder sh -c 'printf "segment\n" > /srv/framehall/transcode/stack-test-segment'
