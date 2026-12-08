@@ -434,8 +434,9 @@ folders 0750, uid 10001), which only Core mounts. Versions before `profiles/`
 kept them in `metadata/avatars/`, which the metadata worker can write.
 `init-data-root.sh` moves them once, while `profiles/avatars/` does not
 exist: regular files with one link and those names; everything else stays in
-`metadata/avatars/`. Because containers may run meanwhile (`repair`), nothing
-follows a path through a folder they can change: each picture is renamed
+`metadata/avatars/`. `repair` runs the script with FRAMEHALL up, so it stops
+the metadata worker first while a move is pending; still, nothing follows a
+path through a folder a container can change: each picture is renamed
 into `.profiles-moving/` in the data root, which only root can reach, checked
 there and copied into a new file of uid 10001 with mode 0600; the finished
 tree takes the place of `profiles/avatars/` with one rename. An interrupted

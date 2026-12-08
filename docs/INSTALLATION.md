@@ -341,7 +341,9 @@ a bug report; it contains paths and addresses but no passwords.
 it installs Docker if it went missing, recreates missing directories,
 rewrites changed Compose files (keeping the edited version as
 `<file>.previous`), downloads missing images and recreates the containers.
-Data and version stay.
+Data and version stay. While profile pictures still wait in
+`metadata/avatars/` for their move to `profiles/`, it stops the metadata
+worker before preparing the data directory and starts it again with the rest.
 
 ### Uninstalling
 

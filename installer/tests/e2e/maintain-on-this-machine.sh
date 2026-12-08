@@ -199,8 +199,11 @@ grep -q 'PROBLEM\] core:' "$work/diagnose-broken.out" || fail "stopped core not 
 maintain repair --yes | tee "$work/repair.out"
 grep -q '^FRAMEHALL is repaired and ready\.$' "$work/repair.out" || fail "repair failed"
 [ -f "$data_root/config/compose/compose.yaml.previous" ] || fail "the edited file was not kept"
-# Repair runs init-data-root.sh while FRAMEHALL is up: it moves the picture
-# the rollback brought back, through the root-only folder.
+# Repair runs init-data-root.sh while FRAMEHALL is up: it stops the metadata
+# worker first (Security MV-1) and moves the picture the rollback brought
+# back, through the root-only folder.
+grep -q "stopped the metadata worker while profile pictures move to profiles/" "$work/repair.out" ||
+    fail "repair did not stop the metadata worker before the move"
 [ "$(stat -c '%u %g %a' "$data_root/profiles/avatars/$picture")" = "10001 10001 600" ] ||
     fail "repair did not move the profile picture to profiles/avatars"
 [ ! -e "$data_root/.profiles-moving" ] || fail "repair left the root-only folder of the move"

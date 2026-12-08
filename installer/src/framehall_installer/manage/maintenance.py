@@ -22,6 +22,7 @@ from framehall_installer.detect.installation import MANAGED_DIRECTORIES, PROFILE
 from framehall_installer.manage.backup import BACKED_UP, create_backup
 from framehall_installer.manage.installation import Installation, Log
 from framehall_installer.manage.operation import Operation, Task
+from framehall_installer.plan.commands import CommandFailedError
 from framehall_installer.plan.executor import compose_argv
 from framehall_installer.plan.plan import StepKind
 
@@ -43,11 +44,41 @@ LEFTOVER_PATTERNS = (
 )
 
 
+def avatars_move_pending(data_root: str) -> bool:
+    """Profile pictures wait in metadata/avatars for init-data-root.sh to move them."""
+    old = os.path.join(data_root, "metadata", "avatars")
+    new = os.path.join(data_root, "profiles", "avatars")
+    return os.path.isdir(old) and not os.path.islink(old) and not os.path.lexists(new)
+
+
+def _stop_metadata_worker(installation: Installation, log: Log) -> None:
+    """Stop the metadata worker, which can write metadata/, while pictures move.
+
+    init-data-root.sh renames the pictures out of metadata/avatars; with the
+    worker stopped, nothing can swap a folder there meanwhile (Security MV-1).
+    The start step starts it again.
+    """
+    try:
+        installation.commands.run(
+            compose_argv("stop", "metadata"),
+            cwd=installation.compose_dir,
+            on_line=log,
+            timeout=120,
+        )
+    except (CommandFailedError, OSError) as exc:
+        # No project, no such service or no Docker: then no worker runs either.
+        log(f"the metadata worker was not stopped ({exc})")
+        return
+    log("stopped the metadata worker while profile pictures move to profiles/")
+
+
 def repair_operation(installation: Installation) -> Operation:
     tasks = []
     for step in installation.plan.steps:
 
         def run(log: Log, kind: StepKind = step.kind) -> None:
+            if kind is StepKind.PREPARE_DATA_ROOT and avatars_move_pending(installation.data_root):
+                _stop_metadata_worker(installation, log)
             installation.step(kind, log)
 
         tasks.append(Task(title=step.title, action=run, details=step.details))
