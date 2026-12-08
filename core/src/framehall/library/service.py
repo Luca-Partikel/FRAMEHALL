@@ -303,6 +303,9 @@ async def update_library(
                 "removed": sorted(path for path in current if path not in resolved),
             }
         if removed:
+            # Removing a root deletes its items with their progress, like a
+            # library delete: the same recent-password check (Security LIB-4).
+            require_recent_password(principal.session)
             await db.execute(delete(LibraryRoot).where(LibraryRoot.id.in_(removed)))
             await remove_orphan_items(db, library.id)
         db.add_all(LibraryRoot(library_id=library.id, path=path) for path in added)
