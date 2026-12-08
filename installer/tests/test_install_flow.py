@@ -25,7 +25,12 @@ from framehall_installer.plan.checks import Severity, check_settings, check_syst
 from framehall_installer.plan.ownership import OwnershipProblem
 from framehall_installer.plan.plan import Plan
 from framehall_installer.plan.runner import EventKind, Outcome, PreviewRunner, RunEvent
-from framehall_installer.plan.settings import InstallMode, InstallSettings, default_settings
+from framehall_installer.plan.settings import (
+    InstallMode,
+    InstallSettings,
+    MetadataLocale,
+    default_settings,
+)
 from framehall_installer.plan.state import InstallState, InstallStatus
 from framehall_installer.tui.screens import ConfirmScreen, ProgressScreen, ReviewScreen
 from framehall_installer.unattended import EXIT_BLOCKED, EXIT_FAILED, EXIT_OK, run_unattended
@@ -340,6 +345,9 @@ def test_show_setup_token_is_only_for_unattended_runs(capsys: pytest.CaptureFixt
 def test_unattended_install_from_the_command_line(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
+    for name in ("LC_ALL", "LC_MESSAGES"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("LANG", "de_DE.UTF-8")
     monkeypatch.setattr(os, "geteuid", lambda: 0)
     monkeypatch.setattr(cli, "load_state", lambda: None)
     monkeypatch.setattr(cli, "LocalHost", _replay_host)
@@ -366,9 +374,42 @@ def test_unattended_install_from_the_command_line(
     assert plan.settings.site_addresses == ("framehall.test",)
     assert plan.settings.https_port == 8443
     assert plan.settings.core_image == "example/core:1"
+    # From the locale.
+    assert (plan.settings.metadata_language, plan.settings.metadata_country) == ("de-DE", "DE")
     assert any(line.strip() == "https://framehall.test:8443/" for line in out.splitlines()), out
     assert "Setup token: in /srv/fh/config/core/setup-token (root only)" in out
     assert TOKEN not in out
+
+
+def test_metadata_options_override_the_locale(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setenv("LC_ALL", "de_DE.UTF-8")
+    monkeypatch.setattr(os, "geteuid", lambda: 0)
+    monkeypatch.setattr(cli, "load_state", lambda: None)
+    monkeypatch.setattr(cli, "LocalHost", _replay_host)
+    monkeypatch.setattr(cli, "DeployRunner", OutcomeRunner)
+    OutcomeRunner.plans.clear()
+    argv = ["install", "--yes", "--metadata-language", "de", "--metadata-country", "at"]
+    assert cli.main(argv) == 0, capsys.readouterr().out
+    (plan,) = OutcomeRunner.plans
+    assert (plan.settings.metadata_language, plan.settings.metadata_country) == ("de", "AT")
+
+
+@pytest.mark.parametrize(
+    ("option", "value", "message"),
+    [
+        ("--metadata-language", "german", "not a language like de or de-DE"),
+        ("--metadata-country", "DEU", "not a two-letter country code"),
+    ],
+)
+def test_metadata_options_refuse_what_core_would_refuse(
+    option: str, value: str, message: str, capsys: pytest.CaptureFixture[str]
+) -> None:
+    with pytest.raises(SystemExit) as raised:
+        cli.main(["install", "--yes", option, value])
+    assert raised.value.code == 2
+    assert message in capsys.readouterr().err
 
 
 def test_resume_from_the_command_line_uses_the_saved_settings(
@@ -404,6 +445,7 @@ def test_the_interactive_installer_gets_the_real_runner_and_the_saved_state(
 
     state = _saved_state()
     monkeypatch.setattr(tui_app, "InstallerApp", FakeApp)
+    monkeypatch.setenv("LC_ALL", "fr_FR.UTF-8")
     monkeypatch.setattr(os, "geteuid", lambda: 0)
     monkeypatch.setattr(cli, "load_state", lambda: state)
     monkeypatch.setattr(cli, "LocalHost", _replay_host)
@@ -413,6 +455,7 @@ def test_the_interactive_installer_gets_the_real_runner_and_the_saved_state(
     assert getattr(kwargs["runner"], "preview", True) is False
     # The data directory is checked on this machine (stubbed above).
     assert kwargs["ownership"] is _no_problems
+    assert kwargs["locale"] == MetadataLocale(language="fr-FR", country="FR")
 
 
 # --- interactive -------------------------------------------------------------------------------

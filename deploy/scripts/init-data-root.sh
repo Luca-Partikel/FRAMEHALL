@@ -76,7 +76,11 @@ write_secret() {
         printf 'kept     %s\n' "$1"
         return 0
     fi
-    (umask 077 && printf '%s\n' "$3" > "$1")
+    if [ -n "$3" ]; then
+        (umask 077 && printf '%s\n' "$3" > "$1")
+    else
+        (umask 077 && : > "$1")
+    fi
     chown "$2" "$1"
     chmod 0400 "$1"
     printf 'created  %s\n' "$1"
@@ -198,5 +202,10 @@ else
     printf 'kept     %s (and downloader_redis_url)\n' "$secrets/valkey_users.conf"
 fi
 unset password digest
+
+# The TMDB key, for Core and the metadata worker. Created empty, which means
+# no key: then only TVmaze answers (shows). docs/DEPLOYMENT.md says how to put
+# a key in.
+write_secret "$secrets/tmdb_api_key" "$CORE_UID:$CORE_UID" ""
 
 printf 'init-data-root: %s ready (%d new entries)\n' "$root" "$created"

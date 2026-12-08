@@ -41,8 +41,13 @@ check_token_not_shown() {
 }
 
 log "1. unattended installation with HTTPS"
-installer --yes --data-root "$data_root" --image "$image" \
-    --site-address framehall.test --site-address 127.0.0.1 | tee "$work/install.out"
+# The metadata language and country come from the locale.
+(
+    LC_ALL=de_DE.UTF-8
+    export LC_ALL
+    installer --yes --data-root "$data_root" --image "$image" \
+        --site-address framehall.test --site-address 127.0.0.1
+) | tee "$work/install.out"
 grep -q '^FRAMEHALL is installed and ready\.$' "$work/install.out" || fail "no success message"
 check_state complete
 check_ready https://framehall.test/health/ready --cacert "$ca" --resolve framehall.test:443:127.0.0.1
@@ -71,6 +76,19 @@ limits=$(docker inspect framehall-transcoder-1 --format '{{.HostConfig.Memory}} 
 [ "$limits" = "$((expected_mib * 1048576)) $((expected_mib * 1048576))" ] ||
     fail "the transcoder's memory and memory+swap limits are $limits, not ${expected_mib}m"
 echo "transcoder memory limit ${expected_mib}m without swap"
+# The metadata worker runs with the locale's language and country, and no
+# TMDB key yet: the summary says how to add one.
+for line in "FRAMEHALL_METADATA_LANGUAGE='de-DE'" "FRAMEHALL_METADATA_COUNTRY='DE'"; do
+    grep -qx "$line" "$data_root/config/compose/.env" || fail "the .env does not take the metadata language and country from the locale"
+done
+docker inspect framehall-metadata-1 --format '{{range .Config.Env}}{{println .}}{{end}}' |
+    grep -qx 'FRAMEHALL_METADATA_LANGUAGE=de-DE' || fail "the metadata worker has another language"
+[ "$(docker inspect framehall-metadata-1 --format '{{.State.Status}}')" = running ] ||
+    fail "the metadata worker is not running"
+[ "$(stat -c '%u %a %s' "$data_root/config/secrets/tmdb_api_key")" = "10001 400 0" ] ||
+    fail "config/secrets/tmdb_api_key is not an empty file of uid 10001 with mode 0400"
+grep -qF 'TMDB API key' "$work/install.out" || fail "the summary does not say how to add a TMDB key"
+echo "metadata worker running with de-DE and DE, empty TMDB key file"
 
 log "2. a second installation is refused"
 if installer --yes --data-root "$data_root" --image "$image" >"$work/again.out" 2>&1; then
@@ -102,7 +120,8 @@ mkdir -p /srv/framehall-e2e-media/movies
 # shellcheck disable=SC2016 # the $ is meant literally
 server_name='Kino $HOME #1'
 installer --yes --data-root "$data_root" --image "$image" --access direct --core-port 8080 \
-    --allow-plain-http --media-root /srv/framehall-e2e-media --server-name "$server_name" |
+    --allow-plain-http --media-root /srv/framehall-e2e-media --server-name "$server_name" \
+    --metadata-language fr --metadata-country fr |
     tee "$work/direct.out"
 grep -q '^FRAMEHALL is installed and ready\.$' "$work/direct.out" || fail "direct mode failed"
 check_state complete
@@ -116,6 +135,10 @@ docker inspect framehall-core-1 --format '{{range .Config.Env}}{{println .}}{{en
     grep -qxF "FRAMEHALL_SERVER_NAME=$server_name" ||
     fail "Compose changed the server name '$server_name'"
 echo "server name passed on literally: $server_name"
+for line in "FRAMEHALL_METADATA_LANGUAGE='fr'" "FRAMEHALL_METADATA_COUNTRY='FR'"; do
+    grep -qx "$line" "$data_root/config/compose/.env" || fail "the .env does not have the metadata language and country from the options"
+done
+echo "metadata language and country from the options: fr, FR"
 
 log "5. a data directory that another user owns is refused"
 remove_installation

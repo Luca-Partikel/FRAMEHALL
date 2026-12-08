@@ -13,7 +13,11 @@
 #      is the only service on the egress network, writes downloads/ and
 #      sources/ and the import root media/Downloads, which Core reads and
 #      cannot change, sees no other media, and has process and memory limits
-#      and no proxy or cookie settings;
+#      and no proxy or cookie settings; the metadata worker takes the metadata
+#      queue, mounts only metadata/ and its own secrets, the TMDB key among
+#      them, shares no network with Core, the other workers or the downloader
+#      and cannot reach them, has its own way out, limits and the metadata
+#      settings Core has;
 #   2. data survives `docker compose down` and a new `up`;
 #   3. managed Caddy mode: Core is unpublished and ready over HTTPS with a
 #      certificate from Caddy's internal CA, by host name and by IP address;
@@ -88,12 +92,16 @@ trap 'exit 130' INT TERM
 log "preparing the data root"
 $sudo "$repo/deploy/scripts/init-data-root.sh" "$root"
 secrets_before=$($sudo sh -c "cd '$root/config/secrets' && sha256sum *")
-# The downloader's own credentials: readable only by the service that uses them.
+# The downloader's own credentials and the TMDB key: readable only by the
+# service that uses them.
 for secret in valkey_users.conf:999 downloader_db_password:10001 \
-    downloader_database_url:10001 downloader_redis_url:10001; do
+    downloader_database_url:10001 downloader_redis_url:10001 tmdb_api_key:10001; do
     [ "$($sudo stat -c '%u %a' "$root/config/secrets/${secret%%:*}")" = "${secret#*:} 400" ] \
         || fail "config/secrets/${secret%%:*} is not owned by ${secret#*:} with mode 0400"
 done
+# Empty: no key until the administrator gives one.
+[ "$($sudo stat -c %s "$root/config/secrets/tmdb_api_key")" = 0 ] \
+    || fail "config/secrets/tmdb_api_key is not empty"
 
 # Install the project the way the installer does: compose files and Caddyfile
 # into config/compose, settings into .env.
@@ -154,7 +162,8 @@ check_unpublished() {
 # --- 1. direct mode ----------------------------------------------------------
 core_port=$(free_port)
 write_env "compose.yaml:compose.direct.yaml" \
-    FRAMEHALL_CORE_BIND=127.0.0.1 "FRAMEHALL_CORE_PORT=$core_port"
+    FRAMEHALL_CORE_BIND=127.0.0.1 "FRAMEHALL_CORE_PORT=$core_port" \
+    FRAMEHALL_METADATA_LANGUAGE=de-DE FRAMEHALL_METADATA_COUNTRY=DE
 compose config --quiet
 
 log "direct mode: starting the stack"
@@ -170,16 +179,18 @@ check_unpublished valkey
 check_unpublished worker
 check_unpublished transcoder
 check_unpublished downloader
+check_unpublished metadata
 
 log "checking the container hardening (user, read-only, capabilities)"
 check_hardening core 10001
 check_hardening worker 10001
 check_hardening transcoder 10001
 check_hardening downloader 10001
+check_hardening metadata 10001
 check_hardening postgres 999
 check_hardening valkey 999
 
-# check_worker SERVICE QUEUES_IN_THE_LOG [NETWORK...]
+# check_worker SERVICE QUEUES_IN_THE_LOG NETWORK... (all of them, sorted)
 check_worker() {
     started=""
     for _ in $(seq 1 30); do
@@ -200,18 +211,19 @@ check_worker() {
     service=$1
     shift 2
     expected=""
-    for network in backend "$@"; do
+    for network in "$@"; do
         expected="$expected${project}_$network "
     done
     [ "$networks" = "$expected" ] || fail "$service is on the networks $networks, not $expected"
 }
 
-log "checking the worker, the transcoder and the downloader"
-check_worker worker '"default": 2, "media": 1'
+log "checking the worker, the transcoder, the downloader and the metadata worker"
+check_worker worker '"default": 2, "media": 1' backend
 compose exec -T worker ffprobe -hide_banner -version | sed -n 1p
-check_worker transcoder '"transcode": 16'
+check_worker transcoder '"transcode": 16' backend
 compose exec -T transcoder ffmpeg -hide_banner -version | sed -n 1p
-check_worker downloader '"sources": 4' egress
+check_worker downloader '"sources": 4' backend egress
+check_worker metadata '"metadata": 1' metadata-backend metadata-egress
 compose exec -T downloader yt-dlp --version
 
 log "checking the egress network: not internal, and only the downloader on it"
@@ -267,6 +279,157 @@ for variable in FRAMEHALL_TRUSTED_PROXIES FRAMEHALL_COOKIE_SECURE; do
     fi
 done
 echo "no proxy or cookie settings in the downloader"
+
+log "checking the metadata worker's networks: its own way out, PostgreSQL and Valkey only"
+# members NETWORK: the containers on a network, sorted.
+members() {
+    $sudo docker network inspect --format '{{range .Containers}}{{.Name}}{{"\n"}}{{end}}' \
+        "${project}_$1" | sed '/^$/d' | sort | tr '\n' ' '
+}
+[ "$($sudo docker network inspect --format '{{.Internal}}' "${project}_metadata-egress")" = false ] \
+    || fail "the metadata-egress network is internal"
+[ "$(members metadata-egress)" = "${project}-metadata-1 " ] \
+    || fail "other containers than the metadata worker are on metadata-egress: $(members metadata-egress)"
+[ "$($sudo docker network inspect --format '{{.Internal}}' "${project}_metadata-backend")" = true ] \
+    || fail "the metadata-backend network is not internal"
+expected="${project}-metadata-1 ${project}-postgres-1 ${project}-valkey-1 "
+[ "$(members metadata-backend)" = "$expected" ] \
+    || fail "metadata-backend holds $(members metadata-backend), not $expected"
+printf 'on metadata-egress: %s\non metadata-backend: %s\n' \
+    "$(members metadata-egress)" "$(members metadata-backend)"
+
+log "checking that the metadata worker reaches neither the downloader nor Core"
+# A listener in the downloader for this check; the downloader itself listens
+# on nothing. Core's own port is 8080.
+compose exec -T --detach downloader /opt/framehall/venv/bin/python -c '
+import socket, time
+server = socket.create_server(("0.0.0.0", 18080))
+server.settimeout(60)
+deadline = time.monotonic() + 60
+while time.monotonic() < deadline:
+    try:
+        server.accept()[0].close()
+    except TimeoutError:
+        break
+'
+# ips SERVICE: the container's addresses on all its networks.
+ips() {
+    $sudo docker inspect --format '{{range .NetworkSettings.Networks}}{{.IPAddress}} {{end}}' \
+        "$(compose ps --quiet "$1")"
+}
+# connect_from SERVICE PORT ADDRESS...: "open" or the error, one line per address.
+connect_from() {
+    service=$1
+    port=$2
+    shift 2
+    python_in "$service" "
+import socket, sys
+for address in sys.argv[1:]:
+    try:
+        socket.create_connection((address, $port), timeout=3).close()
+        print(address, 'open')
+    except OSError as exc:
+        print(address, type(exc).__name__)
+" "$@"
+}
+# python_in SERVICE CODE [ARGUMENT...]: Python in the service, as its own user.
+python_in() {
+    service=$1
+    code=$2
+    shift 2
+    compose exec -T "$service" /opt/framehall/venv/bin/python -c "$code" "$@"
+}
+sleep 1
+# Positive controls: Core reaches the listener, the worker reaches Core.
+case $(connect_from core 18080 downloader) in
+    "downloader open") ;;
+    *) fail "the reachability check does not work: Core cannot reach the downloader's listener" ;;
+esac
+case $(connect_from worker 8080 core) in
+    "core open") ;;
+    *) fail "the reachability check does not work: the worker cannot reach Core" ;;
+esac
+# shellcheck disable=SC2046 # one argument per address
+reached=$(connect_from metadata 18080 $(ips downloader))
+printf 'metadata to the downloader: %s\n' "$(printf '%s' "$reached" | tr '\n' ',')"
+case $reached in
+    *open*) fail "the metadata worker reaches the downloader" ;;
+esac
+# shellcheck disable=SC2046 # one argument per address
+reached=$(connect_from metadata 8080 $(ips core))
+printf 'metadata to Core: %s\n' "$(printf '%s' "$reached" | tr '\n' ',')"
+case $reached in
+    *open*) fail "the metadata worker reaches Core" ;;
+esac
+for name in downloader core worker transcoder; do
+    if python_in metadata 'import socket, sys; socket.gethostbyname(sys.argv[1])' "$name" 2>/dev/null; then
+        fail "the metadata worker can resolve $name"
+    fi
+done
+echo "the metadata worker resolves and reaches neither the downloader nor Core and the other workers"
+
+log "checking the metadata worker's mounts, secrets, limits and settings"
+# shellcheck disable=SC2016 # a Go template, not shell
+mounts=$($sudo docker inspect --format '{{range .Mounts}}{{.Destination}}:{{.RW}} {{end}}' \
+    "$(compose ps --quiet metadata)" | tr ' ' '\n' | sed '/^$/d' | sort | tr '\n' ' ')
+printf 'metadata mounts: %s\n' "$mounts"
+[ "$mounts" = "/run/secrets/database_url:false /run/secrets/redis_url:false /run/secrets/tmdb_api_key:false /srv/framehall/metadata:true " ] \
+    || fail "the metadata worker mounts more or other than metadata/ and its secrets"
+for service in core metadata; do
+    compose exec -T "$service" test -r /run/secrets/tmdb_api_key \
+        || fail "$service cannot read the TMDB key"
+    [ "$(compose exec -T "$service" printenv FRAMEHALL_TMDB_API_KEY_FILE)" = /run/secrets/tmdb_api_key ] \
+        || fail "$service does not know where the TMDB key is"
+done
+for service in worker transcoder downloader; do
+    if compose exec -T "$service" test -e /run/secrets/tmdb_api_key; then
+        fail "$service has the TMDB key"
+    fi
+done
+compose exec -T metadata sh -c "printf 'poster\n' > /srv/framehall/metadata/stack-test-artwork" \
+    || fail "the metadata worker cannot write metadata/"
+[ "$(compose exec -T core cat /srv/framehall/metadata/stack-test-artwork)" = poster ] \
+    || fail "Core cannot read the artwork the metadata worker stored"
+compose exec -T metadata rm /srv/framehall/metadata/stack-test-artwork
+# shellcheck disable=SC2016 # a Go template, not shell
+limits=$($sudo docker inspect \
+    --format '{{.HostConfig.PidsLimit}} {{.HostConfig.Memory}} {{.HostConfig.MemorySwap}} {{.Config.StopTimeout}} {{range $path, $_ := .HostConfig.Tmpfs}}{{$path}}{{end}}' \
+    "$(compose ps --quiet metadata)")
+printf 'metadata pids, memory, memory+swap, stop timeout, tmpfs: %s\n' "$limits"
+[ "$limits" = "128 536870912 536870912 45 /tmp" ] \
+    || fail "the metadata worker is not limited to 128 processes, 512 MiB without swap, 45 s to stop and a /tmp tmpfs"
+for variable in HTTP_PROXY HTTPS_PROXY ALL_PROXY NO_PROXY http_proxy https_proxy all_proxy no_proxy; do
+    if compose exec -T metadata printenv "$variable" >/dev/null; then
+        fail "the metadata worker has $variable"
+    fi
+done
+for service in core worker metadata; do
+    # shellcheck disable=SC2016 # expanded in the container
+    settings=$(compose exec -T "$service" sh -c \
+        'printf "%s %s %s" "$FRAMEHALL_METADATA_PROVIDERS" "$FRAMEHALL_METADATA_LANGUAGE" "$FRAMEHALL_METADATA_COUNTRY"')
+    printf '%s metadata settings: %s\n' "$service" "$settings"
+    [ "$settings" = "tmdb,tvmaze de-DE DE" ] || fail "$service has other metadata settings"
+done
+
+log "adding a TMDB key as DEPLOYMENT.md describes, then taking it out again"
+key_file="$root/config/secrets/tmdb_api_key"
+# A made-up key in TMDB's form (32 hex digits); no request reaches TMDB here.
+# shellcheck disable=SC2016 # $1 and $key belong to the inner shell
+printf '%s\n' "$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')" |
+    $sudo sh -c 'read -r key; printf "%s\n" "$key" > "$1"' sh "$key_file"
+[ "$($sudo stat -c '%u %a' "$key_file")" = "10001 400" ] || fail "writing the key changed the file's owner or mode"
+compose up --detach --wait --wait-timeout 120 --no-deps --force-recreate core metadata
+for service in core metadata; do
+    [ "$(compose exec -T "$service" sha256sum /run/secrets/tmdb_api_key | cut -d ' ' -f 1)" = \
+        "$($sudo sha256sum "$key_file" | cut -d ' ' -f 1)" ] || fail "$service does not see the new key"
+done
+check_ready "http://127.0.0.1:$core_port"
+# shellcheck disable=SC2016 # $1 belongs to the inner shell
+$sudo sh -c ': > "$1"' sh "$key_file"
+compose up --detach --wait --wait-timeout 120 --no-deps --force-recreate core metadata
+[ "$(compose exec -T metadata cat /run/secrets/tmdb_api_key | wc -c)" = 0 ] \
+    || fail "the metadata worker still sees a key"
+check_ready "http://127.0.0.1:$core_port"
 
 log "checking the transcoder's limits"
 limits=$($sudo docker inspect \

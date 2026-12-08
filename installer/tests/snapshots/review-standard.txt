@@ -13,8 +13,8 @@
   ╰────────────────────────────────────────────────────────────────────────────────────────────╯
 
   Findings
-  ! The installer runs inside a container (docker).
-    Install FRAMEHALL on the host or in a virtual machine.                                      ▇▇
+  ! The installer runs inside a container (docker).                                             ▄▄
+    Install FRAMEHALL on the host or in a virtual machine.
   i Certificates come from FRAMEHALL's own certificate authority.
     Each device trusts its root certificate once; the installer shows where to find it.
 

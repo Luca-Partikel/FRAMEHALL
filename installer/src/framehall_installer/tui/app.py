@@ -29,6 +29,7 @@ from framehall_installer.plan.settings import (
     DEVELOPMENT_CORE_IMAGE,
     InstallMode,
     InstallSettings,
+    MetadataLocale,
     default_settings,
 )
 from framehall_installer.plan.state import InstallState
@@ -64,8 +65,10 @@ class InstallerApp(App[None]):
         core_image: str = DEVELOPMENT_CORE_IMAGE,
         resume: InstallState | None = None,
         ownership: Ownership | None = None,
+        locale: MetadataLocale | None = None,
     ) -> None:
         super().__init__()
+        self.locale = locale
         self.report = report
         self.measure = measure
         self.ownership = ownership
@@ -80,7 +83,9 @@ class InstallerApp(App[None]):
             self.sub_title = "Preview: changes nothing"
 
     def _defaults(self, mode: InstallMode) -> InstallSettings:
-        return replace(default_settings(self.report, mode), core_image=self.core_image)
+        return replace(
+            default_settings(self.report, mode, locale=self.locale), core_image=self.core_image
+        )
 
     def on_mount(self) -> None:
         self.push_screen(WelcomeScreen())

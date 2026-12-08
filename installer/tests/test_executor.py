@@ -41,6 +41,7 @@ def no_problems(_path: str) -> tuple[OwnershipProblem, ...]:
 
 DEPLOY = Path(__file__).resolve().parents[2] / "deploy"
 TOKEN = "setup-token-for-tests-0123456789"  # noqa: S105 - a fixed test value
+KEY = "0123456789abcdef0123456789abcdef"  # a made-up TMDB API key, 32 hex characters
 
 
 @dataclass
@@ -255,6 +256,25 @@ def test_without_a_setup_token_the_outcome_says_why(tmp_path: Path) -> None:
     assert outcome is not None
     assert outcome.setup_token is None
     assert any("no setup token" in note for note in outcome.notes)
+
+
+@pytest.mark.parametrize(
+    ("content", "noted"), [(None, True), ("", True), ("\n", True), (KEY, False)]
+)
+def test_the_outcome_says_how_to_add_a_tmdb_key_when_there_is_none(
+    tmp_path: Path, content: str | None, noted: bool
+) -> None:
+    setup = make_setup(tmp_path)
+    if content is not None:
+        key_file = setup.data_root / "config/secrets/tmdb_api_key"
+        key_file.parent.mkdir(parents=True)
+        key_file.write_text(content)
+    setup.run()
+    outcome = setup.events[-1].outcome
+    assert outcome is not None
+    notes = [note for note in outcome.notes if "TMDB API key" in note]
+    assert bool(notes) is noted
+    assert all(KEY not in note for note in outcome.notes)
 
 
 def test_direct_mode_writes_the_direct_file_and_checks_plain_http(tmp_path: Path) -> None:
