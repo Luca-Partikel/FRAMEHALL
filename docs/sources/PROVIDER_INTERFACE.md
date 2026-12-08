@@ -1,6 +1,6 @@
 # Provider interface, registry, URL safety and the first providers
 
-Status: **implemented and tested (WP-S2, security fixes, WP-S4, MediathekView), 2026-12-08.** Code:
+Status: **implemented and tested (WP-S2, security fixes, WP-S4, MediathekView, egress proxy), 2026-12-08.** Code:
 `core/src/framehall/sources/`; tests: `core/tests/sources/`. Decision record:
 [ADR-0010](../adr/0010-source-manager.md). Provider research and the
 download permission of each provider: [PROVIDERS.md](PROVIDERS.md).
@@ -24,6 +24,7 @@ Persistence of provider state in PostgreSQL and the API come later (see
 | `registry.py` | `ProviderRegistry`, `ProviderStateStore` protocol, in-memory store |
 | `http.py` | `SafeHttpClient`: HTTP requests pinned to checked addresses, redirects re-checked |
 | `transfer.py` | `download_file`: size-limited, resumable file download into a `.part` file, published without overwriting |
+| `egress.py` | `EgressProxy`: loopback proxy that checks every connection of tools such as yt-dlp |
 | `paths.py` | Path safety for local files: `LocalRoot`, `resolve_inside`, `scan_directory`, `safe_filename` |
 | `media.py` | Media type detection from file extensions and `Content-Type` |
 | `numbers.py` | `parse_decimal`: ASCII-only number parsing for headers, cursors and provider data |
@@ -237,6 +238,35 @@ accepted = await registry.accept_url(raw)   # plus the DNS destination check
   Failures are `FetchError` with a code (`connection_failed`, `timeout`,
   `http_status`, `too_large`, `not_media`, `protocol_error`) and no URL.
 
+**`EgressProxy`** (`egress.py`) is for tools that open their own
+connections, such as yt-dlp (security review finding 2, re-review R8). Such
+a tool gets the proxy's URL and no other way out:
+
+- The proxy listens on `127.0.0.1` on a free port and requires a random
+  password (`Proxy-Authorization: Basic`, user `framehall`), so other local
+  processes cannot use it. The URL contains the password: never log it.
+- `CONNECT host:port` (HTTPS): the authority is validated with the
+  provider's `UrlPolicy` (scheme `https`, ports, host rules), the name is
+  resolved by the proxy, every address must pass `check_destination` with
+  the server's network rules, and only a checked address is connected to.
+  TLS stays end to end, so the tool still verifies certificates.
+- Plain HTTP in absolute form (`GET`, `HEAD`, `POST` only) is checked the
+  same way and sent upstream in origin form with the validated `Host`,
+  without proxy and hop-by-hop headers, with `Connection: close`. Other
+  methods are refused (405); origin-form and `https://` targets are not
+  proxy requests (400).
+- Refusals answer with a status code and an `X-Framehall-Refusal` header
+  carrying the reason (`address_not_allowed`, `port_not_allowed`, ...), and
+  are logged with that reason only, never with the host or URL.
+- Limits: 16 KiB request head, 100 header lines, 10 s to send the head,
+  10 s to connect, 60 s without traffic closes a connection, 32 connections
+  at a time. Connection attempts go to each checked address in turn.
+
+```python
+async with EgressProxy(provider.url_policy) as proxy:
+    run_tool(proxy=proxy.url)   # every connection of the tool is checked
+```
+
 **Direct URL** (`direct-url`, `providers/direct_url.py`): single video or
 audio files on any public web server.
 
@@ -304,9 +334,10 @@ administrator's confirmation. Details: [MEDIATHEKVIEW.md](MEDIATHEKVIEW.md).
   fields must be encrypted at rest with a key outside the database (security
   review finding 3); that needs a cryptography dependency and an ADR.
 - yt-dlp opens its own connections, so `check_destination` does not cover
-  them. The yt-dlp provider (WP-S3) ships only together with an egress proxy
-  that applies these network rules to every connection (security review
-  finding 2).
+  them; the yt-dlp provider (WP-S3) must send all of its traffic through
+  `EgressProxy` and must not start external programs that connect on their
+  own (external downloaders, ffmpeg reading URLs). The proxy checks
+  connections, not what the tool does with the data.
 - Network facts (own addresses, attached networks) are detected once, when
   the registry is built; a network attached later is refused only after a
   restart. Inside a Docker bridge network the host's own LAN address is not
