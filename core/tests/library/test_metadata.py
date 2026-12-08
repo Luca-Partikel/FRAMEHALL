@@ -470,6 +470,75 @@ async def test_a_refresh_downloads_only_changed_images_and_removes_old_files(
     assert store.artwork_path(settings, photo).exists()
 
 
+async def test_a_second_film_updates_a_person_an_earlier_one_stored(
+    sessions: Sessions,
+    settings: Settings,
+    catalogue: Catalogue,
+    db_engine: AsyncEngine,
+    provider: FakeProvider,
+    images: FakeImages,
+) -> None:
+    """A recurring actor: the first film stored them without a photo, the second
+    brings a photo and another spelling. The job runs as the metadata role,
+    which may change the person (with ``updated_at``) and goes on with the film."""
+    await _only(db_engine, catalogue, "hook", "matrix")
+    provider.found["Hook"] = [candidate("879", "Hook", 1991, MediaType.MOVIE)]
+    provider.found["The Matrix"] = [candidate("603", "The Matrix", 1999, MediaType.MOVIE)]
+    provider.entries["879"] = hook_details()
+    provider.entries["603"] = hook_details(
+        provider_id="603",
+        title="The Matrix",
+        original_title="The Matrix",
+        year=1999,
+        release_date=date(1999, 3, 31),
+        certifications={"DE": "16"},
+        people=(
+            ProviderPerson(
+                name="Dustin L. Hoffman",
+                character="Agent",
+                job="Actor",
+                order=0,
+                image_url=f"{TMDB}/hoffman.jpg",
+                provider_id="4483",
+            ),
+        ),
+        images=(),
+    )
+    payload = MetadataPayload(library_id=catalogue.library_id)
+    first, _ = await run(
+        sessions, settings, payload.model_copy(update={"item_id": catalogue.ids["hook"]})
+    )
+    assert first.matched == 1
+    stored = await fetch_value(
+        db_engine,
+        "SELECT updated_at FROM people WHERE provider = 'tmdb' AND provider_id = '4483'",
+    )
+
+    second, _ = await run(
+        sessions, settings, payload.model_copy(update={"item_id": catalogue.ids["matrix"]})
+    )
+
+    assert (second.matched, second.images) == (1, 1)
+    assert (await _item(sessions, catalogue.ids["matrix"])).metadata_state == (
+        MetadataState.MATCHED
+    )
+    async with sessions() as db:
+        person = await db.scalar(
+            select(Person).where(Person.provider == "tmdb", Person.provider_id == "4483")
+        )
+        assert person is not None
+        credited = set(
+            await db.scalars(select(ItemPerson.item_id).where(ItemPerson.person_id == person.id))
+        )
+    assert person.name == "Dustin L. Hoffman"
+    assert person.image_version == 1
+    assert person.image_source_url == "https://image.tmdb.org/t/p/w185/hoffman.jpg"
+    assert person.image_file is not None
+    assert store.artwork_path(settings, person.image_file).exists()
+    assert person.updated_at > stored
+    assert credited == {catalogue.ids["hook"], catalogue.ids["matrix"]}
+
+
 async def test_an_uncertain_match_waits_for_an_administrator(
     sessions: Sessions,
     settings: Settings,

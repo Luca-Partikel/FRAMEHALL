@@ -17,11 +17,13 @@ from sqlalchemy import text
 from sqlalchemy.exc import DBAPIError, ProgrammingError
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
+from framehall.db.registry import load_models
 from framehall.db.roles import (
     METADATA_ROLE,
     SUBSCRIPTIONS_ROLE,
     TRANSCODER_ROLE,
     WORKER_ROLE,
+    restricted_roles,
     role_problems,
 )
 from framehall.events.hints import JOBS_QUEUED_ELSEWHERE
@@ -162,7 +164,14 @@ EXPECTED_COLUMNS = {
         "updated_at",
     )
     | _columns(
-        "people", U, "name", "image_file", "image_content_type", "image_source_url", "image_version"
+        "people",
+        U,
+        "name",
+        "image_file",
+        "image_content_type",
+        "image_source_url",
+        "image_version",
+        "updated_at",
     ),
     SUBSCRIPTIONS_ROLE: _columns("jobs", U, *JOB_COLUMNS)
     | _columns(
@@ -272,6 +281,31 @@ async def test_the_role_has_exactly_its_grants(db_engine: AsyncEngine, role: str
             {"role": role},
         )
         assert attributes.one() == (False, False, False, False, False)
+
+
+@pytest.mark.parametrize("role", restricted_roles())
+async def test_a_role_that_updates_a_table_may_set_what_every_update_sets(
+    db_engine: AsyncEngine, role: str
+) -> None:
+    """The ORM sets ``updated_at`` (``onupdate``) on every change of a row, so
+    a role with column grants for UPDATE needs that column too, or each of its
+    updates fails: the metadata job stopped at the first person it changed."""
+    set_on_update = {
+        table.name: {column.name for column in table.columns if column.onupdate is not None}
+        for table in load_models().tables.values()
+    }
+    async with db_engine.connect() as connection:
+        granted: dict[str, set[str]] = {}
+        for table, column, privilege in await _column_privileges(connection, role):
+            if privilege == U:
+                granted.setdefault(table, set()).add(column)
+    assert granted, f"{role} updates no table column by column"
+    missing = {
+        table: sorted(set_on_update.get(table, set()) - columns)
+        for table, columns in granted.items()
+        if set_on_update.get(table, set()) - columns
+    }
+    assert missing == {}
 
 
 def test_every_registered_job_type_belongs_to_one_role() -> None:
