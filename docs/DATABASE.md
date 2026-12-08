@@ -104,7 +104,8 @@ providers, downloads and import roots), `138ee0200c0d` (WP-B11:
 metadata, artwork, people and ratings), `3b7e41a3071a` (row-level
 security and column grants for the downloader's role) and `36e6d6cb4379`
 (the downloader's role may queue only normal scans), `05d02150bbae`
-(profile pictures) and `e6f674e4b4e9` (search: folded titles and names).
+(profile pictures), `e6f674e4b4e9` (search: folded titles and names) and
+`4c1f7e2a9b35` (WP-S9, the Source Manager's tasks).
 All ids are UUIDv7, all
 timestamps `timestamptz`.
 
@@ -557,6 +558,29 @@ record before it writes there. Written by Core only.
 | `device`, `inode` | numeric(20, 0) | `st_dev` and `st_ino` (unsigned 64-bit) |
 | `recorded_at` | timestamptz | |
 
+### `source_tasks`
+
+Lookups (resolve a URL, search, self-test) and index refreshes that users
+started through the Source Manager API (WP-S9). Each runs as a job on the
+`sources` queue in the downloader. Written by Core only, and the
+downloader's role has no grant on it (security note S9-1): who started a
+task and when come from here, never from the job, which the downloader may
+change. They decide who may read the result, the limits on unfinished
+lookups, the minimum time between refreshes, and which items a download may
+be created from.
+
+| Column | Type | Notes |
+| --- | --- | --- |
+| `id` | uuid | Primary key, UUIDv7 |
+| `kind` | varchar(32) | `url`, `search`, `test` or `refresh` (`ck_source_tasks_kind`) |
+| `provider_id` | varchar(40) | The provider Core chose (`ck_source_tasks_provider_id_format`) |
+| `user_id` | uuid | `users.id`, deleted with the account |
+| `job_id` | uuid, null | `jobs.id`, `SET NULL` when the job is deleted (the task then reads as failed, `task_lost`) |
+| `created_at` | timestamptz | Set by PostgreSQL |
+
+Indexes `ix_source_tasks_user_id_created_at` and `ix_source_tasks_created_at`
+for the limits, `ix_source_tasks_job_id` for the foreign key.
+
 ## Database roles
 
 Core, the worker and the transcoder connect as the database's owner. The
@@ -574,7 +598,8 @@ that can use only what those jobs need:
 | `source_downloads` | `SELECT`, `UPDATE` | Claim attempts, write progress and results; Core creates the rows |
 | `source_import_roots` | `SELECT` | Compare the mounted import root with what Core recorded (Security IR-10) |
 
-Nothing else: no accounts, sessions, profiles, audit log or catalogue.
+Nothing else: no accounts, sessions, profiles, audit log, catalogue or
+`source_tasks`.
 `CONNECT` on the database and `USAGE` on `public` are granted with the first
 table.
 
@@ -636,7 +661,7 @@ detail here when its migration lands.
 | Jobs | `jobs`, `job_events` (implemented) | B5 |
 | Library | `libraries`, `library_roots`, `media_items`, `media_versions`, `item_artwork`, `people`, `item_people`, `item_ratings` (implemented), `collections` | B9–B14, M6 |
 | Playback | `watch_progress`, `playback_sessions`, `media_version_keyframes`, `watchlist_entries` (implemented) | B10, M7 |
-| Sources | `source_providers`, `source_downloads`, `source_import_roots` (implemented), `sources`, `subscriptions`, `source_items`, `automation_rules` | S2–S7 |
+| Sources | `source_providers`, `source_downloads`, `source_import_roots`, `source_tasks` (implemented), `sources`, `subscriptions`, `source_items`, `automation_rules` | S2–S9 |
 
 Content queries are filtered by the active profile's age restriction in the
 service layer, on the server: `framehall.profiles.restrictions.restriction_for()`

@@ -122,12 +122,11 @@ questions go to info@mediathekview.de. [M1] Therefore:
 
 - Only full lists are imported; MediathekView's diff lists are not used yet.
 - No HLS downloads yet; this needs the media engine or yt-dlp (WP-S3).
-- The refresh job, subscriptions and the download queue come with WP-S5 and
-  WP-S6; the settings and the confirmation form with the API and Studio
-  (WP-S9).
-- The registry does not pass a state directory or protected paths yet; Core
-  wires them from its settings (`<data_dir>/sources`) when the Source
-  Manager starts in the application (WP-S9).
+- The film list is refreshed when an administrator asks
+  (`POST /api/v1/sources/providers/mediathekview/refresh`, at most every 10
+  minutes; [API.md](API.md)); the regular refresh and subscriptions come
+  with WP-S6. Settings and the private-copy confirmation are in the API;
+  their Studio screens are the Frontend's.
 
 ## 7. Sources
 

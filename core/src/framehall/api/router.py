@@ -16,6 +16,7 @@ from framehall.media.streaming.router import router as stream_router
 from framehall.playback.router import router as playback_router
 from framehall.profiles.router import router as profiles_router
 from framehall.server.system import router as system_router
+from framehall.sources.router import router as sources_router
 from framehall.users.router import router as users_router
 
 api_router = APIRouter(prefix="/api/v1")
@@ -30,3 +31,4 @@ api_router.include_router(metadata_router)
 api_router.include_router(search_router)
 api_router.include_router(playback_router)
 api_router.include_router(stream_router)
+api_router.include_router(sources_router)

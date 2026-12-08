@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import ipaddress
 import json
+import uuid
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
@@ -11,6 +12,7 @@ from urllib.parse import parse_qs, urlsplit
 import httpx
 import pytest
 
+from framehall.jobs.types import PermanentJobError
 from framehall.sources import (
     Availability,
     DownloadNotPermittedError,
@@ -27,10 +29,19 @@ from framehall.sources import (
     SearchQuery,
     UrlRejectedError,
 )
+from framehall.sources import jobs as source_jobs
 from framehall.sources.http import FetchError, FetchFailure
 from framehall.sources.providers import BUILTIN_PROVIDERS, MediathekViewProvider
 from framehall.sources.providers.mediathekview import Quality
 from framehall.sources.providers.mediathekview.filmlist import FilmlistError
+from framehall.sources.tasktypes import (
+    LookupPayload,
+    LookupResult,
+    RefreshPayload,
+    SourceRefreshResult,
+    SourceSearchTerms,
+    SourceTaskKind,
+)
 from tests.sources.conftest import FakeResolver
 from tests.sources.fake_http import FakeServer, media_file
 from tests.sources.mediathekview_data import SAMPLE, T0, filmlist_xz
@@ -118,6 +129,51 @@ async def find(provider: MediathekViewProvider, title: str) -> RemoteItem:
     matches = [item for item in page.items if item.title == title]
     assert matches, title
     return matches[0]
+
+
+# Tasks in the downloader (WP-S9)
+
+
+async def test_refreshes_and_searches_run_as_downloader_tasks(
+    server: FakeServer, mv_resolver: FakeResolver, tmp_path: Path
+) -> None:
+    registry, _ = await make(server, mv_resolver, tmp_path)
+    task_id = uuid.uuid4()
+    refreshed = await source_jobs.refresh(
+        RefreshPayload(task_id=task_id, provider_id="mediathekview"), registry
+    )
+    assert refreshed.updated
+    assert refreshed.entries == len(SAMPLE)
+    found = await source_jobs.lookup(
+        LookupPayload(
+            task_id=task_id,
+            kind=SourceTaskKind.SEARCH,
+            provider_id="mediathekview",
+            search=SourceSearchTerms(series="Tatort"),
+        ),
+        registry,
+    )
+    assert isinstance(found, LookupResult)
+    assert found.items[0].title == "Borowski und das Haus am Meer"
+    assert (found.items[0].channel, found.items[0].series) == ("ARD", "Tatort")
+    # What Core reads back: strict JSON, every item a RemoteItem again.
+    assert LookupResult.model_validate_json(found.model_dump_json(), strict=True) == found
+    again = await source_jobs.refresh(
+        RefreshPayload(task_id=task_id, provider_id="mediathekview"), registry
+    )
+    assert again == SourceRefreshResult(updated=True, entries=len(SAMPLE))  # forced: asked for
+
+
+async def test_only_the_film_list_backend_has_an_index_to_refresh(
+    server: FakeServer, mv_resolver: FakeResolver, tmp_path: Path
+) -> None:
+    registry, provider = await make(server, mv_resolver, tmp_path, {"backend": "mediathekviewweb"})
+    assert not provider.has_index
+    with pytest.raises(PermanentJobError) as caught:
+        await source_jobs.refresh(
+            RefreshPayload(task_id=uuid.uuid4(), provider_id="mediathekview"), registry
+        )
+    assert caught.value.code == "refresh_not_offered"
 
 
 # Import

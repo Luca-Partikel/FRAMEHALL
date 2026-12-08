@@ -27,6 +27,11 @@ reaches the provider as ``asyncio.CancelledError``; providers that run a
 thread set its cancel event. The row is left as the caller set it: a paused
 download keeps its partial files, a cancelled one is cleaned up by
 ``sources.cleanup``, and a worker that stops returns the job to the queue.
+
+Tasks (``tasktypes``): ``sources.lookup`` resolves a URL, searches a
+provider or runs its self-test and returns the result, which Core checks
+again before it shows it (``tasks``); ``sources.refresh`` refreshes a
+provider's index.
 """
 
 from __future__ import annotations
@@ -48,7 +53,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from framehall.config import Settings
 from framehall.jobs.models import Job
 from framehall.jobs.service import database_now
-from framehall.jobs.types import JobContext, JobError
+from framehall.jobs.types import JobContext, JobError, PermanentJobError
 from framehall.media import MediaError, MediaToolError, analyze_file
 from framehall.sources.capabilities import RightsBasis
 from framehall.sources.downloads.jobtypes import (
@@ -81,10 +86,25 @@ from framehall.sources.downloads.workdir import (
 from framehall.sources.errors import DestinationError, DownloadAbortedError
 from framehall.sources.provider import DownloadRequest
 from framehall.sources.providers import BUILTIN_PROVIDERS
-from framehall.sources.registry import ProviderRegistry
+from framehall.sources.providers.mediathekview.provider import MediathekViewProvider
+from framehall.sources.registry import ProviderRegistry, ProviderStateStore
 from framehall.sources.settings import SourcesSettings, get_sources_settings
 from framehall.sources.store import PostgresProviderStateStore
 from framehall.sources.tables import SourceDownload
+from framehall.sources.tasktypes import (
+    LOOKUP,
+    MAX_CHECKS,
+    MAX_ITEMS,
+    REFRESH,
+    ItemResult,
+    LookupPayload,
+    LookupResult,
+    RefreshPayload,
+    SourceRefreshResult,
+    SourceSelfTestCheck,
+    SourceSelfTestResult,
+    SourceTaskKind,
+)
 
 log = structlog.get_logger(__name__)
 
@@ -114,8 +134,16 @@ async def build_registry(
     once, and the network facts (own addresses, attached networks) are
     detected again each time (review note R7).
     """
+    return await load_registry(PostgresProviderStateStore(sessions), settings, config)
+
+
+async def load_registry(
+    store: ProviderStateStore, settings: Settings, config: SourcesSettings
+) -> ProviderRegistry:
+    """The built-in providers with the settings in ``store`` (the API passes
+    one that works in the request's transaction)."""
     registry = ProviderRegistry(
-        PostgresProviderStateStore(sessions),
+        store,
         state_directory=config.state_directory(settings),
         protected_paths=settings.protected_dirs,
         tools=config.tools,
@@ -564,3 +592,70 @@ async def run_cleanup(payload: DownloadPayload, context: JobContext) -> None:
     await clean_up(
         payload.download_id, context, settings=context.settings, config=get_sources_settings()
     )
+
+
+# Tasks
+
+
+async def lookup(
+    payload: LookupPayload, registry: ProviderRegistry
+) -> LookupResult | SourceSelfTestResult:
+    """Run a lookup in the downloader; the URL and the provider are checked again."""
+    if payload.kind is SourceTaskKind.URL and payload.url is not None:
+        accepted = await registry.accept_url(payload.url)
+        if accepted.provider.info.id != payload.provider_id:
+            raise PermanentJobError(
+                "Another provider handles this URL now.", code="provider_changed"
+            )
+        item = await accepted.provider.resolve_item(accepted.url)
+        return LookupResult(items=[ItemResult.of(item)])
+    if payload.kind is SourceTaskKind.SEARCH and payload.search is not None:
+        provider = registry.get(payload.provider_id)
+        page = await provider.search(payload.search.to_query(), cursor=payload.cursor)
+        return LookupResult(
+            items=[ItemResult.of(item) for item in page.items[:MAX_ITEMS]],
+            next_cursor=page.next_cursor,
+            total=page.total,
+        )
+    if payload.kind is SourceTaskKind.TEST:
+        tested = await registry.test(payload.provider_id)
+        return SourceSelfTestResult(
+            passed=tested.passed,
+            checks=[
+                SourceSelfTestCheck(
+                    name=check.name[:64], passed=check.passed, detail=check.detail[:200]
+                )
+                for check in tested.checks[:MAX_CHECKS]
+            ],
+        )
+    raise PermanentJobError("The lookup is incomplete.", code="invalid_lookup")
+
+
+@LOOKUP.handler
+async def run_lookup(
+    payload: LookupPayload, context: JobContext
+) -> LookupResult | SourceSelfTestResult:
+    config = get_sources_settings()
+    registry = await build_registry(context.settings, config, context.sessions)
+    return await lookup(payload, registry)
+
+
+async def refresh(payload: RefreshPayload, registry: ProviderRegistry) -> SourceRefreshResult:
+    provider = registry.get(payload.provider_id)
+    if not isinstance(provider, MediathekViewProvider) or not provider.has_index:
+        raise PermanentJobError(
+            "This provider has no index to refresh.", code="refresh_not_offered"
+        )
+    result = await provider.refresh(force=True)
+    return SourceRefreshResult(
+        updated=result.updated,
+        entries=None if result.info is None else result.info.entries,
+        skipped_entries=result.skipped_entries,
+    )
+
+
+@REFRESH.handler
+async def run_refresh(payload: RefreshPayload, context: JobContext) -> SourceRefreshResult:
+    config = get_sources_settings()
+    registry = await build_registry(context.settings, config, context.sessions)
+    return await refresh(payload, registry)

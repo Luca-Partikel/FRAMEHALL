@@ -241,6 +241,11 @@ class MediathekViewProvider(Provider):
     def private_copy_confirmed(self) -> bool:
         return self.settings.private_copy_confirmed_at is not None
 
+    @property
+    def has_index(self) -> bool:
+        """Whether searches use the local index, which ``refresh`` imports."""
+        return self.settings.backend is Backend.FILMLIST
+
     def handles(self, url: ValidatedUrl) -> bool:
         return False
 

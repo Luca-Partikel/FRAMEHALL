@@ -116,8 +116,9 @@ browser, no proxies to change location, no age-gate bypass).
 - Whether a Creative Commons licence on a video is sufficient is open
   (Q1, Q2).
 - Status: the provider and its download rules are implemented (WP-S3,
-  [YOUTUBE.md](YOUTUBE.md)). Recording the rights basis per source and the
-  terms summary in the Studio come with WP-S6 and WP-S9.
+  [YOUTUBE.md](YOUTUBE.md)). The API records the rights basis per download
+  and gives the Studio the terms URL and limitations ([API.md](API.md));
+  per source with WP-S6.
 
 ## 4. ARD Mediathek
 

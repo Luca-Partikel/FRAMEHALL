@@ -33,6 +33,7 @@ from framehall.sources.egress import Connector, GatewayAddress
 from framehall.sources.errors import (
     ConfigFieldError,
     NoProviderForUrlError,
+    PrivateCopyNotOfferedError,
     ProviderConfigError,
     ProviderDisabledError,
     ProviderRegistrationError,
@@ -66,6 +67,10 @@ log = structlog.get_logger(__name__)
 SELF_TEST_TIMEOUT_SECONDS: Final = 15.0
 SECRET_MASK: Final = "**********"  # noqa: S105 - the mask, not a credential
 """How status output shows secrets; refused as a submitted secret value."""
+CONFIRMATION_FIELDS: Final = ("private_copy_confirmed_by", "private_copy_confirmed_at")
+"""Settings of providers with private copies (``DownloadRules.private_copy``)
+that record the administrator's confirmation of private use. Administrators
+set them through :meth:`ProviderRegistry.confirm_private_copy` only."""
 
 # Rejections that only mean "this provider does not handle the URL". Any
 # other rejection is a problem with the URL itself and is reported as such.
@@ -330,16 +335,25 @@ class ProviderRegistry:
         log.info("source_provider_disabled", provider=provider_id)
         return self.status(provider_id)
 
-    async def configure(self, provider_id: str, values: Mapping[str, Any]) -> ProviderStatus:
+    async def configure(
+        self, provider_id: str, values: Mapping[str, Any], *, keep_confirmation: bool = False
+    ) -> ProviderStatus:
         """Replace the provider's configuration after validating it.
 
         Secret fields that are left out keep their stored value, so a client
         can change other settings without sending credentials again. The
         mask shown in status output is refused as a secret value.
+
+        With ``keep_confirmation`` (the API), ``values`` must not name the
+        private-copy confirmation (:data:`CONFIRMATION_FIELDS`): the stored
+        confirmation is kept while ``server_country`` stays the same, and
+        dropped when it changes, because it was given for that country.
         """
         async with self._lock:
             entry = self._entry(provider_id)
             submitted = dict(values)
+            if keep_confirmation:
+                self._keep_confirmation(entry, submitted)
             masked = [
                 ConfigFieldError(
                     location=(name,),
@@ -366,6 +380,58 @@ class ProviderRegistry:
         log.info("source_provider_configured", provider=provider_id)
         return self.status(provider_id)
 
+    def _keep_confirmation(self, entry: _Entry, submitted: dict[str, Any]) -> None:
+        named = [name for name in CONFIRMATION_FIELDS if name in submitted]
+        if named:
+            raise ProviderConfigError(
+                entry.info.id,
+                [
+                    ConfigFieldError(
+                        location=(name,),
+                        message="Confirm private copies on their own, not with the settings.",
+                        type="confirmation_field",
+                    )
+                    for name in named
+                ],
+            )
+        stored = entry.config
+        if stored is None or not entry.info.download_rules.private_copy:
+            return
+        country = submitted.get("server_country")
+        if isinstance(country, str):
+            country = country.upper()
+        if country == getattr(stored, "server_country", None):
+            for name in CONFIRMATION_FIELDS:
+                submitted[name] = getattr(stored, name, None)
+
+    async def confirm_private_copy(
+        self, provider_id: str, *, by: str | None, at: datetime | None
+    ) -> ProviderStatus:
+        """Record (or, with ``None``, withdraw) the administrator's confirmation
+        that copies are for private use, for a provider with private copies.
+
+        The other settings stay as they are; confirming needs
+        ``server_country`` (the provider's configuration model checks).
+        """
+        async with self._lock:
+            entry = self._entry(provider_id)
+            if not entry.info.download_rules.private_copy:
+                raise PrivateCopyNotOfferedError(provider_id)
+            current = _plain_values(self._effective_config(entry))
+            current.update(dict(zip(CONFIRMATION_FIELDS, (by, at), strict=True)))
+            try:
+                config = entry.info.config_model.model_validate(current)
+            except ValidationError as error:
+                raise ProviderConfigError.from_validation_error(provider_id, error) from None
+            instance = entry.cls(config, self._context) if entry.enabled else None
+            await self._persist(entry, enabled=entry.enabled, config=config)
+            entry.config = config
+            entry.instance = instance
+        log.info(
+            "source_provider_private_copy_changed", provider=provider_id, confirmed=by is not None
+        )
+        return self.status(provider_id)
+
     # Queries
 
     def status(self, provider_id: str) -> ProviderStatus:
@@ -387,6 +453,10 @@ class ProviderRegistry:
             limitations=info.limitations,
             attribution=info.attribution,
         )
+
+    def info(self, provider_id: str) -> ProviderInfo:
+        """The provider's description: capabilities, settings model, download rules."""
+        return self._entry(provider_id).info
 
     def statuses(self) -> list[ProviderStatus]:
         return [self.status(provider_id) for provider_id in self._entries]

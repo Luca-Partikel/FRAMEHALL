@@ -9,8 +9,8 @@ This package is the base for every source integration. It ships four
 providers: direct URLs and local directories (WP-S4, section 7),
 MediathekView ([MEDIATHEKVIEW.md](MEDIATHEKVIEW.md)) and YouTube through
 yt-dlp (WP-S3, [YOUTUBE.md](YOUTUBE.md)).
-Provider state is stored in PostgreSQL (`source_providers`); the API comes
-with WP-S9 (see "Limitations").
+Provider state is stored in PostgreSQL (`source_providers`); administrators
+change it through the Source Manager API ([API.md](API.md)).
 
 ## 1. Modules
 
@@ -457,7 +457,8 @@ FRAMEHALL. Details: [YOUTUBE.md](YOUTUBE.md).
   the root; [DOWNLOADS.md](DOWNLOADS.md) section 7).
 - The administrator settings in `NetworkRules` (local networks, hosts,
   ports, deny list) are constructor arguments for now; they become server
-  settings with WP-B7 and the Source Manager API (WP-S9). Until then nothing
-  is listed, so local-scope providers reach no private address.
-- Rights bases are an input to `decide_download`; recording them per source
-  (who, when) comes with subscriptions (WP-S6) and the API (WP-S9).
+  settings with WP-B7. Until then nothing is listed, so local-scope
+  providers reach no private address.
+- Rights bases are an input to `decide_download`. The API records them per
+  download (who, when; [API.md](API.md)); per source with subscriptions
+  (WP-S6).

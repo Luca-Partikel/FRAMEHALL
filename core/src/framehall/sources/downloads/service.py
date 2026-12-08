@@ -333,16 +333,23 @@ async def create_download(
     request: NewDownload,
     *,
     user_id: uuid.UUID | None,
+    item: RemoteItem | None = None,
 ) -> SourceDownload:
     """Check a request and queue the download; starts it when a slot is free.
 
     Checks the provider, the item, the download permission (rights basis,
     private copy confirmation, DRM), the file name template and the
-    destination before anything is stored.
+    destination before anything is stored. ``item`` is the item as a lookup
+    found it (the API, where Core asks no provider); without it the item is
+    looked up here.
     """
     template = FilenameTemplate.parse(request.filename_template)
     destination = await check_destination(db, settings, config, request.destination)
-    item = await _find_item(registry, request)
+    if item is None:
+        item = await _find_item(registry, request)
+    elif (item.provider_id, item.external_id) != (request.provider_id, request.external_id):
+        msg = "the item is not the one requested"
+        raise ValueError(msg)
     decision = registry.decide_download(item.provider_id, item, rights_basis=request.rights_basis)
     if not decision.permitted:
         raise DownloadNotPermittedError(decision.reason.value)
@@ -405,11 +412,22 @@ async def get_download(
 
 
 async def list_downloads(
-    db: AsyncSession, *, states: Sequence[DownloadState] | None = None, limit: int = 100
+    db: AsyncSession,
+    *,
+    states: Sequence[DownloadState] | None = None,
+    limit: int = 100,
+    created_by: uuid.UUID | None = None,
+    before: uuid.UUID | None = None,
 ) -> list[SourceDownload]:
-    statement = select(SourceDownload).order_by(SourceDownload.created_at.desc()).limit(limit)
+    """Newest first (ids are UUIDv7, so by creation time). ``created_by``
+    keeps one user's downloads; ``before`` continues after that id."""
+    statement = select(SourceDownload).order_by(SourceDownload.id.desc()).limit(limit)
     if states:
         statement = statement.where(SourceDownload.state.in_(states))
+    if created_by is not None:
+        statement = statement.where(SourceDownload.created_by_user_id == created_by)
+    if before is not None:
+        statement = statement.where(SourceDownload.id < before)
     return list(await db.scalars(statement))
 
 
