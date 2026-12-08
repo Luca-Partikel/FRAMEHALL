@@ -1,5 +1,5 @@
 import { LogOut } from "lucide-react";
-import { type SyntheticEvent, useEffect, useRef, useState } from "react";
+import { type SyntheticEvent, useEffect, useId, useRef, useState } from "react";
 import { Form } from "react-aria-components";
 import { useLocation, useNavigate } from "react-router";
 
@@ -16,7 +16,6 @@ import { safeNext } from "../../app/next-path";
 import { usePageTitle } from "../../app/use-page-title";
 import { takeHallIntro } from "../../brand/start";
 import { Button } from "../../design-system/Button";
-import { Dialog } from "../../design-system/Dialog";
 import { PasswordField } from "../../design-system/PasswordField";
 import { LoadingRegion } from "../../design-system/Skeleton";
 import { ErrorState } from "../../design-system/StatePanel";
@@ -31,54 +30,54 @@ const DEFAULT_PIN_WAIT_SECONDS = 60;
 
 const timeFormat = new Intl.DateTimeFormat(undefined, { timeStyle: "short" });
 
-function PinDialog({
+/** Core counts tries made while rate limited toward the lock, so Studio waits them out. */
+interface RateLimit {
+  profileId: string;
+  until: number;
+}
+
+/** Title and line above an inline form in the hall. */
+function PanelHeading({ id, title, children }: { id: string; title: string; children: string }) {
+  return (
+    <div>
+      <h2 id={id} className="text-title-3 font-semibold text-balance text-fg sm:text-title-2">
+        {title}
+      </h2>
+      <p className="mt-1 text-body text-pretty text-fg-muted">{children}</p>
+    </div>
+  );
+}
+
+/** The PIN entry beside a PIN-protected profile, part of the hall. */
+function PinForm({
   profile,
-  onClose,
+  rateLimit,
+  onRateLimited,
+  onCancel,
   onLocked,
   onSelected,
 }: {
-  profile: Profile | null;
-  onClose: () => void;
+  profile: Profile;
+  rateLimit: RateLimit | undefined;
+  onRateLimited: (limit: RateLimit) => void;
+  onCancel: () => void;
   onLocked: (profile: Profile) => void;
   onSelected: (profile: Profile) => void;
 }) {
   const select = useSelectProfile();
+  const titleId = useId();
   const [pin, setPin] = useState("");
   const [pinError, setPinError] = useState<string>();
-  // Core counts tries made while rate limited toward the lock, so Studio does not send
-  // any until `Retry-After` has passed. Kept when the dialog closes.
-  const [rateLimit, setRateLimit] = useState<{ profileId: string; until: number }>();
-  const limited = rateLimit !== undefined && rateLimit.profileId === profile?.id;
-
-  useEffect(() => {
-    if (!rateLimit) return;
-    const timer = window.setTimeout(
-      () => {
-        setRateLimit(undefined);
-      },
-      Math.max(0, rateLimit.until - Date.now()),
-    );
-    return () => {
-      window.clearTimeout(timer);
-    };
-  }, [rateLimit]);
-
-  const close = () => {
-    setPin("");
-    setPinError(undefined);
-    select.reset();
-    onClose();
-  };
+  const limited = rateLimit?.profileId === profile.id;
 
   const submit = (event: SyntheticEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (!profile || limited) return;
+    if (limited || select.isPending || select.isSuccess) return;
     setPinError(undefined);
     select.mutate(
       { profileId: profile.id, pin },
       {
         onSuccess: () => {
-          setPin("");
           onSelected(profile);
         },
         onError: (error) => {
@@ -86,11 +85,10 @@ function PinDialog({
           if (error instanceof ApiProblem && error.code === "invalid_pin") {
             setPinError("That PIN is not correct. Try again.");
           } else if (error instanceof ApiProblem && error.code === "profile_locked") {
-            close();
             onLocked(profile);
           } else if (error instanceof ApiProblem && error.code === "rate_limited") {
             const seconds = error.retryAfterSeconds ?? DEFAULT_PIN_WAIT_SECONDS;
-            setRateLimit({ profileId: profile.id, until: Date.now() + seconds * 1000 });
+            onRateLimited({ profileId: profile.id, until: Date.now() + seconds * 1000 });
           }
         },
       },
@@ -107,45 +105,41 @@ function PinDialog({
       : undefined;
 
   return (
-    <Dialog
-      title={profile ? `Enter the PIN for ${profile.display_name}` : "Enter the PIN"}
-      description="This profile is protected with a PIN."
-      size="sm"
-      isOpen={profile !== null}
-      onOpenChange={(open) => {
-        if (!open) close();
-      }}
+    <Form
+      aria-labelledby={titleId}
+      onSubmit={submit}
+      validationErrors={pinError ? { pin: pinError } : {}}
+      className="flex flex-col gap-4"
     >
-      <Form
-        onSubmit={submit}
-        validationErrors={pinError ? { pin: pinError } : {}}
-        className="flex flex-col gap-5"
-      >
-        {failure && <FormAlert title={failure.title}>{failure.description}</FormAlert>}
-        {limited && (
-          <FormAlert title="Too many attempts">
-            You can try again at {timeFormat.format(rateLimit.until)}. Until then, every try would
-            count toward locking {profile.display_name}.
-          </FormAlert>
-        )}
-        <TextField
-          label="PIN"
-          name="pin"
-          type="password"
-          inputMode="numeric"
-          autoComplete="off"
-          maxLength={8}
-          value={pin}
-          onChange={(value) => {
-            setPin(value.replace(/\D/g, ""));
-            setPinError(undefined);
-          }}
-          isRequired
-          validate={(value) => (PIN.test(value) ? null : "Enter 4 to 8 digits.")}
-          // The dialog exists only to take the PIN: start there.
-          // eslint-disable-next-line jsx-a11y-x/no-autofocus
-          autoFocus
-        />
+      <PanelHeading id={titleId} title={`Enter the PIN for ${profile.display_name}`}>
+        This profile is protected with a PIN.
+      </PanelHeading>
+      {failure && <FormAlert title={failure.title}>{failure.description}</FormAlert>}
+      {limited && (
+        <FormAlert title="Too many attempts">
+          You can try again at {timeFormat.format(rateLimit.until)}. Until then, every try would
+          count toward locking {profile.display_name}.
+        </FormAlert>
+      )}
+      <TextField
+        label="PIN"
+        name="pin"
+        type="password"
+        inputMode="numeric"
+        autoComplete="off"
+        maxLength={8}
+        value={pin}
+        onChange={(value) => {
+          setPin(value.replace(/\D/g, ""));
+          setPinError(undefined);
+        }}
+        isRequired
+        validate={(value) => (PIN.test(value) ? null : "Enter 4 to 8 digits.")}
+        // The entry opens because the profile was chosen: typing the PIN is the next step.
+        // eslint-disable-next-line jsx-a11y-x/no-autofocus
+        autoFocus
+      />
+      <div className="flex flex-wrap gap-2">
         <Button
           type="submit"
           variant="primary"
@@ -155,37 +149,34 @@ function PinDialog({
         >
           Open profile
         </Button>
-      </Form>
-    </Dialog>
+        <Button variant="ghost" onPress={onCancel}>
+          Cancel
+        </Button>
+      </div>
+    </Form>
   );
 }
 
-function UnlockDialog({
+/** Unlocking a profile locked by wrong PINs, with the account password, beside it. */
+function UnlockForm({
   profile,
-  onClose,
+  onCancel,
   onUnlocked,
 }: {
-  profile: Profile | null;
-  onClose: () => void;
+  profile: Profile;
+  onCancel: () => void;
   onUnlocked: (profile: Profile) => void;
 }) {
   const reauthenticate = useReauthenticate();
+  const titleId = useId();
   const [password, setPassword] = useState("");
   const [passwordError, setPasswordError] = useState<string>();
 
-  const close = () => {
-    setPassword("");
-    setPasswordError(undefined);
-    reauthenticate.reset();
-    onClose();
-  };
-
   const submit = (event: SyntheticEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (!profile) return;
+    if (reauthenticate.isPending) return;
     reauthenticate.mutate(password, {
       onSuccess: () => {
-        close();
         onUnlocked(profile);
       },
       onError: (error) => {
@@ -207,35 +198,31 @@ function UnlockDialog({
       : undefined;
 
   return (
-    <Dialog
-      title={profile ? `${profile.display_name} is locked` : "Profile locked"}
-      description="Too many wrong PINs were entered for this profile. Enter your account password to unlock it."
-      size="sm"
-      isOpen={profile !== null}
-      onOpenChange={(open) => {
-        if (!open) close();
-      }}
+    <Form
+      aria-labelledby={titleId}
+      onSubmit={submit}
+      validationErrors={passwordError ? { password: passwordError } : {}}
+      className="flex flex-col gap-4"
     >
-      <Form
-        onSubmit={submit}
-        validationErrors={passwordError ? { password: passwordError } : {}}
-        className="flex flex-col gap-5"
-      >
-        {failure && <FormAlert title={failure.title}>{failure.description}</FormAlert>}
-        <PasswordField
-          label="Account password"
-          name="password"
-          value={password}
-          onChange={(value) => {
-            setPassword(value);
-            setPasswordError(undefined);
-          }}
-          autoComplete="current-password"
-          isRequired
-          // The dialog exists only to take the password: start there.
-          // eslint-disable-next-line jsx-a11y-x/no-autofocus
-          autoFocus
-        />
+      <PanelHeading id={titleId} title={`${profile.display_name} is locked`}>
+        Too many wrong PINs were entered for this profile. Enter your account password to unlock it.
+      </PanelHeading>
+      {failure && <FormAlert title={failure.title}>{failure.description}</FormAlert>}
+      <PasswordField
+        label="Account password"
+        name="password"
+        value={password}
+        onChange={(value) => {
+          setPassword(value);
+          setPasswordError(undefined);
+        }}
+        autoComplete="current-password"
+        isRequired
+        // The entry opens because the locked profile was chosen: the password is the next step.
+        // eslint-disable-next-line jsx-a11y-x/no-autofocus
+        autoFocus
+      />
+      <div className="flex flex-wrap gap-2">
         <Button
           type="submit"
           variant="primary"
@@ -244,8 +231,11 @@ function UnlockDialog({
         >
           Unlock profile
         </Button>
-      </Form>
-    </Dialog>
+        <Button variant="ghost" onPress={onCancel}>
+          Cancel
+        </Button>
+      </div>
+    </Form>
   );
 }
 
@@ -282,7 +272,8 @@ function failureOf(error: Error | null) {
  * "Who is watching?": the session's active profile decides what content it may see.
  * Profiles can be protected with a PIN; ten wrong PINs lock a profile until the account
  * password is entered again. Shown as the profile hall: right after a sign-in with the intro
- * on, the intro plays into it; choosing a profile opens its door into Studio.
+ * on, the intro plays into it; choosing a profile opens its door into Studio. The PIN (or the
+ * account password for a locked profile) is entered beside the chosen profile.
  */
 export function ProfilePickerPage() {
   usePageTitle("Choose a profile");
@@ -294,8 +285,8 @@ export function ProfilePickerPage() {
   const autoSelect = useSelectProfile();
   const signOut = useSignOut();
   const [intro] = useState(takeHallIntro);
-  const [pinFor, setPinFor] = useState<Profile | null>(null);
-  const [unlockFor, setUnlockFor] = useState<Profile | null>(null);
+  const [panel, setPanel] = useState<{ profile: Profile; mode: "pin" | "unlock" } | null>(null);
+  const [rateLimit, setRateLimit] = useState<RateLimit>();
   const [opening, setOpening] = useState<{ id: string } | "door" | null>(null);
   const autoSelected = useRef(false);
 
@@ -306,19 +297,40 @@ export function ProfilePickerPage() {
   const open = (profile: Profile) => {
     setOpening({ id: profile.id });
   };
+  const askPin = (profile: Profile) => {
+    setPanel({ profile, mode: "pin" });
+  };
+  const askUnlock = (profile: Profile) => {
+    setPanel({ profile: { ...profile, pin_locked: true }, mode: "unlock" });
+  };
+
+  // Kept here, not in the PIN entry, so that closing and reopening it does not forget it.
+  useEffect(() => {
+    if (!rateLimit) return;
+    const timer = window.setTimeout(
+      () => {
+        setRateLimit(undefined);
+      },
+      Math.max(0, rateLimit.until - Date.now()),
+    );
+    return () => {
+      window.clearTimeout(timer);
+    };
+  }, [rateLimit]);
 
   const choose = (profile: Profile) => {
     if (select.isPending || opening !== null) return;
     if (profile.active) {
+      setPanel(null);
       open(profile);
       return;
     }
     if (profile.pin_locked) {
-      setUnlockFor(profile);
+      askUnlock(profile);
       return;
     }
     if (profile.has_pin) {
-      setPinFor(profile);
+      askPin(profile);
       return;
     }
     select.mutate(
@@ -329,8 +341,8 @@ export function ProfilePickerPage() {
         },
         onError: (error) => {
           if (!(error instanceof ApiProblem)) return;
-          if (error.code === "pin_required") setPinFor(profile);
-          if (error.code === "profile_locked") setUnlockFor(profile);
+          if (error.code === "pin_required") askPin(profile);
+          if (error.code === "profile_locked") askUnlock(profile);
         },
       },
     );
@@ -389,72 +401,89 @@ export function ProfilePickerPage() {
   }
 
   return (
-    <>
-      <ProfileHall
-        profiles={list && !opensAlone ? list.map(toHallProfile) : undefined}
-        initialFocus={Math.max(0, list?.findIndex((profile) => profile.active) ?? 0)}
-        intro={intro}
-        heading="Who is watching?"
-        context={me.data ? `Signed in as ${me.data.user.username}` : undefined}
-        alert={failure && <FormAlert title={failure.title}>{failure.description}</FormAlert>}
-        status={intro && opensAlone ? undefined : status}
-        onChoose={(index) => {
-          const profile = list?.[index];
-          if (profile) choose(profile);
-        }}
-        opening={openingIndex}
-        onOpened={finish}
-        actions={
-          <>
-            {hasActive && (
-              <Button
-                variant="secondary"
-                onPress={() => {
-                  const active = list?.find((profile) => profile.active);
-                  if (active) open(active);
-                  else finish();
+    <ProfileHall
+      profiles={list && !opensAlone ? list.map(toHallProfile) : undefined}
+      initialFocus={Math.max(0, list?.findIndex((profile) => profile.active) ?? 0)}
+      intro={intro}
+      heading="Who is watching?"
+      context={me.data ? `Signed in as ${me.data.user.username}` : undefined}
+      alert={failure && <FormAlert title={failure.title}>{failure.description}</FormAlert>}
+      status={intro && opensAlone ? undefined : status}
+      onChoose={(index) => {
+        const profile = list?.[index];
+        if (profile) choose(profile);
+      }}
+      opening={openingIndex}
+      onOpened={finish}
+      panel={
+        panel && {
+          index: list?.findIndex((profile) => profile.id === panel.profile.id) ?? -1,
+          content:
+            panel.mode === "pin" ? (
+              <PinForm
+                key={`pin-${panel.profile.id}`}
+                profile={panel.profile}
+                rateLimit={rateLimit}
+                onRateLimited={setRateLimit}
+                onCancel={() => {
+                  setPanel(null);
                 }}
-              >
-                Keep the current profile
-              </Button>
-            )}
+                onLocked={askUnlock}
+                // The entry stays while the door opens; it leaves with the other profiles.
+                onSelected={open}
+              />
+            ) : (
+              <UnlockForm
+                key={`unlock-${panel.profile.id}`}
+                profile={panel.profile}
+                onCancel={() => {
+                  setPanel(null);
+                }}
+                onUnlocked={(profile) => {
+                  const unlocked = { ...profile, pin_locked: false };
+                  if (unlocked.has_pin) {
+                    askPin(unlocked);
+                  } else {
+                    setPanel(null);
+                    choose(unlocked);
+                  }
+                }}
+              />
+            ),
+        }
+      }
+      onPanelCancel={() => {
+        setPanel(null);
+      }}
+      actions={
+        <>
+          {hasActive && (
             <Button
-              variant="ghost"
-              icon={<LogOut aria-hidden="true" />}
-              isPending={signOut.isPending}
-              pendingLabel="Signing out"
+              variant="secondary"
               onPress={() => {
-                signOut.mutate(undefined, {
-                  onSettled: () => void navigate("/sign-in", { replace: true }),
-                });
+                const active = list?.find((profile) => profile.active);
+                if (active) open(active);
+                else finish();
               }}
             >
-              Sign out
+              Keep the current profile
             </Button>
-          </>
-        }
-      />
-      <PinDialog
-        profile={pinFor}
-        onClose={() => {
-          setPinFor(null);
-        }}
-        onLocked={setUnlockFor}
-        onSelected={(profile) => {
-          setPinFor(null);
-          open(profile);
-        }}
-      />
-      <UnlockDialog
-        profile={unlockFor}
-        onClose={() => {
-          setUnlockFor(null);
-        }}
-        onUnlocked={(profile) => {
-          if (profile.has_pin) setPinFor({ ...profile, pin_locked: false });
-          else choose({ ...profile, pin_locked: false });
-        }}
-      />
-    </>
+          )}
+          <Button
+            variant="ghost"
+            icon={<LogOut aria-hidden="true" />}
+            isPending={signOut.isPending}
+            pendingLabel="Signing out"
+            onPress={() => {
+              signOut.mutate(undefined, {
+                onSettled: () => void navigate("/sign-in", { replace: true }),
+              });
+            }}
+          >
+            Sign out
+          </Button>
+        </>
+      }
+    />
   );
 }

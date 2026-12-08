@@ -497,6 +497,12 @@ Keyboard: the arrow keys move between profiles in rows and columns, Enter or Spa
 opens one, Tab reaches "Keep the current profile" and "Sign out". The current
 profile takes focus when the profiles arrive, unless something else has it. The
 tiles are named "Anna", "Kids, PIN protected", "Anna, current profile" or
-"Kids, locked"; the frame, the hall and the lockup are decorative. A PIN is
-entered in a dialog over the hall; its door opens after the right PIN (the
-motion spec's "PIN beside the profile" is still a proposal).
+"Kids, locked"; the frame, the hall and the lockup are decorative.
+
+PIN: choosing a protected profile keeps the frame on it and opens the PIN entry
+beside it (right of it, or left near the screen edge; on tall screens in the other
+column of its row). Whatever the entry covers fades out, the other profiles and
+the actions step back to 0.3 and are `inert` (220 ms). The entry is a form named
+"Enter the PIN for Kids": the PIN field takes focus, Enter opens, "Cancel" or
+Escape closes it and focus returns to the profile. After the right PIN the door
+opens as above. A locked profile asks for the account password in the same place.

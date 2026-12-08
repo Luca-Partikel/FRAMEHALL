@@ -5,6 +5,7 @@ import {
   focusAmount,
   layoutHall,
   type Measured,
+  panelPlace,
   R,
   type SceneState,
   T,
@@ -68,6 +69,28 @@ describe("hall layout", () => {
     const right = Math.max(...layout.tiles.map((tile) => tile.x + tile.w));
     expect(right).toBeLessThanOrEqual(1280 - layout.left);
     expect(layout.tiles.length).toBe(9);
+  });
+});
+
+describe("PIN entry placement", () => {
+  it("sits right of the profile, or left of it near the screen edge", () => {
+    const layout = layoutHall(1920, 1080, 4, measured);
+    const first = panelPlace(layout, 0);
+    expect(first.side).toBe("right");
+    expect(first.x).toBeGreaterThan(160 + 250 * 1.04 + 14);
+    expect(first.y).toBe(layout.tiles[0]?.y);
+
+    const narrow = layoutHall(1280, 720, 6, measured);
+    const last = panelPlace(narrow, 4);
+    expect(last.side).toBe("left");
+    expect(last.x + last.w).toBeLessThan(narrow.tiles[4]?.x ?? 0);
+  });
+
+  it("uses the other column of the row on a phone", () => {
+    const layout = layoutHall(390, 844, 3, measured);
+    expect(panelPlace(layout, 0)).toMatchObject({ side: "right", x: layout.tiles[1]?.x, w: 160 });
+    expect(panelPlace(layout, 1)).toMatchObject({ side: "left", x: 24 });
+    expect(panelPlace(layout, 2)).toMatchObject({ side: "right", y: layout.tiles[2]?.y });
   });
 });
 

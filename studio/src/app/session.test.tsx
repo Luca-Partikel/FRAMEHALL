@@ -241,7 +241,7 @@ describe("profiles", () => {
     await expectNoAxeViolations(container);
 
     await user.click(list.getByRole("button", { name: /Kids/ }));
-    const dialog = await screen.findByRole("dialog", { name: "Enter the PIN for Kids" });
+    const dialog = await screen.findByRole("form", { name: "Enter the PIN for Kids" });
     await user.type(within(dialog).getByLabelText("PIN"), "1111");
     await user.click(within(dialog).getByRole("button", { name: "Open profile" }));
     expect(await within(dialog).findByText("That PIN is not correct. Try again.")).toBeVisible();
@@ -261,20 +261,20 @@ describe("profiles", () => {
 
     const list = within(await screen.findByRole("list", { name: "Who is watching?" }));
     await user.click(list.getByRole("button", { name: /Kids/ }));
-    let dialog = await screen.findByRole("dialog", { name: "Enter the PIN for Kids" });
+    let dialog = await screen.findByRole("form", { name: "Enter the PIN for Kids" });
     for (const pin of ["1111", "2222"]) {
       await user.type(within(dialog).getByLabelText("PIN"), pin);
       await user.click(within(dialog).getByRole("button", { name: "Open profile" }));
     }
 
-    dialog = await screen.findByRole("dialog", { name: "Kids is locked" });
+    dialog = await screen.findByRole("form", { name: "Kids is locked" });
     await user.type(within(dialog).getByLabelText("Account password"), "wrong password");
     await user.click(within(dialog).getByRole("button", { name: "Unlock profile" }));
     expect(await within(dialog).findByText("That password is not correct.")).toBeVisible();
     await user.type(within(dialog).getByLabelText("Account password"), "a-long-test-passphrase");
     await user.click(within(dialog).getByRole("button", { name: "Unlock profile" }));
 
-    dialog = await screen.findByRole("dialog", { name: "Enter the PIN for Kids" });
+    dialog = await screen.findByRole("form", { name: "Enter the PIN for Kids" });
     await user.type(within(dialog).getByLabelText("PIN"), "2468");
     await user.click(within(dialog).getByRole("button", { name: "Open profile" }));
     expect(await screen.findByRole("heading", OVERVIEW)).toBeVisible();
@@ -290,7 +290,7 @@ describe("profiles", () => {
 
     const list = within(await screen.findByRole("list", { name: "Who is watching?" }));
     await user.click(list.getByRole("button", { name: /Kids/ }));
-    const dialog = within(await screen.findByRole("dialog", { name: "Enter the PIN for Kids" }));
+    const dialog = within(await screen.findByRole("form", { name: "Enter the PIN for Kids" }));
     for (const pin of ["1111", "2222"]) {
       await user.type(dialog.getByLabelText("PIN"), pin);
       await user.click(dialog.getByRole("button", { name: "Open profile" }));
