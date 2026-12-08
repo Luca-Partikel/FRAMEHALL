@@ -402,6 +402,28 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/v1/events/ticket": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * A one-time ticket to authenticate the events WebSocket
+     * @description For browsers, which cannot read their access cookie. Open the WebSocket
+     *     `/api/v1/events` and send `{"type": "auth", "ticket": "..."}` as the first
+     *     message. A ticket works once, only for this session, for `expires_in` seconds.
+     */
+    post: operations["create_event_ticket"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -422,6 +444,13 @@ export interface components {
      * @enum {string}
      */
     ClientPlatform: "web" | "ios" | "ipados" | "tvos" | "other";
+    /** EventTicket */
+    EventTicket: {
+      /** Ticket */
+      ticket: string;
+      /** Expires In */
+      expires_in: number;
+    };
     /** FieldError */
     FieldError: {
       /** Field */
@@ -2584,6 +2613,66 @@ export interface operations {
       };
       /** @description Unprocessable Content */
       422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": unknown;
+          "application/json": components["schemas"]["ProblemDetails"];
+        };
+      };
+    };
+  };
+  create_event_ticket: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["EventTicket"];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": unknown;
+          "application/json": components["schemas"]["ProblemDetails"];
+        };
+      };
+      /** @description Forbidden */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": unknown;
+          "application/json": components["schemas"]["ProblemDetails"];
+        };
+      };
+      /** @description Too Many Requests */
+      429: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": unknown;
+          "application/json": components["schemas"]["ProblemDetails"];
+        };
+      };
+      /** @description Service Unavailable */
+      503: {
         headers: {
           [name: string]: unknown;
         };
