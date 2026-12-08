@@ -8,7 +8,9 @@ that would apply them.
 from __future__ import annotations
 
 import ipaddress
-from dataclasses import dataclass
+import re
+from collections.abc import Mapping
+from dataclasses import dataclass, replace
 from enum import StrEnum
 
 from framehall_installer.detect.installation import DEFAULT_DATA_ROOT
@@ -17,6 +19,18 @@ from framehall_installer.detect.report import SystemReport
 # Until releases publish an image (ADR-0011, ADR-0014), the installer uses an
 # image built from source: docker build --tag framehall-core:local core/
 DEVELOPMENT_CORE_IMAGE = "framehall-core:local"
+
+# Language of titles and overviews from the metadata providers, and the country
+# whose age ratings apply (FRAMEHALL_METADATA_LANGUAGE, _COUNTRY), when the
+# locale names neither.
+DEFAULT_METADATA_LANGUAGE = "en"
+DEFAULT_METADATA_COUNTRY = "US"
+# de_DE, de_DE.UTF-8, de_DE@euro: a language and a country; "C", "POSIX",
+# C.UTF-8 and a bare "de" name no country.
+_LOCALE = re.compile(r"([a-z]{2})_([A-Z]{2})(?:[.@].*)?")
+# What Core accepts (FRAMEHALL_METADATA_LANGUAGE, _COUNTRY).
+_LANGUAGE = re.compile(r"[a-z]{2}(-[A-Z]{2})?")
+_COUNTRY = re.compile(r"[A-Z]{2}")
 
 
 class InstallMode(StrEnum):
@@ -60,6 +74,8 @@ class InstallSettings:
     allow_plain_http: bool = False
     server_name: str = "FRAMEHALL"
     core_image: str = DEVELOPMENT_CORE_IMAGE
+    metadata_language: str = DEFAULT_METADATA_LANGUAGE
+    metadata_country: str = DEFAULT_METADATA_COUNTRY
 
     @property
     def effective_media_root(self) -> str:
@@ -82,6 +98,48 @@ class InstallSettings:
         return (self.core_port,)
 
 
+@dataclass(frozen=True, slots=True)
+class MetadataLocale:
+    language: str  # de-DE
+    country: str  # DE
+
+
+def metadata_language(text: str) -> str:
+    """A language like ``de`` or ``de-DE``; ``ValueError`` otherwise."""
+    if not _LANGUAGE.fullmatch(text):
+        msg = f"{text!r} is not a language like de or de-DE"
+        raise ValueError(msg)
+    return text
+
+
+def metadata_country(text: str) -> str:
+    """A two-letter country code like ``DE``, in capitals; ``ValueError`` otherwise."""
+    country = text.strip().upper()
+    if not _COUNTRY.fullmatch(country):
+        msg = f"{text!r} is not a two-letter country code like DE"
+        raise ValueError(msg)
+    return country
+
+
+def metadata_locale(environ: Mapping[str, str]) -> MetadataLocale | None:
+    """The language and country of the administrator's locale, if it names both.
+
+    The variables count in the order the C library reads them for messages:
+    the first one set decides, so ``LC_ALL=C`` keeps the defaults even with a
+    ``LANG`` that names a country.
+    """
+    for name in ("LC_ALL", "LC_MESSAGES", "LANG"):
+        value = environ.get(name, "")
+        if not value:
+            continue
+        match = _LOCALE.fullmatch(value)
+        if match is None:
+            return None
+        language, country = match.groups()
+        return MetadataLocale(language=f"{language}-{country}", country=country)
+    return None
+
+
 def is_ip_address(text: str) -> bool:
     try:
         ipaddress.ip_address(text)
@@ -90,12 +148,16 @@ def is_ip_address(text: str) -> bool:
     return True
 
 
-def default_settings(report: SystemReport, mode: InstallMode) -> InstallSettings:
+def default_settings(
+    report: SystemReport, mode: InstallMode, *, locale: MetadataLocale | None = None
+) -> InstallSettings:
     """Settings that work on this system without further questions.
 
     HTTPS with Caddy's internal certificate authority is the default
     (ADR-0015). Clients can use the host name and every LAN address; the
-    first LAN address answers clients that connect by IP address.
+    first LAN address answers clients that connect by IP address. Metadata
+    comes in the language and with the age ratings of the administrator's
+    locale, else in English with US ratings.
     """
     names: list[str] = []
     network = report.network
@@ -109,8 +171,13 @@ def default_settings(report: SystemReport, mode: InstallMode) -> InstallSettings
     data_root = (
         report.data_root_space.path if report.data_root_space is not None else DEFAULT_DATA_ROOT
     )
-    return InstallSettings(
+    settings = InstallSettings(
         mode=mode,
         data_root=data_root,
         site_addresses=tuple(dict.fromkeys(names)),
     )
+    if locale is not None:
+        settings = replace(
+            settings, metadata_language=locale.language, metadata_country=locale.country
+        )
+    return settings

@@ -20,7 +20,7 @@ Decisions: [ADR-0003](adr/0003-service-topology.md) (service topology) and
 | Service | Role |
 | --- | --- |
 | `framehall-core` | API, WebSocket events, streaming endpoints, built Studio assets |
-| `framehall-worker` | Same image; runs persistent jobs from the `default`, `media`, `transcode` and `sources` queues |
+| `framehall-worker` | Same image; runs persistent jobs from the `default`, `media`, `transcode`, `sources` and `metadata` queues |
 | `postgres` | PostgreSQL 17, system of record |
 | `valkey` | Redis-compatible server for job wake-ups, events, rate limits and caches |
 | `caddy` (optional) | TLS and reverse proxy, only when the installer manages it |
@@ -189,7 +189,8 @@ hand with an image built from source (see [Manual setup](#manual-setup)).
 | `core` | Core image (`FRAMEHALL_IMAGE`) | uid 10001 | `framehall serve`; media mounted read-only |
 | `worker` | Core image | uid 10001 | `framehall worker` on the `default` (2 at a time) and `media` (1) queues, for example library scans with FFprobe; media mounted read-only; its health check only says the process is up, because it serves no HTTP |
 | `transcoder` | Core image | uid 10001 | `framehall worker` on the `transcode` queue (16 at a time): every playing HLS session holds one long job there, copy runs and transcodes alike; Core's session limits allow at most 12 live runs (2 CPU transcodes, 10 copy runs), and the rest leaves room for runs still stopping after a seek and for the stream sweep; FFmpeg writes the segments into `transcode/`; media mounted read-only; at most 1024 processes (threads count) and 8 GiB of memory without swap (`FRAMEHALL_TRANSCODER_MEMORY_LIMIT`; the installer sets half the server's memory, from 2 to 8 GiB); the only service that will get GPU devices; health check as for `worker` |
-| `downloader` | Core image | uid 10001 | `framehall worker` on the `sources` queue (4 at a time): Source Manager downloads and film-list refreshes with yt-dlp and deno; the only worker with internet access; mounts `downloads/`, `sources/` and, read-write, the import root `media/Downloads`, no other media; at most 512 processes and 2 GiB of memory without swap (`FRAMEHALL_DOWNLOADER_MEMORY_LIMIT`); only the settings every process needs (database, Valkey, folders, name, log level) plus the media and import roots; health check as for `worker` |
+| `downloader` | Core image | uid 10001 | `framehall worker` on the `sources` queue (4 at a time): Source Manager downloads and film-list refreshes with yt-dlp and deno; with internet access through its own network; mounts `downloads/`, `sources/` and, read-write, the import root `media/Downloads`, no other media; at most 512 processes and 2 GiB of memory without swap (`FRAMEHALL_DOWNLOADER_MEMORY_LIMIT`); only the settings every process needs (database, Valkey, folders, name, log level) plus the media and import roots; health check as for `worker` |
+| `metadata` | Core image | uid 10001 | `framehall worker` on the `metadata` queue (1 at a time): asks TMDB and TVmaze for titles, people and artwork of movies and shows and stores the images in `metadata/`, which Core serves; mounts only `metadata/`, no media; the TMDB key as a secret; on its own networks, see below; at most 128 processes and 512 MiB of memory without swap (`FRAMEHALL_METADATA_MEMORY_LIMIT`); health check as for `worker` |
 | `caddy` | `caddy:2`, pinned by digest | uid 10002 | Only in the managed HTTPS mode |
 
 The transcoder's memory cap is half the server's memory, from 2 GiB to 8 GiB.
@@ -206,7 +207,8 @@ folders inside it. The worker also writes `metadata/` and `cache/`, like
 Core. Only the transcoder writes `transcode/`; Core serves the HLS segments
 from it and has it read-only. Only the downloader mounts `downloads/` (one
 volume, because a download is staged and hard-linked inside it) and
-`sources/`.
+`sources/`. The metadata worker mounts only `metadata/`, where it stores
+artwork; Core reads it from there.
 
 The downloader writes exactly one media folder, the import root
 `Downloads/` inside the media folder, mounted read-write at
@@ -236,6 +238,14 @@ network, which is `internal` (no published ports, no route out). Core is on
 `backend` and on its own `egress` network, which reaches the internet and
 which no other service joins. It gets no proxy settings: the Source Manager
 sends yt-dlp's traffic through its own checks and ignores proxy variables.
+
+The metadata worker also talks to the internet, so it shares no network with
+the downloader, Core or the other workers and cannot reach them: it reaches
+PostgreSQL and Valkey on its own `internal` network `metadata-backend`, which
+only they join besides it, and the internet through its own
+`metadata-egress`. Its provider client only connects to the providers' hosts
+(`api.themoviedb.org`, `image.tmdb.org`, `api.tvmaze.com`,
+`static.tvmaze.com`) over HTTPS, and it gets no proxy settings.
 
 ### Access modes
 
@@ -348,9 +358,12 @@ each time a container starts, so a linked `Downloads/` would give the
 downloader whatever folder it points to. The downloader also refuses an import
 root or `downloads/` that group or others may write to without the sticky
 bit, because they could change a download before it is imported, so the
-script refuses them too: on an SMB share, mount with
-`uid=10001,dir_mode=0750` (or `dir_mode=1777`), not `dir_mode=0777`. On a share that does not keep owners, give `Downloads/` to uid 10001 on
-the server side.
+script refuses them too. On an SMB or NFS share, the mode the client shows
+is made up by the client (`dir_mode`), so what protects the downloads is the
+server: there, only the FRAMEHALL account (the one mapped to uid 10001) may
+write `Downloads/`. Then mount an SMB share with `uid=10001,dir_mode=0750`
+(or `dir_mode=1777`), not `dir_mode=0777`; NFS with `anonuid=10001` on the
+server when it does not keep owners.
 
 | Secret file | Read by | Content |
 | --- | --- | --- |
@@ -362,6 +375,7 @@ the server side.
 | `downloader_database_url` | downloader (10001) | `postgresql+asyncpg://framehall_downloader:<password>@postgres:5432/framehall` |
 | `valkey_users.conf` | Valkey (999) | The downloader's Valkey user: the password's SHA-256 and what it may do |
 | `downloader_redis_url` | downloader (10001) | `redis://downloader:<password>@valkey:6379/0` |
+| `tmdb_api_key` | Core and the metadata worker (10001) | The TMDB API key or read access token; created empty, which means no key |
 
 The downloader fetches from the internet, so it gets neither the database
 owner's URL nor Valkey's default user (Security DL-1). Compose mounts only its
@@ -374,12 +388,53 @@ answer `PING`: no keys, no other channel (the event bus included, because its
 messages name their audience) and no administration commands. Valkey loads
 the user from `valkey_users.conf` with `--include`.
 
-Each password is 256 bits from `/dev/urandom`. Secrets never appear in `.env`,
+Each password is 256 bits from `/dev/urandom`. The TMDB key is the only
+secret the script does not generate: it creates the file empty. Secrets never appear in `.env`,
 the Compose files, environment variables or command lines; Compose mounts the
 files under `/run/secrets/`. The script only creates what is missing, never
 changes an existing file and refuses to run when only one file of a pair
 exists, because a new password would no longer match the other half. It is
 safe to run again.
+
+### Metadata providers
+
+After each scan of a movie or show library, the metadata worker matches new
+items at TMDB and TVmaze and fetches their details, cast and artwork. TVmaze
+needs no key and covers shows. TMDB covers movies and shows and needs a key,
+free with an account at themoviedb.org under Settings, API: preferably the
+API read access token (the long one that starts with `eyJ`, sent as a bearer
+header), else the 32-character API key. Without a key, only shows are
+matched. Settings in `.env`:
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `FRAMEHALL_METADATA_PROVIDERS` | `tmdb,tvmaze` | Providers asked, in order; empty turns matching off |
+| `FRAMEHALL_METADATA_LANGUAGE` | `en` | Language of titles and overviews: `de` or `de-DE` |
+| `FRAMEHALL_METADATA_COUNTRY` | `US` | Country whose age ratings apply: `DE` gives FSK ratings |
+
+The installer writes language and country from the locale it runs in
+(`LC_ALL`, `LC_MESSAGES`, then `LANG`, for example `de_DE.UTF-8` gives `de-DE`
+and `DE`), or from `--metadata-language` and `--metadata-country` with
+`--yes`. Core and every worker get the same values. An update keeps `.env`:
+an installation from before these settings uses English and US ratings until
+the two lines are added there.
+
+To add a TMDB key, write it into the existing file, which keeps its owner and
+mode, and recreate the two services that read it: they read the key only when
+they start, and a plain `docker compose up` leaves them running because their
+configuration did not change. As root, with the data root at
+`/srv/framehall` (the key is not shown and stays out of the shell history):
+
+```sh
+cd /srv/framehall/config/compose
+stty -echo; printf 'TMDB key: '; read -r key; stty echo; echo
+printf '%s\n' "$key" > ../secrets/tmdb_api_key; unset key
+docker compose up --detach --wait --no-deps --force-recreate core metadata
+```
+
+Core refuses to start with a value that is neither a TMDB API key nor a read
+access token, without repeating it in the message. An empty file turns TMDB
+off again.
 
 ### Manual setup
 
@@ -442,6 +497,17 @@ checks:
   Core's access log; after the steps for a leaked root key, Caddy has a new
   root, serves it at the download address, and the old root no longer
   verifies the server;
+- the metadata worker starts on the `metadata` queue, only on
+  `metadata-backend` (internal, shared only with PostgreSQL and Valkey) and
+  `metadata-egress` (not internal, no other service), cannot resolve or
+  connect to the downloader, Core or the other workers on any of their
+  addresses, mounts only `metadata/` and its secrets `database_url`,
+  `redis_url` and `tmdb_api_key` (empty after the installation), writes
+  artwork that Core reads, has no proxy settings, at most 128 processes, 512
+  MiB of memory without swap, a `/tmp` tmpfs and 45 seconds to stop; Core
+  and the metadata worker read the TMDB key, the worker, the transcoder and
+  the downloader do not have it; Core, the worker and the metadata worker see
+  the same metadata settings;
 - the downloader's own credentials: only its two URLs are mounted;
   `migrate` gave its database role a password; it connects as
   `framehall_downloader`, can read `jobs` and cannot read `users`,

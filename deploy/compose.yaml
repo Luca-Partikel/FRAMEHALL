@@ -20,13 +20,15 @@
 #                    downloads here, everyone else reads it
 #   metadata/ transcode/ cache/ downloads/ sources/                   10001
 #                    (transcode/: written by the transcoder, read-only for Core;
-#                    downloads/ and sources/: only the downloader mounts them)
+#                    downloads/ and sources/: only the downloader mounts them;
+#                    metadata/: artwork from the metadata worker, served by Core)
 #   backups/ logs/                                                     root
 #
 # Every container runs as a non-root user with a read-only root filesystem,
 # no capabilities and no-new-privileges. The Docker socket is never mounted.
-# PostgreSQL and Valkey are reachable only on the internal network. Of the
-# workers, only the downloader can reach the internet.
+# PostgreSQL and Valkey are reachable only on internal networks. Of the
+# workers, only the downloader and the metadata worker can reach the internet,
+# each through its own network, and they share none.
 
 name: framehall
 
@@ -59,6 +61,13 @@ x-core-environment: &core-environment
   # Session cookies only over HTTPS (ADR-0015). "auto" is the explicit
   # opt-in for browser logins over plain HTTP on a local network.
   FRAMEHALL_COOKIE_SECURE: ${FRAMEHALL_COOKIE_SECURE:-always}
+  # Metadata providers for titles, people and artwork, in order. An empty
+  # value turns matching off; TMDB needs its key (secret tmdb_api_key).
+  # Language of titles and overviews (de or de-DE) and the country whose age
+  # ratings apply (DE: FSK). Core and the workers must see the same values.
+  FRAMEHALL_METADATA_PROVIDERS: ${FRAMEHALL_METADATA_PROVIDERS-tmdb,tvmaze}
+  FRAMEHALL_METADATA_LANGUAGE: ${FRAMEHALL_METADATA_LANGUAGE:-en}
+  FRAMEHALL_METADATA_COUNTRY: ${FRAMEHALL_METADATA_COUNTRY:-US}
 
 x-worker-healthcheck: &worker-healthcheck
   # Workers serve no HTTP, so the image's check (GET /health/ready) does not
@@ -111,7 +120,7 @@ services:
       retries: 5
       start_period: 60s
       start_interval: 2s
-    networks: [backend]
+    networks: [backend, metadata-backend]
     restart: unless-stopped
     logging: *logging
 
@@ -137,7 +146,7 @@ services:
       retries: 5
       start_period: 30s
       start_interval: 2s
-    networks: [backend]
+    networks: [backend, metadata-backend]
     restart: unless-stopped
     logging: *logging
 
@@ -165,6 +174,9 @@ services:
       # The folder finished downloads are imported into (Security IR-2): the
       # same path here and in the downloader.
       FRAMEHALL_SOURCES_IMPORT_ROOTS: /srv/framehall/media/Downloads
+      # Core asks no provider; with the key it offers TMDB matches and credits.
+      FRAMEHALL_TMDB_API_KEY_FILE: /run/secrets/tmdb_api_key
+    secrets: [database_url, redis_url, tmdb_api_key]
     volumes:
       - ${FRAMEHALL_DATA_ROOT}/config/core:/srv/framehall/config
       - ${FRAMEHALL_MEDIA_ROOT:-${FRAMEHALL_DATA_ROOT}/media}:/srv/framehall/media:ro
@@ -252,10 +264,10 @@ services:
   downloader:
     <<: *core
     # The sources queue (Source Manager): downloads and film-list refreshes,
-    # with yt-dlp and deno from the image. The only worker with internet
-    # access, through its own egress network, and the only one that mounts
-    # downloads/, sources/ and, read-write, the import root media/Downloads.
-    # No other media.
+    # with yt-dlp and deno from the image. It reaches the internet through
+    # its own egress network, and it is the only one that mounts downloads/,
+    # sources/ and, read-write, the import root media/Downloads. No other
+    # media.
     command: ["worker"]
     environment:
       # What every process needs, the media roots and the import root, which
@@ -301,6 +313,38 @@ services:
     networks: [backend, egress]
     restart: unless-stopped
 
+  metadata:
+    <<: *core
+    # The metadata queue: asks TMDB and TVmaze for titles, people and
+    # artwork, and stores the images in metadata/, which Core serves. It
+    # works from what scans stored in the database, so it mounts no media.
+    command: ["worker"]
+    environment:
+      <<: *core-environment
+      FRAMEHALL_TMDB_API_KEY_FILE: /run/secrets/tmdb_api_key
+      FRAMEHALL_WORKER_QUEUES: metadata=1
+    secrets: [database_url, redis_url, tmdb_api_key]
+    volumes:
+      - ${FRAMEHALL_DATA_ROOT}/metadata:/srv/framehall/metadata
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      postgres:
+        condition: service_healthy
+      valkey:
+        condition: service_healthy
+    healthcheck: *worker-healthcheck
+    stop_grace_period: 45s
+    # One item at a time: JSON answers and images of a few MiB each.
+    pids_limit: 128
+    mem_limit: ${FRAMEHALL_METADATA_MEMORY_LIMIT:-512m}
+    memswap_limit: ${FRAMEHALL_METADATA_MEMORY_LIMIT:-512m}
+    # It talks to the internet, so it shares no network with the downloader
+    # or with Core and the other workers: PostgreSQL and Valkey on an
+    # internal network of its own, and its own way out.
+    networks: [metadata-backend, metadata-egress]
+    restart: unless-stopped
+
 networks:
   backend:
     # No published ports and no route to the outside.
@@ -308,6 +352,12 @@ networks:
   frontend: {}
   # Internet access for the downloader only.
   egress: {}
+  # PostgreSQL and Valkey for the metadata worker, without Core or the other
+  # workers on it.
+  metadata-backend:
+    internal: true
+  # Internet access for the metadata worker only.
+  metadata-egress: {}
 
 secrets:
   postgres_password:
@@ -326,3 +376,6 @@ secrets:
     file: ${FRAMEHALL_DATA_ROOT}/config/secrets/downloader_database_url
   downloader_redis_url:
     file: ${FRAMEHALL_DATA_ROOT}/config/secrets/downloader_redis_url
+  # Empty when no TMDB key was given: then only TVmaze answers (shows).
+  tmdb_api_key:
+    file: ${FRAMEHALL_DATA_ROOT}/config/secrets/tmdb_api_key

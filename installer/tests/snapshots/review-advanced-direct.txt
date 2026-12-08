@@ -14,7 +14,7 @@
   Findings
   ! The installer runs inside a container (docker).
     Install FRAMEHALL on the host or in a virtual machine.
-  ! Plain HTTP: passwords and sessions cross the network unencrypted.                           ▃▃
+  ! Plain HTTP: passwords and sessions cross the network unencrypted.                           ▇▇
     Anyone on the same network can read them. Use HTTPS unless you accept this risk.
 
   Steps

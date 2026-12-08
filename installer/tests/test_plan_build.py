@@ -21,8 +21,12 @@ from framehall_installer.plan.settings import (
     AccessMode,
     InstallMode,
     InstallSettings,
+    MetadataLocale,
     TlsIssuer,
     default_settings,
+    metadata_country,
+    metadata_language,
+    metadata_locale,
 )
 from tests.tui_support import fixture_report
 
@@ -61,6 +65,54 @@ def test_defaults_without_network_information() -> None:
     assert settings.site_addresses == ("localhost",)
     assert settings.effective_tls_default_name == "localhost"
     assert settings.mode is InstallMode.ADVANCED
+
+
+@pytest.mark.parametrize(
+    ("environ", "expected"),
+    [
+        ({"LANG": "de_DE.UTF-8"}, MetadataLocale("de-DE", "DE")),
+        ({"LANG": "de_AT@euro"}, MetadataLocale("de-AT", "AT")),
+        ({"LANG": "pt_BR"}, MetadataLocale("pt-BR", "BR")),
+        ({"LC_MESSAGES": "fr_FR.UTF-8", "LANG": "de_DE.UTF-8"}, MetadataLocale("fr-FR", "FR")),
+        ({"LC_ALL": "", "LANG": "nl_NL.UTF-8"}, MetadataLocale("nl-NL", "NL")),
+        # The first variable set decides, as in the C library.
+        ({"LC_ALL": "C.UTF-8", "LANG": "de_DE.UTF-8"}, None),
+        ({"LANG": "C"}, None),
+        ({"LANG": "POSIX"}, None),
+        ({"LANG": "de"}, None),
+        ({"LANG": "de_DE.UTF-8\nFRAMEHALL_IMAGE=evil"}, None),
+        ({}, None),
+    ],
+)
+def test_metadata_language_and_country_come_from_the_locale(
+    environ: dict[str, str], expected: MetadataLocale | None
+) -> None:
+    assert metadata_locale(environ) == expected
+
+
+def test_defaults_take_metadata_settings_from_the_locale() -> None:
+    report, _ = fixture_report()
+    plain = default_settings(report, InstallMode.STANDARD)
+    assert (plain.metadata_language, plain.metadata_country) == ("en", "US")
+    german = default_settings(
+        report, InstallMode.STANDARD, locale=MetadataLocale(language="de-DE", country="DE")
+    )
+    assert (german.metadata_language, german.metadata_country) == ("de-DE", "DE")
+    env = _env(render_env(german, report))
+    assert env["FRAMEHALL_METADATA_LANGUAGE"] == "de-DE"
+    assert env["FRAMEHALL_METADATA_COUNTRY"] == "DE"
+
+
+def test_metadata_settings_take_only_what_core_accepts() -> None:
+    assert metadata_language("de") == "de"
+    assert metadata_language("de-DE") == "de-DE"
+    assert metadata_country(" at ") == "AT"
+    for language in ("DE", "de_DE", "de-de", "deu", "", "de-DE\n"):
+        with pytest.raises(ValueError, match="not a language"):
+            metadata_language(language)
+    for country in ("D", "DEU", "D1", ""):
+        with pytest.raises(ValueError, match="not a two-letter country"):
+            metadata_country(country)
 
 
 def test_direct_mode_needs_only_the_core_port() -> None:
@@ -128,6 +180,8 @@ def test_env_for_https() -> None:
         "FRAMEHALL_DATA_ROOT": "/srv/framehall",
         "FRAMEHALL_IMAGE": "registry.example/framehall-core:1.0",
         "FRAMEHALL_SERVER_NAME": "FRAMEHALL",
+        "FRAMEHALL_METADATA_LANGUAGE": "en",
+        "FRAMEHALL_METADATA_COUNTRY": "US",
         "FRAMEHALL_MEDIA_ROOT": "/mnt/media",
         "FRAMEHALL_SITE_ADDRESS": "framehall.lan, 192.168.1.20",
         "FRAMEHALL_TLS_ISSUER": "internal",
@@ -171,6 +225,7 @@ def test_env_keys_match_the_deployment_files() -> None:
     ):
         written |= set(_env(render_env(settings, report)))
     assert "FRAMEHALL_TRANSCODER_MEMORY_LIMIT" in written
+    assert {"FRAMEHALL_METADATA_LANGUAGE", "FRAMEHALL_METADATA_COUNTRY"} <= written
     assert written <= documented
     assert written - {"COMPOSE_FILE"} <= used
 

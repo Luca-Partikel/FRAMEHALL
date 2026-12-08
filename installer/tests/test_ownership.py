@@ -71,6 +71,7 @@ def tree(changes: dict[str, Entry] | None = None) -> FakeTree:
         "/srv/framehall/config/secrets/downloader_db_password": Entry(FILE | 0o400, 10001, 10001),
         "/srv/framehall/config/secrets/downloader_database_url": Entry(FILE | 0o400, 10001, 10001),
         "/srv/framehall/config/secrets/downloader_redis_url": Entry(FILE | 0o400, 10001, 10001),
+        "/srv/framehall/config/secrets/tmdb_api_key": Entry(FILE | 0o400, 10001, 10001),
     }
     entries.update(changes or {})
     return FakeTree(entries)
@@ -194,6 +195,16 @@ def test_the_downloaders_secrets_belong_to_root_or_their_service() -> None:
         (f"{SECRETS}/valkey_users.conf", "belongs to uid 10001"),
         (f"{SECRETS}/downloader_database_url", "is not a regular file"),
         (f"{SECRETS}/downloader_redis_url", "belongs to uid 999"),
+    ]
+
+
+def test_the_tmdb_key_belongs_to_root_or_core() -> None:
+    assert problems(tree({f"{SECRETS}/tmdb_api_key": Entry(FILE | 0o400)})) == []
+    assert problems(tree({f"{SECRETS}/tmdb_api_key": Entry(FILE | 0o400, 999, 999)})) == [
+        (f"{SECRETS}/tmdb_api_key", "belongs to uid 999"),
+    ]
+    assert problems(tree({f"{SECRETS}/tmdb_api_key": Entry(LINK | 0o777)})) == [
+        (f"{SECRETS}/tmdb_api_key", "is not a regular file"),
     ]
 
 

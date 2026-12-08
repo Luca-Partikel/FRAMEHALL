@@ -68,6 +68,8 @@ from framehall_installer.plan.state import (
 
 # Written by Core while no administrator exists (a path, not a secret).
 SETUP_TOKEN_FILE = "config/core/setup-token"  # noqa: S105
+# Created empty by init-data-root.sh; empty means no key (only TVmaze answers).
+TMDB_KEY_FILE = "config/secrets/tmdb_api_key"
 START_WAIT_SECONDS = 300
 READY_RETRY_SECONDS = 2.0
 
@@ -378,6 +380,12 @@ class DeployRunner:
                 )
         if plan.settings.access is AccessMode.DIRECT and plan.settings.allow_plain_http:
             notes.append("Plain HTTP is allowed: passwords cross the network unencrypted.")
+        if not _has_tmdb_key(f"{root}/{TMDB_KEY_FILE}"):
+            notes.append(
+                "Movies get details and covers only with a TMDB API key (free at "
+                "themoviedb.org); shows get them from TVmaze without one. To add a key, see "
+                '"Metadata providers" in docs/DEPLOYMENT.md.'
+            )
         return Outcome(
             access_urls=plan.access_urls,
             certificate_path=plan.certificate_path,
@@ -400,3 +408,11 @@ class DeployRunner:
             ),
             self._state_path,
         )
+
+
+def _has_tmdb_key(path: str) -> bool:
+    """Whether the TMDB key file holds anything; never says what."""
+    try:
+        return bool(Path(path).read_text(encoding="utf-8").strip())
+    except (OSError, UnicodeDecodeError):
+        return False

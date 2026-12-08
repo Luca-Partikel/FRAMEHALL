@@ -60,6 +60,7 @@ SECRET_OWNERS = {
     "config/secrets/downloader_db_password": 10001,
     "config/secrets/downloader_database_url": 10001,
     "config/secrets/downloader_redis_url": 10001,
+    "config/secrets/tmdb_api_key": 10001,
 }
 
 

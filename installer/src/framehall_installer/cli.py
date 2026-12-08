@@ -43,6 +43,9 @@ from framehall_installer.plan.settings import (
     InstallMode,
     TlsIssuer,
     default_settings,
+    metadata_country,
+    metadata_language,
+    metadata_locale,
 )
 from framehall_installer.plan.state import InstallStatus, StateError, load_state
 from framehall_installer.unattended import run_unattended
@@ -125,6 +128,18 @@ def build_parser() -> argparse.ArgumentParser:
     options.add_argument("--trusted-proxy", action="append", metavar="CIDR")
     options.add_argument("--allow-plain-http", action="store_true", default=None)
     options.add_argument("--server-name", metavar="NAME")
+    options.add_argument(
+        "--metadata-language",
+        type=_metadata_language,
+        metavar="LANG",
+        help="language of titles and overviews, such as de or de-DE (default: from the locale)",
+    )
+    options.add_argument(
+        "--metadata-country",
+        type=_metadata_country,
+        metavar="CC",
+        help="country whose age ratings apply, such as DE (default: from the locale)",
+    )
 
     detect = sub.add_parser(
         "detect", help="inspect this system (read-only) and print what the installer would use"
@@ -157,6 +172,20 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def _metadata_language(text: str) -> str:
+    try:
+        return metadata_language(text)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError(str(exc)) from None
+
+
+def _metadata_country(text: str) -> str:
+    try:
+        return metadata_country(text)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError(str(exc)) from None
+
+
 def _load_replay(path: Path) -> ReplayHost | None:
     try:
         return ReplayHost.load(path)
@@ -180,6 +209,8 @@ SETTING_OPTIONS = {
     "trusted_proxy": "trusted_proxies",
     "allow_plain_http": "allow_plain_http",
     "server_name": "server_name",
+    "metadata_language": "metadata_language",
+    "metadata_country": "metadata_country",
 }
 
 
@@ -292,7 +323,9 @@ def _install(args: argparse.Namespace) -> int:
             settings = state.settings
         else:
             settings = replace(
-                default_settings(report, InstallMode.ADVANCED), core_image=args.image, **overrides
+                default_settings(report, InstallMode.ADVANCED, locale=metadata_locale(os.environ)),
+                core_image=args.image,
+                **overrides,
             )
         return run_unattended(
             report=report,
@@ -320,6 +353,7 @@ def _install(args: argparse.Namespace) -> int:
         core_image=args.image,
         resume=state,
         ownership=ownership,
+        locale=metadata_locale(os.environ),
     )
     app.run()
     return app.return_code or 0

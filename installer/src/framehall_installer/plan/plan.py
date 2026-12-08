@@ -76,6 +76,8 @@ def env_values(
         ("FRAMEHALL_DATA_ROOT", settings.data_root),
         ("FRAMEHALL_IMAGE", settings.core_image),
         ("FRAMEHALL_SERVER_NAME", settings.server_name),
+        ("FRAMEHALL_METADATA_LANGUAGE", settings.metadata_language),
+        ("FRAMEHALL_METADATA_COUNTRY", settings.metadata_country),
     ]
     if settings.media_root is not None:
         values.append(("FRAMEHALL_MEDIA_ROOT", settings.media_root))
