@@ -25,7 +25,9 @@ export function createQueryClient(): QueryClient {
         retry: shouldRetry,
         retryDelay: (attempt) => Math.min(1000 * 2 ** attempt, 8000),
       },
-      mutations: { retry: false },
+      // Requests carry passwords, temporary passwords and PINs: forget them as soon as no
+      // screen shows the request any more, not 5 minutes later.
+      mutations: { retry: false, gcTime: 0 },
     },
   });
 }

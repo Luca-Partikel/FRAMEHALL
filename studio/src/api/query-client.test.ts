@@ -1,3 +1,4 @@
+import { MutationObserver } from "@tanstack/react-query";
 import { describe, expect, it, vi } from "vitest";
 
 import { ApiProblem, NetworkError } from "./problem";
@@ -28,5 +29,22 @@ describe("retry policy", () => {
     const client = createQueryClient();
     expect(client.getDefaultOptions().queries?.retry).toBe(shouldRetry);
     expect(client.getDefaultOptions().mutations?.retry).toBe(false);
+  });
+});
+
+describe("mutation cache", () => {
+  it("forgets a request's values once no screen shows it", async () => {
+    const client = createQueryClient();
+    const observer = new MutationObserver(client, {
+      mutationFn: (variables: { password: string }) => Promise.resolve(variables.password.length),
+    });
+    const unsubscribe = observer.subscribe(() => undefined);
+    await observer.mutate({ password: "paper boats drift" });
+    expect(client.getMutationCache().getAll()).toHaveLength(1);
+
+    unsubscribe();
+    await vi.waitFor(() => {
+      expect(client.getMutationCache().getAll()).toHaveLength(0);
+    });
   });
 });
