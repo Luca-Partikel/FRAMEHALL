@@ -44,6 +44,10 @@ EXPECTED = {
     ("libraries", "SELECT"),
     ("libraries", "UPDATE"),
     ("library_roots", "SELECT"),
+    ("source_providers", "SELECT"),
+    ("source_downloads", "SELECT"),
+    ("source_downloads", "UPDATE"),
+    ("source_import_roots", "SELECT"),
 }
 
 
