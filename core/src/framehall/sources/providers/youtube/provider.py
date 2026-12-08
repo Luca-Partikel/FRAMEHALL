@@ -75,11 +75,11 @@ _MIB: Final = 1024 * 1024
 MAX_POSITION: Final = 100_000
 MAX_STEM_BYTES: Final = 200
 FETCH_STEM: Final = "download"
+"""Name of the finished file in a download manager work directory."""
 _COLLECTION_KINDS: Final = {
     LinkKind.PLAYLIST: CollectionKind.PLAYLIST,
     LinkKind.CHANNEL: CollectionKind.CHANNEL,
 }
-"""Name of the finished file in a download manager work directory."""
 EGRESS_HOSTS: Final = frozenset(
     {
         "youtube.com",

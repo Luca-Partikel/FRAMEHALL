@@ -217,7 +217,9 @@ class SourceDownload(UUIDPrimaryKey, Base):
     created_by_user_id: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey(User.id, ondelete="SET NULL"), index=True
     )
-    # The subscription that created the download (security note SUB-2).
+    # The subscription that created the download (security note SUB-2),
+    # for the record only: the downloader's role may update this table, so
+    # Core decides nothing from it (SC-6; the cycle counts through its items).
     # Checked at commit: deleting a user removes their subscriptions and,
     # in the same statement, sets ``created_by_user_id`` and
     # ``rights_recorded_by_user_id`` to NULL here. The second of those

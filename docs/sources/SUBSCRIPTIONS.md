@@ -174,6 +174,13 @@ deleted subscriptions and recorded rights bases go to the audit log.
 - `POST /subscriptions/{id}/check` at most once every 10 minutes (409
   `check_too_soon` with `Retry-After`).
 - URLs at most 2,048 characters, search texts at most 200, names 200.
+- A listing with more entries than `max_entries` is refused whole.
+
+Known limits (security review notes SC-3, SC-4): the cap of 200
+subscriptions and the cap on unfinished downloads hold for the whole
+server, not per owner; and the downloads of a removed subscription no
+longer count towards the cap of unfinished downloads (they stay, as every
+download does).
 
 ## 8. Security conditions
 

@@ -559,7 +559,7 @@ table apart from the apps' offline downloads.
 | `failure_retryable` | boolean, null | Set together with `failure_code` |
 | `job_id` | uuid, null | The current or last attempt's job. FK `jobs`, `ON DELETE SET NULL`. Indexed |
 | `created_by_user_id` | uuid, null | FK `users`, `ON DELETE SET NULL`. Indexed |
-| `subscription_id` | uuid, null | The subscription that created it. FK `source_subscriptions`, `ON DELETE SET NULL`, checked at commit (`DEFERRABLE INITIALLY DEFERRED`: deleting a user removes their subscriptions and sets two other columns here to NULL in one statement). Indexed |
+| `subscription_id` | uuid, null | The subscription that created it, for the record only: the downloader's role may update this table, so Core decides nothing from it. FK `source_subscriptions`, `ON DELETE SET NULL`, checked at commit (`DEFERRABLE INITIALLY DEFERRED`: deleting a user removes their subscriptions and sets two other columns here to NULL in one statement). Indexed |
 
 Index `ix_source_downloads_state_priority` (`state`, `priority`,
 `created_at`) for the queue.
