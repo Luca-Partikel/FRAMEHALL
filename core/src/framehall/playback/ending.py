@@ -13,7 +13,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 
-from sqlalchemy import ColumnElement, and_, exists, or_, select, update
+from sqlalchemy import ColumnElement, and_, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from framehall.auth.models import AuthSession
@@ -139,20 +139,30 @@ async def end_stale_sessions(db: AsyncSession) -> list[EndedSession]:
     switched profile. For the Media Engine's sweep; the caller commits and then
     deletes the ended sessions' output folders."""
     now = datetime.now(UTC)
-    signed_out = exists().where(
-        AuthSession.id == PlaybackSession.auth_session_id,
-        or_(
-            AuthSession.revoked_at.is_not(None),
-            AuthSession.refresh_expires_at <= now,
-            AuthSession.expires_at <= now,
-        ),
+    # The transcoder's role reads only these columns of auth_sessions
+    # (Security CONT-06): no "SELECT *", which needs every column.
+    signed_out = (
+        select(AuthSession.id)
+        .where(
+            AuthSession.id == PlaybackSession.auth_session_id,
+            or_(
+                AuthSession.revoked_at.is_not(None),
+                AuthSession.refresh_expires_at <= now,
+                AuthSession.expires_at <= now,
+            ),
+        )
+        .exists()
     )
-    switched = exists().where(
-        AuthSession.id == PlaybackSession.auth_session_id,
-        or_(
-            AuthSession.profile_id.is_(None),
-            AuthSession.profile_id != PlaybackSession.profile_id,
-        ),
+    switched = (
+        select(AuthSession.id)
+        .where(
+            AuthSession.id == PlaybackSession.auth_session_id,
+            or_(
+                AuthSession.profile_id.is_(None),
+                AuthSession.profile_id != PlaybackSession.profile_id,
+            ),
+        )
+        .exists()
     )
     ended = await end_sessions(db, signed_out, EndedReason.SIGNED_OUT, notify=False)
     ended += await end_sessions(db, switched, EndedReason.PROFILE_CHANGED)

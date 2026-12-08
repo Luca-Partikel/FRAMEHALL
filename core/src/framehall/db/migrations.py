@@ -16,7 +16,7 @@ from sqlalchemy import Connection, text
 from sqlalchemy.ext.asyncio import AsyncConnection
 
 from framehall.config import Settings
-from framehall.db.roles import DOWNLOADER_ROLE, downloader_role_problems, enable_downloader_login
+from framehall.db import roles
 from framehall.db.session import create_engine
 
 log = structlog.get_logger(__name__)
@@ -90,41 +90,63 @@ async def upgrade(settings: Settings, revision: str = "head") -> None:
     await _migrate(settings, "upgrade", revision)
 
 
-async def apply_role_logins(settings: Settings) -> bool:
-    """Give the restricted roles their logins, as configured; True if one was set."""
-    password = settings.downloader_db_password
-    if password is None:
-        return False
+def role_passwords(settings: Settings) -> dict[str, str]:
+    """The restricted roles that have a password configured, with it."""
+    configured = {
+        roles.DOWNLOADER_ROLE: settings.downloader_db_password,
+        roles.WORKER_ROLE: settings.worker_db_password,
+        roles.TRANSCODER_ROLE: settings.transcoder_db_password,
+        roles.METADATA_ROLE: settings.metadata_db_password,
+        roles.SUBSCRIPTIONS_ROLE: settings.subscriptions_db_password,
+    }
+    return {
+        role: password.get_secret_value()
+        for role, password in configured.items()
+        if password is not None
+    }
+
+
+async def apply_role_logins(settings: Settings) -> list[str]:
+    """Give the restricted roles their logins, as configured; the roles that got one."""
+    passwords = role_passwords(settings)
+    if not passwords:
+        return []
+    enabled: list[str] = []
     engine = create_engine(settings)
     try:
         async with engine.connect() as connection:
-            enabled = await enable_downloader_login(connection, password.get_secret_value())
+            for role, password in passwords.items():
+                if await roles.enable_role_login(connection, role, password):
+                    enabled.append(role)
+                else:
+                    # The migrations create it; someone dropped it since.
+                    log.warning("database_role_missing", role=role)
             await connection.commit()
     finally:
         await engine.dispose()
-    if not enabled:
-        # The migrations create it; someone dropped it since.
-        log.warning("database_role_missing", role=DOWNLOADER_ROLE)
     return enabled
 
 
-async def check_role_privileges(settings: Settings) -> list[str]:
+async def check_role_privileges(settings: Settings) -> dict[str, list[str]]:
     """Warn when a restricted role can do more than its grants (Security DR-3)."""
+    found: dict[str, list[str]] = {}
     engine = create_engine(settings)
     try:
         async with engine.connect() as connection:
-            problems = await downloader_role_problems(connection)
+            for role in roles.restricted_roles():
+                if problems := await roles.role_problems(connection, role):
+                    found[role] = problems
     finally:
         await engine.dispose()
-    if problems:
+    for role, problems in found.items():
         log.warning(
             "database_role_too_powerful",
-            role=DOWNLOADER_ROLE,
+            role=role,
             problems=problems,
-            hint=f"ALTER ROLE {DOWNLOADER_ROLE} NOSUPERUSER NOCREATEROLE NOCREATEDB "
+            hint=f"ALTER ROLE {role} NOSUPERUSER NOCREATEROLE NOCREATEDB "
             "NOBYPASSRLS NOREPLICATION, and REVOKE the other roles from it",
         )
-    return problems
+    return found
 
 
 async def downgrade(settings: Settings, revision: str = "base") -> None:

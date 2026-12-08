@@ -18,6 +18,7 @@ from sqlalchemy import func, select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from framehall.config import Settings
+from framehall.db.roles import SUBSCRIPTIONS_ROLE
 from framehall.jobs.models import Job, JobState
 from framehall.sources import NetworkRules, ProviderRegistry
 from framehall.sources.egress import EgressProxy
@@ -31,6 +32,7 @@ from framehall.sources.store import PostgresProviderStateStore
 from framehall.sources.subscriptions import service
 from framehall.sources.subscriptions.jobtypes import MONITOR, MonitorPayload
 from framehall.sources.tables import SourceSubscription, SourceSubscriptionItem
+from tests.job_roles import as_role
 from tests.sources.conftest import FakeResolver
 from tests.sources.youtube_data import video
 
@@ -209,8 +211,10 @@ class Cycle:
     monitors: Monitors
 
     async def once(self) -> service.CycleReport:
-        registry = await make_registry(self.sessions, self.resolver, self.channel)
-        async with self.sessions() as db:
+        # As in production: the cycle's own database role (Security CONT-06).
+        sessions = as_role(self.sessions, SUBSCRIPTIONS_ROLE)
+        registry = await make_registry(sessions, self.resolver, self.channel)
+        async with sessions() as db:
             report = await service.run_cycle(db, registry, self.settings, self.config)
             await db.commit()
         return report

@@ -620,11 +620,17 @@ async def _job_states(
 
 
 async def _owner_may_run(db: AsyncSession, row: SourceSubscription) -> bool:
-    """SUB-1: the owner still exists, is active and holds ``sources.manage``."""
-    owner = await db.get(User, row.user_id)
+    """SUB-1: the owner still exists, is active and holds ``sources.manage``.
+
+    Reads only the columns the cycle's database role may read (Security
+    CONT-06): the role and whether the account is disabled.
+    """
+    owner = (
+        await db.execute(select(User.role, User.disabled_at).where(User.id == row.user_id))
+    ).first()
     return (
         owner is not None
-        and not owner.is_disabled
+        and owner.disabled_at is None
         and has_permission(owner.role, Permission.SOURCES_MANAGE)
     )
 
@@ -1163,8 +1169,12 @@ async def _start_next(
 
 async def _enqueue(db: AsyncSession, row: SourceSubscription, payload: MonitorPayload) -> Job:
     """Queue a monitor job and record it in the subscription's row, in one
-    transaction: Core reads only the job it recorded (SUB-3)."""
-    job = await enqueue(db, MONITOR, payload, created_by=row.user_id)
+    transaction: Core reads only the job it recorded (SUB-3).
+
+    The job names no creator: the cycle's database role may not set one
+    (Security WR-1), and the subscription's row says whose it is.
+    """
+    job = await enqueue(db, MONITOR, payload)
     row.job_id = job.id
     row.job_action = payload.action
     return job

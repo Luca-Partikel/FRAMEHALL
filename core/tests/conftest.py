@@ -22,6 +22,7 @@ import uuid
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from pathlib import Path
+from typing import Any
 
 import httpx
 import pytest
@@ -34,6 +35,10 @@ from framehall.app import create_app
 from framehall.config import Settings
 from framehall.db import migrations
 from framehall.db.roles import DOWNLOADER_ROLE, enable_downloader_login
+from framehall.jobs.registry import load_job_types
+from framehall.jobs.types import JOB_TYPES, JobContext
+from framehall.jobs.worker import Worker
+from tests import job_roles
 
 DEFAULT_DATABASE_URL = "postgresql+asyncpg://framehall:framehall@127.0.0.1:5432/framehall"
 DEFAULT_REDIS_URL = "redis://127.0.0.1:6379/15"
@@ -43,6 +48,27 @@ SettingsFactory = Callable[..., Settings]
 
 def _admin_database_url() -> str:
     return os.environ.get("FRAMEHALL_TEST_DATABASE_URL", DEFAULT_DATABASE_URL)
+
+
+@pytest.fixture(autouse=True)
+def _jobs_run_as_their_roles(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Job contexts and workers of registered job types use their queue's role
+    (tests/job_roles.py)."""
+    load_job_types()
+    context_init = JobContext.__init__
+    worker_init = Worker.__init__
+
+    def context(self: JobContext, *args: Any, **kwargs: Any) -> None:
+        context_init(self, *args, **kwargs)
+        self.sessions = job_roles.as_role(self.sessions, job_roles.role_for_job_type(self.job_type))
+
+    def worker(self: Worker, sessionmaker: Any, config: Any, *args: Any, **kwargs: Any) -> None:
+        if kwargs.get("registry", JOB_TYPES) is JOB_TYPES:
+            sessionmaker = job_roles.as_role(sessionmaker, job_roles.role_for_queues(config.queues))
+        worker_init(self, sessionmaker, config, *args, **kwargs)
+
+    monkeypatch.setattr(JobContext, "__init__", context)
+    monkeypatch.setattr(Worker, "__init__", worker)
 
 
 @pytest.fixture(scope="session")
