@@ -26,7 +26,7 @@ from __future__ import annotations
 import random
 import re
 import uuid
-from collections.abc import Awaitable, Callable, Iterable
+from collections.abc import Awaitable, Callable, Iterable, Iterator
 from dataclasses import dataclass, field
 from datetime import timedelta
 from typing import Any
@@ -108,7 +108,7 @@ class JobTypeRegistry:
     def get(self, name: str) -> JobType[Any] | None:
         return self._types.get(name)
 
-    def __iter__(self) -> Iterable[JobType[Any]]:
+    def __iter__(self) -> Iterator[JobType[Any]]:
         return iter(list(self._types.values()))
 
     def handled(self, queue: str) -> list[str]:

@@ -17,7 +17,7 @@ import structlog
 from pydantic import BaseModel
 from redis.asyncio import Redis
 from redis.exceptions import RedisError
-from sqlalchemy import delete, func, select, text
+from sqlalchemy import delete, func, select, text, tuple_
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -189,30 +189,39 @@ async def schedule_periodic(db: AsyncSession, job_types: Sequence[JobType[Any]])
     due ``every`` after its last job ended (at once when it never ran); returns
     how many were scheduled. Workers call this on every recovery pass; several
     workers may call it at once (the idempotency key keeps one job per type).
+
+    Only ends on the type's own queue count, and an end in the future is
+    ignored (Security PJ-1: the downloader's role may write rows on the
+    ``sources`` queue; its database policy limits them to its own types).
+    An unfinished job of the type on another queue still holds the key, so
+    it stops the cycle until it ends: that is logged as an error.
     """
     periodic = {job_type.name: job_type for job_type in job_types if job_type.every is not None}
     if not periodic:
         return 0
-    active = set(
-        await db.scalars(
-            select(Job.type).where(
-                Job.type.in_(periodic),
-                Job.idempotency_key == PERIODIC_KEY,
-                Job.state.in_(ACTIVE_STATES),
-            )
+    unfinished = await db.execute(
+        select(Job.type, Job.queue).where(
+            Job.type.in_(periodic),
+            Job.idempotency_key == PERIODIC_KEY,
+            Job.state.in_(ACTIVE_STATES),
         )
     )
+    active: set[str] = set()
+    for name, queue in unfinished.all():
+        active.add(name)
+        if queue != periodic[name].queue:
+            log.error("periodic_job_on_another_queue", job_type=name, queue=queue)
     missing = [job_type for name, job_type in periodic.items() if name not in active]
     if not missing:
         return 0
+    now = await database_now(db)
     ended = await db.execute(
         select(Job.type, func.max(Job.finished_at))
-        .where(Job.type.in_([job_type.name for job_type in missing]))
-        .where(Job.idempotency_key == PERIODIC_KEY)
+        .where(tuple_(Job.type, Job.queue).in_([(t.name, t.queue) for t in missing]))
+        .where(Job.idempotency_key == PERIODIC_KEY, Job.finished_at <= now)
         .group_by(Job.type)
     )
     last: dict[str, datetime | None] = {name: finished for name, finished in ended.all()}
-    now = await database_now(db)
     for job_type in missing:
         every = job_type.every
         if every is None:  # pragma: no cover - filtered above
@@ -240,6 +249,7 @@ async def purge_periodic_jobs(db: AsyncSession, job_types: Sequence[JobType[Any]
         result = await db.execute(
             delete(Job).where(
                 Job.type == job_type.name,
+                Job.queue == job_type.queue,
                 Job.idempotency_key == PERIODIC_KEY,
                 Job.state == JobState.SUCCEEDED,
                 Job.finished_at < func.clock_timestamp() - keep,
