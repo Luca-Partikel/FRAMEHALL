@@ -10,11 +10,40 @@ Debian 12).
 | Part | Work package | Maturity |
 | --- | --- | --- |
 | System detection library and `framehall-installer detect` | WP-I4 | implemented, tested on recorded systems |
-| Interactive terminal UI (Textual) | WP-I5 | planned |
+| Interactive installer (Textual): checks, settings, plan review, live log | WP-I5 | implemented as a preview, tested with screen snapshots |
 | Deployment executor | WP-I6 | planned |
 | Update, repair, backup, restore, uninstall | WP-I7 | planned |
 
-The installer cannot install FRAMEHALL yet.
+The installer cannot install FRAMEHALL yet: the interactive installer shows
+the complete plan and runs a preview that changes nothing.
+
+## Interactive installer (preview)
+
+```sh
+sudo framehall-installer                        # same as: framehall-installer install
+framehall-installer install --replay system.json   # on a recorded system
+```
+
+From a source checkout: `uv run framehall-installer` in this directory.
+
+Flow: start screen (install with recommended settings, custom installation,
+or only check the system) → system check → storage and network (custom
+installation only) → review of every step and the `.env` file → live log.
+`F1` shows help for the current screen, `Escape` goes back, `Ctrl+Q` quits
+after asking. Errors from the checks disable the install button; the line
+below each error says how to fix it.
+
+The defaults follow [DEPLOYMENT.md](../docs/DEPLOYMENT.md#production-compose):
+data in `/srv/framehall`, HTTPS through FRAMEHALL's Caddy with its own
+certificate authority, every LAN address and the host name as site
+addresses (ADR-0015). Custom installations can choose a separate media
+directory, a public certificate, other ports, or the direct port mode
+(behind an existing reverse proxy, or plain HTTP as an explicit opt-in).
+
+Code layout: `plan/` holds the settings, the checks, the plan and the runners
+as plain Python without user interface code; `tui/` only renders that state
+and collects choices. The preview runner logs what each step would do; the
+executor that changes the system follows with WP-I6.
 
 ## System detection
 
@@ -67,6 +96,20 @@ uv run ruff check . && uv run ruff format --check .
 uv run mypy
 uv run pytest
 ```
+
+The screen tests run the app headless on a recorded Debian 12 system at
+100x34 characters and compare each screen with a text snapshot in
+[`tests/snapshots/`](tests/snapshots/). After an intended change to a screen,
+update the snapshots and review the diff:
+
+```sh
+FRAMEHALL_UPDATE_SNAPSHOTS=1 uv run pytest tests/test_tui_snapshots.py
+git diff tests/snapshots/
+```
+
+Runtime dependencies must stay pure Python (ADR-0011). Detection and
+planning use the standard library only, so `detect` also works with a
+`python3` that has no Textual.
 
 CI runs these checks on Python 3.11 and 3.13
 ([`.github/workflows/ci-installer.yml`](../.github/workflows/ci-installer.yml))

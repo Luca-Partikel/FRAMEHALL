@@ -1,0 +1,34 @@
+ ⭘                        FRAMEHALL Installer — Preview: changes nothing
+
+  Review the plan
+
+  ╭────────────────────────────────────────────────────────────────────────────────────────────╮
+  │ Installation     advanced                                                                  │
+  │ Data directory   /srv/framehall                                                            │
+  │ Media directory  /srv/framehall/media                                                      │
+  │ Access           direct port 0.0.0.0:8080, plain HTTP allowed                              │
+  │ Proxy addresses  (none)                                                                    │
+  │ Core image       framehall-core:local                                                      │
+  ╰────────────────────────────────────────────────────────────────────────────────────────────╯
+
+  Findings
+  ! The installer runs inside a container (docker).
+    Install FRAMEHALL on the host or in a virtual machine.
+  ! Plain HTTP: passwords and sessions cross the network unencrypted.
+    Anyone on the same network can read them. Use HTTPS unless you accept this risk.
+
+  Steps
+  1. Prepare /srv/framehall
+     - Create the missing directories (config, database, media, downloads, metadata, transcode,
+       cache, backups, logs), each owned by the service that uses it
+     - Media directory: /srv/framehall/media
+     - Generate the database and Valkey passwords (256 bits each) into config/secrets, readable
+       only by the service that uses them and never shown or logged
+     - Nothing that already exists is changed
+  2. Write the Compose project to /srv/framehall/config/compose
+     - Files: compose.yaml, compose.direct.yaml, .env
+
+                                                                ▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔  ▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
+                                                                      Back          Run preview
+                                                                ▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁  ▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁
+ esc Back  ^q Quit  f1 Help

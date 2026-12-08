@@ -1,0 +1,224 @@
+from __future__ import annotations
+
+import re
+from dataclasses import replace
+from pathlib import Path
+
+import pytest
+
+from framehall_installer.detect.network import NetworkInfo
+from framehall_installer.plan.plan import (
+    StepKind,
+    access_urls,
+    build_plan,
+    render_env,
+)
+from framehall_installer.plan.runner import EventKind, PreviewRunner, RunEvent
+from framehall_installer.plan.settings import (
+    AccessMode,
+    InstallMode,
+    InstallSettings,
+    TlsIssuer,
+    default_settings,
+)
+from tests.tui_support import fixture_report
+
+DEPLOY = Path(__file__).resolve().parents[2] / "deploy"
+
+
+def _env(text: str) -> dict[str, str]:
+    pairs = (line.split("=", 1) for line in text.splitlines() if line and not line.startswith("#"))
+    return {key: value for key, value in pairs}
+
+
+# --- settings ----------------------------------------------------------------------------
+
+
+def test_defaults_use_the_host_name_and_lan_addresses() -> None:
+    report, _ = fixture_report()
+    settings = default_settings(report, InstallMode.STANDARD)
+    assert settings.access is AccessMode.HTTPS
+    assert settings.tls_issuer is TlsIssuer.INTERNAL
+    assert settings.data_root == "/srv/framehall"
+    assert settings.site_addresses == ("1d007dee16b5", "172.17.0.2")
+    # Clients that connect by IP address send no server name.
+    assert settings.effective_tls_default_name == "172.17.0.2"
+    assert settings.required_ports == (80, 443)
+
+
+def test_defaults_without_network_information() -> None:
+    report, _ = fixture_report()
+    settings = default_settings(replace(report, network=None), InstallMode.ADVANCED)
+    assert settings.site_addresses == ("localhost",)
+    assert settings.effective_tls_default_name == "localhost"
+    assert settings.mode is InstallMode.ADVANCED
+
+
+def test_direct_mode_needs_only_the_core_port() -> None:
+    settings = InstallSettings(access=AccessMode.DIRECT, core_port=8081)
+    assert settings.required_ports == (8081,)
+    assert settings.effective_media_root == "/srv/framehall/media"
+
+
+# --- plan ---------------------------------------------------------------------------------
+
+
+def test_plan_on_a_system_with_docker() -> None:
+    report, _ = fixture_report()
+    plan = build_plan(default_settings(report, InstallMode.STANDARD), report)
+    assert [step.kind for step in plan.steps] == [
+        StepKind.PREPARE_DATA_ROOT,
+        StepKind.WRITE_PROJECT,
+        StepKind.PULL_IMAGES,
+        StepKind.START,
+        StepKind.CHECK_READY,
+    ]
+    assert plan.access_urls == ("https://1d007dee16b5/", "https://172.17.0.2/")
+    assert plan.certificate_path == (
+        "/srv/framehall/config/caddy/data/caddy/pki/authorities/local/root.crt"
+    )
+    assert "Files: compose.yaml, compose.caddy.yaml, caddy/Caddyfile, .env" in (
+        plan.steps[1].details
+    )
+
+
+def test_plan_installs_docker_when_it_is_missing() -> None:
+    report, _ = fixture_report("debian-13-docker.json")
+    minimal, _ = fixture_report("debian-12-minimal.json")
+    plan = build_plan(default_settings(minimal, InstallMode.STANDARD), minimal)
+    assert plan.steps[0].kind is StepKind.INSTALL_DOCKER
+    assert "Add Docker's APT repository for bookworm with its signing key" in plan.steps[0].details
+    assert build_plan(default_settings(report, InstallMode.STANDARD), report).steps[0].kind is (
+        StepKind.PREPARE_DATA_ROOT
+    )
+
+
+def test_plan_never_contains_secrets_and_public_certificates_have_no_ca_file() -> None:
+    report, _ = fixture_report()
+    settings = InstallSettings(
+        site_addresses=("media.example.org",), tls_issuer=TlsIssuer.ACME, data_root="/data/fh/"
+    )
+    plan = build_plan(settings, report)
+    assert plan.certificate_path is None
+    assert plan.steps[0].title == "Prepare /data/fh"
+    assert "password" not in plan.env_file.lower()
+
+
+def test_env_for_https() -> None:
+    env = _env(
+        render_env(
+            InstallSettings(
+                site_addresses=("framehall.lan", "192.168.1.20"),
+                media_root="/mnt/media",
+                core_image="registry.example/framehall-core:1.0",
+            )
+        )
+    )
+    assert env == {
+        "COMPOSE_FILE": "compose.yaml:compose.caddy.yaml",
+        "FRAMEHALL_DATA_ROOT": "/srv/framehall",
+        "FRAMEHALL_IMAGE": "registry.example/framehall-core:1.0",
+        "FRAMEHALL_SERVER_NAME": "FRAMEHALL",
+        "FRAMEHALL_MEDIA_ROOT": "/mnt/media",
+        "FRAMEHALL_SITE_ADDRESS": "framehall.lan, 192.168.1.20",
+        "FRAMEHALL_TLS_ISSUER": "internal",
+        "FRAMEHALL_TLS_DEFAULT_NAME": "192.168.1.20",
+        "FRAMEHALL_HTTP_PORT": "80",
+        "FRAMEHALL_HTTPS_PORT": "443",
+    }
+
+
+@pytest.mark.parametrize(("plain", "cookie"), [(False, "always"), (True, "auto")])
+def test_env_for_direct_mode(plain: bool, cookie: str) -> None:
+    settings = InstallSettings(
+        access=AccessMode.DIRECT,
+        core_bind="127.0.0.1",
+        core_port=8081,
+        trusted_proxies=("10.0.0.2", "10.0.0.3"),
+        allow_plain_http=plain,
+    )
+    env = _env(render_env(settings))
+    assert env["COMPOSE_FILE"] == "compose.yaml:compose.direct.yaml"
+    assert env["FRAMEHALL_CORE_BIND"] == "127.0.0.1"
+    assert env["FRAMEHALL_CORE_PORT"] == "8081"
+    assert env["FRAMEHALL_TRUSTED_PROXIES"] == "10.0.0.2,10.0.0.3"
+    assert env["FRAMEHALL_COOKIE_SECURE"] == cookie
+
+
+def test_env_keys_match_the_deployment_files() -> None:
+    """Every variable the installer writes is one the Compose project reads."""
+    template = (DEPLOY / ".env.example").read_text(encoding="utf-8")
+    documented = set(re.findall(r"^#?(COMPOSE_FILE|FRAMEHALL_[A-Z_]+)=", template, re.MULTILINE))
+    compose = "".join(
+        (DEPLOY / name).read_text(encoding="utf-8")
+        for name in ("compose.yaml", "compose.caddy.yaml", "compose.direct.yaml")
+    )
+    used = set(re.findall(r"\$\{(FRAMEHALL_[A-Z_]+)", compose))
+    written: set[str] = set()
+    for settings in (
+        InstallSettings(media_root="/mnt/media"),
+        InstallSettings(access=AccessMode.DIRECT),
+    ):
+        written |= set(_env(render_env(settings)))
+    assert written <= documented
+    assert written - {"COMPOSE_FILE"} <= used
+
+
+def test_access_urls() -> None:
+    report, _ = fixture_report()
+    https = InstallSettings(site_addresses=("framehall.lan", "fd00::20"), https_port=8443)
+    assert access_urls(https, report) == ("https://framehall.lan:8443/", "https://[fd00::20]:8443/")
+    direct = InstallSettings(access=AccessMode.DIRECT, core_port=8080)
+    assert access_urls(direct, report) == ("http://172.17.0.2:8080/",)
+    assert access_urls(replace(direct, core_bind="127.0.0.1"), report) == (
+        "http://127.0.0.1:8080/",
+    )
+    no_lan = replace(
+        report,
+        network=NetworkInfo(
+            hostname=None, interfaces=(), default_gateway=None, default_interface=None, source="ip"
+        ),
+    )
+    assert access_urls(direct, no_lan) == ("http://localhost:8080/",)
+
+
+# --- preview runner ---------------------------------------------------------------------------
+
+
+def test_preview_runner_reports_every_step_and_changes_nothing() -> None:
+    report, _ = fixture_report()
+    plan = build_plan(default_settings(report, InstallMode.STANDARD), report)
+    events: list[RunEvent] = []
+    PreviewRunner().run(plan, events.append, lambda: False)
+    kinds = [event.kind for event in events]
+    assert kinds.count(EventKind.STEP_STARTED) == len(plan.steps)
+    assert kinds.count(EventKind.STEP_FINISHED) == len(plan.steps)
+    assert kinds[-1] is EventKind.FINISHED
+    assert events[-1].message == "Preview complete: 5 steps. Nothing was changed."
+    logs = [event.message for event in events if event.kind is EventKind.LOG]
+    assert all(message.startswith("would: ") for message in logs)
+
+
+def test_preview_runner_stops_before_the_next_step() -> None:
+    report, _ = fixture_report()
+    plan = build_plan(default_settings(report, InstallMode.STANDARD), report)
+    events: list[RunEvent] = []
+    PreviewRunner().run(
+        plan,
+        events.append,
+        lambda: any(event.kind is EventKind.STEP_FINISHED for event in events),
+    )
+    assert [event.kind for event in events if event.kind is not EventKind.LOG] == [
+        EventKind.STEP_STARTED,
+        EventKind.STEP_FINISHED,
+        EventKind.ABORTED,
+    ]
+    assert events[-1].message == "Stopped before step 2. Nothing was changed."
+
+
+def test_preview_runner_waits_between_steps() -> None:
+    report, _ = fixture_report()
+    plan = build_plan(default_settings(report, InstallMode.STANDARD), report)
+    pauses: list[float] = []
+    PreviewRunner(step_delay=0.25, sleep=pauses.append).run(plan, lambda _: None, lambda: False)
+    assert pauses == [0.25] * len(plan.steps)

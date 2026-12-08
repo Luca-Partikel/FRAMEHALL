@@ -1,0 +1,203 @@
+"""The installation plan: every step the installer would take, for review first.
+
+The plan describes the deployment from ``deploy/`` (docs/DEPLOYMENT.md,
+"Production Compose"). The executor that carries it out follows with WP-I6;
+until then the installer only shows it.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from enum import StrEnum
+
+from framehall_installer.detect.docker import DockerState
+from framehall_installer.detect.report import SystemReport
+from framehall_installer.plan.settings import AccessMode, InstallSettings, TlsIssuer
+
+CA_ROOT_CERTIFICATE = "config/caddy/data/caddy/pki/authorities/local/root.crt"
+
+
+class StepKind(StrEnum):
+    INSTALL_DOCKER = "install_docker"
+    PREPARE_DATA_ROOT = "prepare_data_root"
+    WRITE_PROJECT = "write_project"
+    PULL_IMAGES = "pull_images"
+    START = "start"
+    CHECK_READY = "check_ready"
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class Step:
+    kind: StepKind
+    title: str
+    details: tuple[str, ...]
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class Plan:
+    settings: InstallSettings
+    steps: tuple[Step, ...]
+    env_file: str
+    access_urls: tuple[str, ...]
+    # Root certificate of the internal CA, for the devices to trust.
+    certificate_path: str | None
+
+
+def access_file(settings: InstallSettings) -> str:
+    return "compose.caddy.yaml" if settings.access is AccessMode.HTTPS else "compose.direct.yaml"
+
+
+def render_env(settings: InstallSettings) -> str:
+    """The project's .env (deploy/.env.example). It never contains secrets."""
+    lines = [
+        "# Written by the FRAMEHALL installer. Secrets are files in config/secrets/.",
+        f"COMPOSE_FILE=compose.yaml:{access_file(settings)}",
+        f"FRAMEHALL_DATA_ROOT={settings.data_root}",
+        f"FRAMEHALL_IMAGE={settings.core_image}",
+        f"FRAMEHALL_SERVER_NAME={settings.server_name}",
+    ]
+    if settings.media_root is not None:
+        lines.append(f"FRAMEHALL_MEDIA_ROOT={settings.media_root}")
+    if settings.access is AccessMode.HTTPS:
+        lines += [
+            f"FRAMEHALL_SITE_ADDRESS={', '.join(settings.site_addresses)}",
+            f"FRAMEHALL_TLS_ISSUER={settings.tls_issuer.value}",
+            f"FRAMEHALL_TLS_DEFAULT_NAME={settings.effective_tls_default_name}",
+            f"FRAMEHALL_HTTP_PORT={settings.http_port}",
+            f"FRAMEHALL_HTTPS_PORT={settings.https_port}",
+        ]
+    else:
+        lines += [
+            f"FRAMEHALL_CORE_BIND={settings.core_bind}",
+            f"FRAMEHALL_CORE_PORT={settings.core_port}",
+            f"FRAMEHALL_TRUSTED_PROXIES={','.join(settings.trusted_proxies)}",
+            f"FRAMEHALL_COOKIE_SECURE={'auto' if settings.allow_plain_http else 'always'}",
+        ]
+    return "\n".join(lines) + "\n"
+
+
+def _url(scheme: str, address: str, port: int, default_port: int) -> str:
+    host = f"[{address}]" if ":" in address else address
+    suffix = "" if port == default_port else f":{port}"
+    return f"{scheme}://{host}{suffix}/"
+
+
+def access_urls(settings: InstallSettings, report: SystemReport) -> tuple[str, ...]:
+    if settings.access is AccessMode.HTTPS:
+        return tuple(
+            _url("https", address, settings.https_port, 443) for address in settings.site_addresses
+        )
+    if settings.core_bind in ("0.0.0.0", "::"):  # noqa: S104 - comparing, not binding
+        addresses = report.network.lan_addresses if report.network is not None else ()
+        addresses = addresses or ("localhost",)
+    else:
+        addresses = (settings.core_bind,)
+    return tuple(_url("http", address, settings.core_port, 80) for address in addresses)
+
+
+def build_plan(settings: InstallSettings, report: SystemReport) -> Plan:
+    root = settings.data_root.rstrip("/") or "/"
+    https = settings.access is AccessMode.HTTPS
+    steps: list[Step] = []
+
+    docker = report.docker
+    if docker is not None and docker.state is DockerState.NOT_INSTALLED:
+        codename = (
+            report.operating_system.version_codename if report.operating_system else None
+        ) or "this release"
+        steps.append(
+            Step(
+                kind=StepKind.INSTALL_DOCKER,
+                title="Install Docker Engine and the Compose plugin",
+                details=(
+                    f"Add Docker's APT repository for {codename} with its signing key",
+                    "Install docker-ce, docker-ce-cli, containerd.io and docker-compose-plugin",
+                    "Enable and start the docker service",
+                ),
+            )
+        )
+
+    media = settings.effective_media_root
+    steps.append(
+        Step(
+            kind=StepKind.PREPARE_DATA_ROOT,
+            title=f"Prepare {root}",
+            details=(
+                "Create the missing directories (config, database, media, downloads, "
+                "metadata, transcode, cache, backups, logs), each owned by the service "
+                "that uses it",
+                f"Media directory: {media}"
+                + (" (existing directory, only read)" if settings.media_root else ""),
+                "Generate the database and Valkey passwords (256 bits each) into "
+                "config/secrets, readable only by the service that uses them and never "
+                "shown or logged",
+                "Nothing that already exists is changed",
+            ),
+        )
+    )
+    project_files = ["compose.yaml", access_file(settings)]
+    if https:
+        project_files.append("caddy/Caddyfile")
+    project_files.append(".env")
+    steps.append(
+        Step(
+            kind=StepKind.WRITE_PROJECT,
+            title=f"Write the Compose project to {root}/config/compose",
+            details=(
+                f"Files: {', '.join(project_files)}",
+                "Access: "
+                + (
+                    "HTTPS through FRAMEHALL's Caddy, "
+                    + (
+                        "certificates from its own certificate authority"
+                        if settings.tls_issuer is TlsIssuer.INTERNAL
+                        else "public certificate (ACME)"
+                    )
+                    if https
+                    else "Core on port "
+                    + str(settings.core_port)
+                    + (" with plain HTTP allowed" if settings.allow_plain_http else "")
+                ),
+            ),
+        )
+    )
+    images = [f"FRAMEHALL Core: {settings.core_image}", "PostgreSQL 17", "Valkey 8"]
+    if https:
+        images.append("Caddy 2")
+    steps.append(
+        Step(
+            kind=StepKind.PULL_IMAGES,
+            title="Download the container images",
+            details=(", ".join(images), "Images are pinned by digest in compose.yaml"),
+        )
+    )
+    steps.append(
+        Step(
+            kind=StepKind.START,
+            title="Start FRAMEHALL",
+            details=(
+                "docker compose up --detach --wait in config/compose",
+                "The database migrations run before Core starts",
+            ),
+        )
+    )
+    urls = access_urls(settings, report)
+    steps.append(
+        Step(
+            kind=StepKind.CHECK_READY,
+            title="Check that FRAMEHALL is ready",
+            details=(f"GET {urls[0]}health/ready" if urls else "GET /health/ready",),
+        )
+    )
+    certificate = (
+        f"{root}/{CA_ROOT_CERTIFICATE}"
+        if https and settings.tls_issuer is TlsIssuer.INTERNAL
+        else None
+    )
+    return Plan(
+        settings=settings,
+        steps=tuple(steps),
+        env_file=render_env(settings),
+        access_urls=urls,
+        certificate_path=certificate,
+    )

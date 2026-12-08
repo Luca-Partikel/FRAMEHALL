@@ -1,0 +1,34 @@
+ ⭘                        FRAMEHALL Installer — Preview: changes nothing
+
+  Network access
+
+  ▐●▌ HTTPS through FRAMEHALL's Caddy (recommended)
+  ▐●▌ Direct port: behind your own reverse proxy, or plain HTTP
+
+  Host names and IP addresses of this server (comma-separated)
+  1d007dee16b5, 172.17.0.2
+
+  Certificates
+  ▐●▌ FRAMEHALL's own certificate authority (local network)
+  ▐●▌ Public certificate (domain reachable from the internet)
+
+  Certificate for access by IP address
+  172.17.0.2
+
+  HTTP port 80           HTTPS port 443
+
+  Findings
+  i Certificates come from FRAMEHALL's own certificate authority.
+    Each device trusts its root certificate once; the installer shows where to find it.
+
+
+
+
+
+
+
+
+                                                                ▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔  ▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
+                                                                      Back            Continue
+                                                                ▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁  ▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁
+ esc Back  ^q Quit  f1 Help

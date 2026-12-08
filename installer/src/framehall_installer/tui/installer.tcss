@@ -1,0 +1,142 @@
+/* FRAMEHALL Installer. Uses the terminal's colours through Textual's theme
+   variables so it stays readable on light and dark terminals. */
+
+Screen {
+    layout: vertical;
+}
+
+.body {
+    height: 1fr;
+    padding: 1 2;
+}
+
+.title {
+    text-style: bold;
+    color: $accent;
+    margin-bottom: 1;
+}
+
+.subtitle {
+    text-style: bold;
+    margin-top: 1;
+}
+
+.panel {
+    border: round $primary-darken-1;
+    padding: 0 1;
+    height: auto;
+}
+
+.notice {
+    color: $warning;
+    margin-bottom: 1;
+}
+
+.problem {
+    color: $error;
+    margin-bottom: 1;
+}
+
+.muted,
+.choice-help,
+.field-help {
+    color: $text-muted;
+}
+
+.choice-help {
+    margin: 0 0 1 2;
+}
+
+#system-line {
+    margin-bottom: 1;
+}
+
+#modes {
+    height: auto;
+}
+
+#modes Button {
+    width: 32;
+}
+
+Label {
+    margin-top: 1;
+}
+
+.ports {
+    height: auto;
+    margin-top: 1;
+}
+
+.ports Label {
+    margin: 0 1 0 0;
+}
+
+.ports Input {
+    width: 10;
+    margin-right: 3;
+}
+
+#core-bind {
+    width: 24;
+}
+
+#https-options,
+#direct-options {
+    height: auto;
+}
+
+RadioSet {
+    width: 100%;
+}
+
+.buttons {
+    height: auto;
+    padding: 0 2;
+    align-horizontal: right;
+}
+
+.buttons Button {
+    margin-left: 2;
+}
+
+#step-list {
+    height: auto;
+    margin-bottom: 1;
+}
+
+#log {
+    height: 1fr;
+    border: round $primary-darken-1;
+}
+
+#result {
+    margin-top: 1;
+}
+
+ConfirmScreen,
+HelpScreen {
+    align: center middle;
+}
+
+.dialog {
+    width: 64;
+    height: auto;
+    max-height: 90%;
+    border: thick $accent;
+    background: $surface;
+    padding: 1 2;
+}
+
+.dialog.help {
+    width: 84;
+    height: 90%;
+}
+
+.dialog.help VerticalScroll {
+    height: 1fr;
+}
+
+.dialog .buttons {
+    padding: 1 0 0 0;
+}

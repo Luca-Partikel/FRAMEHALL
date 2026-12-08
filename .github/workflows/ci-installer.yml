@@ -4,11 +4,17 @@ on:
   pull_request:
     paths:
       - "installer/**"
+      # The installer writes .env for these files and its tests compare them.
+      - "deploy/.env.example"
+      - "deploy/compose*.yaml"
       - ".github/workflows/ci-installer.yml"
   push:
     branches: ["**"]
     paths:
       - "installer/**"
+      # The installer writes .env for these files and its tests compare them.
+      - "deploy/.env.example"
+      - "deploy/compose*.yaml"
       - ".github/workflows/ci-installer.yml"
   workflow_dispatch:
 

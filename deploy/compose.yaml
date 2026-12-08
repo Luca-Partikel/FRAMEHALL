@@ -15,6 +15,7 @@
 #   config/caddy/    Caddy certificates and state                     10002
 #   database/        PostgreSQL data                                    999
 #   media/           the user's media, read-only for Core              root
+#                    (FRAMEHALL_MEDIA_ROOT puts it elsewhere, e.g. a NAS)
 #   metadata/ transcode/ cache/ downloads/                            10001
 #   backups/ logs/                                                     root
 #
@@ -126,7 +127,7 @@ services:
     command: ["serve"]
     volumes:
       - ${FRAMEHALL_DATA_ROOT}/config/core:/srv/framehall/config
-      - ${FRAMEHALL_DATA_ROOT}/media:/srv/framehall/media:ro
+      - ${FRAMEHALL_MEDIA_ROOT:-${FRAMEHALL_DATA_ROOT}/media}:/srv/framehall/media:ro
       - ${FRAMEHALL_DATA_ROOT}/metadata:/srv/framehall/metadata
       - ${FRAMEHALL_DATA_ROOT}/transcode:/srv/framehall/transcode
       - ${FRAMEHALL_DATA_ROOT}/cache:/srv/framehall/cache

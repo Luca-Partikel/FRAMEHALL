@@ -1,0 +1,34 @@
+ ⭘                        FRAMEHALL Installer — Preview: changes nothing
+
+  Network access
+
+  ▐●▌ HTTPS through FRAMEHALL's Caddy (recommended)
+  ▐●▌ Direct port: behind your own reverse proxy, or plain HTTP
+
+  Listen address 0.0.0.0                    Port 8080
+
+  Addresses of your reverse proxy (comma-separated)
+
+  ▐X▌ Allow logins over plain HTTP (unencrypted)
+
+  Findings
+  ! Plain HTTP: passwords and sessions cross the network unencrypted.
+    Anyone on the same network can read them. Use HTTPS unless you accept this risk.
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+                                                                ▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔  ▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
+                                                                      Back            Continue
+                                                                ▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁  ▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁
+ esc Back  ^q Quit  f1 Help
