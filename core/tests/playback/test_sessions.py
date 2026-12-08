@@ -477,9 +477,12 @@ async def test_stream_misses_are_limited_per_client(
         for _ in range(STREAM_MISSES_PER_CLIENT.attempts):
             assert await resolve_stream_request(db, limiter, "1.2.3.4", session_id, "fhp_x") is None
         with pytest.raises(RateLimitedError):
-            await resolve_stream_request(db, limiter, "1.2.3.4", session_id, token)
-        # Another client is not affected.
-        assert await resolve_stream_request(db, limiter, "5.6.7.8", session_id, token)
+            await resolve_stream_request(db, limiter, "1.2.3.4", session_id, "fhp_x")
+        # A valid token is still served: other devices behind the same address keep
+        # playing while one player retries an ended session (Security PB-2).
+        assert await resolve_stream_request(db, limiter, "1.2.3.4", session_id, token)
+        # Another client's misses are counted on their own.
+        assert await resolve_stream_request(db, limiter, "5.6.7.8", session_id, "fhp_x") is None
 
 
 async def test_resolve_checks_the_sign_in_on_every_request(

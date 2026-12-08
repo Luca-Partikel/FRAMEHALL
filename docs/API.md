@@ -802,7 +802,8 @@ itself is served by the Media Engine under `/api/v1/stream/`.
   account), when the sign-in session selects another profile, and when its
   profile's limit becomes stricter. Every stream request checks all of these
   again; stream requests that find nothing are limited per client address
-  (30 per minute, then `429`).
+  (30 per minute, then `429` for further misses; a valid URL is always
+  served, so other devices behind the same address keep playing).
 
 ### Account recovery
 
