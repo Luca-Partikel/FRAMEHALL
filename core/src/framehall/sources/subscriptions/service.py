@@ -53,7 +53,7 @@ from framehall.sources.downloads.service import (
     RightsRecord,
     check_destination,
     create_download,
-    dispatch,
+    request_dispatch,
 )
 from framehall.sources.downloads.templates import FilenameTemplate
 from framehall.sources.errors import (
@@ -588,7 +588,8 @@ async def run_cycle(
             counts.started += 1
     counts.created = allowed - budget.downloads
     if counts.created:
-        await dispatch(db, config)
+        # The downloader starts them: the cycle may not change downloads (WR-5).
+        await request_dispatch(db)
     await db.flush()
     report = CycleReport(
         checked=counts.checked,

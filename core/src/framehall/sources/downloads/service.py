@@ -581,6 +581,30 @@ async def dispatch(
     return result
 
 
+async def request_dispatch(db: AsyncSession) -> None:
+    """Have the downloader dispatch now: a ``sources.tick`` that runs at once,
+    unless one waits to run already.
+
+    For callers that may not change downloads themselves, such as the
+    subscription cycle (Security WR-5): dispatch recovers lost attempts,
+    expires overdue ones and cancels their jobs, which only the downloader and
+    Core may do.
+    """
+    now = await database_now(db)
+    due = await db.scalar(
+        select(func.count())
+        .select_from(Job)
+        .where(
+            Job.type == TICK.name,
+            Job.queue == TICK.queue,
+            Job.state == JobState.QUEUED,
+            Job.run_after <= now,
+        )
+    )
+    if not due:
+        await enqueue(db, TICK, TickPayload())
+
+
 async def _recover_lost_attempts(
     db: AsyncSession, rows: list[SourceDownload], config: SourcesSettings, now: datetime
 ) -> None:

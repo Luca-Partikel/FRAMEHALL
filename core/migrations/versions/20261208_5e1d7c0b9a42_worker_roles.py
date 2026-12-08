@@ -240,11 +240,6 @@ COLUMNS: dict[str, tuple[tuple[str, str, tuple[str, ...]], ...]] = {
                 "updated_at",
             ),
         ),
-        (
-            "source_downloads",
-            "UPDATE",
-            ("state", "attempts", "job_id", "started_at", "deadline_at"),
-        ),
         # SUB-1: whether a subscription's owner may still run it.
         ("users", "SELECT", ("id", "role", "disabled_at")),
         ("audit_events", "SELECT", ("created_at",)),
@@ -316,7 +311,6 @@ OTHER_POLICIES = (
         "INSERT",
         f"WITH CHECK ({OF_AN_ENABLED_SUBSCRIPTION})",
     ),
-    ("source_downloads", "subscriptions_changes", SUBSCRIPTIONS, "UPDATE", "USING (true)"),
     (
         "audit_events",
         "subscriptions_reads",
