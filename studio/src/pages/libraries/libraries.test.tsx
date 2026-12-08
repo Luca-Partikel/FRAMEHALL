@@ -176,7 +176,9 @@ describe("library folders", () => {
       name: "Remove the entries of this folder?",
     });
     expect(
-      within(confirm).getByText(/^3 entries leave FRAMEHALL with their watch progress/),
+      within(confirm).getByText(
+        /^3 entries leave FRAMEHALL with their watch progress.*If this is a network share, mount it first\.$/,
+      ),
     ).toBeVisible();
     await user.click(within(confirm).getByRole("button", { name: "Remove entries" }));
     const password = await screen.findByRole("dialog", { name: "Confirm it's you" });
