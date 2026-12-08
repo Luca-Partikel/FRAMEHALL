@@ -17,6 +17,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import uuid
+from collections import Counter
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
@@ -147,8 +148,20 @@ class EventHub:
         self.sessionmaker = sessionmaker
         self._sockets: set[EventSocket] = set()
         self.subscribed = asyncio.Event()
-        # Sockets that have not authenticated yet (THREAT_MODEL WS-03).
+        # Sockets that have not authenticated yet, in total and per client
+        # (THREAT_MODEL WS-03, Security B6-1).
         self.pending = 0
+        self.pending_by_client: Counter[str] = Counter()
+
+    def start_pending(self, client: str) -> None:
+        self.pending += 1
+        self.pending_by_client[client] += 1
+
+    def end_pending(self, client: str) -> None:
+        self.pending -= 1
+        self.pending_by_client[client] -= 1
+        if self.pending_by_client[client] <= 0:
+            del self.pending_by_client[client]
 
     def add(self, socket: EventSocket) -> None:
         self._sockets.add(socket)

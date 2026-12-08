@@ -47,14 +47,20 @@ class LiveServer:
         await publisher.publish(events)
 
     async def connect(
-        self, *, origin: str | None = None, headers: dict[str, str] | None = None
+        self,
+        *,
+        origin: str | None = None,
+        headers: dict[str, str] | None = None,
+        source: str = "127.0.0.1",
     ) -> ClientConnection:
+        """A new socket; ``source`` is the client address (any of 127.0.0.0/8)."""
         return await connect(
             self.ws_url,
             origin=Origin(origin) if origin else None,
             additional_headers=headers,
             open_timeout=5,
             close_timeout=2,
+            local_addr=(source, 0),
         )
 
     async def socket(self, token: str) -> tuple[ClientConnection, dict[str, Any]]:

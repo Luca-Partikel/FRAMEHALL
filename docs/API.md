@@ -259,8 +259,15 @@ ones already follow the change. It also reads them at least every
 event, for example while Redis was unreachable, take effect within that time.
 
 **Limits** (per API process): 16 sockets per account, 256 sockets that have
-not authenticated yet, 256 queued events per socket. A client that falls
-behind, or does not take a message within 10 seconds, is disconnected.
+not authenticated yet and 16 of those per client address (IPv6: per /64),
+256 queued events per socket. A client that falls behind, or does not take
+a message within 10 seconds, is disconnected.
+
+**Treat events as hints.** They carry ids and short codes, never content:
+clients load what changed through the API, which checks permissions again.
+Anyone who can write to the server's Redis could inject events, and a socket
+outlives a rotated or expired access token until its session ends, so a
+stolen access token keeps an open socket (but no API access) until then.
 
 **Close codes.** The close reason is a short machine-readable word.
 

@@ -258,6 +258,25 @@ async def test_unauthenticated_sockets_are_capped(
     await waiting.close()
 
 
+async def test_one_client_cannot_take_every_unauthenticated_slot(
+    live: LiveServer, create_user: UserFactory, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(events_router, "MAX_PENDING_SOCKETS_PER_CLIENT", 2)
+    await create_user()
+    token, _ = await live.sign_in()
+    waiting = [await live.connect(), await live.connect()]
+    await wait_until(lambda: live.hub.pending == 2)
+    refused = await live.connect()
+    assert await closed(refused) == (1013, "server_busy")
+
+    other = await live.connect(source="127.0.0.2")  # another client still gets in
+    await other.send(json.dumps({"type": "auth", "token": token}))
+    assert (await receive(other))["type"] == "auth.ok"
+    for websocket in (*waiting, other):
+        await websocket.close()
+    await wait_until(lambda: live.hub.pending == 0 and not live.hub.pending_by_client)
+
+
 async def test_sockets_per_user_are_capped(
     live: LiveServer, create_user: UserFactory, monkeypatch: pytest.MonkeyPatch
 ) -> None:

@@ -37,7 +37,12 @@ from framehall.auth.dependencies import (
     is_same_origin,
 )
 from framehall.auth.rate_limit import Limit, RateLimiter, RateLimiterUnavailableError
-from framehall.auth.service import InvalidTokenError, TokenExpiredError, authenticate
+from framehall.auth.service import (
+    InvalidTokenError,
+    RequestOrigin,
+    TokenExpiredError,
+    authenticate,
+)
 from framehall.config import Settings
 from framehall.db.ids import uuid7
 from framehall.events.bus import Audience, Event
@@ -57,8 +62,11 @@ AUTH_MESSAGE_MAX_CHARS = 4096
 WS_MAX_MESSAGE_BYTES = 64 * 1024
 # Per user and API process: enough for every tab and device of a household member.
 MAX_SOCKETS_PER_USER = 16
-# Sockets that have not authenticated yet, per API process (THREAT_MODEL WS-03).
+# Sockets that have not authenticated yet, per API process (THREAT_MODEL WS-03),
+# and of those per client (IPv4 address or IPv6 /64), so one client cannot
+# take every slot.
 MAX_PENDING_SOCKETS = 256
+MAX_PENDING_SOCKETS_PER_CLIENT = 16
 # A client that does not take an event within this time is disconnected.
 SEND_TIMEOUT = 10.0
 TICKETS_PER_SESSION = Limit("events-ticket", attempts=30, window_seconds=60)
@@ -134,14 +142,18 @@ async def events_socket(websocket: WebSocket) -> None:
     hub: EventHub = websocket.app.state.event_hub
     settings: Settings = websocket.app.state.settings
     socket: EventSocket | None = None
+    client = RequestOrigin(ip_address=client_ip(websocket)).rate_limit_subject
     try:
-        if hub.pending >= MAX_PENDING_SOCKETS:
+        if (
+            hub.pending >= MAX_PENDING_SOCKETS
+            or hub.pending_by_client[client] >= MAX_PENDING_SOCKETS_PER_CLIENT
+        ):
             raise _Closed(CloseCode.TRY_AGAIN_LATER, "server_busy")
-        hub.pending += 1
+        hub.start_pending(client)
         try:
             state = await _authenticate(websocket, hub)
         finally:
-            hub.pending -= 1
+            hub.end_pending(client)
         if hub.sockets_of_user(state.user_id) >= MAX_SOCKETS_PER_USER:
             raise _Closed(CloseCode.TOO_MANY_SOCKETS, "too_many_sockets")
         socket = EventSocket(state)
