@@ -24,7 +24,7 @@ from pydantic import BaseModel, ConfigDict, SecretBytes, SecretStr
 
 from framehall.logging import is_sensitive_key
 from framehall.sources.capabilities import Capability, DownloadRules, RightsBasis
-from framehall.sources.egress import Connector
+from framehall.sources.egress import Connector, GatewayAddress
 from framehall.sources.errors import CapabilityNotSupportedError, ProviderRegistrationError
 from framehall.sources.models import (
     CollectionPage,
@@ -121,6 +121,9 @@ class ProviderContext:
     """Directories no local source may expose (configuration, data, database)."""
     egress_connector: Connector | None = None
     """How the egress proxy opens upstream connections; tests inject one."""
+    egress_gateway: GatewayAddress | None = None
+    """The egress gateway every connection goes through (the ``downloader``
+    container); ``None`` connects directly after the checks."""
     tools: ToolPaths = field(default_factory=ToolPaths)
     """Programs providers may start (FFmpeg, deno), from server configuration."""
 

@@ -7,6 +7,13 @@ verified against the host name. Redirects are followed manually; each target
 is validated with the provider's URL policy and resolved and checked again.
 Proxy settings from the environment are ignored, because a proxy would
 resolve host names itself and bypass these checks.
+
+**Through the egress gateway.** With ``gateway`` set (the ``downloader``
+container, security review DL-2) every request goes through the egress
+gateway instead: HTTPS in a ``CONNECT`` tunnel, so the certificate is still
+checked against the host name here, and HTTP in absolute form. The gateway
+resolves the name and connects only to public addresses on ports 80 and 443.
+A refusal by the gateway is ``FetchError(REFUSED)``, which is not retried.
 """
 
 from __future__ import annotations
@@ -21,7 +28,9 @@ import httpx
 import structlog
 
 from framehall import __version__
-from framehall.sources.errors import SourceError
+from framehall.sources.egress import GATEWAY_PORTS, GatewayAddress
+from framehall.sources.errors import SourceError, UrlRejectedError, UrlRejection
+from framehall.sources.numbers import parse_decimal
 from framehall.sources.urls import (
     IPAddress,
     Resolver,
@@ -38,6 +47,7 @@ USER_AGENT: Final = f"FRAMEHALL/{__version__} (+https://framehall.de)"
 DEFAULT_TIMEOUT: Final = httpx.Timeout(30.0, connect=10.0)
 _REDIRECT_STATUSES: Final = frozenset({301, 302, 303, 307, 308})
 _DEFAULT_PORTS: Final = {"http": 80, "https": 443}
+_REFUSAL_HEADER: Final = "x-framehall-refusal"
 
 
 class FetchFailure(StrEnum):
@@ -47,6 +57,7 @@ class FetchFailure(StrEnum):
     TOO_LARGE = "too_large"
     NOT_MEDIA = "not_media"
     PROTOCOL = "protocol_error"
+    REFUSED = "refused_by_gateway"
 
 
 class FetchError(SourceError):
@@ -93,6 +104,24 @@ class SafeResponse:
             raise FetchError(FetchFailure.PROTOCOL) from None
 
 
+def _gateway_failure(status: int | None) -> FetchFailure:
+    """What a refusal by the egress gateway (its HTTP status) means for the fetch."""
+    match status:
+        case 403:
+            return FetchFailure.REFUSED
+        case 504:
+            return FetchFailure.TIMEOUT
+        case 502 | 503:
+            return FetchFailure.CONNECTION
+        case _:
+            return FetchFailure.PROTOCOL
+
+
+def _proxy_status(error: httpx.ProxyError) -> int | None:
+    """The status of a refused ``CONNECT`` ("403 Forbidden" from the HTTP library)."""
+    return parse_decimal(str(error).split(" ", 1)[0], max_digits=3)
+
+
 def _pinned_request(
     client: httpx.AsyncClient,
     method: str,
@@ -127,14 +156,20 @@ class SafeHttpClient:
         resolver: Resolver = system_resolver,
         transport: httpx.AsyncBaseTransport | None = None,
         timeout: httpx.Timeout = DEFAULT_TIMEOUT,
+        gateway: GatewayAddress | None = None,
     ) -> None:
+        """``gateway`` sends every request through the egress gateway (module
+        documentation); ``resolver`` and ``transport`` are test seams."""
         self._resolver = resolver
+        self._gateway = gateway
         if transport is None:
             # No keep-alive: pooled connections are matched by address and
             # port only, so a connection whose certificate was checked for one
             # host name could otherwise serve a request for another name.
             transport = httpx.AsyncHTTPTransport(
-                limits=httpx.Limits(max_keepalive_connections=0), trust_env=False
+                limits=httpx.Limits(max_keepalive_connections=0),
+                trust_env=False,
+                proxy=None if gateway is None else httpx.Proxy(f"http://{gateway}"),
             )
         self._client = httpx.AsyncClient(
             transport=transport,
@@ -156,6 +191,8 @@ class SafeHttpClient:
     async def _send(
         self, method: str, url: ValidatedUrl, policy: UrlPolicy, headers: Mapping[str, str]
     ) -> httpx.Response:
+        if self._gateway is not None:
+            return await self._send_through_gateway(method, url, headers)
         addresses = await check_destination(url, policy, resolver=self._resolver)
         last_error: httpx.TransportError | None = None
         for address in addresses:
@@ -171,6 +208,41 @@ class SafeHttpClient:
                 raise FetchError(FetchFailure.PROTOCOL) from None
         log.info("source_fetch_connect_failed", host=url.host, error=type(last_error).__name__)
         raise FetchError(FetchFailure.CONNECTION)
+
+    async def _send_through_gateway(
+        self, method: str, url: ValidatedUrl, headers: Mapping[str, str]
+    ) -> httpx.Response:
+        # The gateway resolves and checks the name; an address given
+        # literally was already checked against ``policy`` with the URL.
+        if url.port not in GATEWAY_PORTS:
+            raise UrlRejectedError(UrlRejection.PORT_NOT_ALLOWED)
+        target = url.path + (f"?{url.query}" if url.query else "")
+        request = self._client.build_request(
+            method,
+            httpx.URL(scheme=url.scheme, host=url.host, port=url.port, raw_path=target.encode()),
+            headers=headers,
+        )
+        try:
+            response = await self._client.send(request, stream=True)
+        except httpx.ProxyError as error:
+            failure = _gateway_failure(_proxy_status(error))
+            log.info("source_fetch_gateway_refused", failure=failure.value)
+            raise FetchError(failure) from None
+        except httpx.TimeoutException:
+            raise FetchError(FetchFailure.TIMEOUT) from None
+        except httpx.ConnectError:
+            log.info("source_fetch_gateway_unreachable")
+            raise FetchError(FetchFailure.CONNECTION) from None
+        except (httpx.TransportError, httpx.DecodingError):
+            raise FetchError(FetchFailure.PROTOCOL) from None
+        if _REFUSAL_HEADER in response.headers and response.status_code >= 400:
+            # A plain HTTP request the gateway refused (an origin sending this
+            # header can only make its own request fail).
+            await response.aclose()
+            failure = _gateway_failure(response.status_code)
+            log.info("source_fetch_gateway_refused", failure=failure.value)
+            raise FetchError(failure)
+        return response
 
     @asynccontextmanager
     async def stream(

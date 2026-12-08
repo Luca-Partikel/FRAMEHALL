@@ -22,6 +22,15 @@ The proxy requires a random password (``Proxy-Authorization: Basic``), so
 other local processes cannot use it. Its URL contains that password and must
 not be logged. Refusals are logged with a reason code, never with the host
 or URL.
+
+**Through the egress gateway.** In the ``downloader`` container nothing
+reaches the internet directly (security review DL-2): ``upstream`` names the
+egress gateway (``framehall.sources.gateway``), and every checked target is
+reached through a ``CONNECT host:port`` tunnel there. The container cannot
+resolve public names, so the proxy checks the URL against the policy and
+the gateway resolves the name and checks the addresses. The gateway itself
+is this class listening on its own network, admitting only listed client
+networks, without a password.
 """
 
 from __future__ import annotations
@@ -29,18 +38,20 @@ from __future__ import annotations
 import asyncio
 import base64
 import contextlib
+import ipaddress
 import secrets
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Iterable
 from dataclasses import dataclass
 from enum import StrEnum
 from typing import Final, Self
 
 import structlog
 
-from framehall.sources.errors import UrlRejectedError
+from framehall.sources.errors import UrlRejectedError, UrlRejection
 from framehall.sources.numbers import parse_decimal
 from framehall.sources.urls import (
     IPAddress,
+    IPNetwork,
     Resolver,
     UrlPolicy,
     ValidatedUrl,
@@ -59,6 +70,9 @@ DEFAULT_MAX_CONNECTIONS: Final = 32
 DEFAULT_HEAD_TIMEOUT: Final = 10.0
 DEFAULT_CONNECT_TIMEOUT: Final = 10.0
 DEFAULT_IDLE_TIMEOUT: Final = 60.0
+HEALTH_PATH: Final = "/healthz"
+GATEWAY_PORTS: Final = frozenset({80, 443})
+"""The only ports the egress gateway connects to."""
 _CHUNK: Final = 64 * 1024
 _FORWARD_METHODS: Final = frozenset({"GET", "HEAD", "POST"})
 # Hop-by-hop and proxy headers that never go upstream (RFC 9110 section 7.6.1).
@@ -85,7 +99,7 @@ _AUTHORITY_CHARS: Final = frozenset(
 type Connector = Callable[[str, int], Awaitable[tuple[asyncio.StreamReader, asyncio.StreamWriter]]]
 
 
-async def _open_connection(
+async def open_connection(
     host: str, port: int
 ) -> tuple[asyncio.StreamReader, asyncio.StreamWriter]:
     return await asyncio.open_connection(host, port)
@@ -103,7 +117,13 @@ class EgressRefusal(StrEnum):
     BUSY = "too_many_connections"
     UNREACHABLE = "upstream_unreachable"
     TIMEOUT = "upstream_timeout"
+    CLIENT = "client_not_allowed"
 
+
+# Refusal details a gateway may report, passed on to the tool unchanged.
+_KNOWN_DETAILS: Final = frozenset(
+    {refusal.value for refusal in EgressRefusal} | {rejection.value for rejection in UrlRejection}
+)
 
 _STATUS: Final = {
     EgressRefusal.AUTHENTICATION: (407, "Proxy Authentication Required"),
@@ -115,6 +135,7 @@ _STATUS: Final = {
     EgressRefusal.BUSY: (503, "Service Unavailable"),
     EgressRefusal.UNREACHABLE: (502, "Bad Gateway"),
     EgressRefusal.TIMEOUT: (504, "Gateway Timeout"),
+    EgressRefusal.CLIENT: (403, "Forbidden"),
 }
 
 
@@ -195,8 +216,34 @@ def _connect_url(authority: str, policy: UrlPolicy) -> ValidatedUrl:
     return validate_url(f"https://{authority}/", policy)
 
 
+@dataclass(frozen=True, slots=True)
+class GatewayAddress:
+    """Where the egress gateway listens (``host:port``)."""
+
+    host: str
+    port: int
+
+    @classmethod
+    def parse(cls, text: str) -> GatewayAddress:
+        host, colon, port_text = text.strip().rpartition(":")
+        port = parse_decimal(port_text, max_digits=5)
+        if not colon or not host or port is None or not 1 <= port <= 65535:
+            msg = "expected host:port"
+            raise ValueError(msg)
+        if host.startswith("[") and host.endswith("]"):
+            host = host[1:-1]
+        if not set(host) <= _AUTHORITY_CHARS or "[" in host or "]" in host:
+            msg = "expected host:port"
+            raise ValueError(msg)
+        return cls(host, port)
+
+    def __str__(self) -> str:
+        host = f"[{self.host}]" if ":" in self.host else self.host
+        return f"{host}:{self.port}"
+
+
 class EgressProxy:
-    """A loopback forward proxy that checks every destination.
+    """A forward proxy that checks every destination.
 
     Use as an async context manager; hand :attr:`url` to the tool::
 
@@ -205,7 +252,13 @@ class EgressProxy:
 
     ``policy`` is the provider's URL policy as the registry filled it in, so
     the server's network rules (own addresses, attached networks, local
-    listings, deny list) apply to every connection.
+    listings, deny list) apply to every connection. ``upstream`` sends every
+    connection through the egress gateway (module documentation).
+
+    The gateway uses the remaining options: ``host`` and ``port`` to listen
+    on, no password, ``clients`` (only peers in these networks are served;
+    loopback peers may also ask for ``GET /healthz``) and
+    ``refuse_mapped`` (no IPv4-mapped IPv6 destinations).
     """
 
     def __init__(
@@ -213,11 +266,17 @@ class EgressProxy:
         policy: UrlPolicy,
         *,
         resolver: Resolver = system_resolver,
-        connector: Connector = _open_connection,
+        connector: Connector = open_connection,
         max_connections: int = DEFAULT_MAX_CONNECTIONS,
         head_timeout: float = DEFAULT_HEAD_TIMEOUT,
         connect_timeout: float = DEFAULT_CONNECT_TIMEOUT,
         idle_timeout: float = DEFAULT_IDLE_TIMEOUT,
+        upstream: GatewayAddress | None = None,
+        host: str = LISTEN_HOST,
+        port: int = 0,
+        authenticate: bool = True,
+        clients: Iterable[IPNetwork] | None = None,
+        refuse_mapped: bool = False,
     ) -> None:
         self._policy = policy
         self._resolver = resolver
@@ -226,6 +285,12 @@ class EgressProxy:
         self._head_timeout = head_timeout
         self._connect_timeout = connect_timeout
         self._idle_timeout = idle_timeout
+        self._upstream = upstream
+        self._host = host
+        self._listen_port = port
+        self._authenticate_clients = authenticate
+        self._clients = frozenset(clients) if clients is not None else None
+        self._refuse_mapped = refuse_mapped
         self._password = secrets.token_urlsafe(24)
         credentials = f"{PROXY_USER}:{self._password}".encode("ascii")
         self._expected_auth = "Basic " + base64.b64encode(credentials).decode("ascii")
@@ -241,7 +306,10 @@ class EgressProxy:
         if self._port is None:
             msg = "the proxy is not running"
             raise RuntimeError(msg)
-        return f"http://{PROXY_USER}:{self._password}@{LISTEN_HOST}:{self._port}"
+        host = f"[{self._host}]" if ":" in self._host else self._host
+        if not self._authenticate_clients:
+            return f"http://{host}:{self._port}"
+        return f"http://{PROXY_USER}:{self._password}@{host}:{self._port}"
 
     @property
     def port(self) -> int | None:
@@ -251,7 +319,7 @@ class EgressProxy:
         if self._server is not None:
             return
         self._server = await asyncio.start_server(
-            self._accept, host=LISTEN_HOST, port=0, limit=_CHUNK
+            self._accept, host=self._host, port=self._listen_port, limit=_CHUNK
         )
         self._port = int(self._server.sockets[0].getsockname()[1])
 
@@ -297,9 +365,47 @@ class EgressProxy:
             if task is not None:
                 self._tasks.discard(task)
 
+    def _peer(self, writer: asyncio.StreamWriter) -> IPAddress | None:
+        peer = writer.get_extra_info("peername")
+        if not isinstance(peer, tuple) or not peer:
+            return None
+        try:
+            return ipaddress.ip_address(str(peer[0]).split("%", 1)[0])
+        except ValueError:
+            return None
+
+    def _admitted(self, peer: IPAddress | None) -> bool:
+        if self._clients is None:
+            return True
+        return peer is not None and any(
+            peer.version == network.version and peer in network for network in self._clients
+        )
+
+    async def _health(self, request: _Request, writer: asyncio.StreamWriter) -> None:
+        body = b"ok\n"
+        status = "200 OK" if request.method in {"GET", "HEAD"} else "405 Method Not Allowed"
+        writer.write(
+            f"HTTP/1.1 {status}\r\nContent-Type: text/plain\r\n"
+            f"Content-Length: {len(body)}\r\nConnection: close\r\n\r\n".encode("ascii")
+            + (body if request.method == "GET" else b"")
+        )
+        with contextlib.suppress(ConnectionError):
+            await writer.drain()
+
     async def _serve(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        peer = self._peer(writer)
         try:
             request = await self._read_request(reader)
+            if (
+                self._clients is not None
+                and request.target == HEALTH_PATH
+                and peer is not None
+                and peer.is_loopback
+            ):
+                await self._health(request, writer)
+                return
+            if not self._admitted(peer):
+                raise _RefusedError(EgressRefusal.CLIENT)
             self._authenticate(request)
             tunnel = request.method == "CONNECT"
             if tunnel:
@@ -340,6 +446,8 @@ class EgressProxy:
         return _parse_head(head)
 
     def _authenticate(self, request: _Request) -> None:
+        if not self._authenticate_clients:
+            return
         given = (request.header("proxy-authorization") or "").encode("ascii")
         if not secrets.compare_digest(given, self._expected_auth.encode("ascii")):
             raise _RefusedError(EgressRefusal.AUTHENTICATION)
@@ -361,15 +469,62 @@ class EgressProxy:
     async def _connect(
         self, url: ValidatedUrl
     ) -> tuple[asyncio.StreamReader, asyncio.StreamWriter]:
+        if self._upstream is not None:
+            return await self._through_gateway(url, self._upstream)
         try:
             addresses = await check_destination(url, self._policy, resolver=self._resolver)
         except UrlRejectedError as error:
             raise _RefusedError(EgressRefusal.DESTINATION, error.reason.value) from None
+        if self._refuse_mapped:
+            addresses = tuple(
+                address
+                for address in addresses
+                if not (isinstance(address, ipaddress.IPv6Address) and address.ipv4_mapped)
+            )
+            if not addresses:
+                raise _RefusedError(
+                    EgressRefusal.DESTINATION, UrlRejection.ADDRESS_NOT_ALLOWED.value
+                )
         try:
             async with asyncio.timeout(self._connect_timeout):
                 return await self._first_connection(addresses, url.port)
         except TimeoutError:
             raise _RefusedError(EgressRefusal.TIMEOUT) from None
+
+    async def _through_gateway(
+        self, url: ValidatedUrl, gateway: GatewayAddress
+    ) -> tuple[asyncio.StreamReader, asyncio.StreamWriter]:
+        """A ``CONNECT`` tunnel to ``url``'s host and port through the gateway.
+
+        The gateway resolves and checks host names; an address given
+        literally was already checked against the policy with the URL.
+        """
+        authority = url.host if url.ip is None or url.ip.version == 4 else f"[{url.host}]"
+        target = f"{authority}:{url.port}"
+        try:
+            async with asyncio.timeout(self._connect_timeout):
+                try:
+                    reader, writer = await self._connector(gateway.host, gateway.port)
+                except OSError:
+                    raise _RefusedError(EgressRefusal.UNREACHABLE) from None
+                try:
+                    writer.write(f"CONNECT {target} HTTP/1.1\r\nHost: {target}\r\n\r\n".encode())
+                    await writer.drain()
+                    head = await reader.readuntil(b"\r\n\r\n")
+                except (OSError, asyncio.IncompleteReadError, asyncio.LimitOverrunError):
+                    await _close(writer)
+                    raise _RefusedError(EgressRefusal.UNREACHABLE) from None
+        except TimeoutError:
+            raise _RefusedError(EgressRefusal.TIMEOUT) from None
+        status, detail = _gateway_reply(head)
+        if status == 200:
+            return reader, writer
+        await _close(writer)
+        if status == 403:
+            raise _RefusedError(EgressRefusal.DESTINATION, detail)
+        if status == 504:
+            raise _RefusedError(EgressRefusal.TIMEOUT)
+        raise _RefusedError(EgressRefusal.UNREACHABLE)
 
     async def _first_connection(
         self, addresses: tuple[IPAddress, ...], port: int
@@ -461,6 +616,21 @@ async def _pump(
             await target.drain()
         if target.can_write_eof():
             target.write_eof()
+
+
+def _gateway_reply(head: bytes) -> tuple[int, str]:
+    """Status and refusal detail of the gateway's answer to ``CONNECT``."""
+    lines = head.decode("ascii", errors="replace").split("\r\n")
+    parts = lines[0].split(" ", 2)
+    status = parse_decimal(parts[1], max_digits=3) if len(parts) >= 2 else None
+    detail = ""
+    for line in lines[1:]:
+        name, _, value = line.partition(":")
+        if name.strip().lower() == "x-framehall-refusal":
+            detail = value.strip()
+    if detail not in _KNOWN_DETAILS:
+        detail = EgressRefusal.DESTINATION.value
+    return (status if status is not None else 0), detail
 
 
 def _origin_form(request: _Request, url: ValidatedUrl) -> bytes:

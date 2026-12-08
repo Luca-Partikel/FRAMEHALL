@@ -131,7 +131,11 @@ class DirectUrlProvider(Provider):
         return True
 
     def _client(self) -> SafeHttpClient:
-        return SafeHttpClient(resolver=self.context.resolver, transport=self.context.http_transport)
+        return SafeHttpClient(
+            resolver=self.context.resolver,
+            transport=self.context.http_transport,
+            gateway=self.context.egress_gateway,
+        )
 
     def _media_kind(self, response: SafeResponse, filename: str) -> tuple[str, ItemKind]:
         content_type = response.headers.get("content-type", "")

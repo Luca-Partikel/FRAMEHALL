@@ -7,8 +7,10 @@ from pathlib import Path
 
 from framehall.sources.netinfo import (
     detect,
+    detect_gateways,
     detect_network_rules,
     parse_fib_trie,
+    parse_gateways,
     parse_if_inet6,
     parse_route,
 )
@@ -95,3 +97,14 @@ def test_detected_rules_block_the_service_network_even_when_listed(tmp_path: Pat
     for address in ("172.18.0.2", "172.18.0.1", "172.17.0.1", "172.18.0.4"):
         assert not is_address_allowed(ipaddress.ip_address(address), NetworkScope.LOCAL, rules)
     assert is_address_allowed(ipaddress.ip_address("192.168.1.20"), NetworkScope.LOCAL, rules)
+
+
+def test_routers_are_read_from_the_route_table(tmp_path: Path) -> None:
+    assert parse_gateways(ROUTE) == {ipaddress.ip_address("172.18.0.1")}
+    assert parse_gateways(ROUTE + "eth2\t00000000\tzzzz\t0003\t0\t0\t0\t00000000\n") == {
+        ipaddress.ip_address("172.18.0.1")
+    }
+    assert parse_gateways("") == frozenset()
+    (tmp_path / "route").write_text(ROUTE)
+    assert detect_gateways(tmp_path) == {ipaddress.ip_address("172.18.0.1")}
+    assert detect_gateways(tmp_path / "missing") == frozenset()

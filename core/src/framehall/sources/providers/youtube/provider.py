@@ -28,7 +28,7 @@ from framehall.sources.capabilities import (
     RightsBasis,
     decide_download,
 )
-from framehall.sources.egress import EgressProxy
+from framehall.sources.egress import EgressProxy, open_connection
 from framehall.sources.errors import (
     DownloadNotPermittedError,
     InvalidCursorError,
@@ -198,10 +198,13 @@ class YouTubeProvider(Provider):
         return self.context.tools.ffmpeg or _which("ffmpeg")
 
     def _proxy(self) -> EgressProxy:
-        connector = self.context.egress_connector
-        if connector is None:
-            return EgressProxy(self.egress_policy, resolver=self.context.resolver)
-        return EgressProxy(self.egress_policy, resolver=self.context.resolver, connector=connector)
+        connector = self.context.egress_connector or open_connection
+        return EgressProxy(
+            self.egress_policy,
+            resolver=self.context.resolver,
+            connector=connector,
+            upstream=self.context.egress_gateway,
+        )
 
     async def _extract(self, url: str, *, items: tuple[int, int] | None = None) -> dict[str, Any]:
         async with self._proxy() as proxy:
