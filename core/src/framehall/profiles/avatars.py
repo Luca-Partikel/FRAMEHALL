@@ -4,12 +4,13 @@ An upload is untrusted (threat model FILE-06). It is rendered into a new
 512 x 512 JPEG (``framehall.profiles.picture``) in a short-lived child
 process that Core starts for each upload (``framehall.profiles.render``,
 Security AV-1): without environment variables, with capped memory and CPU
-time and, before it reads the upload, locked down by Landlock
+time and, before it reads the upload, locked down by Landlock and seccomp
 (``framehall.sandbox``), so a bug in an image decoder reaches none of
-Core's secrets, files or connections. Core itself never decodes an upload.
+Core's secrets, files or connections. Core itself never decodes an upload,
+and stores only what is a whole 512 x 512 JPEG by its frame header (AV-7).
 At most two children run at a time per process; a slot is held until its
 child has ended, also when the request is cancelled (AV-4). Where the
-kernel cannot lock the child down, uploads are refused (503).
+machine cannot lock the child down, uploads are refused (503).
 """
 
 from __future__ import annotations
@@ -33,6 +34,7 @@ from framehall.profiles.picture import (
     MAX_AVATAR_UPLOAD_BYTES,
     MAX_PIXELS,
     image_format,
+    jpeg_size,
 )
 
 log = structlog.get_logger(__name__)
@@ -96,8 +98,8 @@ class AvatarProcessingUnavailableError(AppError):
         super().__init__(
             503,
             "avatar_processing_unavailable",
-            "This server cannot read uploaded pictures safely: its Linux kernel has no "
-            "Landlock. Profile pictures cannot be set.",
+            "This server cannot read uploaded pictures safely: that needs a Linux kernel "
+            "with Landlock on amd64 or arm64. Profile pictures cannot be set.",
         )
 
 
@@ -114,7 +116,7 @@ async def render_avatar(data: bytes, decodes: anyio.Semaphore) -> bytes:
         raise AvatarTypeError
     async with decodes:
         returncode, rendered = await _run_child(data)
-    if returncode == render.EXIT_OK and image_format(rendered) == "JPEG":
+    if returncode == render.EXIT_OK and jpeg_size(rendered) == (AVATAR_SIZE, AVATAR_SIZE):
         return rendered
     if returncode == render.EXIT_UNSUPPORTED:
         raise AvatarTypeError

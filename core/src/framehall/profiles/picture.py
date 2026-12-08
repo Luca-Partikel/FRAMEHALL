@@ -61,6 +61,41 @@ def image_format(data: bytes) -> str | None:
     return None
 
 
+# Start-of-frame markers (SOF0-SOF15 without DHT, JPG and DAC).
+_JPEG_FRAMES: Final = frozenset(range(0xC0, 0xD0)) - {0xC4, 0xC8, 0xCC}
+_JPEG_START_OF_SCAN: Final = 0xDA
+
+
+def jpeg_size(data: bytes) -> tuple[int, int] | None:
+    """Width and height from a JPEG's frame header, read without decoding.
+
+    ``None`` unless ``data`` starts like a JPEG, ends with its end marker
+    and has a frame header before the first scan (Security AV-7: Core
+    checks what the child process sends before storing it).
+    """
+    if not (data.startswith(b"\xff\xd8") and data.endswith(b"\xff\xd9")):
+        return None
+    position = 2
+    while position + 4 <= len(data):
+        if data[position] != 0xFF:
+            return None
+        marker = data[position + 1]
+        if marker == 0xFF:  # fill byte
+            position += 1
+            continue
+        length = int.from_bytes(data[position + 2 : position + 4], "big")
+        if marker in _JPEG_FRAMES:
+            if length < 8 or position + 9 > len(data):
+                return None
+            height = int.from_bytes(data[position + 5 : position + 7], "big")
+            width = int.from_bytes(data[position + 7 : position + 9], "big")
+            return width, height
+        if marker == _JPEG_START_OF_SCAN or length < 2:
+            return None
+        position += 2 + length
+    return None
+
+
 def render(data: bytes) -> bytes:
     """The stored picture for an uploaded image.
 
