@@ -78,9 +78,14 @@ docker build -t framehall-core:dev core/
 | Environment | `FRAMEHALL_ENVIRONMENT=production`; everything else as in [core/README.md](../core/README.md#configuration) |
 | Writes | None in the image. Runs with a read-only root filesystem; give it a `tmpfs` on `/tmp` |
 | Architectures | `linux/amd64` and `linux/arm64`, each built and tested on a native CI runner |
+| Media tools | `ffmpeg` and `ffprobe` from Debian (FFmpeg 7.1) with x264, x265, libvpx, SVT-AV1, Opus, LAME, zimg (tone mapping) and libass (subtitle burn-in); `fontconfig` with the DejaVu fonts and a font cache built into the image. Versions follow Debian trixie and its security updates at build time |
 
-The image does not contain FFmpeg yet. The Media Engine adds the runtime
-packages it needs with its integration work packages (WP-M6 to WP-M9).
+The Media Engine runs FFmpeg as the container user. It writes HLS segments
+and transcodes only to its cache directories, never into the image or the
+media libraries, which stay read-only. Drivers for hardware encoding
+(VA-API, Quick Sync, NVENC) are not in the image yet; they follow with the
+worker container that runs the transcode queue
+([ADR-0003](adr/0003-service-topology.md)).
 
 ### Run options
 
@@ -103,6 +108,16 @@ above and a random database password, and checks that the container is
 healthy, `/health/ready` reports every check `ok`, `/health/live` and
 `/api/v1/system/info` answer, Core runs as uid 10001 and its root filesystem is
 read-only. It removes its containers and volumes when it ends.
+
+Before the stack starts, it runs
+[`deploy/tests/media-tools-check.sh`](../deploy/tests/media-tools-check.sh)
+in the image as uid 10001, with a read-only root filesystem, a `tmpfs` on
+`/tmp` and no network. The check runs every tool for real: FFmpeg and FFprobe
+6 or later, the encoders listed above plus AAC, AC-3 and E-AC-3, HDR to SDR
+tone mapping, subtitle burn-in (the frame must change, so a missing font
+fails), a Matroska file read back with FFprobe and the HLS muxer. It also
+fails when fontconfig has no usable cache, because the container user cannot
+write one. The script runs on any host with FFmpeg too.
 
 ```sh
 deploy/tests/core-image-smoke.sh                                # build and test
