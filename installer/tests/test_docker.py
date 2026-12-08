@@ -82,6 +82,21 @@ def test_permission_denied() -> None:
     assert docker.problems == ("no permission to use Docker; run the installer as root",)
 
 
+def test_distribution_docker_package() -> None:
+    # Hand-written: Debian's own docker.io package; only an exact name matches.
+    version_json = '{"Client":{"Version":"26.1.5"},"Server":{"Version":"26.1.5"}}'
+    host = make_host(
+        commands={
+            DOCKER_VERSION_ARGV: (0, version_json, ""),
+            DOCKER_INFO_ARGV: (0, '{"ServerVersion":"26.1.5"}', ""),
+        }
+    )
+    distribution = (Package(name="docker.io", version="26.1.5+dfsg1-9+b1", installed=True),)
+    assert detect_docker(host, distribution).source == "distribution"
+    lookalike = (Package(name="docker.io-doc", version="26.1.5+dfsg1-9+b1", installed=True),)
+    assert detect_docker(host, lookalike).source == "unknown"
+
+
 def test_old_engine_legacy_compose_and_podman() -> None:
     # Hand-written: an old distribution Engine with Compose v1 and a podman shim.
     version_json = '{"Client":{"Version":"20.10.24"},"Server":{"Version":"20.10.24"}}'
