@@ -347,8 +347,9 @@ def _audit(
 
 async def delete_user(
     db: AsyncSession, actor: Principal, user_id: uuid.UUID, *, origin: RequestOrigin
-) -> None:
-    """Delete an account with its profiles and sessions."""
+) -> list[str]:
+    """Delete an account with its profiles and sessions; returns the files of
+    its profile pictures for the caller to remove."""
     user = await get_user(db, user_id, for_update=True)
     ensure_can_manage(actor, user)
     if user.id == actor.user_id:
@@ -371,8 +372,18 @@ async def delete_user(
         Event(SESSION_REVOKED, {"reason": "account_deleted"}, Audience.for_users(user.id)),
     )
     _announce_user_change(db, user.id, "deleted")
+    avatars = [
+        name
+        for name in await db.scalars(
+            select(Profile.avatar_file).where(
+                Profile.user_id == user.id, Profile.avatar_file.is_not(None)
+            )
+        )
+        if name is not None
+    ]
     await db.delete(user)
     await db.commit()
+    return avatars
 
 
 # Temporary passwords from the recovery command: 24 URL-safe characters.

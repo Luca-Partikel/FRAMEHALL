@@ -140,6 +140,11 @@ MATRIX = (
         body={"pin": "2468"},
     ),
     Case("DELETE", "/api/v1/profiles/{profile_id}/pin", PROFILE_MANAGERS_NO_CONTENT),
+    # No image in the body: managers pass the checks and get 415 for the missing picture.
+    Case("PUT", "/api/v1/profiles/{profile_id}/avatar", (401, 403, 415, 415, 415)),
+    Case("DELETE", "/api/v1/profiles/{profile_id}/avatar", PROFILE_MANAGERS_NO_CONTENT),
+    # The profiles have no picture yet.
+    Case("GET", "/api/v1/profiles/{profile_id}/avatar", SIGNED_IN_NOT_FOUND),
     Case("POST", "/api/v1/profiles/{profile_id}/select", SIGNED_IN, body={}),
     Case("GET", "/api/v1/users/{user_id}/profiles", ADMINS_ONLY_READ),
     Case("POST", "/api/v1/events/ticket", SIGNED_IN),

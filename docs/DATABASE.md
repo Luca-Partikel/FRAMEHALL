@@ -103,7 +103,8 @@ scan), `b19017ef7648` (the downloader's database role, see
 providers, downloads and import roots), `138ee0200c0d` (WP-B11:
 metadata, artwork, people and ratings), `3b7e41a3071a` (row-level
 security and column grants for the downloader's role) and `36e6d6cb4379`
-(the downloader's role may queue only normal scans). All ids are UUIDv7, all
+(the downloader's role may queue only normal scans) and `05d02150bbae`
+(profile pictures). All ids are UUIDv7, all
 timestamps `timestamptz`.
 
 ### `server_instance`
@@ -151,6 +152,8 @@ under a transaction-level advisory lock (WP-B3).
 | `language` | varchar(35), null | BCP 47 tag such as `de` or `en-US` |
 | `pin_hash` | text, null | Argon2id hash of HMAC-SHA256(pepper, PIN); `NULL` means no PIN. The pepper is the file `pin-pepper` in the configuration directory, not in the database (PIN-2) |
 | `pin_locked_at` | timestamptz, null | Set after 10 wrong PINs within 24 hours; cleared when the account password is entered or a new PIN is set (RL-4) |
+| `avatar_file` | varchar(64), null | The profile picture in `<data>/metadata/avatars/<first two characters>/`: a random hex name with `.jpg` (`ck_profiles_avatar_file_format`), unique |
+| `avatar_version` | integer | Default 0; raised with every new or removed picture, part of its URL (`?v=`) |
 | `created_at`, `updated_at` | timestamptz | |
 
 ### `auth_sessions`
