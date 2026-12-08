@@ -39,6 +39,7 @@ SCAN = JobType(
     max_attempts=3,
     timeout=timedelta(hours=12),
     retry_delay=timedelta(minutes=1),
+    cancellable=True,
 )
 
 
@@ -117,6 +118,7 @@ METADATA = JobType(
     timeout=timedelta(hours=12),
     retry_delay=timedelta(minutes=10),
     max_retry_delay=timedelta(hours=2),
+    cancellable=True,
 )
 
 

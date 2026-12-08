@@ -196,6 +196,7 @@ every request, so a role change applies to running sessions at once.
 | `libraries.manage`: create, change, scan and delete libraries; edit item metadata; see server paths | yes | yes | no | no |
 | `settings.manage`: read and change the server settings, read diagnostics | yes | yes | no | no |
 | `audit.read`: read the audit log | yes | no | no | no |
+| `jobs.manage`: see background jobs, cancel the ones whose type allows it | yes | yes | no | no |
 
 Only a SUPERADMIN creates, changes or assigns SUPERADMIN and ADMIN accounts.
 No permission applies while the session's active profile is a child
@@ -1137,6 +1138,41 @@ says `error` and nothing else (the server log has the reason).
 | `jobs` | Per queue with unfinished or recently failed jobs: `queued` (including retries due later), `running`, `paused`, `failed_last_day` |
 | `storage` | `folder`, `free_bytes`, `total_bytes` for each data folder that Core can see (other services' folders are not mounted in Core) |
 
+### Background jobs (WP-B5)
+
+What the workers do: library scans, metadata matching, keyframes, transcodes,
+Source Manager tasks and periodic upkeep. ADMIN and SUPERADMIN.
+
+| Endpoint | Notes |
+| --- | --- |
+| `GET /api/v1/jobs` | Newest first, paginated (`cursor`, `limit`). Filters: `state` (repeat it for several: `?state=failed&state=paused`), `queue`, `type` |
+| `GET /api/v1/jobs/{job_id}` | One job with `events`: its state changes, oldest first, the newest 50. `404 job_not_found` |
+| `POST /api/v1/jobs/{job_id}/cancel` | A waiting or paused job is `cancelled` at once; a running one stays `running` with `cancel_requested: true` until its worker stops it at its next heartbeat (seconds). Answers like `GET /jobs/{job_id}`. `409 job_not_cancellable` for types that are not cancelled here (`cancellable: false`), `409 job_state_conflict` for a finished job. Audited as `job.cancelled` (`details`: `type`, `queue`, the `state` it had); asking again while the worker stops it changes nothing |
+
+A job: `{id, type, queue, state, priority, attempts, max_attempts,
+references, progress, error, cancellable, periodic, cancel_requested,
+pause_requested, worker, created_by_user_id, created_at, updated_at,
+run_after, started_at, finished_at}`.
+
+- `state`: `queued`, `running`, `paused`, `retry_scheduled`, `succeeded`,
+  `failed` or `cancelled`.
+- `references`: the ids, flags and whole numbers of the job's payload, for
+  example `{"library_id": "...", "full": false}` for a scan. Payload text
+  (a Source Manager URL or search), results and progress messages are not
+  shown.
+- `progress`: `{current, total}` (`total` may be `null`), or `null`.
+- `error`: `{code, message}` of the last failure, kept through retries; only
+  declared errors keep their message, any other is `internal_error`.
+- `cancellable`: library scans (`library.scan`) and metadata matching
+  (`library.metadata`). Playback transcodes, keyframes and subtitles, and the
+  Source Manager's jobs are controlled by their own features (stopping
+  playback, `/api/v1/sources/downloads/{id}/cancel`); periodic upkeep starts
+  again by itself. A cancelled scan shows the library's scan as `idle`.
+- `worker`: the worker running it, else `null`.
+
+Jobs that finished are deleted after the retention time
+(`FRAMEHALL_JOB_RETENTION_DAYS`).
+
 ### Account recovery
 
 When nobody who could reset a password can sign in, the host command
@@ -1198,7 +1234,6 @@ Work package ids refer to [TASKS.md](TASKS.md).
 
 | Area | Work package |
 | --- | --- |
-| Jobs (status, cancellation): the job framework is in place; the endpoints follow | B5 |
 | Metadata providers and matching, artwork, collections | B11–B14 |
 | Stream URLs: Direct Play files, HLS playlists, segments and subtitles | M7–M9 |
 | Automation rules (providers, lookups, downloads and subscriptions: [sources/API.md](sources/API.md)) | S7 |

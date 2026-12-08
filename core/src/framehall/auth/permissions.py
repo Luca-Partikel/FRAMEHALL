@@ -34,6 +34,8 @@ class Permission(enum.StrEnum):
     SETTINGS_MANAGE = "settings.manage"
     # Read the audit log (SUPERADMIN only: it holds every account's sign-ins).
     AUDIT_READ = "audit.read"
+    # See background jobs and cancel the ones whose type allows it.
+    JOBS_MANAGE = "jobs.manage"
     # Create, rename and delete the profiles of one's own account, set their PINs.
     PROFILES_MANAGE = "profiles.manage"
     # Set content restrictions (``is_child``, ``max_age_rating``) and manage the
@@ -55,6 +57,7 @@ ROLE_PERMISSIONS: dict[UserRole, frozenset[Permission]] = {
             Permission.USERS_MANAGE,
             Permission.SESSIONS_MANAGE,
             Permission.SETTINGS_MANAGE,
+            Permission.JOBS_MANAGE,
             Permission.PROFILES_MANAGE,
             Permission.PROFILES_RESTRICT,
             Permission.LIBRARIES_MANAGE,
@@ -124,6 +127,7 @@ UsersManager = Annotated[Principal, Depends(require(Permission.USERS_MANAGE))]
 SessionsManager = Annotated[Principal, Depends(require(Permission.SESSIONS_MANAGE))]
 SettingsManager = Annotated[Principal, Depends(require(Permission.SETTINGS_MANAGE))]
 AuditReader = Annotated[Principal, Depends(require(Permission.AUDIT_READ))]
+JobsManager = Annotated[Principal, Depends(require(Permission.JOBS_MANAGE))]
 ProfilesManager = Annotated[Principal, Depends(require(Permission.PROFILES_MANAGE))]
 ProfilesRestrictor = Annotated[Principal, Depends(require(Permission.PROFILES_RESTRICT))]
 LibrariesManager = Annotated[Principal, Depends(require(Permission.LIBRARIES_MANAGE))]

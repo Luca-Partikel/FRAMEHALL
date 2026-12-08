@@ -146,6 +146,10 @@ class JobType[P: BaseModel]:
     continue from where it stopped (a download that resumes, for example).
     ``every`` makes the type periodic (see the module documentation); pausing
     its waiting job pauses the cycle until it is resumed.
+    ``cancellable`` job types may be cancelled by administrators through
+    ``/api/v1/jobs``. Leave it off for jobs whose module keeps its own state
+    for them and cancels them through its own API (playback, the Source
+    Manager), and for periodic upkeep.
     """
 
     def __init__(
@@ -160,6 +164,7 @@ class JobType[P: BaseModel]:
         retry_delay: timedelta = timedelta(seconds=10),
         max_retry_delay: timedelta = timedelta(hours=1),
         pausable: bool = False,
+        cancellable: bool = False,
         every: timedelta | None = None,
         registry: JobTypeRegistry = JOB_TYPES,
     ) -> None:
@@ -193,6 +198,7 @@ class JobType[P: BaseModel]:
         self.retry_delay = retry_delay
         self.max_retry_delay = max_retry_delay
         self.pausable = pausable
+        self.cancellable = cancellable
         self.every = every
         self._handler: Handler[P] | None = None
         registry.add(self)

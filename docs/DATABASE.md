@@ -281,6 +281,9 @@ Indexes: `ix_jobs_claim` (`queue`, `priority DESC`, `run_after`, `id`) on
 waiting jobs; `ix_jobs_lease_expires_at` on running jobs;
 `ix_jobs_finished_at` for purging.
 
+Administrators read jobs and their events through `/api/v1/jobs`, which
+shows neither `payload` text, `result` nor the progress message.
+
 ### `job_events`
 
 | Column | Type | Notes |

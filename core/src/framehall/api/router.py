@@ -8,6 +8,7 @@ from fastapi import APIRouter
 
 from framehall.auth.router import router as auth_router
 from framehall.events.router import router as events_router
+from framehall.jobs.router import router as jobs_router
 from framehall.library.items_router import router as items_router
 from framehall.library.metadata_router import router as metadata_router
 from framehall.library.router import router as library_router
@@ -26,6 +27,7 @@ api_router = APIRouter(prefix="/api/v1")
 api_router.include_router(system_router)
 api_router.include_router(settings_router)
 api_router.include_router(audit_router)
+api_router.include_router(jobs_router)
 api_router.include_router(auth_router)
 api_router.include_router(users_router)
 api_router.include_router(profiles_router)
