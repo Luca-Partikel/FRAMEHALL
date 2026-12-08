@@ -97,7 +97,7 @@ def _open_regular(path: Path, flags: int, *, truncate: bool = False) -> int:
         msg = "pass truncate=True instead of O_TRUNC"
         raise ValueError(msg)
     try:
-        fd = os.open(path, flags | os.O_NOFOLLOW | os.O_NONBLOCK, 0o640)
+        fd = os.open(path, flags | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600)
     except OSError as error:
         if isinstance(error, FileNotFoundError):
             raise

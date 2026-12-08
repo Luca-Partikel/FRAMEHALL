@@ -155,7 +155,7 @@ class IndexBuilder:
         self._db.executescript(_INDEXES)
         self._db.commit()
         self._db.close()
-        os.chmod(self._path, 0o640)
+        os.chmod(self._path, 0o600)
         os.replace(self._path, self._directory / INDEX_FILE)
         return info
 

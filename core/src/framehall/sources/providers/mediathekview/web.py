@@ -16,6 +16,7 @@ from typing import Any, Final
 from urllib.parse import quote
 
 from framehall.sources.http import FetchError, FetchFailure, SafeHttpClient
+from framehall.sources.jsonlimits import nesting_exceeds
 from framehall.sources.models import SearchOrder, SearchQuery
 from framehall.sources.numbers import parse_decimal
 from framehall.sources.providers.mediathekview.filmlist import (
@@ -127,6 +128,8 @@ async def search(
             data += chunk
     try:
         document = json.loads(data)
+        if nesting_exceeds(document):
+            raise FetchError(FetchFailure.PROTOCOL)
         result = document["result"]
         raw_results = result["results"]
         info = result.get("queryInfo") or {}

@@ -494,6 +494,24 @@ async def test_web_backend_searches_and_remembers_items(
         # Security review M-1: nesting and number limits of the JSON decoder.
         (httpx.Response(200, content=b"[" * 50_000 + b"]" * 50_000), FetchFailure.PROTOCOL),
         (httpx.Response(200, content=b'{"result": ' + b"9" * 5_000 + b"}"), FetchFailure.PROTOCOL),
+        # Deep nesting in an otherwise valid answer: refused on every Python version.
+        (
+            httpx.Response(
+                200,
+                content=b'{"result": {"results": [], "queryInfo": '
+                + b"[" * 50_000
+                + b"]" * 50_000
+                + b"}}",
+            ),
+            FetchFailure.PROTOCOL,
+        ),
+        (
+            httpx.Response(
+                200,
+                content=b'{"result": {"results": [], "queryInfo": ' + b"[" * 40 + b"]" * 40 + b"}}",
+            ),
+            FetchFailure.PROTOCOL,
+        ),
     ],
 )
 async def test_web_backend_errors(

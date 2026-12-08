@@ -50,7 +50,7 @@ def test_build_and_read_info(tmp_path: Path) -> None:
     assert info.entries == len(SAMPLE)
     assert index.read_info(tmp_path) == info
     assert files(tmp_path) == [index.INDEX_FILE]
-    assert (tmp_path / index.INDEX_FILE).stat().st_mode & 0o777 == 0o640
+    assert (tmp_path / index.INDEX_FILE).stat().st_mode & 0o777 == 0o600
 
 
 def test_duplicate_entries_are_stored_once(tmp_path: Path) -> None:
