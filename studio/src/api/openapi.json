@@ -11304,7 +11304,7 @@
             },
             "type": "object",
             "title": "References",
-            "description": "The payload's ids, flags and whole numbers, such as `library_id`; no text."
+            "description": "The payload's ids (`*_id`), flags and whole numbers, such as `library_id`; no text. Empty for playback jobs."
           },
           "progress": {
             "anyOf": [
@@ -11368,7 +11368,8 @@
                 "type": "null"
               }
             ],
-            "title": "Created By User Id"
+            "title": "Created By User Id",
+            "description": "Who asked for it; `null` for playback jobs."
           },
           "created_at": {
             "type": "string",
@@ -11450,11 +11451,20 @@
         "properties": {
           "code": {
             "type": "string",
-            "title": "Code"
+            "title": "Code",
+            "description": "`unknown` when the stored code is not one."
           },
           "message": {
-            "type": "string",
-            "title": "Message"
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Message",
+            "description": "Only for jobs that only Core writes; `null` for the Source Manager's jobs and library scans."
           }
         },
         "type": "object",
@@ -11569,7 +11579,7 @@
             },
             "type": "object",
             "title": "References",
-            "description": "The payload's ids, flags and whole numbers, such as `library_id`; no text."
+            "description": "The payload's ids (`*_id`), flags and whole numbers, such as `library_id`; no text. Empty for playback jobs."
           },
           "progress": {
             "anyOf": [
@@ -11633,7 +11643,8 @@
                 "type": "null"
               }
             ],
-            "title": "Created By User Id"
+            "title": "Created By User Id",
+            "description": "Who asked for it; `null` for playback jobs."
           },
           "created_at": {
             "type": "string",
