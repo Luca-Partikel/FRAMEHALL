@@ -17,6 +17,9 @@ which programs it starts (security reviews Y-2 and LR-4).
   unset means the server's ``PATH``.
 - Queue limits, the attempt time limit and the free-space reserve
   (``downloads.scheduler.QueueLimits``, ``downloads.storage.StoragePolicy``).
+- ``egress_gateway``: ``host:port`` of the egress gateway
+  (``framehall.sources.gateway``). Set in the ``downloader`` container, which
+  then reaches the internet only through it; unset connects directly.
 """
 
 from __future__ import annotations
@@ -33,6 +36,7 @@ from framehall.config import Settings
 from framehall.sources.downloads.retry import RetryPolicy
 from framehall.sources.downloads.scheduler import QueueLimits
 from framehall.sources.downloads.storage import GIB, StoragePolicy
+from framehall.sources.egress import GatewayAddress
 from framehall.sources.provider import ToolPaths
 
 MAX_IMPORT_ROOTS: Final = 16
@@ -65,6 +69,16 @@ class SourcesSettings(BaseSettings):
     max_attempts: int = Field(default=5, ge=1, le=100)
     min_free_gib: int = Field(default=2, ge=0, le=100_000)
     min_free_percent: int = Field(default=2, ge=0, le=50)
+    egress_gateway: Annotated[GatewayAddress | None, NoDecode] = None
+    """``host:port`` of the egress gateway; set in the ``downloader``
+    container, which has no other way out (security review DL-2)."""
+
+    @field_validator("egress_gateway", mode="before")
+    @classmethod
+    def _parse_egress_gateway(cls, value: Any) -> Any:
+        if isinstance(value, str):
+            return GatewayAddress.parse(value) if value.strip() else None
+        return value
 
     @field_validator("import_roots", mode="before")
     @classmethod

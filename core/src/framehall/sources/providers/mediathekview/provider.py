@@ -247,7 +247,11 @@ class MediathekViewProvider(Provider):
     # Helpers
 
     def _client(self) -> SafeHttpClient:
-        return SafeHttpClient(resolver=self.context.resolver, transport=self.context.http_transport)
+        return SafeHttpClient(
+            resolver=self.context.resolver,
+            transport=self.context.http_transport,
+            gateway=self.context.egress_gateway,
+        )
 
     def _directory(self) -> Path:
         if self.context.state_directory is None:

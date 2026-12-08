@@ -47,6 +47,28 @@ def parse_route(text: str) -> frozenset[IPNetwork]:
     return frozenset(networks)
 
 
+def parse_gateways(text: str) -> frozenset[IPAddress]:
+    """IPv4 next hops (the default gateway and other routers) from ``/proc/net/route``."""
+    gateways: set[IPAddress] = set()
+    for line in text.splitlines()[1:]:
+        fields = line.split()
+        if len(fields) < 8:
+            continue
+        try:
+            if int(fields[2], 16) == 0:
+                continue
+            gateways.add(_hex_le_ipv4(fields[2]))
+        except ValueError:
+            continue
+    return frozenset(gateways)
+
+
+def detect_gateways(proc_net: Path = PROC_NET) -> frozenset[IPAddress]:
+    """The routers this machine or container sends traffic through (IPv4)."""
+    route = _read(proc_net / "route")
+    return parse_gateways(route) if route is not None else frozenset()
+
+
 def parse_fib_trie(text: str) -> frozenset[IPAddress]:
     """The server's own IPv4 addresses from ``/proc/net/fib_trie``."""
     addresses: set[IPAddress] = set()

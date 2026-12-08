@@ -29,7 +29,7 @@ from framehall.sources.capabilities import (
     RightsBasis,
     decide_download,
 )
-from framehall.sources.egress import Connector
+from framehall.sources.egress import Connector, GatewayAddress
 from framehall.sources.errors import (
     ConfigFieldError,
     NoProviderForUrlError,
@@ -151,7 +151,11 @@ class ProviderTestResult:
 
 @dataclass(frozen=True, slots=True)
 class AcceptedUrl:
-    """A URL a provider accepted, with the addresses to connect to."""
+    """A URL a provider accepted, with the addresses to connect to.
+
+    Through the egress gateway ``addresses`` is empty: the gateway resolves
+    and checks the name when it connects.
+    """
 
     provider: Provider
     url: ValidatedUrl
@@ -205,13 +209,16 @@ class ProviderRegistry:
         protected_paths: Iterable[Path] = (),
         egress_connector: Connector | None = None,
         tools: ToolPaths | None = None,
+        egress_gateway: GatewayAddress | None = None,
     ) -> None:
         """``network_rules`` defaults to the detected own addresses and attached
         networks with an empty administrator allowlist. ``state_directory``
         holds provider caches (for example ``<data_dir>/sources``);
         ``protected_paths`` are the configuration, data and database
         directories, which no local source root may expose. ``tools`` are the
-        programs providers may start, from server configuration."""
+        programs providers may start, from server configuration.
+        ``egress_gateway`` routes every provider connection through the egress
+        gateway (the ``downloader`` container)."""
         if network_rules is None:
             network_rules = detect_network_rules()
         self._store: ProviderStateStore = store or InMemoryProviderStateStore()
@@ -226,6 +233,7 @@ class ProviderRegistry:
             protected_paths=frozenset(protected_paths),
             egress_connector=egress_connector,
             tools=tools or ToolPaths(),
+            egress_gateway=egress_gateway,
         )
         self._self_test_timeout = self_test_timeout
         self._entries: dict[str, _Entry] = {}
@@ -426,8 +434,14 @@ class ProviderRegistry:
         raise NoProviderForUrlError
 
     async def accept_url(self, raw_url: str) -> AcceptedUrl:
-        """:meth:`find_for_url` plus the DNS check of the destination."""
+        """:meth:`find_for_url` plus the DNS check of the destination.
+
+        Through the egress gateway the name is not resolved here (the
+        ``downloader`` container cannot): the gateway checks it.
+        """
         provider, url = self.find_for_url(raw_url)
+        if self._context.egress_gateway is not None:
+            return AcceptedUrl(provider=provider, url=url, addresses=())
         addresses = await check_destination(url, provider.url_policy, resolver=self._resolver)
         return AcceptedUrl(provider=provider, url=url, addresses=addresses)
 

@@ -107,6 +107,7 @@ async def build_registry(
         state_directory=config.state_directory(settings),
         protected_paths=settings.protected_dirs,
         tools=config.tools,
+        egress_gateway=config.egress_gateway,
     )
     for provider_class in BUILTIN_PROVIDERS:
         registry.register(provider_class)
