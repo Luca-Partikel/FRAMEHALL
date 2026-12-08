@@ -209,7 +209,7 @@ class EventPublisher:
             await asyncio.wait(pending)
 
 
-def publish_after_commit(db: AsyncSession, event: Event) -> None:
+def publish_after_commit(db: AsyncSession | Session, event: Event) -> None:
     """Send ``event`` once ``db`` commits; a rollback discards it.
 
     Sessions of API requests carry the process's publisher. Elsewhere (CLI,

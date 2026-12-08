@@ -43,7 +43,9 @@ from framehall.jobs.health import Health, write_health
 from framehall.jobs.models import WAITING_STATES, Job, JobInterruption, JobState
 from framehall.jobs.service import (
     WAKE_CHANNEL,
+    announce,
     database_now,
+    job_summary,
     purge_finished_jobs,
     purge_periodic_jobs,
     schedule_periodic,
@@ -440,18 +442,32 @@ class Worker:
             return
         running.progress_dirty = False
         running.progress_written_at = time.monotonic()
+        progress = running.progress.as_json()
         try:
             async with self._sessionmaker() as db:
-                await db.execute(
+                updated = await db.execute(
                     update(Job)
                     .where(
                         Job.id == running.job_id,
                         Job.lease_owner == self.name,
                         Job.state == JobState.RUNNING,
                     )
-                    .values(progress=running.progress.as_json())
+                    .values(progress=progress)
+                    .returning(Job.interruption)
                     .execution_options(synchronize_session=False)
                 )
+                for (interruption,) in updated.all():
+                    announce(
+                        db,
+                        job_summary(
+                            running.job_id,
+                            running.job_type.name,
+                            running.queue,
+                            JobState.RUNNING,
+                            progress,
+                            interruption,
+                        ),
+                    )
                 await db.commit()
         except _DATABASE_ERRORS as exc:
             running.progress_dirty = True

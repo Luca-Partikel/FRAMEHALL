@@ -241,7 +241,11 @@ async def test_a_movie_library_scan(
         assert library.scan_state == ScanState.IDLE
         assert library.scan_finished_at is not None
         assert library.scan_error is None
-    types = [(event.type, event.data.get("change")) for event in publisher.events]
+    types = [
+        (event.type, event.data.get("change"))
+        for event in publisher.events
+        if event.type != "jobs.changed"
+    ]
     assert ("library.updated", "scan_started") in types
     assert types[-1] == ("library.updated", "scan_finished")
     added = [event for event in publisher.events if event.type == "items.changed"]

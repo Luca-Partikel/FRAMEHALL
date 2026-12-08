@@ -4,6 +4,11 @@ These functions change the database through the caller's session and never
 commit, so a job is created or changed in the same transaction as the work
 that asks for it. After committing, call ``wake_workers`` to let idle workers
 start at once; without it they find the job at their next poll.
+
+Every new job, state change and cancel or pause request is announced to
+administrators (``jobs.changed``) when the session commits, at most
+``ANNOUNCE_BATCH`` jobs per event and each job once, as it was last. Sessions
+without an event publisher (the downloader may not publish) announce nothing.
 """
 
 from __future__ import annotations
@@ -18,11 +23,15 @@ from pydantic import BaseModel
 from redis.asyncio import Redis
 from redis.exceptions import RedisError
 from sqlalchemy import delete, func, select, text, tuple_
+from sqlalchemy import event as sa_event
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import Session
 
 from framehall.api.errors import AppError
 from framehall.db.ids import uuid7
+from framehall.events.bus import Audience, Event, publish_after_commit
+from framehall.events.types import JOBS_CHANGED
 from framehall.jobs.models import (
     ACTIVE_KEY_WHERE,
     ACTIVE_STATES,
@@ -45,6 +54,13 @@ _INSERT_ATTEMPTS = 3
 PERIODIC_KEY = "periodic"
 # Succeeded periodic jobs are kept this long, or two cycles when that is longer.
 PERIODIC_RETENTION = timedelta(days=1)
+_PENDING_ANNOUNCE = "framehall.jobs.pending_announce"
+# Jobs per ``jobs.changed`` event; a scan that queues thousands of jobs in one
+# transaction sends one event per batch.
+ANNOUNCE_BATCH = 100
+# ``framehall.auth.permissions.Permission.JOBS_MANAGE``; the job framework does
+# not import the authorisation modules.
+JOBS_PERMISSION = "jobs.manage"
 
 # Allowed transitions; ``None`` is a new job.
 TRANSITIONS: dict[JobState | None, frozenset[JobState]] = {
@@ -73,6 +89,61 @@ class JobNotFoundError(AppError):
 class JobStateConflictError(AppError):
     def __init__(self, detail: str) -> None:
         super().__init__(409, "job_state_conflict", detail)
+
+
+def job_summary(
+    job_id: uuid.UUID,
+    job_type: str,
+    queue: str,
+    state: JobState,
+    progress: dict[str, Any] | None,
+    interruption: JobInterruption | None,
+) -> dict[str, Any]:
+    """What ``jobs.changed`` says about a job: codes and numbers, never payload text."""
+    return {
+        "id": str(job_id),
+        "type": job_type,
+        "queue": queue,
+        "state": state.value,
+        "progress": (
+            {"current": progress.get("current", 0), "total": progress.get("total")}
+            if progress
+            else None
+        ),
+        "cancel_requested": interruption == JobInterruption.CANCEL,
+        "pause_requested": interruption == JobInterruption.PAUSE,
+    }
+
+
+def announce(db: AsyncSession | Session, summary: dict[str, Any]) -> None:
+    """Announce a job (``job_summary``) to administrators when ``db`` commits."""
+    db.info.setdefault(_PENDING_ANNOUNCE, {})[summary["id"]] = summary
+
+
+def announce_job(db: AsyncSession | Session, job: Job) -> None:
+    announce(
+        db, job_summary(job.id, job.type, job.queue, job.state, job.progress, job.interruption)
+    )
+
+
+@sa_event.listens_for(Session, "before_commit")
+def _queue_announcements(session: Session) -> None:
+    pending: dict[str, dict[str, Any]] = session.info.pop(_PENDING_ANNOUNCE, {})
+    jobs = list(pending.values())
+    for start in range(0, len(jobs), ANNOUNCE_BATCH):
+        publish_after_commit(
+            session,
+            Event(
+                JOBS_CHANGED,
+                {"jobs": jobs[start : start + ANNOUNCE_BATCH]},
+                Audience.with_permission(JOBS_PERMISSION),
+            ),
+        )
+
+
+@sa_event.listens_for(Session, "after_rollback")
+def _discard_announcements(session: Session) -> None:
+    session.info.pop(_PENDING_ANNOUNCE, None)
 
 
 async def database_now(db: AsyncSession) -> datetime:
@@ -115,6 +186,7 @@ def transition(
         job.interruption = None
     if to_state.is_final:
         job.finished_at = now
+    announce_job(db, job)
 
 
 async def enqueue[P: BaseModel](
@@ -169,6 +241,7 @@ async def enqueue[P: BaseModel](
             )
             await db.flush()
             db.info.setdefault(_PENDING_WAKE, set()).add(job.queue)
+            announce_job(db, job)
             return job
         existing = await db.scalar(
             select(Job).where(
@@ -287,6 +360,7 @@ async def cancel_job(db: AsyncSession, job_id: uuid.UUID) -> Job:
         raise JobStateConflictError(f"The job has already {job.state.value}.")
     if job.state == JobState.RUNNING:
         job.interruption = JobInterruption.CANCEL
+        announce_job(db, job)
     else:
         transition(db, job, JobState.CANCELLED, now=await database_now(db))
     await db.flush()
@@ -305,6 +379,7 @@ async def pause_job(
         if job_type is None or not job_type.pausable:
             raise JobStateConflictError("This job cannot be paused while it runs.")
         job.interruption = JobInterruption.PAUSE
+        announce_job(db, job)
     elif job.state != JobState.PAUSED:
         raise JobStateConflictError(f"The job has already {job.state.value}.")
     await db.flush()
@@ -321,6 +396,7 @@ async def resume_job(db: AsyncSession, job_id: uuid.UUID) -> Job:
         db.info.setdefault(_PENDING_WAKE, set()).add(job.queue)
     elif job.state == JobState.RUNNING and job.interruption == JobInterruption.PAUSE:
         job.interruption = None
+        announce_job(db, job)
     else:
         raise JobStateConflictError("The job is not paused.")
     await db.flush()

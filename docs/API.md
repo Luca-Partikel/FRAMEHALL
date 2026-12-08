@@ -306,6 +306,7 @@ stolen access token keeps an open socket (but no API access) until then.
 | `progress.updated` | The account's sockets where that profile is active, if it may still see the item | `profile_id`, `item_id`, `position_seconds`, `completed`. For a show, season, artist or album marked (un)watched, `item_id` is that item |
 | `watchlist.updated` | The account's sockets where that profile is active, if it may still see the item | `profile_id`, `item_id`, `on_watchlist` |
 | `download.updated` | The account's sockets where that profile is active, if it may still see the item | `download_id`, `state` (`preparing`, `ready`, `failed`, `expired`), `progress` (0 to 1 while `preparing`, else `null`). Sent when a download is created |
+| `jobs.changed` | Sockets whose role has `jobs.manage` | `jobs`: at most 100 of `{id, type, queue, state, progress, cancel_requested, pause_requested}`, each as it was when the change was committed (`progress` is `{current, total}` or `null`). Sent for new jobs, every state change, cancel and pause requests, and progress (at most once a second per running job). Jobs that the downloader runs are announced only when Core changes them (the downloader may not publish events) |
 | `settings.updated` | Every signed-in socket | `version`, `settings`: names of the settings whose value changed. Clients that show one of them reload `GET /system/info` (the server name) or retry what the setting allows |
 | `playback.session.ended` | The sockets of the sign-in session that started it | `session_id`, `reason`: `profile_changed` (another profile was selected, or the profile's limit became stricter), `replaced`, `stopped` (from another device), `expired` or `idle`. Not sent when the player stopped it itself or the sign-in ended |
 
@@ -1091,7 +1092,7 @@ default, which for `server_name` is `FRAMEHALL_SERVER_NAME`.
 | Setting | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `server_name` | string, 1 to 100 characters | `FRAMEHALL_SERVER_NAME` | Shown by every client and in `GET /system/info`. No control or invisible characters; spaces are collapsed |
-| `download_roles` | list of roles | every role | Roles whose accounts may download items for offline use (`403 downloads_not_allowed` otherwise). Sorted from SUPERADMIN to CHILD, without repeats |
+| `download_roles` | list of roles | every role | Roles whose accounts may download items for offline use (`403 downloads_not_allowed` otherwise). Sorted from SUPERADMIN to CHILD, without repeats. A convenience, not a protection: whoever may play an item can still stream it, and Direct Play sends the original file |
 
 | Endpoint | Notes |
 | --- | --- |
@@ -1172,6 +1173,11 @@ run_after, started_at, finished_at}`.
 
 Jobs that finished are deleted after the retention time
 (`FRAMEHALL_JOB_RETENTION_DAYS`).
+
+`jobs.changed` events carry the same `id`, `type`, `queue`, `state`,
+`progress`, `cancel_requested` and `pause_requested`, so a jobs view updates
+a row without loading it again; it loads new jobs and their other fields with
+`GET /jobs/{job_id}`, and the list again after reconnecting.
 
 ### Account recovery
 
