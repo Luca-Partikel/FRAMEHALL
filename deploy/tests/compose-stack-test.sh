@@ -202,7 +202,7 @@ check_worker() {
 log "checking the worker, the transcoder and the downloader"
 check_worker worker '"default": 2, "media": 1'
 compose exec -T worker ffprobe -hide_banner -version | sed -n 1p
-check_worker transcoder '"transcode": 2'
+check_worker transcoder '"transcode": 16'
 compose exec -T transcoder ffmpeg -hide_banner -version | sed -n 1p
 check_worker downloader '"sources": 4' egress
 compose exec -T downloader yt-dlp --version
