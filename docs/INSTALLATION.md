@@ -80,7 +80,8 @@ the complete plan and asks once more before it changes anything. Then it:
    FRAMEHALL writes: finished downloads land there (owner uid 10001, mode
    0750). A media directory elsewhere must already exist; on a read-only
    share, or one that cannot give the folder to uid 10001, create
-   `Downloads/` on the share for that uid first. An existing `Downloads/`
+   `Downloads/` on the share for that uid first. Group or others may not
+   write to it: mount an SMB share with `uid=10001,dir_mode=0750`. An existing `Downloads/`
    that belongs to someone else stops the installation: rename it if it
    holds your own files,
 3. writes the Compose project to `<data>/config/compose` (the files from

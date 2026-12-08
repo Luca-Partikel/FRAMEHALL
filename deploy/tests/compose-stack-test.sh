@@ -23,7 +23,8 @@
 #   4. init-data-root.sh run again changes nothing and refuses a lone half of
 #      a secret pair; with a media directory elsewhere it creates only the
 #      import root there, and it refuses a missing, read-only or linked media
-#      directory and an import root that belongs to someone else or is a link.
+#      directory, an import root that belongs to someone else or is a link,
+#      and an import root or downloads folder that others may write to.
 #
 # Usage: deploy/tests/compose-stack-test.sh
 # Needs: docker with the compose plugin, curl, openssl, python3, root or sudo (the
@@ -555,6 +556,24 @@ if refusal=$($sudo "$repo/deploy/scripts/init-data-root.sh" "$elsewhere/data" "$
     fail "init-data-root.sh accepted a media directory that is a link"
 fi
 printf '%s\n' "$refusal" | tail -n 1
+# Folders that group or others may write to without the sticky bit: the
+# downloader refuses them (Security DJ-7), so the script does too.
+$sudo mkdir -p "$elsewhere/shared/Downloads"
+$sudo chown 10001:10001 "$elsewhere/shared/Downloads"
+$sudo chmod 0777 "$elsewhere/shared/Downloads"
+if refusal=$($sudo "$repo/deploy/scripts/init-data-root.sh" "$elsewhere/data" "$elsewhere/shared" 2>&1); then
+    fail "init-data-root.sh accepted an import root that others may write to"
+fi
+printf '%s\n' "$refusal" | tail -n 1
+$sudo chmod 1777 "$elsewhere/shared/Downloads"
+$sudo "$repo/deploy/scripts/init-data-root.sh" "$elsewhere/data" "$elsewhere/shared" >/dev/null \
+    || fail "init-data-root.sh refused an import root with the sticky bit"
+$sudo chmod 0770 "$elsewhere/data/downloads"
+if refusal=$($sudo "$repo/deploy/scripts/init-data-root.sh" "$elsewhere/data" "$elsewhere/nas" 2>&1); then
+    fail "init-data-root.sh accepted a downloads folder that the group may write to"
+fi
+printf '%s\n' "$refusal" | tail -n 1
+$sudo chmod 0750 "$elsewhere/data/downloads"
 $sudo mkdir -p "$elsewhere/read-only"
 $sudo mount -t tmpfs -o ro tmpfs "$elsewhere/read-only"
 if refusal=$($sudo "$repo/deploy/scripts/init-data-root.sh" "$elsewhere/data" "$elsewhere/read-only" 2>&1); then

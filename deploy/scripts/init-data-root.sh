@@ -22,6 +22,16 @@ media=${2:-}
 
 fail() { printf 'init-data-root: %s\n' "$*" >&2; exit 1; }
 
+# refuse_shared_writes DIRECTORY WHAT: the downloader refuses a folder that
+# group or others may write to without the sticky bit, because they could
+# change a download before it is imported (Security DJ-7). Say so now.
+refuse_shared_writes() {
+    mode=$(stat -c %a "$1")
+    if [ $((0$mode & 022)) -ne 0 ] && [ $((0$mode & 01000)) -eq 0 ]; then
+        fail "$2 $1 has mode $mode: group or others may write to it, so the downloader refuses it; chmod 0750 $1${3:+; $3}"
+    fi
+}
+
 [ "$(id -u)" -eq 0 ] || fail "run as root (it sets owners for the container users)"
 case $root in
     /*) ;;
@@ -98,7 +108,7 @@ fi
 # link (Security IR-9): it is created with its mode in one step, given away
 # with chown -h, which never follows a link, and checked again afterwards.
 imports="$media/Downloads"
-share_hint="on a network share, create it there and map it to uid $CORE_UID (NFS anonuid, SMB uid= mount option)"
+share_hint="on a network share, create it there and map it to uid $CORE_UID (NFS: anonuid; SMB: uid=$CORE_UID,dir_mode=0750)"
 link_refusal="the import root $imports is a symbolic link, which would give the downloader the folder it points to; remove the link and run this again"
 [ -L "$imports" ] && fail "$link_refusal"
 if [ ! -e "$imports" ]; then
@@ -116,7 +126,9 @@ fi
 if [ "$(stat -c %u "$imports")" != "$CORE_UID" ]; then
     fail "the import root $imports does not belong to uid $CORE_UID, so downloads cannot be imported into it; chown $CORE_UID:$CORE_UID $imports and chmod 0750 it, or rename it if it holds other files; $share_hint"
 fi
+refuse_shared_writes "$imports" "the import root" "$share_hint"
 make_dir "$root/downloads" "$CORE_UID:$CORE_UID" 0750
+refuse_shared_writes "$root/downloads" "the downloads folder"
 for dir in metadata transcode cache sources; do
     make_dir "$root/$dir" "$CORE_UID:$CORE_UID" 0750
 done

@@ -219,7 +219,7 @@ crosses a mount (two bind mounts give `EXDEV` even on one file system), and
 library scans skip hidden folders. The installer creates `Downloads/` with
 owner 10001 and mode 0750, also in a media folder elsewhere;
 `framehall-installer diagnose` reports it when it is missing, belongs to
-someone else or is a symbolic link.
+someone else, is a symbolic link or may be written by group or others.
 
 Every container runs as a non-root user with a read-only root filesystem
 (`tmpfs` where a service needs scratch space), all capabilities dropped and
@@ -345,7 +345,11 @@ exist; `init-data-root.sh DATA_ROOT MEDIA_ROOT` then creates only its
 `Downloads/` import root (10001, 0750) and refuses one that belongs to someone
 else. Neither may be a symbolic link: Docker follows a link in a bind source
 each time a container starts, so a linked `Downloads/` would give the
-downloader whatever folder it points to. On a share that does not keep owners, give `Downloads/` to uid 10001 on
+downloader whatever folder it points to. The downloader also refuses an import
+root or `downloads/` that group or others may write to without the sticky
+bit, because they could change a download before it is imported, so the
+script refuses them too: on an SMB share, mount with
+`uid=10001,dir_mode=0750` (or `dir_mode=1777`), not `dir_mode=0777`. On a share that does not keep owners, give `Downloads/` to uid 10001 on
 the server side.
 
 | Secret file | Read by | Content |
@@ -448,8 +452,10 @@ checks:
 - `init-data-root.sh` run again creates and changes nothing, and refuses a
   lone half of a secret pair; with a media folder elsewhere it creates only
   that folder's `Downloads/` (10001, 0750) and no `media/` in the data root,
-  and refuses a missing, read-only or linked media folder and a `Downloads/`
-  that belongs to root or is a link to a folder of uid 10001.
+  and refuses a missing, read-only or linked media folder, a `Downloads/`
+  that belongs to root or is a link to a folder of uid 10001, a
+  `Downloads/` with mode 0777 (but accepts 1777) and a `downloads/` with
+  mode 0770.
 
 ```sh
 deploy/tests/compose-stack-test.sh                                # build and test

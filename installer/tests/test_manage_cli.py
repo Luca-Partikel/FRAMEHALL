@@ -339,12 +339,40 @@ def test_the_import_root_must_exist_and_belong_to_the_core_user(
     assert finding.hint.startswith(f"Stop FRAMEHALL, remove the link {import_root}")
 
     import_root.unlink()
+    import_root.mkdir()
+    monkeypatch.setattr(diagnose, "CORE_UID", os.getuid())
+    for mode, problem in ((0o777, True), (0o770, True), (0o1777, False), (0o750, False)):
+        import_root.chmod(mode)
+        finding = diagnose._import_root(str(import_root))
+        assert finding.problem is problem, oct(mode)
+        if problem:
+            assert finding.text == (
+                f"the import root {import_root} has mode {mode:o}: group or others may write "
+                "to it, so the downloader refuses it"
+            )
+            assert finding.hint == f"chmod 0750 {import_root}"
+
+    import_root.rmdir()
     import_root.write_text("")
     finding = diagnose._import_root(str(import_root))
     assert (finding.text, finding.problem) == (
         f"the import root {import_root} is not a directory",
         True,
     )
+
+
+def test_a_downloads_folder_that_others_may_write_is_a_problem(tmp_path: Path) -> None:
+    installation = make_installation(tmp_path)
+    downloads = Path(installation.data_root, "downloads")
+    downloads.chmod(0o770)
+    state = _state(Path(installation.data_root))
+    lines = diagnose.render([diagnose._data_root(state)])
+    assert any(
+        f"the downloads folder {downloads} has mode 770: group or others may write" in line
+        for line in lines
+    ), lines
+    downloads.chmod(0o750)
+    assert not _problems([diagnose._data_root(state)])
 
 
 def test_a_healthy_installation_has_no_problems(tmp_path: Path) -> None:
