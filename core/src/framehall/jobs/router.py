@@ -10,17 +10,21 @@ are each module's business. A job shows only the ids, flags and numbers of
 its payload (``references``), for example the library a scan walks. Jobs of
 ``personal`` types (playback) show neither references nor who started them.
 
-The downloader's database role writes its own jobs on the ``sources`` queue
-and may add library scans (docs/DATABASE.md, Database roles), including their
-error, progress, worker and events (Security JA-1). So every value shown is
-checked: error codes and event details against what Core writes, numbers as
-numbers, worker names as one short line, and error messages only for jobs
-the downloader cannot write.
+Every queue's jobs are written by a process with its own restricted database
+role (docs/DATABASE.md, Database roles): the downloader writes the ``sources``
+queue and may add library scans, the worker, transcoder, metadata worker and
+subscription cycle their own queues, including errors, progress, workers and
+events (Security JA-1, WR-1). So every value shown is checked: error codes
+and event details against what Core writes, numbers as numbers, worker names
+and error messages as one short line of printable text, and no error message
+for jobs the downloader can write. No role may set a job's creator, so the
+creator is shown except where the downloader could have added the job.
 """
 
 from __future__ import annotations
 
 import re
+import unicodedata
 import uuid
 from datetime import datetime
 from typing import Annotated, Any
@@ -55,6 +59,7 @@ from framehall.jobs.models import (
 from framehall.jobs.registry import load_job_types
 from framehall.jobs.service import safe_progress
 from framehall.jobs.types import JobType
+from framehall.metadata.text import strip_unsafe
 from framehall.server.audit import record_audit_event
 
 router = APIRouter(prefix="/jobs", tags=["jobs"])
@@ -76,6 +81,8 @@ RETRY_SECONDS_MAX = 10_000_000
 # Rows the downloader's role may write (Security DR-1, PJ-1): its own queue,
 # and library scans it asks for after an import.
 DOWNLOADER_QUEUE = "sources"
+ERROR_MESSAGE_SHOWN = 300
+_FORMATS = frozenset({"Cc", "Cf", "Cs", "Co", "Cn", "Zl", "Zp"})
 DOWNLOADER_ADDS = "library.scan"
 
 
@@ -188,6 +195,18 @@ def _line(value: object) -> str | None:
     return None
 
 
+def _message(value: object) -> str | None:
+    """An error message as one line of printable text, at most
+    ``ERROR_MESSAGE_SHOWN`` characters: whitespace runs become one space;
+    controls, direction marks and other format characters go (Security WR-1)."""
+    if not isinstance(value, str):
+        return None
+    line = " ".join(strip_unsafe(value).split())
+    line = "".join(char for char in line if unicodedata.category(char) not in _FORMATS)
+    line = line[:ERROR_MESSAGE_SHOWN].strip()
+    return line if line and line.isprintable() else None
+
+
 def _downloader_may_write(job: Job) -> bool:
     return job.queue == DOWNLOADER_QUEUE or job.type == DOWNLOADER_ADDS
 
@@ -199,7 +218,7 @@ def _error(job: Job) -> JobErrorOut | None:
     message = error.get("message")
     return JobErrorOut(
         code=_code(error.get("type")),
-        message=(message if isinstance(message, str) and not _downloader_may_write(job) else None),
+        message=None if _downloader_may_write(job) else _message(message),
     )
 
 

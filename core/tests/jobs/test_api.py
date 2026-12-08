@@ -237,6 +237,44 @@ async def test_values_the_downloader_can_write_are_checked(
 
 
 @pytest.mark.parametrize(
+    ("message", "shown"),
+    [
+        ("TMDB did not answer.", "TMDB did not answer."),
+        ("Line one\nline two\r\n\tand three", "Line one line two and three"),
+        ("Pay \u202eeulav\u202c now\u200b\u2066!\u2069", "Pay eulav now!"),
+        ("\u2028\u2029 \x07\x1b \u200f", None),
+        ("x" * 1_000_000, "x" * 300),
+        (7, None),
+    ],
+)
+@pytest.mark.parametrize(
+    ("job_type", "queue"),
+    [
+        ("library.keyframes", "media"),
+        ("library.metadata", "metadata"),
+        ("media.stream", "transcode"),
+        ("media.download", "copies"),
+        ("sources.subscriptions", "default"),
+    ],
+)
+async def test_error_messages_of_every_queue_are_one_short_line(
+    client: httpx.AsyncClient,
+    adam: Headers,
+    db_engine: AsyncEngine,
+    job_type: str,
+    queue: str,
+    message: object,
+    shown: str | None,
+) -> None:
+    """Security WR-1: each queue's database role writes its own errors."""
+    job = await _insert(
+        db_engine, job_type, queue, "failed", error={"type": "x", "message": message}
+    )
+    detail = (await client.get(f"{JOBS}/{job}", headers=adam)).json()
+    assert detail["error"] == {"code": "x", "message": shown}
+
+
+@pytest.mark.parametrize(
     ("details", "shown"),
     [
         ({"retry_in_seconds": 30}, {"retry_in_seconds": 30}),
