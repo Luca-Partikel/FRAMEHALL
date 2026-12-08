@@ -14,7 +14,7 @@ interface StatePanelProps {
   detail?: ReactNode;
   tone: "neutral" | "danger";
   role?: "alert" | undefined;
-  headingLevel: 2 | 3;
+  headingLevel: 2 | 3 | 4;
   className?: string | undefined;
 }
 
@@ -29,7 +29,7 @@ function StatePanel({
   headingLevel,
   className,
 }: StatePanelProps) {
-  const Heading = headingLevel === 2 ? "h2" : "h3";
+  const Heading = headingLevel === 2 ? "h2" : headingLevel === 3 ? "h3" : "h4";
   return (
     <div
       role={role}
@@ -73,7 +73,7 @@ export interface ErrorStateProps {
   retrying?: boolean;
   /** Announce the error immediately (for errors that appear after an action). */
   announce?: boolean;
-  headingLevel?: 2 | 3;
+  headingLevel?: 2 | 3 | 4;
   className?: string;
 }
 
@@ -123,7 +123,7 @@ export interface EmptyStateProps {
   icon?: ReactNode;
   /** The next step, e.g. a button to add the first library. */
   action?: ReactNode;
-  headingLevel?: 2 | 3;
+  headingLevel?: 2 | 3 | 4;
   className?: string;
 }
 

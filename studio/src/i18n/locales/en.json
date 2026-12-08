@@ -27,12 +27,15 @@
       "settings": "Settings",
       "profiles": "Profiles",
       "devices": "Devices",
-      "users": "Users"
+      "users": "Users",
+      "libraries": "Libraries",
+      "sources": "Sources"
     },
     "navGroups": {
       "studio": "Studio",
       "account": "Account",
-      "server": "Server"
+      "server": "Server",
+      "media": "Media"
     }
   },
   "language": {
@@ -47,7 +50,8 @@
     "errorCode": "Error code: {{code}}",
     "watched": "{{percent}} watched",
     "checkingPin": "Checking the PIN",
-    "invalid": "Check this entry and try again."
+    "invalid": "Check this entry and try again.",
+    "invalidLink": "Enter the whole link, starting with https://"
   },
   "errors": {
     "network": {
@@ -121,9 +125,9 @@
     "plannedHeading": "Not in Studio yet",
     "plannedText": "Each arrives when Core provides what it needs.",
     "planned": {
-      "users": {
-        "title": "Users, profiles and sessions",
-        "text": "Invite people, manage their profiles and PINs, and sign out devices you no longer use."
+      "player": {
+        "title": "Web player",
+        "text": "Watch your libraries in the browser."
       },
       "dashboard": {
         "title": "Server dashboard",
@@ -470,5 +474,600 @@
   "designSystem": {
     "pageTitle": "Design system",
     "englishOnly": "This reference for design and development is in English, like the rest of the developer documentation."
+  },
+  "libraries": {
+    "pageTitle": "Libraries",
+    "title": "Libraries",
+    "description": "A library is one or more folders on the server. FRAMEHALL reads them, finds films, series, music and videos, and never changes your files.",
+    "add": "Add library",
+    "empty": "No libraries yet",
+    "emptyText": "Add a library and choose its folders on the server. FRAMEHALL then looks through them for you.",
+    "loading": "Loading libraries",
+    "loadingOne": "Loading the library",
+    "back": "All libraries",
+    "edit": "Edit library",
+    "kinds": {
+      "movies": "Films",
+      "shows": "Series",
+      "music": "Music",
+      "videos": "Videos"
+    },
+    "kindHelp": {
+      "movies": "Each film in its own folder or file. Details and artwork come from online databases.",
+      "shows": "Series with seasons and episodes, such as Show/Season 1/S01E01.",
+      "music": "Albums and artists.",
+      "videos": "Your own videos, clips and downloads. Nothing is looked up online."
+    },
+    "counts": {
+      "movies_one": "{{count}} film",
+      "movies_other": "{{count}} films",
+      "shows_one": "{{count}} series",
+      "shows_other": "{{count}} series",
+      "music_one": "{{count}} artist",
+      "music_other": "{{count}} artists",
+      "videos_one": "{{count}} video",
+      "videos_other": "{{count}} videos"
+    },
+    "form": {
+      "addTitle": "Add a library",
+      "editTitle": "Edit {{name}}",
+      "name": "Name",
+      "nameHelp": "Shown in every app, for example Films or Kids.",
+      "kind": "What's in it",
+      "language": "Language for details",
+      "languageHelp": "Titles, descriptions and artwork are looked up in this language where they exist.",
+      "languageDefault": "Server default",
+      "folders": "Folders",
+      "foldersHelp": "Folders on the server. FRAMEHALL only reads them.",
+      "foldersRequired": "Choose at least one folder.",
+      "addFolder": "Add folder",
+      "removeFolder": "Remove {{path}}",
+      "addSubmit": "Add library",
+      "save": "Save changes",
+      "created": "{{name}} added. FRAMEHALL is looking through its folders.",
+      "saved": "{{name}} saved",
+      "removeTitle_one": "Remove a folder?",
+      "removeTitle_other": "Remove {{count}} folders?",
+      "removeConfirm_one": "Remove folder",
+      "removeConfirm_other": "Remove folders",
+      "removeText": "Titles in removed folders leave FRAMEHALL, with their watch progress. The files themselves stay where they are."
+    },
+    "picker": {
+      "title": "Choose a folder",
+      "mediaFolders": "Media folders on the server",
+      "listLabel": "Folders",
+      "up": "Up one folder",
+      "toMediaFolders": "Back to the media folders",
+      "choose": "Choose {{name}}",
+      "chooseNone": "Open a folder first",
+      "inUse": "This folder is part of {{library}} already. A folder can belong to one library only.",
+      "alreadyChosen": "This folder is chosen already.",
+      "noMediaFolders": "This server has no media folders",
+      "noMediaFoldersText": "Media folders are set in the server's configuration (FRAMEHALL_MEDIA_ROOTS).",
+      "empty": "No folders in here",
+      "emptyText": "This folder holds files only. You can choose it, or go up one folder.",
+      "loading": "Loading folders",
+      "more": "Only the first 1,000 folders are shown."
+    },
+    "scan": {
+      "title": "Scan",
+      "queuedShort": "Waiting to scan",
+      "runningShort": "Scanning",
+      "failedShort": "Scan failed",
+      "queued": "Waiting to scan. It starts as soon as the server has a moment.",
+      "running": "Scanning the folders now.",
+      "runningSince": "Scanning the folders since {{time}}.",
+      "failed": "The last scan failed (code {{code}}). Scan again; if it keeps failing, check that the folders are there.",
+      "finished": "Last scanned {{time}}.",
+      "never": "Not scanned yet.",
+      "help": "FRAMEHALL scans after you add folders and finds new files on its own. Scan by hand after copying files in.",
+      "now": "Scan for new files",
+      "full": "Analyse every file again",
+      "fullHelp": "Analysing every file again takes much longer. Use it after replacing files with better versions.",
+      "starting": "Starting the scan",
+      "started": "Scanning {{name}}"
+    },
+    "metadata": {
+      "title": "Details and artwork",
+      "help": "Looks up titles, descriptions and artwork again for every title in this library.",
+      "refresh": "Refresh details and artwork",
+      "starting": "Starting",
+      "started": "Refreshing details for {{name}}"
+    },
+    "folders": {
+      "title": "Folders",
+      "help": "To add or remove folders, edit the library."
+    },
+    "delete": {
+      "title": "Delete library",
+      "help": "Its titles, watch progress and My List entries leave FRAMEHALL. Your files stay where they are.",
+      "action": "Delete library",
+      "deleting": "Deleting",
+      "confirmTitle": "Delete {{name}}?",
+      "confirmText": "Its titles leave FRAMEHALL with their watch progress. The files stay on the server.",
+      "done": "{{name}} deleted"
+    },
+    "errors": {
+      "library_not_found": "This library no longer exists.",
+      "library_name_taken": "Another library has this name.",
+      "library_root_in_use": "One of these folders belongs to another library, or lies inside or around one of its folders.",
+      "invalid_library_root": "One of these folders can't be used. It has to be inside the server's media folders.",
+      "item_not_matchable": "Music libraries have no online details to refresh."
+    }
+  },
+  "sources": {
+    "title": "Sources",
+    "description": "Find videos by their link or by searching a provider, save them to your libraries, and follow playlists, channels and searches.",
+    "tabs": {
+      "find": "Find",
+      "downloads": "Downloads",
+      "subscriptions": "Subscriptions",
+      "providers": "Providers"
+    },
+    "find": {
+      "pageTitle": "Find media",
+      "linkTitle": "By link",
+      "link": "Link",
+      "linkHelp": "A YouTube video, or a direct link to a video or audio file.",
+      "lookUp": "Look up",
+      "starting": "Starting…",
+      "searchTitle": "By search",
+      "noSearch": "Turn on MediathekView under Providers to search the programmes of the public broadcasters.",
+      "provider": "Provider",
+      "searchFor": "Search for",
+      "searchIn": "Search {{provider}}",
+      "channel": "Channel",
+      "channelHelp": "Optional, for example ARD or ZDF.",
+      "disabled": "{{provider}} is turned off. Turn it on under Providers.",
+      "search": "Search"
+    },
+    "results": {
+      "title": "Results",
+      "failed": "The lookup didn't work",
+      "none": "Nothing found",
+      "noneText": "Try other words, or leave out the channel.",
+      "partial": "Showing {{shown}} of {{total}}. Search with more words to narrow it down.",
+      "waiting": "Looking it up",
+      "waitingText": "Asking the provider. This takes a few seconds.",
+      "audio": "Audio",
+      "until": "Available until {{date}}",
+      "openProviders": "Open providers",
+      "downloadItem": "Download {{title}}",
+      "download": "Download"
+    },
+    "reasons": {
+      "own_storage": "Stored on your own server.",
+      "open_license": "Published under an open licence.",
+      "rights_basis": "A rights basis is recorded for this source.",
+      "private_copy": "Private copy, confirmed for this server.",
+      "provider_offers_no_download": "This provider only offers a link to it, no download.",
+      "drm_protected": "Copy-protected (DRM). FRAMEHALL never downloads protected media.",
+      "unavailable": "No longer available.",
+      "geo_blocked": "Not available in the server's country.",
+      "not_yet_available": "Not available yet.",
+      "expired": "No longer available from the broadcaster.",
+      "rights_basis_required": "Needs a rights basis: say why you may store a copy.",
+      "private_copy_not_confirmed": "Private copies are not confirmed for this server yet.",
+      "not_permitted_by_operator": "Downloads from this source are turned off on this server."
+    },
+    "errors": {
+      "url_rejected": "This link can't be used. FRAMEHALL takes only http and https links to public addresses.",
+      "no_provider_for_url": "No provider handles this link. Try a YouTube link or a direct link to a video or audio file.",
+      "url_of_another_provider": "This link belongs to another provider.",
+      "wrong_kind_of_url": "This is a different kind of link. A playlist needs a playlist link, a channel a channel link.",
+      "unknown_provider": "This provider doesn't exist on this server.",
+      "provider_disabled": "This provider is turned off. Turn it on under Providers.",
+      "capability_not_supported": "This provider can't do that.",
+      "too_many_lookups": "Too many lookups at once. Wait until the others are done.",
+      "refresh_too_soon": "The film list was updated a few minutes ago. Try again later.",
+      "lookup_not_usable": "This search result has expired. Search again.",
+      "task_not_found": "This lookup no longer exists. Start it again.",
+      "download_not_permitted": "This item may not be downloaded.",
+      "invalid_download_state": "The download has moved on in the meantime. The list shows its current state.",
+      "download_exists": "This item is already being downloaded to this place.",
+      "download_not_found": "This download no longer exists.",
+      "invalid_destination": "This place can't be used for downloads right now.",
+      "invalid_provider_config": "Some settings aren't valid.",
+      "secret_storage_unavailable": "This server can't store passwords for providers yet.",
+      "private_copy_not_offered": "This provider has no private copies.",
+      "subscription_not_found": "This subscription no longer exists.",
+      "subscription_item_not_found": "This item no longer exists.",
+      "too_many_subscriptions": "This server has the most subscriptions it allows (200).",
+      "check_too_soon": "This subscription was checked a moment ago. Try again in a few minutes.",
+      "invalid_filename_template": "The file name pattern isn't valid.",
+      "item_unavailable": "The provider no longer offers this.",
+      "item_not_found": "The provider can't find this.",
+      "provider_not_ready": "The provider isn't ready yet. For MediathekView, the film list is still being loaded.",
+      "timeout": "The provider took too long to answer.",
+      "result_invalid": "The provider's answer couldn't be read.",
+      "result_too_large": "The provider's answer was too large.",
+      "check_lost": "The last check was interrupted. The next one runs as planned.",
+      "destination_no_library": "The import folder belongs to no library. Add it to a library under Libraries.",
+      "unknown": "Something went wrong ({{code}})."
+    },
+    "download": {
+      "title": "Download",
+      "started": "Downloading {{title}}",
+      "noDestination": "No place to save to",
+      "noDestinationText": "The server has no usable downloads folder. Check the server's installation.",
+      "destination": "Save to",
+      "destinationHelp": "A library's import folder adds the file to that library once it is done.",
+      "importHint": "An import folder that belongs to no library is not offered. Add it to a library under Libraries.",
+      "rights": "Rights basis",
+      "rightsYouTube": "YouTube's terms allow downloads only of your own videos or with the rights holder's written permission. Your user name and the time are recorded.",
+      "rightsHelp": "Say why you may store a copy. Your user name and the time are recorded.",
+      "starting": "Starting…",
+      "start": "Start download"
+    },
+    "rights": {
+      "rights_holder": {
+        "label": "I hold the rights",
+        "help": "You made it or own the rights to it."
+      },
+      "written_permission": {
+        "label": "I have written permission",
+        "help": "The rights holder allowed you in writing to store a copy."
+      }
+    },
+    "destinations": {
+      "downloads": "Downloads folder",
+      "library": "Library {{library}}"
+    },
+    "downloads": {
+      "pageTitle": "Downloads",
+      "loading": "Loading downloads",
+      "empty": "No downloads yet",
+      "emptyText": "Find something by its link or by searching, then download it.",
+      "find": "Find media",
+      "done": {
+        "pause": "Paused {{title}}",
+        "resume": "Resumed {{title}}",
+        "cancel": "Cancelled {{title}}",
+        "retry": "Trying {{title}} again"
+      },
+      "cancelTitle": "Cancel {{title}}?",
+      "keep": "Keep downloading",
+      "cancelText": "What was downloaded so far is removed. You can start it again later.",
+      "states": {
+        "queued": "Waiting",
+        "running": "Downloading",
+        "paused": "Paused",
+        "retry_scheduled": "Will retry",
+        "succeeded": "Done",
+        "failed": "Failed",
+        "cancelled": "Cancelled"
+      },
+      "nextAttempt": "Next try {{time}}",
+      "savedAs": "Saved as {{path}}",
+      "rightsRecorded": "{{basis}}, recorded by {{user}}",
+      "actions": {
+        "pause": "Pause",
+        "resume": "Resume",
+        "cancel": "Cancel",
+        "retry": "Try again"
+      },
+      "actionsFor": {
+        "pause": "Pause {{title}}",
+        "resume": "Resume {{title}}",
+        "cancel": "Cancel {{title}}",
+        "retry": "Try {{title}} again"
+      },
+      "progress": "{{done}} of {{total}}",
+      "progressUnknown": "{{done}} so far"
+    },
+    "providerText": {
+      "direct-url": {
+        "description": "Single video or audio files on the web, by their direct link.",
+        "l1": "Single files only: no web pages, playlists or streams.",
+        "l2": "Downloads need a rights basis.",
+        "l3": "No logins, cookies or proxies."
+      },
+      "local-directory": {
+        "description": "Video and audio files in folders on the server or on mounted shares.",
+        "l1": "Reads files only; never changes, moves or deletes them.",
+        "l2": "Only folders set up as roots can be reached.",
+        "l3": "Links that lead outside a root are skipped.",
+        "l4": "Each page of a listing reads the folder again."
+      },
+      "mediathekview": {
+        "description": "Programmes of the public broadcasters (ARD, ZDF, ARTE, 3sat, ORF, SRF and more) from the MediathekView film list: search, subscriptions and links, and private copies once you confirm private use.",
+        "l1": "Takes no links: you find programmes by searching the film list.",
+        "l2": "Private copies only of ARD, ZDF, ARTE and 3sat programmes, and only after the owner confirmed private use.",
+        "l3": "Programmes offered only as streams (HLS) can't be downloaded yet.",
+        "l4": "The broadcasters' servers refuse what isn't available in the server's country."
+      },
+      "youtube": {
+        "description": "Videos, playlists and channels on YouTube.",
+        "l1": "Downloads only with a rights basis: your own videos or written permission. YouTube's terms forbid other downloads.",
+        "l2": "No logins or cookies: private, members-only and age-restricted videos stay unavailable. Geo-blocking is never bypassed.",
+        "l3": "Live streams and premieres aren't downloaded.",
+        "l4": "YouTube changes often; the server's download tools need to be kept up to date."
+      }
+    },
+    "providers": {
+      "pageTitle": "Providers",
+      "loading": "Loading providers",
+      "ownerOnly": "Only the owner can turn providers on and off or change their settings.",
+      "on": "On",
+      "off": "Off",
+      "enabled": "Use {{name}}",
+      "turnedOn": "{{name}} is on",
+      "turnedOff": "{{name}} is off",
+      "terms": "Terms of {{name}}",
+      "newWindow": "(opens in a new window)",
+      "rules": {
+        "title": "Downloads",
+        "none": "No downloads: links only.",
+        "ownStorage": "Files on your own server can always be downloaded.",
+        "openLicenses": "Media under these open licences can be downloaded: {{licenses}}.",
+        "rightsBasis": "Only with a rights basis: your own media or written permission.",
+        "privateCopy": "Private copies of ARD, ZDF, ARTE and 3sat programmes once the owner confirmed private use."
+      },
+      "test": {
+        "action": "Test connection",
+        "starting": "Starting…",
+        "running": "Testing the connection",
+        "disabledHint": "The test contacts the provider once, even while it is turned off.",
+        "passed": "The test passed.",
+        "notPassed": "The test didn't pass.",
+        "checkPassed": "Passed:",
+        "checkFailed": "Failed:",
+        "failed": "The test didn't work: {{reason}}"
+      },
+      "refresh": {
+        "action": "Update the film list now",
+        "starting": "Starting…",
+        "running": "Updating the film list. This can take a few minutes.",
+        "updated_one": "Film list updated: {{entries}} programme.",
+        "updated_other": "Film list updated: {{entries}} programmes.",
+        "current": "The film list is already up to date.",
+        "failed": "The update didn't work: {{reason}}"
+      }
+    },
+    "privateCopy": {
+      "title": "Private copies",
+      "confirmed": "Confirmed",
+      "notConfirmed": "Not confirmed",
+      "help": "FRAMEHALL offers downloads of ARD, ZDF, ARTE and 3sat programmes only after the owner confirms that the copies are for private use, for the country the server is in.",
+      "confirmedBy": "Confirmed by {{user}} on {{time}} for {{country}}.",
+      "linksOnly": "Until then, these programmes are shown as links only.",
+      "country": "Server's country",
+      "countryHelp": "Two letters, for example DE for Germany.",
+      "countryIs": "{{country}}",
+      "countryInvalid": "Enter a two-letter country code, for example DE.",
+      "saveCountry": "Save country",
+      "countrySaved": "Country saved",
+      "countryChange": "Changing the country withdraws the confirmation: it was given for this country.",
+      "countryFirst": "Save the server's country first.",
+      "confirm": "Confirm private use",
+      "withdraw": "Withdraw confirmation",
+      "ownerOnly": "Only the owner can confirm private copies.",
+      "confirmTitle": "Confirm private use?",
+      "confirmText": "You confirm for this server in {{country}}:",
+      "confirmPoint1": "Copies of ARD, ZDF, ARTE and 3sat programmes are made only for private use by you and your household. They are not shared or published.",
+      "confirmPoint2": "The server is in {{country}}. FRAMEHALL downloads only what the broadcasters offer there.",
+      "confirmPoint3": "FRAMEHALL never bypasses geo-blocking or copy protection.",
+      "confirmRecorded": "Your user name and the time are recorded. You can withdraw the confirmation at any time.",
+      "confirmAction": "Confirm",
+      "confirmedToast": "Private copies confirmed",
+      "withdrawTitle": "Withdraw the confirmation?",
+      "withdrawText": "Downloads that rely on it stop at their next try, and these programmes are shown as links only again.",
+      "withdrawnToast": "Confirmation withdrawn"
+    },
+    "settings": {
+      "open": "Settings",
+      "openFor": "Settings for {{name}}",
+      "title": "Settings for {{name}}",
+      "none": "This provider has no settings.",
+      "save": "Save settings",
+      "saved": "Settings for {{name}} saved",
+      "between": "Enter a whole number from {{min}} to {{max}}.",
+      "wholeNumber": "Enter a whole number.",
+      "numberList": "Enter up to {{max}} numbers, separated by commas.",
+      "textList": "Enter up to {{max}} entries, separated by commas.",
+      "invalid": "This value isn't valid.",
+      "fields": {
+        "backend": {
+          "label": "Programme index",
+          "help": "The film list is loaded onto the server; MediathekViewWeb is asked for each search."
+        },
+        "filmlist_url": {
+          "label": "Film list address",
+          "help": "The official list, or the list of your own MServer."
+        },
+        "mediathekviewweb_url": {
+          "label": "MediathekViewWeb address",
+          "help": "Only used when MediathekViewWeb is the programme index."
+        },
+        "allow_local_network": {
+          "label": "Reach local networks",
+          "help": "Lets the provider reach your own servers in the local networks the server allows."
+        },
+        "extra_ports": {
+          "label": "More ports",
+          "help": "Ports besides 80 and 443, for example 8080. Separate them with commas."
+        },
+        "channels": {
+          "label": "Channels",
+          "help": "Load only these channels, separated by commas. Leave empty for all."
+        },
+        "refresh_interval_hours": {
+          "label": "Update every (hours)",
+          "help": "How often the film list is updated."
+        },
+        "max_filmlist_size_mib": {
+          "label": "Largest film list (MiB)",
+          "help": "A larger film list is refused."
+        },
+        "max_filmlist_entries": {
+          "label": "Most programmes in the film list",
+          "help": "Programmes beyond this number are left out."
+        },
+        "page_size": {
+          "label": "Results per page",
+          "help": "How many entries one page of a search or listing has."
+        },
+        "max_file_size_mib": {
+          "label": "Largest download (MiB)",
+          "help": "Larger files are not downloaded."
+        },
+        "max_height": {
+          "label": "Highest resolution (pixels)",
+          "help": "For example 1080 for Full HD or 2160 for 4K."
+        },
+        "include_hidden": {
+          "label": "Show hidden files",
+          "help": "Files and folders whose names start with a dot."
+        },
+        "max_depth": {
+          "label": "Deepest folder level",
+          "help": "How many folder levels below a root are read."
+        },
+        "max_entries": {
+          "label": "Most entries",
+          "help": "Entries beyond this number are left out."
+        }
+      },
+      "values": {
+        "filmlist": "Film list on this server",
+        "mediathekviewweb": "MediathekViewWeb"
+      }
+    },
+    "subscriptions": {
+      "pageTitle": "Subscriptions",
+      "loading": "Loading subscriptions",
+      "loadingOne": "Loading the subscription",
+      "add": "Add subscription",
+      "back": "All subscriptions",
+      "empty": "No subscriptions yet",
+      "emptyText": "Follow a YouTube playlist or channel, or save a search of the public broadcasters' programmes. FRAMEHALL checks it regularly and downloads what is new.",
+      "counts": "{{downloaded}} downloaded · {{waiting}} waiting",
+      "kinds": {
+        "playlist": "Playlist",
+        "channel": "Channel",
+        "search": "Saved search"
+      },
+      "intervals": {
+        "hour": "Every hour",
+        "hours3": "Every 3 hours",
+        "hours6": "Every 6 hours",
+        "hours12": "Every 12 hours",
+        "day": "Once a day",
+        "week": "Once a week",
+        "minutes_one": "Every minute",
+        "minutes_other": "Every {{count}} minutes"
+      },
+      "modes": {
+        "future": {
+          "label": "From now on",
+          "help": "Only what appears after the first check."
+        },
+        "new": {
+          "label": "Since a date",
+          "help": "Everything published since the date you choose."
+        },
+        "all": {
+          "label": "Everything",
+          "help": "Everything in the list, also what is already there."
+        },
+        "selected": {
+          "label": "Only what I pick",
+          "help": "Nothing is downloaded until you pick it in the list."
+        }
+      },
+      "sinceRanges": {
+        "week": "Last week",
+        "month": "Last month",
+        "quarter": "Last 3 months",
+        "year": "Last year"
+      },
+      "state": {
+        "checking": "Checking",
+        "paused": "Paused",
+        "ownerLost": "Stopped",
+        "problem": "Problem"
+      },
+      "status": {
+        "checking": "Checking for new items now.",
+        "checked": "Last checked {{time}}. Next check {{next}}.",
+        "never": "Not checked yet. First check {{next}}."
+      },
+      "lastError": "Last problem: {{reason}}",
+      "ownerLost": "Stopped because its owner's account was turned off or lost the permission. Turn it on again to continue.",
+      "automatic": "Check automatically",
+      "paused": "{{name}} paused",
+      "resumed": "{{name}} resumed",
+      "check": "Check now",
+      "checkStarting": "Starting…",
+      "checkStarted": "Checking {{name}}",
+      "edit": "Edit subscription",
+      "deleted": "{{name}} deleted",
+      "facts": {
+        "provider": "Provider",
+        "source": "Follows",
+        "mode": "Downloads",
+        "interval": "Checks",
+        "destination": "Saves to",
+        "rights": "Rights basis"
+      },
+      "form": {
+        "addTitle": "Add a subscription",
+        "editTitle": "Edit {{name}}",
+        "noProvider": "No provider that can follow playlists, channels or searches is turned on. Turn on YouTube or MediathekView under Providers.",
+        "provider": "Provider",
+        "kind": "What to follow",
+        "playlistLink": "Playlist link",
+        "channelLink": "Channel link",
+        "linkHelp": "The link of a playlist or channel on {{name}}.",
+        "searchFor": "Search for",
+        "searchHelp": "New programmes that match are downloaded.",
+        "name": "Name",
+        "nameHelp": "Shown in the list of subscriptions.",
+        "mode": "What to download",
+        "since": "Since",
+        "sinceKeep": "{{date}} (as saved)",
+        "interval": "Check",
+        "intervalHelp": "How often FRAMEHALL looks for new items.",
+        "destinationHelp": "A library's import folder adds new items to that library.",
+        "addSubmit": "Add subscription",
+        "save": "Save changes",
+        "created": "{{name}} added",
+        "saved": "{{name}} saved"
+      },
+      "items": {
+        "title": "Items",
+        "help": "What the checks found. Download an item yourself, or skip it.",
+        "filter": "Show",
+        "all": "All items",
+        "loading": "Loading items",
+        "empty": "No items yet",
+        "emptyText": "The first check lists what the subscription follows.",
+        "emptyFilter": "No items in this state",
+        "states": {
+          "wanted": "Waiting",
+          "queued": "Downloaded",
+          "unavailable": "Unavailable",
+          "skipped": "Skipped",
+          "seen": "Seen"
+        },
+        "published": "Published {{time}}",
+        "select": "Download",
+        "selectFor": "Download {{title}}",
+        "skip": "Skip",
+        "skipFor": "Skip {{title}}",
+        "done": {
+          "select": "Downloading {{title}}",
+          "skip": "Skipped {{title}}"
+        }
+      },
+      "delete": {
+        "title": "Delete subscription",
+        "help": "FRAMEHALL stops checking it. Downloaded files stay where they are.",
+        "action": "Delete subscription",
+        "deleting": "Deleting…",
+        "confirmTitle": "Delete {{name}}?",
+        "confirmText": "Its list of items is removed. Downloaded files stay where they are."
+      }
+    }
   }
 }

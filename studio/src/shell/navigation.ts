@@ -1,5 +1,7 @@
 import {
+  Download,
   House,
+  Library,
   MonitorSmartphone,
   Settings,
   SwatchBook,
@@ -28,16 +30,25 @@ export interface NavGroup {
   items: NavEntry[];
 }
 
-/**
- * Main navigation. Only screens that exist are listed: sections for libraries and sources
- * are added together with their working screens.
- */
+/** Main navigation. Only screens that exist are listed. */
 export const navigation: NavGroup[] = [
   {
     label: "app.navGroups.studio",
     items: [
       { to: "/", label: "app.nav.overview", icon: House, end: true },
       { to: "/design-system", label: "app.nav.designSystem", icon: SwatchBook },
+    ],
+  },
+  {
+    label: "app.navGroups.media",
+    items: [
+      {
+        to: "/libraries",
+        label: "app.nav.libraries",
+        icon: Library,
+        permission: "libraries.manage",
+      },
+      { to: "/sources", label: "app.nav.sources", icon: Download, permission: "sources.manage" },
     ],
   },
   {

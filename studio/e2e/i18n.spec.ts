@@ -165,4 +165,46 @@ test.describe("on a German device", () => {
     await expect(page.getByRole("button", { name: "Rolle ändern" })).toBeVisible();
     await expectGermanScreenFits(page);
   });
+
+  test("manages libraries and sources in German", async ({ page, core }) => {
+    core.media.addLibrary({ name: "Filme", roots: ["/srv/framehall/media/Filme"], itemCount: 2 });
+    core.media.provider("youtube").enabled = true;
+    await page.goto("/libraries");
+    await expect(page.getByRole("heading", { level: 1, name: "Bibliotheken" })).toBeVisible();
+    await expect(page.getByRole("link", { name: /Filme.*Filme · 2 Filme/ })).toBeVisible();
+    await expectGermanScreenFits(page);
+    await page.getByRole("button", { name: "Bibliothek hinzufügen" }).click();
+    await expect(page.getByRole("dialog", { name: "Bibliothek hinzufügen" })).toBeVisible();
+    await expectGermanScreenFits(page);
+    await page.keyboard.press("Escape");
+
+    await page.goto("/sources");
+    await expect(page.getByRole("heading", { level: 1, name: "Quellen" })).toBeVisible();
+    await page.getByLabel("MediathekView durchsuchen").fill("Tatort");
+    await page.getByRole("button", { name: "Suchen", exact: true }).click();
+    await expect(
+      page.getByText("Privatkopien sind für diesen Server noch nicht bestätigt."),
+    ).toBeVisible();
+    await expectGermanScreenFits(page);
+
+    await page.getByRole("link", { name: "Anbieter", exact: true }).click();
+    await expect(page.getByRole("region", { name: "Privatkopien" })).toBeVisible();
+    await expectGermanScreenFits(page);
+    await page
+      .getByRole("region", { name: "Privatkopien" })
+      .getByLabel("Land des Servers")
+      .fill("DE");
+    await page.getByRole("button", { name: "Land speichern" }).click();
+    await page.getByRole("button", { name: "Private Nutzung bestätigen" }).click();
+    await expect(
+      page.getByRole("alertdialog", { name: "Private Nutzung bestätigen?" }),
+    ).toBeVisible();
+    await expectGermanScreenFits(page);
+    await page.getByRole("button", { name: "Abbrechen" }).click();
+
+    await page.getByRole("link", { name: "Abos", exact: true }).click();
+    await page.getByRole("button", { name: "Abo hinzufügen" }).click();
+    await expect(page.getByRole("dialog", { name: "Abo hinzufügen" })).toBeVisible();
+    await expectGermanScreenFits(page);
+  });
 });

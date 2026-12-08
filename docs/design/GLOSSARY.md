@@ -54,6 +54,18 @@ then in every client.
 | Search | Suche (noun), Suchen (button) | |
 | Downloads | Downloads | |
 | Sources | Quellen | Source Manager section |
+| Find (Sources tab) | Finden | |
+| Provider, providers | Anbieter | YouTube, MediathekView, direct links |
+| Subscription, subscriptions | Abo, Abos | A followed playlist, channel or saved search |
+| Channel (broadcaster) | Sender | ARD, ZDF; MediathekView searches |
+| Channel (YouTube) | Kanal | |
+| Film list | Filmliste | MediathekView's index of programmes |
+| Programme (broadcast) | Sendung | |
+| Private copy, private use | Privatkopie, private Nutzung | Owner's confirmation for ARD, ZDF, ARTE and 3sat |
+| Rights basis | Rechtsgrundlage | Why a copy may be stored (own rights, written permission) |
+| Downloads folder, import folder | Download-Ordner, Importordner | |
+| Scan (a library) | Durchsuchen | Button: "Nach neuen Dateien suchen" |
+| Folder | Ordner | |
 | Intro (brand film) | Intro | |
 | Your Personal Cinema. (tagline) | Dein persönliches Kino. | |
 | Setup token | Einrichtungscode | First-run setup |

@@ -27,12 +27,15 @@
       "settings": "Einstellungen",
       "profiles": "Profile",
       "devices": "Geräte",
-      "users": "Benutzer"
+      "users": "Benutzer",
+      "libraries": "Bibliotheken",
+      "sources": "Quellen"
     },
     "navGroups": {
       "studio": "Studio",
       "account": "Konto",
-      "server": "Server"
+      "server": "Server",
+      "media": "Medien"
     }
   },
   "language": {
@@ -47,7 +50,8 @@
     "errorCode": "Fehlercode: {{code}}",
     "watched": "{{percent}} gesehen",
     "checkingPin": "PIN wird geprüft",
-    "invalid": "Prüf diese Angabe und versuch es noch einmal."
+    "invalid": "Prüf diese Angabe und versuch es noch einmal.",
+    "invalidLink": "Gib den ganzen Link ein, beginnend mit https://"
   },
   "errors": {
     "network": {
@@ -121,9 +125,9 @@
     "plannedHeading": "Noch nicht in Studio",
     "plannedText": "Jedes kommt, sobald Core bietet, was es braucht.",
     "planned": {
-      "users": {
-        "title": "Benutzer, Profile und Sitzungen",
-        "text": "Lade Leute ein, verwalte ihre Profile und PINs und melde Geräte ab, die du nicht mehr nutzt."
+      "player": {
+        "title": "Web-Player",
+        "text": "Schau deine Bibliotheken im Browser."
       },
       "dashboard": {
         "title": "Server-Dashboard",
@@ -470,5 +474,600 @@
   "designSystem": {
     "pageTitle": "Designsystem",
     "englishOnly": "Diese Referenz für Gestaltung und Entwicklung gibt es nur auf Englisch, wie die übrige Entwicklerdokumentation."
+  },
+  "libraries": {
+    "pageTitle": "Bibliotheken",
+    "title": "Bibliotheken",
+    "description": "Eine Bibliothek besteht aus einem oder mehreren Ordnern auf dem Server. FRAMEHALL liest sie, findet Filme, Serien, Musik und Videos und verändert deine Dateien nie.",
+    "add": "Bibliothek hinzufügen",
+    "empty": "Noch keine Bibliotheken",
+    "emptyText": "Füge eine Bibliothek hinzu und wähle ihre Ordner auf dem Server. FRAMEHALL durchsucht sie dann für dich.",
+    "loading": "Bibliotheken werden geladen",
+    "loadingOne": "Bibliothek wird geladen",
+    "back": "Alle Bibliotheken",
+    "edit": "Bibliothek bearbeiten",
+    "kinds": {
+      "movies": "Filme",
+      "shows": "Serien",
+      "music": "Musik",
+      "videos": "Videos"
+    },
+    "kindHelp": {
+      "movies": "Jeder Film in einem eigenen Ordner oder als eigene Datei. Details und Bilder kommen aus Online-Datenbanken.",
+      "shows": "Serien mit Staffeln und Folgen, etwa Serie/Staffel 1/S01E01.",
+      "music": "Alben und Künstler.",
+      "videos": "Eigene Videos, Clips und Downloads. Nichts wird online nachgeschlagen."
+    },
+    "counts": {
+      "movies_one": "{{count}} Film",
+      "movies_other": "{{count}} Filme",
+      "shows_one": "{{count}} Serie",
+      "shows_other": "{{count}} Serien",
+      "music_one": "{{count}} Künstler",
+      "music_other": "{{count}} Künstler",
+      "videos_one": "{{count}} Video",
+      "videos_other": "{{count}} Videos"
+    },
+    "form": {
+      "addTitle": "Bibliothek hinzufügen",
+      "editTitle": "{{name}} bearbeiten",
+      "name": "Name",
+      "nameHelp": "Erscheint in jeder App, zum Beispiel Filme oder Kinder.",
+      "kind": "Was drin ist",
+      "language": "Sprache für Details",
+      "languageHelp": "Titel, Beschreibungen und Bilder werden in dieser Sprache gesucht, wo es sie gibt.",
+      "languageDefault": "Wie der Server",
+      "folders": "Ordner",
+      "foldersHelp": "Ordner auf dem Server. FRAMEHALL liest sie nur.",
+      "foldersRequired": "Wähle mindestens einen Ordner.",
+      "addFolder": "Ordner hinzufügen",
+      "removeFolder": "{{path}} entfernen",
+      "addSubmit": "Bibliothek hinzufügen",
+      "save": "Änderungen speichern",
+      "created": "{{name}} hinzugefügt. FRAMEHALL durchsucht die Ordner.",
+      "saved": "{{name}} gespeichert",
+      "removeTitle_one": "Ordner entfernen?",
+      "removeTitle_other": "{{count}} Ordner entfernen?",
+      "removeConfirm_one": "Ordner entfernen",
+      "removeConfirm_other": "Ordner entfernen",
+      "removeText": "Titel aus entfernten Ordnern verschwinden aus FRAMEHALL, mit ihrem Fortschritt. Die Dateien selbst bleiben, wo sie sind."
+    },
+    "picker": {
+      "title": "Ordner wählen",
+      "mediaFolders": "Medienordner auf dem Server",
+      "listLabel": "Ordner",
+      "up": "Einen Ordner höher",
+      "toMediaFolders": "Zurück zu den Medienordnern",
+      "choose": "{{name}} wählen",
+      "chooseNone": "Öffne zuerst einen Ordner",
+      "inUse": "Dieser Ordner gehört schon zu {{library}}. Ein Ordner kann nur zu einer Bibliothek gehören.",
+      "alreadyChosen": "Dieser Ordner ist schon gewählt.",
+      "noMediaFolders": "Dieser Server hat keine Medienordner",
+      "noMediaFoldersText": "Medienordner werden in der Konfiguration des Servers festgelegt (FRAMEHALL_MEDIA_ROOTS).",
+      "empty": "Hier sind keine Ordner",
+      "emptyText": "In diesem Ordner liegen nur Dateien. Du kannst ihn wählen oder einen Ordner höher gehen.",
+      "loading": "Ordner werden geladen",
+      "more": "Es werden nur die ersten 1.000 Ordner gezeigt."
+    },
+    "scan": {
+      "title": "Durchsuchen",
+      "queuedShort": "Wartet auf Durchsuchen",
+      "runningShort": "Wird durchsucht",
+      "failedShort": "Durchsuchen fehlgeschlagen",
+      "queued": "Wartet aufs Durchsuchen. Es beginnt, sobald der Server Zeit hat.",
+      "running": "Die Ordner werden gerade durchsucht.",
+      "runningSince": "Die Ordner werden seit {{time}} durchsucht.",
+      "failed": "Das letzte Durchsuchen ist fehlgeschlagen (Code {{code}}). Durchsuche erneut; wenn es weiter fehlschlägt, prüfe, ob die Ordner da sind.",
+      "finished": "Zuletzt durchsucht: {{time}}.",
+      "never": "Noch nicht durchsucht.",
+      "help": "FRAMEHALL durchsucht nach dem Hinzufügen von Ordnern und findet neue Dateien selbst. Durchsuche von Hand, nachdem du Dateien hineinkopiert hast.",
+      "now": "Nach neuen Dateien suchen",
+      "full": "Alle Dateien neu analysieren",
+      "fullHelp": "Alle Dateien neu zu analysieren dauert viel länger. Nutze es, nachdem du Dateien durch bessere Fassungen ersetzt hast.",
+      "starting": "Durchsuchen wird gestartet",
+      "started": "{{name}} wird durchsucht"
+    },
+    "metadata": {
+      "title": "Details und Bilder",
+      "help": "Sucht Titel, Beschreibungen und Bilder für alle Titel dieser Bibliothek neu.",
+      "refresh": "Details und Bilder aktualisieren",
+      "starting": "Wird gestartet",
+      "started": "Details für {{name}} werden aktualisiert"
+    },
+    "folders": {
+      "title": "Ordner",
+      "help": "Um Ordner hinzuzufügen oder zu entfernen, bearbeite die Bibliothek."
+    },
+    "delete": {
+      "title": "Bibliothek löschen",
+      "help": "Die Titel dieser Bibliothek, der Fortschritt und Einträge in Meiner Liste verschwinden aus FRAMEHALL. Deine Dateien bleiben, wo sie sind.",
+      "action": "Bibliothek löschen",
+      "deleting": "Wird gelöscht",
+      "confirmTitle": "{{name}} löschen?",
+      "confirmText": "Die Titel verschwinden mit ihrem Fortschritt aus FRAMEHALL. Die Dateien bleiben auf dem Server.",
+      "done": "{{name}} gelöscht"
+    },
+    "errors": {
+      "library_not_found": "Diese Bibliothek gibt es nicht mehr.",
+      "library_name_taken": "Eine andere Bibliothek hat diesen Namen.",
+      "library_root_in_use": "Einer dieser Ordner gehört zu einer anderen Bibliothek oder liegt in oder um einen ihrer Ordner.",
+      "invalid_library_root": "Einer dieser Ordner kann nicht genutzt werden. Er muss in den Medienordnern des Servers liegen.",
+      "item_not_matchable": "Für Musikbibliotheken gibt es keine Online-Details zum Aktualisieren."
+    }
+  },
+  "sources": {
+    "title": "Quellen",
+    "description": "Finde Videos per Link oder Suche bei einem Anbieter, speichere sie in deinen Bibliotheken und folge Playlists, Kanälen und Suchen.",
+    "tabs": {
+      "find": "Finden",
+      "downloads": "Downloads",
+      "subscriptions": "Abos",
+      "providers": "Anbieter"
+    },
+    "find": {
+      "pageTitle": "Medien finden",
+      "linkTitle": "Per Link",
+      "link": "Link",
+      "linkHelp": "Ein YouTube-Video oder ein direkter Link zu einer Video- oder Audiodatei.",
+      "lookUp": "Nachschlagen",
+      "starting": "Wird gestartet …",
+      "searchTitle": "Per Suche",
+      "noSearch": "Schalte MediathekView unter Anbieter ein, um Sendungen der öffentlich-rechtlichen Sender zu suchen.",
+      "provider": "Anbieter",
+      "searchFor": "Suchen nach",
+      "searchIn": "{{provider}} durchsuchen",
+      "channel": "Sender",
+      "channelHelp": "Optional, zum Beispiel ARD oder ZDF.",
+      "disabled": "{{provider}} ist ausgeschaltet. Schalte es unter Anbieter ein.",
+      "search": "Suchen"
+    },
+    "results": {
+      "title": "Ergebnisse",
+      "failed": "Die Abfrage hat nicht geklappt",
+      "none": "Nichts gefunden",
+      "noneText": "Versuch andere Wörter oder lass den Sender weg.",
+      "partial": "{{shown}} von {{total}} angezeigt. Such mit mehr Wörtern, um es einzugrenzen.",
+      "waiting": "Wird nachgeschlagen",
+      "waitingText": "Der Anbieter wird gefragt. Das dauert ein paar Sekunden.",
+      "audio": "Audio",
+      "until": "Verfügbar bis {{date}}",
+      "openProviders": "Anbieter öffnen",
+      "downloadItem": "{{title}} herunterladen",
+      "download": "Herunterladen"
+    },
+    "reasons": {
+      "own_storage": "Liegt auf deinem eigenen Server.",
+      "open_license": "Unter einer freien Lizenz veröffentlicht.",
+      "rights_basis": "Für diese Quelle ist eine Rechtsgrundlage hinterlegt.",
+      "private_copy": "Privatkopie, für diesen Server bestätigt.",
+      "provider_offers_no_download": "Dieser Anbieter bietet nur einen Link, keinen Download.",
+      "drm_protected": "Kopiergeschützt (DRM). FRAMEHALL lädt geschützte Medien nie herunter.",
+      "unavailable": "Nicht mehr verfügbar.",
+      "geo_blocked": "Im Land des Servers nicht verfügbar.",
+      "not_yet_available": "Noch nicht verfügbar.",
+      "expired": "Beim Sender nicht mehr verfügbar.",
+      "rights_basis_required": "Braucht eine Rechtsgrundlage: Gib an, warum du eine Kopie speichern darfst.",
+      "private_copy_not_confirmed": "Privatkopien sind für diesen Server noch nicht bestätigt.",
+      "not_permitted_by_operator": "Downloads aus dieser Quelle sind auf diesem Server ausgeschaltet."
+    },
+    "errors": {
+      "url_rejected": "Dieser Link geht nicht. FRAMEHALL nimmt nur http- und https-Links zu öffentlichen Adressen.",
+      "no_provider_for_url": "Kein Anbieter kennt diesen Link. Versuch einen YouTube-Link oder einen direkten Link zu einer Video- oder Audiodatei.",
+      "url_of_another_provider": "Dieser Link gehört zu einem anderen Anbieter.",
+      "wrong_kind_of_url": "Das ist eine andere Art Link. Eine Playlist braucht einen Playlist-Link, ein Kanal einen Kanal-Link.",
+      "unknown_provider": "Diesen Anbieter gibt es auf diesem Server nicht.",
+      "provider_disabled": "Dieser Anbieter ist ausgeschaltet. Schalte ihn unter Anbieter ein.",
+      "capability_not_supported": "Das kann dieser Anbieter nicht.",
+      "too_many_lookups": "Zu viele Abfragen gleichzeitig. Warte, bis die anderen fertig sind.",
+      "refresh_too_soon": "Die Filmliste wurde vor wenigen Minuten aktualisiert. Versuch es später noch mal.",
+      "lookup_not_usable": "Dieses Suchergebnis ist abgelaufen. Such noch mal.",
+      "task_not_found": "Diese Abfrage gibt es nicht mehr. Starte sie noch mal.",
+      "download_not_permitted": "Das darf nicht heruntergeladen werden.",
+      "invalid_download_state": "Der Download ist inzwischen weiter. Die Liste zeigt den aktuellen Stand.",
+      "download_exists": "Das wird schon an diesen Ort heruntergeladen.",
+      "download_not_found": "Diesen Download gibt es nicht mehr.",
+      "invalid_destination": "Dieser Ort kann gerade nicht für Downloads genutzt werden.",
+      "invalid_provider_config": "Einige Einstellungen sind nicht gültig.",
+      "secret_storage_unavailable": "Dieser Server kann noch keine Passwörter für Anbieter speichern.",
+      "private_copy_not_offered": "Dieser Anbieter hat keine Privatkopien.",
+      "subscription_not_found": "Dieses Abo gibt es nicht mehr.",
+      "subscription_item_not_found": "Diesen Eintrag gibt es nicht mehr.",
+      "too_many_subscriptions": "Dieser Server hat schon die meisten erlaubten Abos (200).",
+      "check_too_soon": "Dieses Abo wurde gerade erst geprüft. Versuch es in ein paar Minuten noch mal.",
+      "invalid_filename_template": "Das Muster für Dateinamen ist nicht gültig.",
+      "item_unavailable": "Der Anbieter bietet das nicht mehr an.",
+      "item_not_found": "Der Anbieter findet das nicht.",
+      "provider_not_ready": "Der Anbieter ist noch nicht bereit. Bei MediathekView wird die Filmliste noch geladen.",
+      "timeout": "Der Anbieter hat zu lange gebraucht.",
+      "result_invalid": "Die Antwort des Anbieters ließ sich nicht lesen.",
+      "result_too_large": "Die Antwort des Anbieters war zu groß.",
+      "check_lost": "Die letzte Prüfung wurde unterbrochen. Die nächste läuft wie geplant.",
+      "destination_no_library": "Der Importordner gehört zu keiner Bibliothek. Füge ihn unter Bibliotheken einer Bibliothek hinzu.",
+      "unknown": "Etwas ist schiefgegangen ({{code}})."
+    },
+    "download": {
+      "title": "Herunterladen",
+      "started": "{{title}} wird heruntergeladen",
+      "noDestination": "Kein Ort zum Speichern",
+      "noDestinationText": "Der Server hat keinen nutzbaren Download-Ordner. Prüf die Installation des Servers.",
+      "destination": "Speichern in",
+      "destinationHelp": "Der Importordner einer Bibliothek fügt die Datei dieser Bibliothek hinzu, sobald sie fertig ist.",
+      "importHint": "Ein Importordner, der zu keiner Bibliothek gehört, wird nicht angeboten. Füge ihn unter Bibliotheken einer Bibliothek hinzu.",
+      "rights": "Rechtsgrundlage",
+      "rightsYouTube": "Die Nutzungsbedingungen von YouTube erlauben Downloads nur von deinen eigenen Videos oder mit schriftlicher Erlaubnis der Rechteinhaber. Dein Benutzername und die Uhrzeit werden gespeichert.",
+      "rightsHelp": "Gib an, warum du eine Kopie speichern darfst. Dein Benutzername und die Uhrzeit werden gespeichert.",
+      "starting": "Wird gestartet …",
+      "start": "Download starten"
+    },
+    "rights": {
+      "rights_holder": {
+        "label": "Ich habe die Rechte",
+        "help": "Du hast es selbst gemacht oder besitzt die Rechte daran."
+      },
+      "written_permission": {
+        "label": "Ich habe eine schriftliche Erlaubnis",
+        "help": "Die Rechteinhaber haben dir schriftlich erlaubt, eine Kopie zu speichern."
+      }
+    },
+    "destinations": {
+      "downloads": "Download-Ordner",
+      "library": "Bibliothek {{library}}"
+    },
+    "downloads": {
+      "pageTitle": "Downloads",
+      "loading": "Downloads werden geladen",
+      "empty": "Noch keine Downloads",
+      "emptyText": "Finde etwas per Link oder Suche und lade es dann herunter.",
+      "find": "Medien finden",
+      "done": {
+        "pause": "{{title}} pausiert",
+        "resume": "{{title}} geht weiter",
+        "cancel": "{{title}} abgebrochen",
+        "retry": "{{title}} wird erneut versucht"
+      },
+      "cancelTitle": "{{title}} abbrechen?",
+      "keep": "Weiter herunterladen",
+      "cancelText": "Was bisher heruntergeladen wurde, wird entfernt. Du kannst den Download später neu starten.",
+      "states": {
+        "queued": "Wartet",
+        "running": "Lädt",
+        "paused": "Pausiert",
+        "retry_scheduled": "Neuer Versuch geplant",
+        "succeeded": "Fertig",
+        "failed": "Fehlgeschlagen",
+        "cancelled": "Abgebrochen"
+      },
+      "nextAttempt": "Nächster Versuch {{time}}",
+      "savedAs": "Gespeichert als {{path}}",
+      "rightsRecorded": "{{basis}}, angegeben von {{user}}",
+      "actions": {
+        "pause": "Pausieren",
+        "resume": "Fortsetzen",
+        "cancel": "Abbrechen",
+        "retry": "Erneut versuchen"
+      },
+      "actionsFor": {
+        "pause": "{{title}} pausieren",
+        "resume": "{{title}} fortsetzen",
+        "cancel": "{{title}} abbrechen",
+        "retry": "{{title}} erneut versuchen"
+      },
+      "progress": "{{done}} von {{total}}",
+      "progressUnknown": "{{done}} bisher"
+    },
+    "providerText": {
+      "direct-url": {
+        "description": "Einzelne Video- oder Audiodateien im Netz, über ihren direkten Link.",
+        "l1": "Nur einzelne Dateien: keine Webseiten, Playlists oder Streams.",
+        "l2": "Downloads brauchen eine Rechtsgrundlage.",
+        "l3": "Keine Anmeldungen, Cookies oder Proxys."
+      },
+      "local-directory": {
+        "description": "Video- und Audiodateien in Ordnern auf dem Server oder auf eingebundenen Freigaben.",
+        "l1": "Liest Dateien nur; ändert, verschiebt oder löscht sie nie.",
+        "l2": "Nur als Wurzel eingerichtete Ordner sind erreichbar.",
+        "l3": "Verknüpfungen, die aus einer Wurzel herausführen, werden übersprungen.",
+        "l4": "Jede Seite einer Liste liest den Ordner neu."
+      },
+      "mediathekview": {
+        "description": "Sendungen der öffentlich-rechtlichen Sender (ARD, ZDF, ARTE, 3sat, ORF, SRF und mehr) aus der Filmliste von MediathekView: Suche, Abos und Links sowie Privatkopien, sobald du die private Nutzung bestätigst.",
+        "l1": "Nimmt keine Links: Du findest Sendungen über die Suche in der Filmliste.",
+        "l2": "Privatkopien nur von Sendungen von ARD, ZDF, ARTE und 3sat und nur, nachdem der Eigentümer die private Nutzung bestätigt hat.",
+        "l3": "Sendungen, die es nur als Stream (HLS) gibt, lassen sich noch nicht herunterladen.",
+        "l4": "Die Server der Sender verweigern, was im Land des Servers nicht verfügbar ist."
+      },
+      "youtube": {
+        "description": "Videos, Playlists und Kanäle auf YouTube.",
+        "l1": "Downloads nur mit Rechtsgrundlage: deine eigenen Videos oder eine schriftliche Erlaubnis. Andere Downloads verbieten die Nutzungsbedingungen von YouTube.",
+        "l2": "Keine Anmeldungen oder Cookies: Private, nur für Mitglieder und altersbeschränkte Videos bleiben nicht verfügbar. Geosperren werden nie umgangen.",
+        "l3": "Livestreams und Premieren werden nicht heruntergeladen.",
+        "l4": "YouTube ändert sich oft; die Download-Werkzeuge des Servers müssen aktuell gehalten werden."
+      }
+    },
+    "providers": {
+      "pageTitle": "Anbieter",
+      "loading": "Anbieter werden geladen",
+      "ownerOnly": "Nur der Eigentümer kann Anbieter ein- und ausschalten oder ihre Einstellungen ändern.",
+      "on": "An",
+      "off": "Aus",
+      "enabled": "{{name}} nutzen",
+      "turnedOn": "{{name}} ist an",
+      "turnedOff": "{{name}} ist aus",
+      "terms": "Nutzungsbedingungen von {{name}}",
+      "newWindow": "(öffnet in einem neuen Fenster)",
+      "rules": {
+        "title": "Downloads",
+        "none": "Keine Downloads, nur Links.",
+        "ownStorage": "Dateien auf deinem eigenen Server lassen sich immer herunterladen.",
+        "openLicenses": "Medien unter diesen freien Lizenzen lassen sich herunterladen: {{licenses}}.",
+        "rightsBasis": "Nur mit Rechtsgrundlage: deine eigenen Medien oder eine schriftliche Erlaubnis.",
+        "privateCopy": "Privatkopien von Sendungen von ARD, ZDF, ARTE und 3sat, sobald der Eigentümer die private Nutzung bestätigt hat."
+      },
+      "test": {
+        "action": "Verbindung testen",
+        "starting": "Wird gestartet …",
+        "running": "Verbindung wird getestet",
+        "disabledHint": "Der Test fragt den Anbieter einmal an, auch wenn er ausgeschaltet ist.",
+        "passed": "Der Test hat geklappt.",
+        "notPassed": "Der Test hat nicht geklappt.",
+        "checkPassed": "Bestanden:",
+        "checkFailed": "Nicht bestanden:",
+        "failed": "Der Test ging nicht: {{reason}}"
+      },
+      "refresh": {
+        "action": "Filmliste jetzt aktualisieren",
+        "starting": "Wird gestartet …",
+        "running": "Die Filmliste wird aktualisiert. Das kann ein paar Minuten dauern.",
+        "updated_one": "Filmliste aktualisiert: {{entries}} Sendung.",
+        "updated_other": "Filmliste aktualisiert: {{entries}} Sendungen.",
+        "current": "Die Filmliste ist schon aktuell.",
+        "failed": "Die Aktualisierung ging nicht: {{reason}}"
+      }
+    },
+    "privateCopy": {
+      "title": "Privatkopien",
+      "confirmed": "Bestätigt",
+      "notConfirmed": "Nicht bestätigt",
+      "help": "FRAMEHALL bietet Downloads von Sendungen von ARD, ZDF, ARTE und 3sat erst an, wenn der Eigentümer bestätigt, dass die Kopien für den privaten Gebrauch sind, und zwar für das Land, in dem der Server steht.",
+      "confirmedBy": "Bestätigt von {{user}} am {{time}} für {{country}}.",
+      "linksOnly": "Bis dahin werden diese Sendungen nur als Link gezeigt.",
+      "country": "Land des Servers",
+      "countryHelp": "Zwei Buchstaben, zum Beispiel DE für Deutschland.",
+      "countryIs": "{{country}}",
+      "countryInvalid": "Gib einen Ländercode aus zwei Buchstaben ein, zum Beispiel DE.",
+      "saveCountry": "Land speichern",
+      "countrySaved": "Land gespeichert",
+      "countryChange": "Wenn du das Land änderst, wird die Bestätigung zurückgezogen, denn sie gilt für dieses Land.",
+      "countryFirst": "Speichere zuerst das Land des Servers.",
+      "confirm": "Private Nutzung bestätigen",
+      "withdraw": "Bestätigung zurückziehen",
+      "ownerOnly": "Nur der Eigentümer kann Privatkopien bestätigen.",
+      "confirmTitle": "Private Nutzung bestätigen?",
+      "confirmText": "Du bestätigst für diesen Server in {{country}}:",
+      "confirmPoint1": "Kopien von Sendungen von ARD, ZDF, ARTE und 3sat entstehen nur für den privaten Gebrauch durch dich und deinen Haushalt. Die Kopien werden nicht weitergegeben oder veröffentlicht.",
+      "confirmPoint2": "Der Server steht in {{country}}. FRAMEHALL lädt nur, was die Sender dort anbieten.",
+      "confirmPoint3": "FRAMEHALL umgeht nie Geosperren oder Kopierschutz.",
+      "confirmRecorded": "Dein Benutzername und die Uhrzeit werden gespeichert. Du kannst die Bestätigung jederzeit zurückziehen.",
+      "confirmAction": "Bestätigen",
+      "confirmedToast": "Privatkopien bestätigt",
+      "withdrawTitle": "Bestätigung zurückziehen?",
+      "withdrawText": "Downloads, die darauf beruhen, stoppen beim nächsten Versuch, und diese Sendungen werden wieder nur als Link gezeigt.",
+      "withdrawnToast": "Bestätigung zurückgezogen"
+    },
+    "settings": {
+      "open": "Einstellungen",
+      "openFor": "Einstellungen für {{name}}",
+      "title": "Einstellungen für {{name}}",
+      "none": "Dieser Anbieter hat keine Einstellungen.",
+      "save": "Einstellungen speichern",
+      "saved": "Einstellungen für {{name}} gespeichert",
+      "between": "Gib eine ganze Zahl von {{min}} bis {{max}} ein.",
+      "wholeNumber": "Gib eine ganze Zahl ein.",
+      "numberList": "Gib bis zu {{max}} Zahlen ein, getrennt durch Kommas.",
+      "textList": "Gib bis zu {{max}} Einträge ein, getrennt durch Kommas.",
+      "invalid": "Dieser Wert ist nicht gültig.",
+      "fields": {
+        "backend": {
+          "label": "Sendungsverzeichnis",
+          "help": "Die Filmliste wird auf den Server geladen; MediathekViewWeb wird bei jeder Suche gefragt."
+        },
+        "filmlist_url": {
+          "label": "Adresse der Filmliste",
+          "help": "Die offizielle Liste oder die Liste deines eigenen MServers."
+        },
+        "mediathekviewweb_url": {
+          "label": "Adresse von MediathekViewWeb",
+          "help": "Nur, wenn MediathekViewWeb das Sendungsverzeichnis ist."
+        },
+        "allow_local_network": {
+          "label": "Lokale Netze erreichen",
+          "help": "Erlaubt dem Anbieter, deine eigenen Server in den lokalen Netzen zu erreichen, die der Server zulässt."
+        },
+        "extra_ports": {
+          "label": "Weitere Ports",
+          "help": "Ports außer 80 und 443, zum Beispiel 8080. Trenne sie mit Kommas."
+        },
+        "channels": {
+          "label": "Sender",
+          "help": "Nur diese Sender laden, getrennt durch Kommas. Leer lassen für alle."
+        },
+        "refresh_interval_hours": {
+          "label": "Aktualisieren alle (Stunden)",
+          "help": "Wie oft die Filmliste aktualisiert wird."
+        },
+        "max_filmlist_size_mib": {
+          "label": "Größte Filmliste (MiB)",
+          "help": "Eine größere Filmliste wird abgelehnt."
+        },
+        "max_filmlist_entries": {
+          "label": "Meiste Sendungen in der Filmliste",
+          "help": "Sendungen über dieser Zahl werden weggelassen."
+        },
+        "page_size": {
+          "label": "Ergebnisse pro Seite",
+          "help": "Wie viele Einträge eine Seite einer Suche oder Liste hat."
+        },
+        "max_file_size_mib": {
+          "label": "Größter Download (MiB)",
+          "help": "Größere Dateien werden nicht heruntergeladen."
+        },
+        "max_height": {
+          "label": "Höchste Auflösung (Pixel)",
+          "help": "Zum Beispiel 1080 für Full HD oder 2160 für 4K."
+        },
+        "include_hidden": {
+          "label": "Versteckte Dateien zeigen",
+          "help": "Dateien und Ordner, deren Namen mit einem Punkt beginnen."
+        },
+        "max_depth": {
+          "label": "Tiefste Ordnerebene",
+          "help": "Wie viele Ordnerebenen unter einer Wurzel gelesen werden."
+        },
+        "max_entries": {
+          "label": "Meiste Einträge",
+          "help": "Einträge über dieser Zahl werden weggelassen."
+        }
+      },
+      "values": {
+        "filmlist": "Filmliste auf diesem Server",
+        "mediathekviewweb": "MediathekViewWeb"
+      }
+    },
+    "subscriptions": {
+      "pageTitle": "Abos",
+      "loading": "Abos werden geladen",
+      "loadingOne": "Abo wird geladen",
+      "add": "Abo hinzufügen",
+      "back": "Alle Abos",
+      "empty": "Noch keine Abos",
+      "emptyText": "Folge einer YouTube-Playlist oder einem Kanal oder speichere eine Suche in den Sendungen der öffentlich-rechtlichen Sender. FRAMEHALL prüft sie regelmäßig und lädt Neues herunter.",
+      "counts": "{{downloaded}} heruntergeladen · {{waiting}} wartend",
+      "kinds": {
+        "playlist": "Playlist",
+        "channel": "Kanal",
+        "search": "Gespeicherte Suche"
+      },
+      "intervals": {
+        "hour": "Jede Stunde",
+        "hours3": "Alle 3 Stunden",
+        "hours6": "Alle 6 Stunden",
+        "hours12": "Alle 12 Stunden",
+        "day": "Einmal am Tag",
+        "week": "Einmal pro Woche",
+        "minutes_one": "Jede Minute",
+        "minutes_other": "Alle {{count}} Minuten"
+      },
+      "modes": {
+        "future": {
+          "label": "Ab jetzt",
+          "help": "Nur, was nach der ersten Prüfung erscheint."
+        },
+        "new": {
+          "label": "Seit einem Datum",
+          "help": "Alles, was seit dem gewählten Datum erschienen ist."
+        },
+        "all": {
+          "label": "Alles",
+          "help": "Alles in der Liste, auch was schon da ist."
+        },
+        "selected": {
+          "label": "Nur, was ich auswähle",
+          "help": "Nichts wird heruntergeladen, bis du es in der Liste auswählst."
+        }
+      },
+      "sinceRanges": {
+        "week": "Letzte Woche",
+        "month": "Letzter Monat",
+        "quarter": "Letzte 3 Monate",
+        "year": "Letztes Jahr"
+      },
+      "state": {
+        "checking": "Wird geprüft",
+        "paused": "Pausiert",
+        "ownerLost": "Gestoppt",
+        "problem": "Problem"
+      },
+      "status": {
+        "checking": "Es wird gerade nach Neuem gesucht.",
+        "checked": "Zuletzt geprüft {{time}}. Nächste Prüfung {{next}}.",
+        "never": "Noch nicht geprüft. Erste Prüfung {{next}}."
+      },
+      "lastError": "Letztes Problem: {{reason}}",
+      "ownerLost": "Gestoppt, weil das Konto seines Eigentümers ausgeschaltet wurde oder die Berechtigung verloren hat. Schalte es wieder ein, um weiterzumachen.",
+      "automatic": "Automatisch prüfen",
+      "paused": "{{name}} pausiert",
+      "resumed": "{{name}} geht weiter",
+      "check": "Jetzt prüfen",
+      "checkStarting": "Wird gestartet …",
+      "checkStarted": "{{name}} wird geprüft",
+      "edit": "Abo bearbeiten",
+      "deleted": "{{name}} gelöscht",
+      "facts": {
+        "provider": "Anbieter",
+        "source": "Folgt",
+        "mode": "Lädt herunter",
+        "interval": "Prüft",
+        "destination": "Speichert in",
+        "rights": "Rechtsgrundlage"
+      },
+      "form": {
+        "addTitle": "Abo hinzufügen",
+        "editTitle": "{{name}} bearbeiten",
+        "noProvider": "Kein Anbieter, der Playlists, Kanälen oder Suchen folgen kann, ist eingeschaltet. Schalte YouTube oder MediathekView unter Anbieter ein.",
+        "provider": "Anbieter",
+        "kind": "Wem folgen",
+        "playlistLink": "Link zur Playlist",
+        "channelLink": "Link zum Kanal",
+        "linkHelp": "Der Link einer Playlist oder eines Kanals auf {{name}}.",
+        "searchFor": "Suchen nach",
+        "searchHelp": "Neue passende Sendungen werden heruntergeladen.",
+        "name": "Name",
+        "nameHelp": "Steht in der Liste der Abos.",
+        "mode": "Was herunterladen",
+        "since": "Seit",
+        "sinceKeep": "{{date}} (wie gespeichert)",
+        "interval": "Prüfen",
+        "intervalHelp": "Wie oft FRAMEHALL nach Neuem schaut.",
+        "destinationHelp": "Der Importordner einer Bibliothek fügt Neues dieser Bibliothek hinzu.",
+        "addSubmit": "Abo hinzufügen",
+        "save": "Änderungen speichern",
+        "created": "{{name}} hinzugefügt",
+        "saved": "{{name}} gespeichert"
+      },
+      "items": {
+        "title": "Einträge",
+        "help": "Was die Prüfungen gefunden haben. Lade einen Eintrag selbst herunter oder überspringe ihn.",
+        "filter": "Zeigen",
+        "all": "Alle Einträge",
+        "loading": "Einträge werden geladen",
+        "empty": "Noch keine Einträge",
+        "emptyText": "Die erste Prüfung listet auf, was das Abo verfolgt.",
+        "emptyFilter": "Keine Einträge in diesem Zustand",
+        "states": {
+          "wanted": "Wartet",
+          "queued": "Heruntergeladen",
+          "unavailable": "Nicht verfügbar",
+          "skipped": "Übersprungen",
+          "seen": "Gesehen"
+        },
+        "published": "Erschienen {{time}}",
+        "select": "Herunterladen",
+        "selectFor": "{{title}} herunterladen",
+        "skip": "Überspringen",
+        "skipFor": "{{title}} überspringen",
+        "done": {
+          "select": "{{title}} wird heruntergeladen",
+          "skip": "{{title}} übersprungen"
+        }
+      },
+      "delete": {
+        "title": "Abo löschen",
+        "help": "FRAMEHALL prüft es nicht mehr. Heruntergeladene Dateien bleiben, wo sie sind.",
+        "action": "Abo löschen",
+        "deleting": "Wird gelöscht …",
+        "confirmTitle": "{{name}} löschen?",
+        "confirmText": "Die Liste seiner Einträge wird entfernt. Heruntergeladene Dateien bleiben, wo sie sind."
+      }
+    }
   }
 }

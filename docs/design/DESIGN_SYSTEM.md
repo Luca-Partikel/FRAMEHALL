@@ -336,17 +336,20 @@ axe check.
 | `Checkbox` | Choice inside a form that is submitted | Selected, indeterminate, invalid, disabled |
 | `CheckboxGroup` | Any number of options under one label (who may download) | Group role named by its label, description linked; each `Checkbox` has a `value` |
 | `RadioGroup`, `Radio` | Exactly one choice under one label (role, age limit) | Radio group named by its label, description and error linked; each `Radio` can carry a one-line description that becomes part of its name; arrow keys move the choice |
+| `Select`, `SelectItem` | One choice from a list too long for radios (language, destination, provider) | Button named by its value and label, description and error linked; opens a list box (arrow keys, type-ahead, Escape closes and returns focus); the chosen option carries a check mark |
 | `FormAlert`, `FormNotice` | A problem or notice above a form's fields after a submit | `FormAlert` is `role="alert"` (`danger`, or `warning` when nothing failed but something needs the user) with an optional action; `FormNotice` is a neutral `status` |
 | `Artwork` | Image frame for posters, backdrops, covers, hero backgrounds | Shimmer while loading, fade-in when loaded, titled fallback when missing or broken; images are decorative (`alt=""`) because cards name their content in text |
 | `PosterCard` | 2:3 title card that links to a title | Lifts with `shadow-artwork` on hover and focus; optional badge and watch progress (read as "62% watched") |
 | `BackdropCard` | 16:9 card for episodes, continue watching, collections | Title and metadata on a scrim, optional progress |
 | `Hero` | Cinematic backdrop with display title, metadata, description and actions | Scrims from the start edge and the bottom keep text legible on any artwork |
 | `WatchProgress` | Thin playback progress bar | Clamped to 0–100 %, text alternative included |
+| `ProgressBar` | Determinate progress of a longer task (downloads) | Named by what progresses, reads its value text ("1.2 GB of 4 GB"); clamped; when the total is unknown, show a `Spinner` with the amount done instead (no pulsing bars) |
 | `Badge` | Short status or quality label, sentence case | Tones `neutral`, `accent`, `success`, `warning`, `danger`, `info`; flat tint, no outline |
 | `Dialog` / `DialogTrigger` | Modal tasks | Focus moves in and is trapped, Escape and the close button close it, focus returns to the trigger, outside click closes unless `isDismissable` is false; rises from the bottom edge on phones; title and description are its accessible name and description |
 | `ConfirmDialog` | Confirmation that needs an explicit answer | `alertdialog` role, Cancel takes focus, no outside-click dismissal, `danger` tone for destructive actions |
 | `Sheet` | Panel from the start edge (phone navigation, filters) | Same focus behaviour as dialogs |
 | `NavItem`, `NavSection` | Sidebar, rail and sheet navigation | Current page: amethyst-tinted background, amethyst icon, semibold label and `aria-current="page"`; compact mode shows icons with tooltips and keeps the label as accessible name |
+| `TabNav` | Pages of one section as a row of links (Sources: Find, Downloads, Subscriptions, Providers) | Navigation landmark named by the section; real links, so address, history and new tabs work; current page `aria-current="page"` with an amethyst underline; scrolls sideways on narrow screens instead of wrapping |
 | `Tooltip` | Supplementary hint | Never the only name of a control |
 | `MenuTrigger`, `Menu`, `MenuItem`, `MenuSeparator` | A short list of actions (account menu) | Arrow keys move, Enter or Space runs an item, Escape closes and returns focus to the trigger; `danger` tone for actions that end something; menus hold actions, never navigation |
 | `Avatar` | A profile's initials on a toned tile (`sm`, `md`, `lg`, `xl`) | One of the five profile tones, derived from the name, so a profile keeps its colour everywhere; optional lock badge for a PIN; `picture` shows the profile picture instead (cached by its versioned URL) and falls back to the initials when it can't load; decorative, the name is always shown or announced next to it |
