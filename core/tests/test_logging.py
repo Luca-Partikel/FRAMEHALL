@@ -5,6 +5,7 @@ import logging
 import threading
 from collections.abc import Iterator
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import PurePosixPath
 
 import httpx
 import pytest
@@ -158,6 +159,16 @@ async def test_access_log_and_app_logs_hide_stream_tokens(
         except ValueError:
             structlog.get_logger("framehall.test").exception("stream_failed")
         logging.getLogger("framehall.stdlib").warning("plain %s", token)
+        # Values that are not text are rendered after the processors (Security PB-1).
+        path = f"/api/v1/stream/{session_id}/{token}/{name}"
+        structlog.get_logger("framehall.test").warning(
+            "stream_objects",
+            url=httpx.URL(f"http://localhost{path}"),
+            file=PurePosixPath(path),
+            raw=path.encode(),
+            error=ValueError(f"no such session {token}"),
+            nested=[(token,)],
+        )
         return {"ok": "yes"}
 
     config = uvicorn.Config(app, host="127.0.0.1", port=0, log_config=None, access_log=True)
@@ -182,5 +193,6 @@ async def test_access_log_and_app_logs_hide_stream_tokens(
     assert f"/api/v1/stream/{SESSION}/***/segment_00042.m4s" in output
     assert "stream_failed" in output
     assert "plain" in output
+    assert "stream_objects" in output
     assert STREAM_TOKEN not in output
     assert STREAM_TOKEN[4:20] not in output

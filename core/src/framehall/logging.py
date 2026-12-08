@@ -113,6 +113,18 @@ def redact_stream_urls(_: WrappedLogger, __: str, event_dict: EventDict) -> Even
     return event_dict
 
 
+class _RedactingFormatter(structlog.stdlib.ProcessorFormatter):
+    """Masks stream tokens in the finished line as well (Security PB-1).
+
+    ``redact_stream_urls`` sees text values only; URL objects, paths, bytes
+    and exceptions passed as values are turned into text by the renderer,
+    after every processor has run.
+    """
+
+    def format(self, record: logging.LogRecord) -> str:
+        return redact_stream_tokens(super().format(record))
+
+
 def _shared_processors() -> list[Processor]:
     return [
         structlog.contextvars.merge_contextvars,
@@ -142,7 +154,7 @@ def configure_logging(settings: Settings) -> None:
         cache_logger_on_first_use=False,
     )
 
-    formatter = structlog.stdlib.ProcessorFormatter(
+    formatter = _RedactingFormatter(
         foreign_pre_chain=shared,
         processors=[
             structlog.stdlib.ProcessorFormatter.remove_processors_meta,
