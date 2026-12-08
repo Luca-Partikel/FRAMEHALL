@@ -14,9 +14,10 @@ from framehall.auth.models import AuthSession
 from framehall.db.ids import uuid7
 from framehall.profiles.models import Profile
 from framehall.profiles.restrictions import (
-    CHILD_WITHOUT_PROFILE,
+    STRICTEST,
     UNRESTRICTED,
     ContentRestriction,
+    ProfileRequiredError,
     restriction_for,
     restriction_of,
 )
@@ -28,7 +29,7 @@ CASES = [
     (ContentRestriction(max_age_rating=12), {0, 6, 12, None}),
     (ContentRestriction(max_age_rating=12, hide_unrated=True), {0, 6, 12}),
     (ContentRestriction(hide_unrated=True), {0, 6, 12, 16, 18}),
-    (CHILD_WITHOUT_PROFILE, {0}),
+    (STRICTEST, {0}),
 ]
 
 
@@ -64,10 +65,8 @@ def _profile(*, is_child: bool = False, max_age_rating: int | None = None) -> Pr
 @pytest.mark.parametrize(
     ("profile", "role", "expected"),
     [
-        (None, UserRole.USER, UNRESTRICTED),
-        (None, UserRole.SUPERADMIN, UNRESTRICTED),
-        (None, UserRole.CHILD, CHILD_WITHOUT_PROFILE),
         (_profile(), UserRole.USER, UNRESTRICTED),
+        (_profile(max_age_rating=12), UserRole.CHILD, STRICTEST),  # only outside the API
         (_profile(max_age_rating=16), UserRole.USER, ContentRestriction(max_age_rating=16)),
         (
             _profile(is_child=True, max_age_rating=6),
@@ -82,7 +81,7 @@ def _profile(*, is_child: bool = False, max_age_rating: int | None = None) -> Pr
     ],
 )
 def test_restriction_of_a_profile(
-    profile: Profile | None, role: UserRole, expected: ContentRestriction
+    profile: Profile, role: UserRole, expected: ContentRestriction
 ) -> None:
     assert restriction_of(profile, role) == expected
 
@@ -90,26 +89,36 @@ def test_restriction_of_a_profile(
 async def test_the_restriction_comes_from_the_sessions_own_profile(
     db_session: AsyncSession,
 ) -> None:
-    anna = User(id=uuid7(), username="anna", role=UserRole.USER, password_hash="$argon2id$x")
-    tom = User(id=uuid7(), username="tom", role=UserRole.CHILD, password_hash="$argon2id$x")
-    db_session.add_all([anna, tom])
+    def account(name: str, role: UserRole) -> User:
+        return User(id=uuid7(), username=name, role=role, password_hash="$argon2id$x")
+
+    anna, tom, bob = (
+        account("anna", UserRole.USER),
+        account("tom", UserRole.CHILD),
+        account("bob", UserRole.USER),
+    )
+    db_session.add_all([anna, tom, bob])
     await db_session.flush()
     kids = Profile(
         id=uuid7(), user_id=anna.id, display_name="Kids", is_child=True, max_age_rating=6
     )
     toms = Profile(id=uuid7(), user_id=tom.id, display_name="Tom", is_child=True, max_age_rating=0)
-    db_session.add_all([kids, toms])
+    bobs = Profile(id=uuid7(), user_id=bob.id, display_name="Bob")
+    db_session.add_all([kids, toms, bobs])
     await db_session.flush()
 
     def principal(user: User, profile_id: uuid.UUID | None) -> Principal:
         session = cast(Any, AuthSession(id=uuid7(), user_id=user.id, profile_id=profile_id))
         return Principal(user=user, session=session, via_cookie=False)
 
-    assert await restriction_for(db_session, principal(anna, None)) == UNRESTRICTED
     assert await restriction_for(db_session, principal(anna, kids.id)) == ContentRestriction(
         max_age_rating=6, hide_unrated=True
     )
-    # A profile id of another account never applies (nor lifts) a restriction.
-    assert await restriction_for(db_session, principal(anna, toms.id)) == UNRESTRICTED
-    assert await restriction_for(db_session, principal(tom, kids.id)) == CHILD_WITHOUT_PROFILE
-    assert await restriction_for(db_session, principal(tom, uuid.uuid4())) == CHILD_WITHOUT_PROFILE
+    # Without an active profile, accounts that have a child profile must pick one
+    # (a device whose child profile was deleted is not left unrestricted).
+    for user, profile_id in [(anna, None), (tom, None), (anna, toms.id), (tom, kids.id)]:
+        with pytest.raises(ProfileRequiredError):
+            await restriction_for(db_session, principal(user, profile_id))
+    # Accounts without child profiles see everything until they pick one.
+    assert await restriction_for(db_session, principal(bob, None)) == UNRESTRICTED
+    assert await restriction_for(db_session, principal(bob, kids.id)) == UNRESTRICTED

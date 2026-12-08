@@ -17,15 +17,21 @@ import hmac
 import os
 import re
 import secrets
+import stat
+import tempfile
 from pathlib import Path
+
+import structlog
 
 from framehall.api.errors import AppError
 from framehall.auth.passwords import hash_password, verify_password
 from framehall.config import Settings
 
+log = structlog.get_logger(__name__)
+
 PIN_PATTERN = r"^[0-9]{4,8}$"
 PEPPER_FILE = "pin-pepper"
-_PEPPER_BYTES = 32
+PEPPER_BYTES = 32
 _PIN = re.compile(PIN_PATTERN)
 
 
@@ -40,26 +46,57 @@ def check_pin_format(pin: str) -> str:
     return pin
 
 
+class InvalidPepperError(RuntimeError):
+    """The pepper file is damaged; PINs cannot be checked until it is fixed or restored."""
+
+
 def pepper_path(settings: Settings) -> Path:
     return settings.config_dir / PEPPER_FILE
 
 
+def _read_pepper(path: Path) -> bytes:
+    mode = stat.S_IMODE(path.stat().st_mode)
+    if mode & 0o077:
+        # Restored from a backup or copied with default permissions: owner only again.
+        os.chmod(path, 0o600)
+        log.warning("pin_pepper_permissions_fixed", path=str(path), mode=oct(mode))
+    try:
+        value = bytes.fromhex(path.read_text(encoding="ascii").strip())
+    except (ValueError, UnicodeDecodeError) as exc:
+        msg = f"{path} is not a hex-encoded PIN pepper; restore it from the configuration backup"
+        raise InvalidPepperError(msg) from exc
+    if len(value) != PEPPER_BYTES:
+        msg = f"{path} holds {len(value)} bytes instead of {PEPPER_BYTES}; restore it from backup"
+        raise InvalidPepperError(msg)
+    return value
+
+
 def load_pepper(settings: Settings) -> bytes:
-    """The PIN pepper, created (mode 0600) on first use."""
+    """The PIN pepper, created (mode 0600) on first use.
+
+    A new pepper is written to a temporary file first and then linked into
+    place, which fails if another process got there first: nobody ever reads
+    a partly written pepper.
+    """
     path = pepper_path(settings)
     try:
-        return bytes.fromhex(path.read_text(encoding="ascii").strip())
+        return _read_pepper(path)
     except FileNotFoundError:
         pass
     path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-    value = secrets.token_bytes(_PEPPER_BYTES)
+    value = secrets.token_bytes(PEPPER_BYTES)
+    descriptor, temporary = tempfile.mkstemp(dir=path.parent, prefix=f".{PEPPER_FILE}-")
     try:
-        descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-    except FileExistsError:
-        # Another process created it first: use that one.
-        return bytes.fromhex(path.read_text(encoding="ascii").strip())
-    with os.fdopen(descriptor, "w", encoding="ascii") as handle:
-        handle.write(value.hex() + "\n")
+        with os.fdopen(descriptor, "w", encoding="ascii") as handle:  # mkstemp: mode 0600
+            handle.write(value.hex() + "\n")
+            handle.flush()
+            os.fsync(handle.fileno())
+        try:
+            os.link(temporary, path)
+        except FileExistsError:
+            return _read_pepper(path)  # another process created it first
+    finally:
+        os.unlink(temporary)
     return value
 
 

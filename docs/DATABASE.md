@@ -276,4 +276,5 @@ detail here when its migration lands.
 Content queries are filtered by the active profile's age restriction in the
 service layer, on the server: `framehall.profiles.restrictions.restriction_for()`
 gives a `ContentRestriction` whose `where(column)` and `allows(rating)` every
-content query uses. Child profiles never see unrated content.
+content query uses. Child profiles never see unrated content. Without an
+active profile, accounts that have a child profile get `409 profile_required`.

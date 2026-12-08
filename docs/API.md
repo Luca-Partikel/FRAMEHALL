@@ -434,7 +434,9 @@ the session does not belong to that account or has ended.
 
 An account has one to 20 profiles. The active profile belongs to the
 session: it decides the content restriction of every content request
-(AZ-5), and a CHILD account without one sees only content rated 0. Profile
+(AZ-5). Without an active profile, content requests of an account that has
+a child profile (every CHILD account has) answer `409 profile_required`, so
+a device whose child profile was deleted is not left unrestricted. Profile
 objects look like this (`active` is true for the requesting session's
 profile; `pin_locked` after 10 wrong PINs within 24 hours):
 
@@ -546,6 +548,7 @@ endpoint; shell access to the server is the authorisation).
 | 409 | `profile_name_taken` | The account already has a profile with this name |
 | 409 | `too_many_profiles` | The account has 20 profiles |
 | 409 | `last_profile` | An account keeps at least one profile |
+| 409 | `profile_required` | Content requests need an active profile when the account has a child profile |
 | 422 | `weak_password` | The password breaks the password policy |
 | 422 | `invalid_restriction` | A child profile needs a `max_age_rating`; profiles of CHILD accounts are child profiles |
 | 423 | `profile_locked` | 10 wrong PINs within 24 hours: enter the account password (sign in again or `POST /auth/reauthenticate`) |
