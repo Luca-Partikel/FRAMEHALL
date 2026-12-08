@@ -108,6 +108,24 @@ async def test_reuse_right_after_rotation_is_a_conflict_not_theft(
     assert me.status_code == 200
 
 
+async def test_reuse_after_the_successor_was_used_is_theft_even_within_the_grace(
+    client: httpx.AsyncClient, create_user: UserFactory, db_engine: AsyncEngine
+) -> None:
+    await create_user()
+    first = await login(client)
+    second = (await _refresh(client, first["refresh_token"])).json()
+    third = (await _refresh(client, second["refresh_token"])).json()
+    # Seconds later, but the token that replaced ``first`` was already exchanged:
+    # no client race explains this, so the session ends.
+    reused = await _refresh(client, first["refresh_token"])
+    assert reused.status_code == 401
+    assert reused.json()["code"] == "refresh_token_reused"
+    me = await client.get("/api/v1/auth/me", headers=bearer(third["access_token"]))
+    assert me.status_code == 401
+    reason = await fetch_value(db_engine, "SELECT revoked_reason FROM auth_sessions")
+    assert reason == "refresh_token_reuse"
+
+
 async def test_reuse_of_a_rotated_token_revokes_the_session(
     client: httpx.AsyncClient, create_user: UserFactory, db_engine: AsyncEngine
 ) -> None:

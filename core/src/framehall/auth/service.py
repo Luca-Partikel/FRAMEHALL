@@ -15,7 +15,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 
 import structlog
-from sqlalchemy import delete, func, select, update
+from sqlalchemy import delete, exists, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm.attributes import set_committed_value
 
@@ -476,7 +476,16 @@ async def _handle_unknown_refresh_token(
     )
     if rotated is None:
         return
-    if _now() - rotated.created_at <= REFRESH_REUSE_GRACE:
+    # A race between two requests of the same client only while the token
+    # that replaced this one has not been exchanged itself (AUTH SE-3).
+    if _now() - rotated.created_at <= REFRESH_REUSE_GRACE and not await db.scalar(
+        select(
+            exists().where(
+                RotatedRefreshToken.session_id == rotated.session_id,
+                RotatedRefreshToken.created_at > rotated.created_at,
+            )
+        )
+    ):
         raise RefreshTokenRotatedError
     auth_session = await db.get(AuthSession, rotated.session_id, with_for_update=True)
     if auth_session is not None and not auth_session.is_revoked:
