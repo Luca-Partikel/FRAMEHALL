@@ -138,6 +138,9 @@ class Settings(BaseSettings):
     # commands use the system's temporary directory; loading the settings never
     # looks for it, so `framehall migrate` runs without a writable /tmp.
     worker_health_file: Path | None = None
+    # The built Studio web app (``vite build``), served from ``/`` (framehall.studio).
+    # Unset: Core serves only ``/api`` and ``/health``.
+    studio_dir: Path | None = None
     # How often an open event socket re-reads its session, role and profile.
     events_revalidate_seconds: float = Field(default=60.0, gt=0, le=3600)
     # Directories that libraries may use, comma-separated. Server configuration
@@ -306,6 +309,14 @@ class Settings(BaseSettings):
             if item not in roots:
                 roots.append(item)
         return roots
+
+    @field_validator("studio_dir")
+    @classmethod
+    def _check_studio_dir(cls, value: Path | None) -> Path | None:
+        if value is not None and (not value.is_absolute() or "\x00" in str(value)):
+            msg = f"studio_dir: {str(value)!r} is not an absolute path"
+            raise ValueError(msg)
+        return value
 
     @field_validator("worker_queues", mode="before")
     @classmethod

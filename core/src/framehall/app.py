@@ -15,7 +15,11 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from framehall import __version__
 from framehall.api.errors import register_error_handlers
-from framehall.api.middleware import NoStoreMiddleware, RequestIdMiddleware
+from framehall.api.middleware import (
+    NoStoreMiddleware,
+    RequestIdMiddleware,
+    SecurityHeadersMiddleware,
+)
 from framehall.api.openapi import operation_id
 from framehall.api.router import api_router
 from framehall.auth.rate_limit import RateLimiter
@@ -26,6 +30,7 @@ from framehall.events.bus import PUBLISHER, EventPublisher
 from framehall.events.hub import EventHub
 from framehall.health.router import router as health_router
 from framehall.logging import configure_logging
+from framehall.studio import StudioRoute, load_studio
 
 log = structlog.get_logger(__name__)
 
@@ -45,6 +50,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     """Build the FastAPI application. Without ``settings`` they are read from the environment."""
     settings = settings or get_settings()
     configure_logging(settings)
+    # Read before anything starts: a missing or broken Studio stops Core here.
+    studio = load_studio(settings.studio_dir) if settings.studio_dir is not None else None
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
@@ -94,8 +101,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     )
     app.state.settings = settings
     app.add_middleware(NoStoreMiddleware)
+    app.add_middleware(SecurityHeadersMiddleware)
     app.add_middleware(RequestIdMiddleware)
     register_error_handlers(app)
     app.include_router(health_router)
     app.include_router(api_router)
+    if studio is not None:
+        # Last: it answers every other GET and HEAD outside /api and /health.
+        app.router.routes.append(StudioRoute(studio))
+        log.info("studio_served", files=len(studio.files))
     return app
