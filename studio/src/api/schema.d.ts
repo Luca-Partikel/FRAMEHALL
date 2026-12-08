@@ -1289,6 +1289,200 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/v1/sources/subscriptions": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Subscriptions
+     * @description Newest first. Administrators see every subscription, anyone else their own.
+     */
+    get: operations["list_subscriptions"];
+    put?: never;
+    /**
+     * Subscribe to a playlist, channel or search
+     * @description The provider must be enabled and able to monitor that kind of source. The URL is checked with the providers' URL rules, the destination, file name template and options as for a download. A rights basis is recorded with your user name and the time. The first check starts within a minute.
+     */
+    post: operations["create_subscription"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/sources/subscriptions/{subscription_id}": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** One subscription */
+    get: operations["get_subscription"];
+    put?: never;
+    post?: never;
+    /**
+     * Remove a subscription
+     * @description Its item list goes with it. Downloads it created stay, with their files, and follow the rules of every download (`/sources/downloads`).
+     */
+    delete: operations["delete_subscription"];
+    options?: never;
+    head?: never;
+    /**
+     * Change a subscription
+     * @description Only the fields given change. A new mode or date applies to the items already seen, except those with a download or skipped. Giving `rights_basis` records it anew with your user name and the time. Enabling a paused subscription checks it soon.
+     */
+    patch: operations["update_subscription"];
+    trace?: never;
+  };
+  "/api/v1/sources/subscriptions/{subscription_id}/check": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Check a subscription now
+     * @description The check starts within a minute. At most once every 10 minutes (409 `check_too_soon` with `Retry-After`).
+     */
+    post: operations["check_subscription"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/sources/subscriptions/{subscription_id}/items": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * A subscription's items
+     * @description Every item its checks listed, newest record first; `state` filters (repeatable). Items carry no links.
+     */
+    get: operations["list_subscription_items"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/sources/subscriptions/{subscription_id}/items/{item_id}/select": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Download an item of a subscription
+     * @description Overrides the rules for this item; also picks a skipped item again.
+     */
+    post: operations["select_subscription_item"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/sources/subscriptions/{subscription_id}/items/{item_id}/skip": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Skip an item of a subscription
+     * @description Overrides the rules for this item. An item with a download keeps it.
+     */
+    post: operations["skip_subscription_item"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/downloads": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * The active profile's downloads
+     * @description Newest first; items the profile may no longer see are left out.
+     */
+    get: operations["list_offline_downloads"];
+    put?: never;
+    /**
+     * Download an item for offline use
+     * @description `original` is the library file itself and is `ready` at once. The same item, version, quality and device name again answer `200` with the existing download. `409 profile_required` without an active profile; `409 download_limit_reached` beyond 500 per profile; `501 not_implemented` for transcoded qualities until the server makes download copies.
+     */
+    post: operations["create_offline_download"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/downloads/{download_id}": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** One download of the active profile */
+    get: operations["get_offline_download"];
+    put?: never;
+    post?: never;
+    /**
+     * Forget a download
+     * @description The device deletes its copy itself; the server stops serving the file.
+     */
+    delete: operations["delete_offline_download"];
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/downloads/{download_id}/file": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * The file of a download
+     * @description Send the bearer header. One `Range` per request (several ranges get the whole file) and `If-Range` with the `ETag` resume an interrupted download; `Content-Disposition: attachment` names the file. `HEAD` answers the same headers. `429 download_busy` beyond 4 files at once per account.
+     */
+    get: operations["get_offline_download_file"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -1452,6 +1646,102 @@ export interface components {
      * @enum {string}
      */
     Delivery: "file" | "hls";
+    /** DownloadCreate */
+    DownloadCreate: {
+      /**
+       * Item Id
+       * Format: uuid
+       */
+      item_id: string;
+      /**
+       * Version Id
+       * @description A version of the item; without one the server picks the largest picture (the first part of a split movie).
+       */
+      version_id?: string | null;
+      /**
+       * @description `original` is the library file itself. The transcoded qualities answer `501 not_implemented` until the server makes download copies.
+       * @default original
+       */
+      quality: components["schemas"]["DownloadQuality"];
+      /** @description What the device plays; used for transcoded qualities. */
+      capabilities?: components["schemas"]["ClientCapabilities"] | null;
+      /**
+       * Device Name
+       * @description Shown in the account's list of downloads, for example `Lucas iPhone`.
+       */
+      device_name?: string | null;
+    };
+    /** DownloadOut */
+    DownloadOut: {
+      /**
+       * Id
+       * Format: uuid
+       */
+      id: string;
+      /**
+       * Item Id
+       * Format: uuid
+       */
+      item_id: string;
+      /**
+       * Version Id
+       * Format: uuid
+       */
+      version_id: string;
+      quality: components["schemas"]["DownloadQuality"];
+      state: components["schemas"]["DownloadState"];
+      /**
+       * Progress
+       * @description 0 to 1 while `preparing`, else `null`.
+       */
+      progress: number | null;
+      /**
+       * Size Bytes
+       * @description Exact size of the file the URL serves.
+       */
+      size_bytes: number;
+      /**
+       * Etag
+       * @description The file's strong entity tag, as `ETag` sends it.
+       */
+      etag: string;
+      /** File Name */
+      file_name: string;
+      /** Content Type */
+      content_type: string;
+      /**
+       * Url
+       * @description The file; send the bearer header (no token in the URL). `Range` and `If-Range` resume an interrupted download.
+       */
+      url: string;
+      /**
+       * Subtitles
+       * @description Separate subtitle files. Empty for `original`: its subtitle tracks are inside the file.
+       */
+      subtitles: components["schemas"]["DownloadSubtitle"][];
+      /**
+       * Omitted Subtitles
+       * @description Stream indexes of picture subtitles a transcoded copy leaves out.
+       */
+      omitted_subtitles: number[];
+      /** Device Name */
+      device_name: string | null;
+      /**
+       * Created At
+       * Format: date-time
+       */
+      created_at: string;
+      /**
+       * Expires At
+       * @description When the server deletes a transcoded copy nobody requested; `null` for `original`.
+       */
+      expires_at: string | null;
+    };
+    /**
+     * DownloadQuality
+     * @enum {string}
+     */
+    DownloadQuality: "original" | "high" | "medium" | "low" | "compatible";
     /**
      * DownloadReason
      * @description Why a download is or is not permitted. Part of the API contract.
@@ -1471,6 +1761,23 @@ export interface components {
       | "rights_basis_required"
       | "private_copy_not_confirmed"
       | "not_permitted_by_operator";
+    /**
+     * DownloadState
+     * @enum {string}
+     */
+    DownloadState: "preparing" | "ready" | "failed" | "expired";
+    /** DownloadSubtitle */
+    DownloadSubtitle: {
+      /**
+       * Index
+       * @description Stream index in the file
+       */
+      index: number;
+      /** Language */
+      language: string | null;
+      /** Url */
+      url: string;
+    };
     /** EventTicket */
     EventTicket: {
       /** Ticket */
@@ -1650,6 +1957,11 @@ export interface components {
         [key: string]: components["schemas"]["ItemSummary"][];
       };
     };
+    /**
+     * ImportMode
+     * @enum {string}
+     */
+    ImportMode: "all" | "new" | "future" | "selected";
     /** ItemDetail */
     ItemDetail: {
       /**
@@ -1768,6 +2080,11 @@ export interface components {
      * @enum {string}
      */
     ItemKind: "movie" | "show" | "season" | "episode" | "artist" | "album" | "track" | "video";
+    /**
+     * ItemOrder
+     * @enum {string}
+     */
+    ItemOrder: "listing" | "oldest_first" | "newest_first";
     /** ItemPage */
     ItemPage: {
       /** Items */
@@ -1775,6 +2092,11 @@ export interface components {
       /** Next Cursor */
       next_cursor: string | null;
     };
+    /**
+     * ItemState
+     * @enum {string}
+     */
+    ItemState: "seen" | "wanted" | "unavailable" | "queued" | "skipped";
     /** ItemSummary */
     ItemSummary: {
       /**
@@ -2058,6 +2380,13 @@ export interface components {
      * @enum {string}
      */
     MetadataState: "unmatched" | "matched" | "needs_confirmation" | "manual";
+    /** Page[DownloadOut] */
+    Page_DownloadOut_: {
+      /** Items */
+      items: components["schemas"]["DownloadOut"][];
+      /** Next Cursor */
+      next_cursor: string | null;
+    };
     /** Page[ProfileOut] */
     Page_ProfileOut_: {
       /** Items */
@@ -2076,6 +2405,20 @@ export interface components {
     Page_SourceDownloadOut_: {
       /** Items */
       items: components["schemas"]["SourceDownloadOut"][];
+      /** Next Cursor */
+      next_cursor: string | null;
+    };
+    /** Page[SourceSubscriptionItemOut] */
+    Page_SourceSubscriptionItemOut_: {
+      /** Items */
+      items: components["schemas"]["SourceSubscriptionItemOut"][];
+      /** Next Cursor */
+      next_cursor: string | null;
+    };
+    /** Page[SourceSubscriptionOut] */
+    Page_SourceSubscriptionOut_: {
+      /** Items */
+      items: components["schemas"]["SourceSubscriptionOut"][];
       /** Next Cursor */
       next_cursor: string | null;
     };
@@ -2826,6 +3169,11 @@ export interface components {
       created_at: string;
       /** Created By */
       created_by: string | null;
+      /**
+       * Subscription Id
+       * @description The subscription that created the download, while it exists.
+       */
+      subscription_id: string | null;
       /** Started At */
       started_at: string | null;
       /** Next Attempt At */
@@ -3036,6 +3384,247 @@ export interface components {
       /** Checks */
       checks: components["schemas"]["SourceSelfTestCheck"][];
     };
+    /** SourceSubscriptionIn */
+    SourceSubscriptionIn: {
+      /** Provider Id */
+      provider_id: string;
+      kind: components["schemas"]["SubscriptionKind"];
+      /**
+       * Url
+       * @description The playlist or channel (kinds `playlist` and `channel`).
+       */
+      url?: string | null;
+      /** @description The saved search (kind `search`). */
+      query?: components["schemas"]["SourceSearchTerms"] | null;
+      /** Name */
+      name: string;
+      import_mode: components["schemas"]["ImportMode"];
+      /**
+       * Since
+       * @description Mode `new`: the first publication day downloaded.
+       */
+      since?: string | null;
+      /** @default listing */
+      item_order: components["schemas"]["ItemOrder"];
+      /**
+       * Interval Minutes
+       * @default 360
+       */
+      interval_minutes: number;
+      /**
+       * Max Entries
+       * @default 1000
+       */
+      max_entries: number;
+      /**
+       * Destination
+       * @description `path` of a destination; the downloads folder when left out.
+       */
+      destination?: string | null;
+      /**
+       * Priority
+       * @default normal
+       * @enum {string}
+       */
+      priority: "low" | "normal" | "high";
+      /** Options */
+      options?: {
+        [key: string]: string;
+      };
+      /**
+       * Filename Template
+       * @default {title} [{id}]
+       */
+      filename_template: string;
+      /** @description Why copies may be stored, recorded with your user name and the time; the subscription's downloads carry it. */
+      rights_basis?: components["schemas"]["RightsBasis"] | null;
+      /**
+       * Enabled
+       * @default true
+       */
+      enabled: boolean;
+    };
+    /**
+     * SourceSubscriptionItemOut
+     * @description An item a check listed. Carries no link: clients load nothing from
+     *     the provider (S9-2).
+     */
+    SourceSubscriptionItemOut: {
+      /**
+       * Id
+       * Format: uuid
+       */
+      id: string;
+      /** External Id */
+      external_id: string;
+      /** Title */
+      title: string | null;
+      /** Published At */
+      published_at: string | null;
+      /**
+       * Position
+       * @description Place in the latest listing that had it.
+       */
+      position: number | null;
+      /**
+       * Listed
+       * @description Whether the latest complete listing still has it.
+       */
+      listed: boolean;
+      /**
+       * First Seen At
+       * Format: date-time
+       */
+      first_seen_at: string;
+      /**
+       * Last Seen At
+       * Format: date-time
+       */
+      last_seen_at: string;
+      state: components["schemas"]["ItemState"];
+      /** Skip Reason */
+      skip_reason: string | null;
+      /**
+       * Detail
+       * @description Why it is unavailable or skipped: an availability, permission or error code.
+       */
+      detail: string | null;
+      /**
+       * Picked
+       * @description Your pick: `true` downloads, `false` skips, `null` follows the rules.
+       */
+      picked: boolean | null;
+      /** Download Id */
+      download_id: string | null;
+    };
+    /** SourceSubscriptionOut */
+    SourceSubscriptionOut: {
+      /**
+       * Id
+       * Format: uuid
+       */
+      id: string;
+      /** Provider Id */
+      provider_id: string;
+      kind: components["schemas"]["SubscriptionKind"];
+      /** Url */
+      url: string | null;
+      query: components["schemas"]["SourceSearchTerms"] | null;
+      /** Name */
+      name: string;
+      /**
+       * Title
+       * @description The listing's own title, from the last check.
+       */
+      title: string | null;
+      import_mode: components["schemas"]["ImportMode"];
+      /** Since */
+      since: string | null;
+      item_order: components["schemas"]["ItemOrder"];
+      /** Interval Minutes */
+      interval_minutes: number;
+      /** Max Entries */
+      max_entries: number;
+      /** Destination */
+      destination: string | null;
+      /**
+       * Priority
+       * @enum {string}
+       */
+      priority: "low" | "normal" | "high";
+      /** Options */
+      options: {
+        [key: string]: string;
+      };
+      /** Filename Template */
+      filename_template: string;
+      rights_basis: components["schemas"]["RightsBasis"] | null;
+      /** Rights Recorded By */
+      rights_recorded_by: string | null;
+      /** Rights Recorded At */
+      rights_recorded_at: string | null;
+      /** Enabled */
+      enabled: boolean;
+      /**
+       * Paused Reason
+       * @description `owner_lost`: the owner's account was disabled or lost the permission.
+       */
+      paused_reason: string | null;
+      /**
+       * Owner
+       * Format: uuid
+       */
+      owner: string;
+      /**
+       * Created At
+       * Format: date-time
+       */
+      created_at: string;
+      /**
+       * Updated At
+       * Format: date-time
+       */
+      updated_at: string;
+      /**
+       * Checks
+       * @description Successful checks so far.
+       */
+      checks: number;
+      /** Last Checked At */
+      last_checked_at: string | null;
+      /**
+       * Next Check At
+       * Format: date-time
+       */
+      next_check_at: string;
+      /**
+       * Last Error
+       * @description Error code of the last check or download.
+       */
+      last_error: string | null;
+      /**
+       * Checking
+       * @description A check or item lookup is under way.
+       */
+      checking: boolean;
+      /**
+       * Items
+       * @description Number of items in each state.
+       */
+      items: {
+        [key: string]: number;
+      };
+    };
+    /**
+     * SourceSubscriptionPatch
+     * @description Only the fields given change. Giving `rights_basis` records it anew
+     *     with your user name and the time (`null` removes it).
+     */
+    SourceSubscriptionPatch: {
+      /** Name */
+      name?: string | null;
+      import_mode?: components["schemas"]["ImportMode"] | null;
+      /** Since */
+      since?: string | null;
+      item_order?: components["schemas"]["ItemOrder"] | null;
+      /** Interval Minutes */
+      interval_minutes?: number | null;
+      /** Max Entries */
+      max_entries?: number | null;
+      /** Destination */
+      destination?: string | null;
+      /** Priority */
+      priority?: ("low" | "normal" | "high") | null;
+      /** Options */
+      options?: {
+        [key: string]: string;
+      } | null;
+      /** Filename Template */
+      filename_template?: string | null;
+      rights_basis?: components["schemas"]["RightsBasis"] | null;
+      /** Enabled */
+      enabled?: boolean | null;
+    };
     /** SourceTaskErrorOut */
     SourceTaskErrorOut: {
       /** Code */
@@ -3104,6 +3693,11 @@ export interface components {
      * @enum {string}
      */
     StreamAction: "copy" | "transcode";
+    /**
+     * SubscriptionKind
+     * @enum {string}
+     */
+    SubscriptionKind: "playlist" | "channel" | "search";
     /**
      * SubtitleDelivery
      * @enum {string}
@@ -8664,6 +9258,944 @@ export interface operations {
       };
       /** @description Unprocessable Content */
       422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": unknown;
+          "application/json": components["schemas"]["ProblemDetails"];
+        };
+      };
+    };
+  };
+  list_subscriptions: {
+    parameters: {
+      query?: {
+        /** @description The `next_cursor` of the previous page. */
+        cursor?: string | null;
+        /** @description Page size (default 50). */
+        limit?: number;
+      };
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["Page_SourceSubscriptionOut_"];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": unknown;
+          "application/json": components["schemas"]["ProblemDetails"];
+        };
+      };
+      /** @description Forbidden */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": unknown;
+          "application/json": components["schemas"]["ProblemDetails"];
+        };
+      };
+      /** @description Unprocessable Content */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": unknown;
+          "application/json": components["schemas"]["ProblemDetails"];
+        };
+      };
+    };
+  };
+  create_subscription: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["SourceSubscriptionIn"];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      201: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["SourceSubscriptionOut"];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": unknown;
+          "application/json": components["schemas"]["ProblemDetails"];
+        };
+      };
+      /** @description Forbidden */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": unknown;
+          "application/json": components["schemas"]["ProblemDetails"];
+        };
+      };
+      /** @description Not Found */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": unknown;
+          "application/json": components["schemas"]["ProblemDetails"];
+        };
+      };
+      /** @description Conflict */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": unknown;
+          "application/json": components["schemas"]["ProblemDetails"];
+        };
+      };
+      /** @description Unprocessable Content */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": unknown;
+          "application/json": components["schemas"]["ProblemDetails"];
+        };
+      };
+    };
+  };
+  get_subscription: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        subscription_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["SourceSubscriptionOut"];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": unknown;
+          "application/json": components["schemas"]["ProblemDetails"];
+        };
+      };
+      /** @description Forbidden */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": unknown;
+          "application/json": components["schemas"]["ProblemDetails"];
+        };
+      };
+      /** @description Not Found */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": unknown;
+          "application/json": components["schemas"]["ProblemDetails"];
+        };
+      };
+      /** @description Unprocessable Content */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": unknown;
+          "application/json": components["schemas"]["ProblemDetails"];
+        };
+      };
+    };
+  };
+  delete_subscription: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        subscription_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      204: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description Unauthorized */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": unknown;
+          "application/json": components["schemas"]["ProblemDetails"];
+        };
+      };
+      /** @description Forbidden */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": unknown;
+          "application/json": components["schemas"]["ProblemDetails"];
+        };
+      };
+      /** @description Not Found */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": unknown;
+          "application/json": components["schemas"]["ProblemDetails"];
+        };
+      };
+      /** @description Unprocessable Content */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": unknown;
+          "application/json": components["schemas"]["ProblemDetails"];
+        };
+      };
+    };
+  };
+  update_subscription: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        subscription_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["SourceSubscriptionPatch"];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["SourceSubscriptionOut"];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": unknown;
+          "application/json": components["schemas"]["ProblemDetails"];
+        };
+      };
+      /** @description Forbidden */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": unknown;
+          "application/json": components["schemas"]["ProblemDetails"];
+        };
+      };
+      /** @description Not Found */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": unknown;
+          "application/json": components["schemas"]["ProblemDetails"];
+        };
+      };
+      /** @description Conflict */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": unknown;
+          "application/json": components["schemas"]["ProblemDetails"];
+        };
+      };
+      /** @description Unprocessable Content */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": unknown;
+          "application/json": components["schemas"]["ProblemDetails"];
+        };
+      };
+    };
+  };
+  check_subscription: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        subscription_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      202: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["SourceSubscriptionOut"];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": unknown;
+          "application/json": components["schemas"]["ProblemDetails"];
+        };
+      };
+      /** @description Forbidden */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": unknown;
+          "application/json": components["schemas"]["ProblemDetails"];
+        };
+      };
+      /** @description Not Found */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": unknown;
+          "application/json": components["schemas"]["ProblemDetails"];
+        };
+      };
+      /** @description Conflict */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": unknown;
+          "application/json": components["schemas"]["ProblemDetails"];
+        };
+      };
+      /** @description Unprocessable Content */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": unknown;
+          "application/json": components["schemas"]["ProblemDetails"];
+        };
+      };
+    };
+  };
+  list_subscription_items: {
+    parameters: {
+      query?: {
+        state?: components["schemas"]["ItemState"][] | null;
+        /** @description The `next_cursor` of the previous page. */
+        cursor?: string | null;
+        /** @description Page size (default 50). */
+        limit?: number;
+      };
+      header?: never;
+      path: {
+        subscription_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["Page_SourceSubscriptionItemOut_"];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": unknown;
+          "application/json": components["schemas"]["ProblemDetails"];
+        };
+      };
+      /** @description Forbidden */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": unknown;
+          "application/json": components["schemas"]["ProblemDetails"];
+        };
+      };
+      /** @description Not Found */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": unknown;
+          "application/json": components["schemas"]["ProblemDetails"];
+        };
+      };
+      /** @description Unprocessable Content */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": unknown;
+          "application/json": components["schemas"]["ProblemDetails"];
+        };
+      };
+    };
+  };
+  select_subscription_item: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        subscription_id: string;
+        item_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["SourceSubscriptionItemOut"];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": unknown;
+          "application/json": components["schemas"]["ProblemDetails"];
+        };
+      };
+      /** @description Forbidden */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": unknown;
+          "application/json": components["schemas"]["ProblemDetails"];
+        };
+      };
+      /** @description Not Found */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": unknown;
+          "application/json": components["schemas"]["ProblemDetails"];
+        };
+      };
+      /** @description Unprocessable Content */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": unknown;
+          "application/json": components["schemas"]["ProblemDetails"];
+        };
+      };
+    };
+  };
+  skip_subscription_item: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        subscription_id: string;
+        item_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["SourceSubscriptionItemOut"];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": unknown;
+          "application/json": components["schemas"]["ProblemDetails"];
+        };
+      };
+      /** @description Forbidden */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": unknown;
+          "application/json": components["schemas"]["ProblemDetails"];
+        };
+      };
+      /** @description Not Found */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": unknown;
+          "application/json": components["schemas"]["ProblemDetails"];
+        };
+      };
+      /** @description Unprocessable Content */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": unknown;
+          "application/json": components["schemas"]["ProblemDetails"];
+        };
+      };
+    };
+  };
+  list_offline_downloads: {
+    parameters: {
+      query?: {
+        /** @description The `next_cursor` of the previous page. */
+        cursor?: string | null;
+        /** @description Page size (default 50). */
+        limit?: number;
+      };
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["Page_DownloadOut_"];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": unknown;
+          "application/json": components["schemas"]["ProblemDetails"];
+        };
+      };
+      /** @description Conflict */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": unknown;
+          "application/json": components["schemas"]["ProblemDetails"];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  create_offline_download: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["DownloadCreate"];
+      };
+    };
+    responses: {
+      /** @description The existing download. */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["DownloadOut"];
+        };
+      };
+      /** @description Successful Response */
+      201: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["DownloadOut"];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": unknown;
+          "application/json": components["schemas"]["ProblemDetails"];
+        };
+      };
+      /** @description Not Found */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": unknown;
+          "application/json": components["schemas"]["ProblemDetails"];
+        };
+      };
+      /** @description Conflict */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": unknown;
+          "application/json": components["schemas"]["ProblemDetails"];
+        };
+      };
+      /** @description Unprocessable Content */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": unknown;
+          "application/json": components["schemas"]["ProblemDetails"];
+        };
+      };
+      /** @description Not Implemented */
+      501: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": unknown;
+          "application/json": components["schemas"]["ProblemDetails"];
+        };
+      };
+    };
+  };
+  get_offline_download: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        download_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["DownloadOut"];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": unknown;
+          "application/json": components["schemas"]["ProblemDetails"];
+        };
+      };
+      /** @description Not Found */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": unknown;
+          "application/json": components["schemas"]["ProblemDetails"];
+        };
+      };
+      /** @description Conflict */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": unknown;
+          "application/json": components["schemas"]["ProblemDetails"];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  delete_offline_download: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        download_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      204: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description Unauthorized */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": unknown;
+          "application/json": components["schemas"]["ProblemDetails"];
+        };
+      };
+      /** @description Not Found */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": unknown;
+          "application/json": components["schemas"]["ProblemDetails"];
+        };
+      };
+      /** @description Conflict */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": unknown;
+          "application/json": components["schemas"]["ProblemDetails"];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  get_offline_download_file: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        download_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The file. */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/octet-stream": unknown;
+        };
+      };
+      /** @description The requested range. */
+      206: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description Unauthorized */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": unknown;
+          "application/json": components["schemas"]["ProblemDetails"];
+        };
+      };
+      /** @description Not Found */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": unknown;
+          "application/json": components["schemas"]["ProblemDetails"];
+        };
+      };
+      /** @description Conflict */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": unknown;
+          "application/json": components["schemas"]["ProblemDetails"];
+        };
+      };
+      /** @description Range Not Satisfiable */
+      416: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": unknown;
+          "application/json": components["schemas"]["ProblemDetails"];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+      /** @description Too Many Requests */
+      429: {
         headers: {
           [name: string]: unknown;
         };
