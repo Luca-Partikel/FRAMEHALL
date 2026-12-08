@@ -22,6 +22,27 @@ mandatory cloud service, account or subscription.
 | FRAMEHALL iOS / TV | Native iPhone, iPad and Apple TV applications |
 | FRAMEHALL Plugins | Extension system with a permission model |
 
+## Documentation
+
+- [Architecture](docs/ARCHITECTURE.md) – components, data flows and design principles
+- [Roadmap](docs/ROADMAP.md) – phases, milestones and status
+- [Tasks](docs/TASKS.md) – workstreams, ownership and acceptance criteria
+- [Decisions](docs/DECISIONS.md) – architecture decision records
+- [API](docs/API.md) – API conventions and implemented endpoints
+- [Development](docs/development/DEVELOPMENT.md) – setting up a development environment
+- [Contributing](CONTRIBUTING.md) – how to contribute
+- [Security](SECURITY.md) – how to report vulnerabilities
+
+## License
+
+FRAMEHALL is free software licensed under the
+[GNU Affero General Public License v3](LICENSE) (see
+[ADR-0013](docs/adr/0013-license.md); the choice between "v3 only" and
+"v3 or later" is pending legal review). If you run a modified version for
+users over a network, the AGPL requires you to offer them its source code.
+
+The FRAMEHALL name and logo are not covered by the software license.
+
 ## Links
 
 - Website: https://framehall.de

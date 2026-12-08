@@ -1,0 +1,34 @@
+# Changelog
+
+All notable changes to FRAMEHALL are documented in this file.
+
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
+and the project will follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
+once it publishes releases. Before 1.0.0, minor versions may contain breaking
+changes.
+
+## [Unreleased]
+
+### Added
+
+- Clean repository policy (`docs/development/CLEAN_DEVELOPMENT_POLICY.md`)
+  with its enforcement: attribution and secret checks in `tools/`, the
+  `commit-msg` and `pre-commit` git hooks in `.githooks/`, and the
+  `Repository policy` CI workflow for pull requests and pushes to `main`.
+- Pull request template.
+- Engineering rules for contributors and automated agents
+  (`docs/development/ENGINEERING_RULES.md`). AI assistant configuration stays
+  in local clones: it is listed in `.gitignore` and rejected by the checks.
+- Architecture documentation (`docs/ARCHITECTURE.md`), architecture decision
+  records ADR-0001 to ADR-0014 with an index (`docs/DECISIONS.md`), roadmap
+  (`docs/ROADMAP.md`) and workstream briefs with ownership and acceptance
+  criteria (`docs/TASKS.md`).
+- Core skeleton (`core/`): settings, structured logging, application factory,
+  problem-details error responses, `GET /health/live`, `GET /health/ready`,
+  `GET /api/v1/system/info`, async database layer, Alembic setup and a test
+  harness against PostgreSQL and Redis-compatible services.
+- Development services in `deploy/compose.dev.yaml` (PostgreSQL 17, Valkey 8)
+  and the Core CI workflow.
+- Project documents: README, LICENSE (GNU AGPL v3), CONTRIBUTING,
+  CODE_OF_CONDUCT (Contributor Covenant 2.1), SECURITY, API, DATABASE,
+  DEPLOYMENT, INSTALLATION and DEVELOPMENT guides.
