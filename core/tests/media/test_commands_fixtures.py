@@ -23,6 +23,7 @@ from framehall.media import (
     BASELINE_CAPABILITIES,
     HLS_INIT_SEGMENT,
     HLS_PLAYLIST,
+    HLS_TIMELINE_OFFSET,
     AudioCodecSupport,
     ClientCapabilities,
     CodecStrings,
@@ -54,6 +55,9 @@ from tests.media.mp4boxes import add_dolby_vision_config
 
 TIME_LIMIT = 120.0
 WIDTH, HEIGHT = 320, 180
+# FFprobe reports the end time as the duration of fragmented MP4 output, and
+# output timestamps start at HLS_TIMELINE_OFFSET: a 2-second clip ends at 3.
+LENGTH = 2.0 + HLS_TIMELINE_OFFSET
 
 H264_BROWSER = ClientCapabilities(
     containers=("mp4",),
@@ -273,7 +277,7 @@ async def test_remux_copies_hevc_and_ac3(
     assert "subtitle" not in streams
 
     output = await _analyze_output(run, media_tools)
-    assert output.duration_seconds == pytest.approx(2.0, abs=0.15)
+    assert output.duration_seconds == pytest.approx(LENGTH, abs=0.15)
     assert output.title is None  # source tags are not copied into segments
     video = output.primary_video
     assert video is not None
@@ -426,7 +430,7 @@ async def test_video_encoders(
     for segment in segments:
         assert await _first_frame_is_key(media_tools, run.output, segment)
     output = await _analyze_output(run, media_tools)
-    assert output.duration_seconds == pytest.approx(2.0, abs=0.15)
+    assert output.duration_seconds == pytest.approx(LENGTH, abs=0.15)
     strings = codec_strings((run.output / HLS_INIT_SEGMENT).read_bytes())
     assert re.fullmatch(codec_string, strings.codecs[0])
     assert strings.codecs[1] == "mp4a.40.2"
@@ -607,7 +611,7 @@ async def test_audio_only_file(
     assert set(streams) == {"audio"}
     assert streams["audio"]["codec_name"] == "aac"
     output = await _analyze_output(run, media_tools, video=False)
-    assert output.duration_seconds == pytest.approx(2.0, abs=0.15)
+    assert output.duration_seconds == pytest.approx(LENGTH, abs=0.15)
 
 
 # --------------------------------------------------------------------------
@@ -750,10 +754,12 @@ async def _check_seek(run: Run, tools: MediaTools) -> None:
     """Output time continues the film's time from the first segment written."""
     joined = _join(run.output, _segments(run.output, first=1))
     streams = {s["codec_type"]: s for s in (await _ffprobe(tools, joined))["streams"]}
-    assert float(streams["video"]["start_time"]) == pytest.approx(1.0, abs=0.01)
-    assert float(streams["video"]["duration"]) == pytest.approx(1.0, abs=0.05)
+    start = 1.0 + HLS_TIMELINE_OFFSET
+    assert float(streams["video"]["start_time"]) == pytest.approx(start, abs=0.01)
+    # FFprobe gives the end time as duration here: the film's end.
+    assert float(streams["video"]["duration"]) == pytest.approx(LENGTH, abs=0.05)
     # Copied audio starts with the packet stored next to the video keyframe.
-    assert 0.8 <= float(streams["audio"]["start_time"]) <= 1.01
+    assert start - 0.2 <= float(streams["audio"]["start_time"]) <= start + 0.01
 
 
 # --------------------------------------------------------------------------
@@ -863,7 +869,7 @@ async def test_awkward_names_reach_ffmpeg_intact(
     )
     assert run.decision.mode is PlaybackMode.TRANSCODE
     analysis = await _analyze_output(run, media_tools)
-    assert analysis.duration_seconds == pytest.approx(2.0, abs=0.15)
+    assert analysis.duration_seconds == pytest.approx(LENGTH, abs=0.15)
 
 
 @pytest.mark.parametrize(

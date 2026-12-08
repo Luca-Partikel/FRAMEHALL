@@ -16,12 +16,14 @@ from starlette.types import Message
 from framehall.media import (
     CacheMode,
     FileReply,
+    JoinedFilesResponse,
     MediaFileResponse,
     MediaRoot,
     OpenMediaFile,
     media_content_type,
     media_read_limiter,
     open_media_file,
+    open_piece,
     plan_file_reply,
     stream_headers,
 )
@@ -329,3 +331,87 @@ async def test_reads_run_under_the_media_limiter(media_file: Path) -> None:
     assert received == [FILE_CONTENT[:4096]]
     await response.discard()
     assert file.closed
+
+
+def _pieces(tmp_path: Path) -> list[Path]:
+    sizes = (70_000, 0, 1, 200_000)
+    paths = []
+    for number, size in enumerate(sizes):
+        path = tmp_path / f"gop_{number:06d}.m4s"
+        path.write_bytes(bytes([number + 1]) * size)
+        paths.append(path)
+    return paths
+
+
+async def test_joined_files_are_sent_in_order_and_closed(tmp_path: Path) -> None:
+    paths = _pieces(tmp_path)
+    opened: list[OpenMediaFile] = []
+
+    async def serve(request: Request) -> Response:
+        files = [open_piece(path) for path in paths]
+        opened.extend(files)
+        return JoinedFilesResponse(
+            files, method=request.method, content_type="video/mp4", chunk_size=64 * 1024
+        )
+
+    app = Starlette(routes=[Route("/segment", serve, methods=["GET", "HEAD"])])
+    transport = httpx.ASGITransport(app=app)
+    expected = b"".join(path.read_bytes() for path in paths)
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        whole = await client.get("/segment", headers={"Range": "bytes=0-10"})
+        assert whole.status_code == 200  # ranges are not offered for segments
+        assert whole.content == expected
+        assert whole.headers["content-length"] == str(len(expected))
+        assert whole.headers["content-type"] == "video/mp4"
+        assert whole.headers["referrer-policy"] == "no-referrer"
+        assert whole.headers["cache-control"] == "private"
+        head = await client.head("/segment")
+        assert head.content == b""
+        assert head.headers["content-length"] == str(len(expected))
+    assert len(opened) == 8
+    assert all(file.closed for file in opened)
+
+
+async def test_joined_files_disconnect_and_discard_close_every_file(tmp_path: Path) -> None:
+    files = [open_piece(path) for path in _pieces(tmp_path)]
+    response = JoinedFilesResponse(files, method="GET", content_type="video/mp4", chunk_size=4096)
+
+    async def receive() -> Message:
+        return {"type": "http.disconnect"}
+
+    async def send(message: Message) -> None:
+        pass
+
+    await response(
+        {"type": "http", "asgi": {"spec_version": "2.3"}, "method": "GET"}, receive, send
+    )
+    assert all(file.closed for file in files)
+
+    files = [open_piece(path) for path in _pieces(tmp_path)]
+    unsent = JoinedFilesResponse(files, method="GET", content_type="video/mp4")
+    await unsent.discard()
+    await unsent.discard()
+    assert all(file.closed for file in files)
+
+
+async def test_joined_files_stop_at_a_shrunken_piece(tmp_path: Path) -> None:
+    paths = _pieces(tmp_path)
+    files = [open_piece(path) for path in paths]
+    with paths[0].open("r+b") as handle:
+        handle.truncate(1000)
+    response = JoinedFilesResponse(files, method="GET", content_type="video/mp4", chunk_size=300)
+    chunks = [chunk async for chunk in response.body_iterator]
+    body = b"".join(chunk for chunk in chunks if isinstance(chunk, bytes))
+    assert len(chunks) == 4
+    assert body == b"\x01" * 1000
+    await response.discard()
+
+
+def test_joined_files_refuse_other_methods(tmp_path: Path) -> None:
+    files = [open_piece(path) for path in _pieces(tmp_path)]
+    with pytest.raises(ValueError, match="POST"):
+        JoinedFilesResponse(files, method="POST", content_type="video/mp4")
+    with pytest.raises(ValueError, match="positive"):
+        JoinedFilesResponse(files, method="GET", content_type="video/mp4", chunk_size=0)
+    for file in files:
+        file.close()

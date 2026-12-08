@@ -13,7 +13,8 @@ segment's start time in advance, and the times must match what FFmpeg writes.
   FFprobe; without a usable index it reads every packet, which takes minutes
   for a large file and belongs in a background job, never in a playback
   request. :func:`keyframe_segment_plan` applies the rule of FFmpeg's HLS
-  muxer to the keyframes.
+  muxer to the keyframes. Copy runs write one piece per keyframe and a
+  segment is served as its pieces joined (:mod:`framehall.media.layout`).
 """
 
 from __future__ import annotations
@@ -156,7 +157,7 @@ def keyframe_segment_plan(
     segment_seconds: int,
     with_streams: Sequence[int] = (),
 ) -> SegmentPlan:
-    """Segments of copied video, cut where FFmpeg's HLS muxer cuts them.
+    """Segments of copied video, with boundaries where FFmpeg's HLS muxer would cut.
 
     The muxer starts a new segment at the first keyframe whose distance from
     the start of the output reaches the next multiple of the target length,

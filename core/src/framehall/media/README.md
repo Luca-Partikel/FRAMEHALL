@@ -15,6 +15,7 @@ work packages M1–M9 in [TASKS.md](../../../../docs/TASKS.md)).
 | M5 hardware acceleration | IN_REVIEW | tested with simulated GPUs and a fake FFmpeg; not yet run on real GPUs; settings storage and the admin API come with M6–M9 |
 | M7/M8 groundwork: segment plans, playlists, codec strings, byte ranges | IN_REVIEW | tested against FFmpeg's output; endpoints and sessions wait for the job framework and libraries (B5, B9, B10) |
 | M7 file serving and keyframe index | IN_REVIEW | tested (opening at use time, Direct Play responses, MP4/Matroska index checked against FFprobe); the stream router waits for the playback session table (B10) |
+| M8 restartable HLS runs: keyframe pieces, stream layout, joined segments | IN_REVIEW | tested against FFmpeg (restarted runs on MP4 and Matroska fixtures); the session runner and the sweep wait for the playback sessions (B10) |
 
 Other modules import only from `framehall.media`, never from submodules.
 
@@ -149,10 +150,18 @@ await run_ffmpeg(command, time_limit=60)  # short jobs and tests only
 | Audio transcode | `aac`, `libopus`, `libmp3lame`, `ac3`, `eac3`, `flac` with an explicit channel layout (Opus refuses FFmpeg's default 4.0 and the common 5.1(side) layouts), sample rate and bitrate |
 | Muxing | `-f hls -hls_segment_type fmp4 -hls_playlist_type event -hls_flags independent_segments+temp_file`, no source tags or chapters |
 
-Seeking: `HlsOptions.start_segment` starts FFmpeg at that segment's time
-(`-ss` before the input) and keeps the film's time in the output
-(`-start_number`, `-output_ts_offset`), so a player can join segments from
-different runs. Text subtitles stay in sync after a seek. Rotated video
+Seeking (see "Restarting after a seek"): for encoded video,
+`HlsOptions.start_segment` starts FFmpeg at that segment's time (`-ss` before
+the input) and keeps the film's time in the output (`-start_number`,
+`-output_ts_offset`). For copied video, `HlsOptions.gop_start` (`GopStart`:
+keyframe ordinal and time) cuts at every keyframe (`gop_000000.m4s`, …,
+numbered by keyframe) and keeps the source timestamps (`-copyts
+-start_at_zero`, seeking by timestamp just before the keyframe). Every
+fragment carries absolute decoding times (`movflags=+frag_discont`), and all
+output times are moved by `HLS_TIMELINE_OFFSET` (1 s): B-frames give the
+first packets negative decoding times, which FFmpeg would otherwise shift in
+a run that starts at 0 only, so pieces of different runs would not fit
+together. Text subtitles stay in sync after a seek. Rotated video
 (phones) is turned upright when transcoded and keeps its rotation flag when
 copied. `EncodingOptions` sets the speed preset (`speed`, `balanced`,
 `quality`) and encoder threads. With `progress=True`, FFmpeg writes progress
@@ -244,13 +253,15 @@ advance, exactly as FFmpeg will cut:
 - Copied video can only be cut at the source's keyframes.
   `read_keyframes(path, stream_index, allowed_roots=...)` lists them (see
   "Keyframe index" below) and the result is stored with the version. Then
-  `keyframe_segment_plan(index, end=..., segment_seconds=..., with_streams=(audio,))`
-  applies FFmpeg's rule. FFmpeg cuts at the first keyframe at or after the
-  next multiple of the target length. It counts one multiple per segment, so
-  after a long GOP the next keyframe cuts at once. It measures from the first
-  packet of any output stream, so audio that starts earlier, as AAC with
-  encoder delay does, moves the boundaries. `end` is the file's start time
-  plus its duration.
+  `keyframe_segment_plan(index, end=..., segment_seconds=...)` starts a
+  segment at the first keyframe at or after the next multiple of the target
+  length, counting one multiple per segment (after a long GOP the next
+  keyframe cuts at once), as FFmpeg's HLS muxer does. `end` is the file's
+  start time plus its duration. Copy runs write one piece per keyframe, and
+  a segment is served as its pieces joined, so any keyframes can bound a
+  segment; `with_streams=(audio,)` only matters for runs that let FFmpeg
+  cut segments itself, where audio that starts earlier moves the
+  boundaries.
 
 **Playlists** (`playlists.py`).
 - `media_playlist(plan)` writes a VOD playlist (version 7, `EXT-X-MAP`,
@@ -312,32 +323,46 @@ and 2 seconds; anything beyond falls back to the packet scan, which runs
 under FFprobe's time limit. `read_keyframes` belongs in a worker job, never
 in a playback request.
 
-### Notes for M8: seeking in copied video
+### Restarting after a seek (M8)
 
-Transcodes restart exactly at any segment, because every boundary is a forced
-keyframe. Copied video does not. A restart at segment N measures its cuts
-from N's start, not from the start of the file, so with irregular keyframes
-the later cuts drift from the plan. Experiments with FFmpeg 6.1 found a way
-that keeps them exact:
+A player loads the full-length playlist and may ask for any segment. When
+it is far ahead of the running FFmpeg, the worker starts another run at
+that segment, and segments from both runs must fit together.
+`StreamLayout` (`layout.py`) keeps one stream's files in the transcode cache:
 
-- Cut at every keyframe (`-hls_time 0.001`).
-- Keep source timestamps (`-copyts -start_at_zero`).
-- Seek with `-ss` set to the exact keyframe time, and drop packets before it
-  (`-copypriorss 0`).
-- Number the fragments by keyframe.
+```text
+<stream>/init.mp4                  published once, served with every segment
+<stream>/run_0000/run.json         number, first piece, first servable piece
+<stream>/run_0000/gop_000000.m4s   copied video: one piece per keyframe
+<stream>/run_0001/segment_00012.m4s  encoded video: one piece per segment
+```
 
-The GOP fragments then match across runs: identical video timestamps, audio
-within 0.05 ms. The session would serve a planned segment as its GOP
-fragments joined together.
+- The worker calls `create_run(piece)` and starts FFmpeg with
+  `run.hls_options(...)` in `run_directory(run)`; every run has its own
+  directory, so runs never touch each other's files. The API lists the runs
+  with `runs()`; no database row follows them.
+- A piece exists only when it is complete (FFmpeg writes `.tmp` and renames).
+  `find_piece(runs, piece)` takes it from the oldest run allowed to serve it;
+  `wait_for_pieces(...)` waits for a segment's pieces and gives up after a
+  time limit or when nothing is running (`SegmentNotReadyError`).
+- `segment_pieces(plan, segment, keyframes)` names the pieces of a planned
+  segment; `JoinedFilesResponse` (`serving.py`) sends them joined.
+- `publish_init(run)` copies the first complete, parseable init segment to
+  `<stream>/init.mp4` once; later runs never replace it.
 
-Every run writes its own `init.mp4`, whose edit list holds that run's start
-time. The session must therefore keep the init segment of a run that started
-at 0. Switching edit lists off (`use_editlist=0`) does not help, because it
-makes the timestamps start at 0 in every run.
+Copied video: the first piece of a run that starts after a seek lacks the
+audio packets stored before its keyframe. `RunStart.for_piece` therefore
+starts such a run one keyframe early and serves it only from the next piece
+(`valid_from`). From there on, tested on the fixtures: an MP4 source gives
+packets identical to the first run's, and the same init segment; Matroska,
+whose timestamps are whole milliseconds, differs by at most 1 ms, because
+each run rebuilds times from frame durations starting at its own first
+packet. A stream served from a stopped first run and a restarted one decodes
+without an error.
 
-Testing with real players (Safari/AVPlayer, hls.js) decides between this and
-simply waiting for a copy, which runs far faster than real time, to reach the
-seek point.
+Encoded video has a forced keyframe at every segment start: a run starts at
+the segment itself and all of its segments are valid. Its timestamps agree
+with another run's within about one frame.
 
 ## Serving files
 
@@ -389,6 +414,13 @@ Every stream response carries `stream_headers()` (Security ST-6):
 `Cache-Control: private` (playlists `private, no-store`), and a type from
 `media_content_type()`, which maps media extensions only and never returns an
 HTML, script or image type.
+
+`JoinedFilesResponse(files, method=..., content_type=...)` sends complete
+files one after another as one body (a segment made of keyframe pieces, see
+"Restarting after a seek"), with the summed `Content-Length`, under the same
+limiter, and closes every file. Pieces never change once written, so it
+answers `200` without ranges. `open_piece(path)` opens a transcode cache
+file without following links.
 
 ## Safety
 
@@ -449,13 +481,13 @@ All derive from `MediaError` and carry `message` and an optional `detail`.
 ## Test media
 
 Tests never use committed media files. `tests/fixtures/media/catalog.py`
-describes 23 short files built from FFmpeg `lavfi` sources: H.264/AAC MP4,
+describes 24 short files built from FFmpeg `lavfi` sources: H.264/AAC MP4,
 HEVC Matroska with two audio tracks, SRT and ASS subtitles and chapters,
 VP9/Opus/WebVTT WebM, ProRes/PCM MOV, M4V with `mov_text`, interlaced MPEG-2
 TS, MPEG-4/MP3 AVI, HDR10 and HLG HEVC, H.264 with PGS picture subtitles
 (written by `tests/fixtures/media/pgs.py`, since FFmpeg cannot create PGS),
 a rotated phone-style clip, a 32-second H.264/AAC Matroska file with
-irregular keyframes, MP3 with cover art, FLAC, ALAC, WAV
+irregular keyframes and the same in MP4 with B-frames, MP3 with cover art, FLAC, ALAC, WAV
 (24-bit), AAC and Opus audio, SRT/WebVTT/ASS files, a truncated MP4 and a
 damaged Matroska file. Encodes are bit-exact and single-threaded, so the same
 FFmpeg build produces identical bytes (a test checks this).
@@ -504,8 +536,10 @@ through a real ASGI app, including a disconnect halfway.
 ## Limitations
 
 - The keyframe index check samples three windows. A Matroska file whose Cues
-  miss keyframes only outside those windows would pass; the playback
-  session will compare FFmpeg's real cuts with the plan (M8).
+  miss keyframes only outside those windows would pass, and copy runs would
+  then number their pieces differently from the plan. The session runner
+  should compare each piece's first timestamp with its keyframe before
+  serving it, and read the keyframes again from the packets on a mismatch.
 
 - HDR10+ detection reads the first frame only; titles that start without
   dynamic metadata are reported as HDR10. Dolby Vision and HDR10+ parsing is
@@ -529,14 +563,15 @@ through a real ASGI app, including a disconnect halfway.
 - Picture subtitles burned into video that stays HDR are not adapted to PQ
   brightness and look too bright. Their canvas is centred horizontally and
   aligned to the bottom when it differs from the frame size (cropped films).
-- After a seek, copied video starts at the keyframe at or before the seek
-  point and copied audio with the packet stored next to it (up to about
-  0.1 s early); transcoded streams start exactly. A picture subtitle cue that
-  began before the seek point is not shown.
+- After a seek, playback starts at the start of the segment that holds the
+  seek point (a keyframe for copied video). A picture subtitle cue burned in
+  that began before a transcode's restart point is not shown.
 - HDR10 mastering display and light level metadata are written by x265 only;
   SVT-AV1 and VP9 outputs carry the BT.2020/PQ colour signalling without it.
 - Dolby Vision is tested for its signalling (configuration box and sample
   entry); the test files carry no Dolby Vision metadata of their own.
-- FFmpeg writes an EVENT playlist that grows while it runs; the playlist that
-  lists the whole film for seeking, the master playlist and session cleanup
-  belong to the transcode sessions (M8).
+- FFmpeg's own EVENT playlist is never served; players get FRAMEHALL's
+  full-length playlist. Starting and stopping runs (when to restart instead
+  of waiting), deleting stream directories and the cache budget belong to
+  the session runner, which waits for the playback sessions (B10) and the
+  job framework.

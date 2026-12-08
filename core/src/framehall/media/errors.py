@@ -121,3 +121,9 @@ class RangeNotSatisfiableError(MediaError):
     def __init__(self, message: str, *, size: int) -> None:
         super().__init__(message)
         self.size = size
+
+
+class SegmentNotReadyError(MediaError):
+    """A segment was not written in time, or the run that writes it has ended."""
+
+    code = "media_segment_not_ready"
