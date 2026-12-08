@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import ipaddress
 import re
+import tempfile
 from collections.abc import Mapping
 from datetime import timedelta
 from functools import lru_cache
@@ -124,6 +125,11 @@ class Settings(BaseSettings):
     job_poll_seconds: float = Field(default=5.0, gt=0, le=300)
     job_retention_days: int = Field(default=30, ge=1, le=3650)
     worker_shutdown_grace_seconds: int = Field(default=30, ge=0, le=3600)
+    # Written by `framehall worker`, read by `framehall worker --check`; keep it
+    # in the container's own /tmp, not on a shared volume.
+    worker_health_file: Path = Field(
+        default_factory=lambda: Path(tempfile.gettempdir()) / "framehall-worker.health"
+    )
     # How often an open event socket re-reads its session, role and profile.
     events_revalidate_seconds: float = Field(default=60.0, gt=0, le=3600)
     # Directories that libraries may use, comma-separated. Server configuration

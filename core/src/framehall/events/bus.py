@@ -20,7 +20,7 @@ from typing import Any
 
 import structlog
 from redis.asyncio import Redis
-from redis.exceptions import RedisError
+from redis.exceptions import NoPermissionError, RedisError
 from sqlalchemy import event as sa_event
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import Session
@@ -169,10 +169,11 @@ class EventPublisher:
         self._channel = channel_for(redis)
         self._tasks: set[asyncio.Task[None]] = set()
         self._failing = False
+        self._not_permitted = False
 
     def submit(self, events: Iterable[Event]) -> None:
         batch = list(events)
-        if not batch:
+        if not batch or self._not_permitted:
             return
         task = asyncio.get_running_loop().create_task(self.publish(batch))
         self._tasks.add(task)
@@ -182,6 +183,13 @@ class EventPublisher:
         for event in events:
             try:
                 await self._redis.publish(self._channel, event.to_wire())
+            except NoPermissionError:
+                # A process whose Valkey user may not publish events (the
+                # downloader, Security DR-5): its events are hints only.
+                if not self._not_permitted:
+                    log.info("event_publishing_not_permitted")
+                self._not_permitted = True
+                return
             except RedisError as exc:
                 if not self._failing:  # once per outage
                     log.warning("event_publish_failed", error=type(exc).__name__)
