@@ -35,6 +35,8 @@ from tests.playback.conftest import (
     Movies,
     RecordingPublisher,
     Sessions,
+    from_hints,
+    news,
     run_job,
     select_profile,
     start,
@@ -433,6 +435,10 @@ async def test_ended_event_goes_to_the_sign_in_session(
     [event] = [e for e in publisher.events if e.type == PLAYBACK_SESSION_ENDED]
     assert event.data == {"session_id": row.id, "reason": "profile_changed"}
     assert event.audience.sessions == frozenset({row.auth_session_id})
+    # The transcoder's sweep ends sessions too: Core makes the same event from
+    # its hint, reading the row (Security CONT-06).
+    [rebuilt] = await from_hints(db_engine, "transcode", [event])
+    assert news(rebuilt) == news(event)
 
 
 async def test_progress_and_stop(

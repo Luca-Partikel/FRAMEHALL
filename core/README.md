@@ -106,6 +106,10 @@ PostgreSQL advisory lock so concurrent starts do not race.
 | `FRAMEHALL_REDIS_URL` | `redis://127.0.0.1:6379/0` | Redis/Valkey URL |
 | `FRAMEHALL_REDIS_URL_FILE` | – | File containing the Redis URL |
 | `FRAMEHALL_DOWNLOADER_DB_PASSWORD_FILE` | – | File with the password `framehall migrate` gives the downloader's database role `framehall_downloader` (16 to 512 printable ASCII characters, no spaces); unset, the role cannot log in. Or `FRAMEHALL_DOWNLOADER_DB_PASSWORD` |
+| `FRAMEHALL_WORKER_DB_PASSWORD_FILE` | – | The same for the media worker's role `framehall_worker`. Or `FRAMEHALL_WORKER_DB_PASSWORD` |
+| `FRAMEHALL_TRANSCODER_DB_PASSWORD_FILE` | – | The same for the transcoder's role `framehall_transcoder`. Or `FRAMEHALL_TRANSCODER_DB_PASSWORD` |
+| `FRAMEHALL_METADATA_DB_PASSWORD_FILE` | – | The same for the metadata worker's role `framehall_metadata`. Or `FRAMEHALL_METADATA_DB_PASSWORD` |
+| `FRAMEHALL_SUBSCRIPTIONS_DB_PASSWORD_FILE` | – | The same for the subscription cycle's role `framehall_subscriptions`. Or `FRAMEHALL_SUBSCRIPTIONS_DB_PASSWORD` |
 | `FRAMEHALL_ENVIRONMENT` | `development` | `development`, `test` or `production` |
 | `FRAMEHALL_API_DOCS` | on, off in production | `true` serves the interactive API documentation at `/api/docs`. Its page loads Swagger UI from a public CDN, so keep it off on servers where administrators use the Studio. `/api/v1/openapi.json` is always served |
 | `FRAMEHALL_STUDIO_DIR` | – | The built Studio; Core serves it from `/` (the server image sets it for the `core` service). Unset, Core serves only `/api` and `/health` |
@@ -250,5 +254,23 @@ API. Name new types in `src/framehall/events/types.py` and document them in
 `docs/API.md`.
 
 Sessions of the API process publish through Redis pub/sub on a channel per
-Redis database. Elsewhere (the worker, most commands) events are dropped;
-sockets still notice changes at their next revalidation.
+Redis database. Job processes may not publish there (Security CONT-06): a
+job's session turns its events into small hints on
+`framehall:hints:<queue>:<db>` that carry only ids, and Core's event hub
+reads those rows itself and builds each event and its audience
+(`framehall.events.hints`). A queue may hint only the kinds its jobs change:
+
+| Queue | Hint kinds (events) |
+| --- | --- |
+| `default` | `jobs` (`jobs.changed`) |
+| `media` | `jobs`, `library` (`library.updated`), `items` (`items.changed`) |
+| `metadata` | `jobs`, `items` |
+| `transcode` | `jobs`, `downloads` (`download.updated`), `playback_sessions` (`playback.session.ended`) |
+| `copies` | `jobs`, `downloads` |
+
+Core subscribes to exactly these channels and refuses a hint over 16 KiB,
+with unknown keys, ids that are not UUIDs or more than 200 ids; it keeps at
+most 2000 pending ids per kind and logs `hints_dropped` once a minute when
+it drops more. Events of other types, of the downloader's `sources` queue
+and of most commands are dropped; sockets still notice changes at their next
+revalidation.

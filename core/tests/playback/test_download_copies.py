@@ -14,7 +14,7 @@ import httpx
 import pytest
 from sqlalchemy import func, insert, select, text, update
 from sqlalchemy.exc import DBAPIError, IntegrityError
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 
 from framehall.config import Settings
 from framehall.events.types import DOWNLOAD_UPDATED
@@ -41,7 +41,9 @@ from tests.playback.conftest import (
     HEVC_PLAYER,
     RecordingPublisher,
     Sessions,
+    from_hints,
     job_context,
+    news,
     select_profile,
 )
 
@@ -94,6 +96,7 @@ async def _finish_job(sessions: Sessions, job: Job, state: JobState) -> None:
 
 
 async def test_a_copy_is_prepared_then_served_with_ranges(
+    db_engine: AsyncEngine,
     client: httpx.AsyncClient,
     viewer: dict[str, str],
     films: Films,
@@ -134,6 +137,11 @@ async def test_a_copy_is_prepared_then_served_with_ranges(
 
     # The worker's reports reached the profile's sockets.
     updates = [event for event in publisher.events if event.type == DOWNLOAD_UPDATED]
+    # As hints from the copies queue, Core makes the latest of them from the row
+    # (Security CONT-06).
+    assert [news(event) for event in await from_hints(db_engine, "copies", updates)] == [
+        news(updates[-1])
+    ]
     assert updates[-1].data == {
         "download_id": uuid.UUID(body["id"]),
         "state": "ready",
