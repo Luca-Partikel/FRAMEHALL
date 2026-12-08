@@ -27,7 +27,9 @@ from datetime import timedelta
 from typing import Any
 
 from pydantic import BaseModel
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from framehall.config import Settings
 from framehall.jobs.models import (
     JOB_TYPE_MAX_LENGTH,
     JOB_TYPE_PATTERN,
@@ -207,17 +209,27 @@ class Progress:
 
 @dataclass
 class JobContext:
-    """What a handler knows about the job it runs, and how it reports progress."""
+    """What a handler knows about the job it runs, and how it reports progress.
+
+    ``sessions`` opens database sessions on the worker's engine; a handler
+    commits its own work. ``settings`` are the worker's settings.
+    """
 
     job_id: uuid.UUID
     job_type: str
     attempt: int
     max_attempts: int
+    sessions: async_sessionmaker[AsyncSession] = field(repr=False)
     _report: Callable[[Progress], Awaitable[None]] = field(repr=False)
+    _settings: Callable[[], Settings] = field(repr=False)
 
     @property
     def is_last_attempt(self) -> bool:
         return self.attempt >= self.max_attempts
+
+    @property
+    def settings(self) -> Settings:
+        return self._settings()
 
     async def report_progress(
         self, current: float, total: float | None = None, message: str | None = None
