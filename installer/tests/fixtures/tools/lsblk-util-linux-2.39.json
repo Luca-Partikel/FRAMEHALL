@@ -1,0 +1,110 @@
+{
+   "blockdevices": [
+      {
+         "name": "zram0",
+         "kname": "zram0",
+         "path": "/dev/zram0",
+         "type": "disk",
+         "size": 0,
+         "rota": false,
+         "rm": false,
+         "ro": false,
+         "model": null,
+         "tran": null,
+         "fstype": null,
+         "mountpoints": [
+             null
+         ]
+      },{
+         "name": "vda",
+         "kname": "vda",
+         "path": "/dev/vda",
+         "type": "disk",
+         "size": 274877906944,
+         "rota": true,
+         "rm": false,
+         "ro": false,
+         "model": null,
+         "tran": "virtio",
+         "fstype": null,
+         "mountpoints": [
+             "/var/lib/docker", "/"
+         ]
+      },{
+         "name": "vdb",
+         "kname": "vdb",
+         "path": "/dev/vdb",
+         "type": "disk",
+         "size": 10117120,
+         "rota": true,
+         "rm": false,
+         "ro": true,
+         "model": null,
+         "tran": "virtio",
+         "fstype": null,
+         "mountpoints": [
+             "/opt/rclone"
+         ]
+      },{
+         "name": "vdc",
+         "kname": "vdc",
+         "path": "/dev/vdc",
+         "type": "disk",
+         "size": 326205440,
+         "rota": true,
+         "rm": false,
+         "ro": true,
+         "model": null,
+         "tran": "virtio",
+         "fstype": null,
+         "mountpoints": [
+             "/opt/claude-code"
+         ]
+      },{
+         "name": "vdd",
+         "kname": "vdd",
+         "path": "/dev/vdd",
+         "type": "disk",
+         "size": 52326400,
+         "rota": true,
+         "rm": false,
+         "ro": true,
+         "model": null,
+         "tran": "virtio",
+         "fstype": null,
+         "mountpoints": [
+             "/opt/env-runner"
+         ]
+      },{
+         "name": "vde",
+         "kname": "vde",
+         "path": "/dev/vde",
+         "type": "disk",
+         "size": 790528,
+         "rota": true,
+         "rm": false,
+         "ro": true,
+         "model": null,
+         "tran": "virtio",
+         "fstype": null,
+         "mountpoints": [
+             "/mnt/skills/public"
+         ]
+      },{
+         "name": "vdf",
+         "kname": "vdf",
+         "path": "/dev/vdf",
+         "type": "disk",
+         "size": 7524352,
+         "rota": true,
+         "rm": false,
+         "ro": true,
+         "model": null,
+         "tran": "virtio",
+         "fstype": null,
+         "mountpoints": [
+             "/mnt/skills/examples"
+         ]
+      }
+   ]
+}

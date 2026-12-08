@@ -1,0 +1,73 @@
+# FRAMEHALL Installer
+
+The guided installer for a FRAMEHALL server on Debian
+([ADR-0011](../docs/adr/0011-installer.md), [INSTALLATION.md](../docs/INSTALLATION.md)).
+Package `framehall_installer`, Python 3.11 or newer (the `python3` of
+Debian 12).
+
+## Status
+
+| Part | Work package | Maturity |
+| --- | --- | --- |
+| System detection library and `framehall-installer detect` | WP-I4 | implemented, tested on recorded systems |
+| Interactive terminal UI (Textual) | WP-I5 | planned |
+| Deployment executor | WP-I6 | planned |
+| Update, repair, backup, restore, uninstall | WP-I7 | planned |
+
+The installer cannot install FRAMEHALL yet.
+
+## System detection
+
+Detection is **read-only**: it reads files under `/etc`, `/proc` and `/sys`,
+lists directories and runs informational commands (`lsblk`, `findmnt`, `ip`,
+`ss`, `docker version`, `dpkg-query`, ...) without a shell. It never changes
+the system. Run it as root for complete results (process names of listening
+ports, Docker access).
+
+```sh
+framehall-installer detect                      # summary
+framehall-installer detect --json               # full report
+framehall-installer detect --data-root /mnt/data/framehall --port 8096
+framehall-installer detect --record system.json # also save everything that was read
+framehall-installer detect --replay system.json # report for a recorded system
+```
+
+From a source checkout without installing: `PYTHONPATH=src python3 -m framehall_installer detect`.
+
+| Section | Sources | Notes |
+| --- | --- | --- |
+| Operating system | `/etc/os-release`, `uname -srm`, `dpkg --print-architecture`, `systemd-detect-virt` | Support level: Debian 12 and 13 supported; Ubuntu LTS 22.04+ and Debian derivatives best effort; amd64 and arm64 only. The userland architecture decides (a 64-bit kernel with a 32-bit userland is armhf) |
+| CPU, memory | `/proc/cpuinfo`, `/proc/meminfo` | x86 and ARM formats; physical cores where the kernel reports them |
+| Disks | `lsblk --json --bytes` | Numbers and flags are read in both the string and the number form older util-linux versions print |
+| Filesystems, free space | `findmnt --json --list --bytes`, free space at the nearest existing parent of the data directory | Pseudo, container and snap mounts are left out; network filesystems and filesystems without Unix permissions are flagged |
+| Network | `ip -json address`, `ip -json route`; without iproute2 `/sys/class/net`, `/proc/net/{route,fib_trie,if_inet6}` | LAN addresses exclude loopback, link-local, container bridges and VPN interfaces |
+| Ports | `ss -Htlnp`; without iproute2 `/proc/net/tcp{,6}` | Conflicts for 80, 443 and 8080 by default. Any listener on a port counts as a conflict |
+| Docker | `docker version`, `docker info` (selected fields), `docker compose version`, `docker-compose version`, `dpkg-query` | States: not installed, daemon unreachable, permission denied, running. Package source (Docker's repository, distribution, Podman). Provisional minimums: Engine 26.1, Compose 2.26 |
+| Caddy and services | `caddy version`, `/etc/caddy/Caddyfile`, `systemctl is-active` | Existing web servers on 80/443 also show up as port conflicts |
+| GPUs | `/sys/class/drm/card*/device`, `nvidia-smi` | Devices to pass to the worker container and candidate APIs (QSV, VA-API, NVENC). Which codecs work is tested by the Media Engine (WP-M5) |
+| Existing installation | Standard directories under the data root, containers and volumes of the Compose project `framehall` | |
+
+A section that cannot be read (missing tool, unexpected output) appears in
+the report's `errors` list; the other sections are still reported.
+
+### Recordings
+
+`--record FILE` saves every file, directory listing and command output the
+detection used, as JSON. `--replay FILE` runs the same detection against such
+a recording. Recordings are the test fixtures in
+[`tests/fixtures/systems/`](tests/fixtures/systems/) and can be attached to
+bug reports. They contain the host name, network and MAC addresses, disk
+models and installed software: review them before sharing.
+
+## Development
+
+```sh
+uv sync
+uv run ruff check . && uv run ruff format --check .
+uv run mypy
+uv run pytest
+```
+
+CI runs these checks on Python 3.11 and 3.13
+([`.github/workflows/ci-installer.yml`](../.github/workflows/ci-installer.yml))
+and runs `detect` inside Debian 12, Debian 13 and Ubuntu 24.04 containers.
