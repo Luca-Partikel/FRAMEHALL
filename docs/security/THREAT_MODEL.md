@@ -2,7 +2,7 @@
 
 - Work package: WP-SEC1 ([TASKS.md](../TASKS.md) §4.6)
 - Owner: Security workstream
-- Version: 2, 2026-12-08 (statuses checked against `main` at 0a7c990)
+- Version: 3, 2026-12-08 (statuses checked against `main` at 0b2b4c4)
 - Scope: the target architecture in [ARCHITECTURE.md](../ARCHITECTURE.md) and
   the ADRs, plus a review of the code on `main` at the time of writing (the
   Core skeleton: settings, logging, errors, health, system info, database
@@ -219,12 +219,12 @@ These controls apply to every component; the tables in §5 refer to them.
 | AUTH-01 | S | Credential stuffing and password guessing against an internet-exposed login. | H/H | Critical | Per-account progressive delays and per-IP limits, generic errors, Argon2id, minimum length and a common-password blocklist, audit of failure bursts (AUTH_REQUIREMENTS PW, RL). | B2, SEC3 | partial |
 | AUTH-02 | E | Server takeover before setup: whoever reaches a fresh server first creates the SUPERADMIN. | M/H | High | One-time 256-bit setup token from `<config>/setup-token` (0600), consumed atomically, limited validity, rate-limited; setup endpoints disabled once a SUPERADMIN exists; no default credentials (AUTH_REQUIREMENTS SU). | B2, SEC3 | implemented |
 | AUTH-03 | I | The setup token leaks through container logs or log shipping before the owner completes setup. | M/H | High | Log the token file path and the setup URL, not the token (installer reads the file); token invalid after use and after 24 hours. Changes ADR-0006, see D-3. | B2, I6 | partial |
-| AUTH-04 | S | A stolen access or refresh token (XSS, device theft, logs, proxy logs, URLs) is used to impersonate the user. | M/H | High | Opaque tokens stored as hashes, 15-minute access tokens, refresh rotation with reuse detection that revokes the session family, tokens never in URLs, `HttpOnly` cookies, session list with revoke, revocation on password change (AUTH_REQUIREMENTS SE). | B2, B6, SEC3 | partial |
-| AUTH-05 | T | Cross-site request forgery against cookie-authenticated Studio requests. | M/H | High | `SameSite=Strict`, per-session CSRF token in a request header on unsafe methods, `Origin` and `Sec-Fetch-Site` checks; bearer-authenticated requests ignore cookies (AUTH_REQUIREMENTS BR-2, BR-3). | B2, F3, SEC3 | partial |
+| AUTH-04 | S | A stolen access or refresh token (XSS, device theft, logs, proxy logs, URLs) is used to impersonate the user. | M/H | High | Opaque tokens stored as hashes, 15-minute access tokens, refresh rotation with reuse detection that revokes the session family, tokens never in URLs, `HttpOnly` cookies, session list with revoke, revocation on password change (AUTH_REQUIREMENTS SE). | B2, B6, SEC3 | implemented |
+| AUTH-05 | T | Cross-site request forgery against cookie-authenticated Studio requests. | M/H | High | `SameSite=Strict`, per-session CSRF token in a request header on unsafe methods, `Origin` and `Sec-Fetch-Site` checks; bearer-authenticated requests ignore cookies (AUTH_REQUIREMENTS BR-2, BR-3). | B2, F3, SEC3 | implemented |
 | AUTH-06 | I | Plain HTTP on the LAN: passwords and tokens cross the network in clear, and browsers do not store `Secure` cookies for `http://<lan address>`, so the ADR-0006 cookie design cannot work there. | M/H | High | HTTPS by default, including an installer-managed certificate for LAN use; `Secure` cookies in production and `https_required` for browser logins over plain HTTP; plain HTTP only as an explicit, warned opt-in (ADR-0015). | B2, I6, SEC4 | partial |
 | AUTH-07 | I | Account enumeration through login, setup or user-name responses and timing. | M/L | Low | Identical responses for unknown user and wrong password, dummy hash verification for unknown users. | B2 | implemented |
 | AUTH-08 | D | Parallel logins with Argon2id (64 MiB each) exhaust memory or CPU on small servers. | M/M | Medium | Rate limits before hashing, hashing in a bounded thread pool, password length cap (AUTH_REQUIREMENTS PW-2, PW-3). | B2 | implemented |
-| AUTH-09 | E | Brute force of a 4-digit profile PIN lets a child select an adult profile. | M/M | Medium | PIN attempt limits with lockout per profile (10 failures, then the account password), peppered hashes, trivial PINs refused (PIN-4), child accounts can never select non-child profiles (AUTH_REQUIREMENTS PIN, RL-4). | B4, SEC3 | planned |
+| AUTH-09 | E | Brute force of a 4-digit profile PIN lets a child select an adult profile. | M/M | Medium | PIN attempt limits with lockout per profile (10 failures, then the account password), peppered hashes, trivial PINs refused (PIN-4), child accounts can never select non-child profiles (AUTH_REQUIREMENTS PIN, RL-4). | B4, SEC3 | partial |
 | AUTH-10 | R | Security-relevant actions cannot be traced afterwards. | M/M | Medium | `audit_events` for authentication, administration and security settings, with actor, session and client IP (AUTH_REQUIREMENTS AU-1). | B1, B7 | partial |
 | AUTH-11 | D | The only SUPERADMIN forgets the password and operators resort to editing the database by hand. | M/M | Medium | Host-side recovery command that requires a shell on the server, audited (AUTH_REQUIREMENTS PW-8). | B3 | implemented |
 
@@ -233,28 +233,30 @@ These controls apply to every component; the tables in §5 refer to them.
 | ID | STRIDE | Threat | L/I | Risk | Mitigation | Owner | Status |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | AUTHZ-01 | E | Vertical privilege escalation: a USER or ADMIN performs SUPERADMIN-only actions, or an ADMIN grants itself or others a higher role. | M/H | High | Fixed permission set per role, checked by dependencies; nobody grants a role above their own; last-SUPERADMIN protection; endpoint × role matrix test. | B3, SEC3 | implemented |
-| AUTHZ-02 | E | Child restriction bypass: content above `max_age_rating` is reachable through search, collections, artwork, details, streaming URLs, events, continue watching or offline downloads. | M/H | High | One content-visibility helper used by every content query, streaming endpoint and event audience filter; unrated content hidden from child profiles by default; tests per surface. | B4, B13, M7, B6, SEC3 | planned |
-| AUTHZ-03 | E | The active profile is taken from the request instead of the session, so a client switches to a PIN-protected profile without the PIN. | M/H | High | Active profile stored on the session; profile ids in requests are never used for authorisation; tests. | B4, SEC3 | planned |
+| AUTHZ-02 | E | Child restriction bypass: content above `max_age_rating` is reachable through search, collections, artwork, details, streaming URLs, events, continue watching or offline downloads. | M/H | High | One content-visibility helper used by every content query, streaming endpoint and event audience filter; unrated content hidden from child profiles by default; tests per surface. Automatic metadata matches give an unrated item the provider's certification, so a wrong match can make an adult title visible to child profiles; uncertain matches wait for an administrator (MA-4). | B4, B13, M7, B6, SEC3 | planned |
+| AUTHZ-03 | E | The active profile is taken from the request instead of the session, so a client switches to a PIN-protected profile without the PIN. | M/H | High | Active profile stored on the session; profile ids in requests are never used for authorisation; tests. | B4, SEC3 | implemented |
 | AUTHZ-04 | I | Household privacy: users or admins see other users' watch history, profiles or sessions beyond what account management needs. | M/M | Medium | Per-user scoping; admin views limited to account management; admin capabilities documented. Decision D-6. | B3, B4 | open |
-| AUTHZ-05 | E | Disabled or demoted users keep access through existing sessions or open WebSockets. | M/M | Medium | Role and disabled flag read per request with the session; disabling revokes sessions; `session.revoked` closes sockets. | B3, B6 | partial |
+| AUTHZ-05 | E | Disabled or demoted users keep access through existing sessions or open WebSockets. | M/M | Medium | Role and disabled flag read per request with the session; disabling revokes sessions; `session.revoked` closes sockets. | B3, B6 | implemented |
 
 ### 5.4 WebSocket events (`/api/v1/events`)
 
 | ID | STRIDE | Threat | L/I | Risk | Mitigation | Owner | Status |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| WS-01 | S | Cross-site WebSocket hijacking, or a weak workaround because Studio cannot read its `HttpOnly` access token to send it as the first message (ADR-0007). | M/M | Medium | One-time, short-lived socket ticket obtained over an authenticated REST call and sent as the first message; `Origin` check for browser connections. Decision D-2. | B6, SEC3 | open |
-| WS-02 | I | Events reach the wrong audience: other users' progress, admin events, or titles a child profile may not see. | M/M | Medium | Audience computed on the server per event from user, role and profile restrictions; tests. | B6, SEC3 | planned |
-| WS-03 | D | Connection floods, unauthenticated idle sockets or slow consumers exhaust memory. | M/M | Medium | Authentication deadline for the first message, per-user connection cap, bounded send queues, message size limit. | B6 | planned |
+| WS-01 | S | Cross-site WebSocket hijacking, or a weak workaround because Studio cannot read its `HttpOnly` access token to send it as the first message (ADR-0007). | M/M | Medium | One-time, short-lived socket ticket obtained over an authenticated REST call and sent as the first message; `Origin` check for browser connections. Decision D-2, implemented. | B6, SEC3 | implemented |
+| WS-02 | I | Events reach the wrong audience: other users' progress, admin events, or titles a child profile may not see. | M/M | Medium | Audience computed on the server per event from user, role and profile restrictions; tests. | B6, SEC3 | implemented |
+| WS-03 | D | Connection floods, unauthenticated idle sockets or slow consumers exhaust memory. | M/M | Medium | Authentication deadline for the first message, per-user connection cap, bounded send queues, message size limit. | B6 | implemented |
 
 ### 5.5 Streaming and playback
 
 | ID | STRIDE | Threat | L/I | Risk | Mitigation | Owner | Status |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| STR-01 | I | Direct Play reads a file outside the library roots through a manipulated identifier or a stale database path. | L/H | Medium | Stream by media version id only; the stored path is re-validated against the current roots; read-only open; clients never send paths. | M7, SEC3 | planned |
+| STR-01 | I | Direct Play reads a file outside the library roots through a manipulated identifier or a stale database path. | L/H | Medium | Stream by media version id only; the stored path is re-validated against the current roots; read-only open; clients never send paths. | M7, SEC3 | partial |
 | STR-02 | I | Playback URLs carry long-lived credentials because native players and `<video>` cannot always send headers; the URLs leak through logs, history or sharing. | M/H | High | Separate playback tokens bound to session and media version with a short lifetime, never the access or refresh token; query strings redacted from access logs (AUTH_REQUIREMENTS SE-8). | M7, B2, SEC3 | planned |
 | STR-03 | E | Another user's transcode session, playlist or segments are fetched by guessing identifiers. | M/M | Medium | Random session identifiers bound to the auth session; authorisation on every playlist and segment request. | M8 | planned |
 | STR-04 | D | Many concurrent or abandoned transcodes exhaust CPU, GPU and the transcode volume. | H/M | High | Per-user and per-server transcode limits, idle timeouts and cleanup, free-space checks for the transcode cache, queue priorities. | M8 | planned |
 | STR-05 | D | Requests with many overlapping byte ranges waste bandwidth and CPU. | L/M | Low | Single range per request or a small cap on ranges. | M7 | planned |
+| STR-06 | D | A signed-in viewer starts, replaces and abandons sessions or asks for subtitles, so work outlives its session and fills the transcode queue: other users' copy and transcode runs wait behind it (SR-1, SB-1). | M/M | Medium | At most two running runs per session; subtitle conversions capped per server and per account, skipped when no session plays the file, backed off after a failure and queued below stream runs. | M6–M9 | planned |
+| STR-07 | T | A subtitle title from a media file changes how a player parses the HLS master playlist: line separators or tag text in the title make hls.js load the subtitle playlist from another host or replace the variant's attributes (SB-2). | L/M | Low | Titles reduced to printable text without line or paragraph separators, format characters or `#`, and capped in length; players may leave the renditions out. | M6–M9 | planned |
 
 ### 5.6 File access, libraries and uploads
 
@@ -267,6 +269,7 @@ These controls apply to every component; the tables in §5 refer to them.
 | FILE-05 | D | Downloads, transcodes, artwork or logs fill the disk and stop PostgreSQL and the server. | M/H | High | Free-space checks before downloads and transcodes, per-directory limits, log rotation, database on its own volume where possible, alerts. | S5, M8, I3 | partial |
 | FILE-06 | T | Uploaded files (avatars, subtitles, backups to restore) are oversized, decompression bombs or polyglots. | M/M | Medium | Size and type limits, content sniffing, re-encoded images, `X-Content-Type-Options: nosniff`, served from non-executable locations. | B4, SEC4 | planned |
 | FILE-07 | T | Anyone who can write into a library folder (users of an SMB or NFS share, other accounts on the host) decides what the library holds: a file renamed to the title and year of a children's film becomes a version of it, links point into other libraries, and folders or links swapped while a scan runs make it list names outside the media folders. | M/M | Medium | Write access to library folders is trusted for content (§2.1). Links are followed only inside the media folders and checked again where they are used (LR-2); an `.nfo` file may raise an age rating but never lower it or lock the item; administrator edits are kept by scans; FIFOs and devices are never opened; FRAMEHALL mounts media read-only. | B9, B10 | partial |
+| FILE-08 | T | The downloader writes into a library folder (the import root): a compromised downloader plants or replaces files in that library, and whoever may rename entries in the import root swaps the staging folder for a link while a download runs and redirects the downloader's writes (DJ-7). | M/M | Medium | Import roots only from the server environment, each exactly one library's root inside a media root and never a link, recorded by Core with device and inode and compared by the downloader (IR-1 to IR-10); staging folders 0700 of the downloader's user; a root that group or others may write without the sticky bit, or that another user owns, is refused (DJ-7); finished files placed with exclusive create; library write access stays a trust boundary (FILE-07). | S5, I6 | planned |
 
 ### 5.7 FFmpeg, FFprobe and worker jobs
 
@@ -297,8 +300,9 @@ These controls apply to every component; the tables in §5 refer to them.
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | META-01 | I | Server-side request forgery through artwork URLs taken from provider responses. | M/M | Medium | Same outbound URL policy as SRC-01; artwork fetched and cached by the server, never hot-linked by clients. | B12 | planned |
 | META-02 | E | Image parser bugs and decompression bombs in artwork processing. | M/M | Medium | Size limits before decoding, pixel limits, decoding in the worker, patched libraries. | B12 | planned |
-| META-03 | I | Metadata lookups disclose library contents (titles, hashes) to third parties (O7). | H/L | Medium | Providers are opt-in and document what they receive; no telemetry. | B11 | planned |
-| META-04 | S | Spoofed or tampered provider responses. | L/M | Low | HTTPS with certificate verification only; response schema validation. | B11 | planned |
+| META-03 | I | Metadata lookups disclose library contents (titles, hashes) to third parties (O7). | H/L | Medium | Providers are opt-in and document what they receive; no telemetry. Searches typed by users reach the providers too; TVmaze needs no key and is on by default today, so a separate opt-in for online lookups is recommended (MS-4). | B11 | planned |
+| META-04 | S | Spoofed or tampered provider responses. | L/M | Low | HTTPS with certificate verification only; response schema validation. | B11 | implemented |
+| META-05 | D | Provider text (community-edited titles and overviews) with NUL, control or bidi characters stops metadata jobs, because PostgreSQL refuses NUL, or disguises titles in clients (MA-1, MS-3). | M/L | Low | Provider text reduced to printable text before it is stored; one badly described entry is skipped instead of ending the job. | B11 | planned |
 
 ### 5.10 Installer and bootstrap
 
@@ -306,9 +310,9 @@ These controls apply to every component; the tables in §5 refer to them.
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | INST-01 | T | The `curl \| bash` bootstrap or the installer download is tampered with (compromised web host, DNS, mirror) and runs as root. | M/H | High | Bootstrap only after signed releases exist; signature verification against a key embedded in the bootstrap plus checksums; HTTPS only; inspect-before-run path always documented (ADR-0011). | I1, SEC8 | planned |
 | INST-02 | T | The installer weakens existing host configuration (firewall, Docker daemon, proxy, SSH) or exposes ports; ports published by Docker bypass host firewall rules such as `ufw`. | M/H | High | Never overwrite without confirmation; PostgreSQL and Valkey never published on host ports; Core bound to the chosen interface; the plan lists every port and its exposure. | I3, I6 | planned |
-| INST-03 | I | Secrets are generated or stored insecurely (weak randomness, world-readable env files, secrets in the installer log). | M/H | High | `secrets` module, files 0600 owned by the service user, `*_FILE` settings or Docker secrets, installer log redaction. | I6 | planned |
+| INST-03 | I | Secrets are generated or stored insecurely (weak randomness, world-readable env files, secrets in the installer log). | M/H | High | `secrets` module, files 0600 owned by the service user, `*_FILE` settings or Docker secrets, installer log redaction. | I6 | implemented |
 | INST-04 | E | The installer keeps root for steps that do not need it, including scripts from the release archive. | L/H | Medium | Root only for the steps that need it, listed in the plan. | I6 | planned |
-| INST-05 | T | Restoring a tampered backup writes outside the data directory or restores configuration that grants access. | L/H | Medium | Archive paths validated (no absolute paths, `..` or escaping links), format version and checksums verified, restore summary shown; restore runs on the host only. | I7 | planned |
+| INST-05 | T | Restoring a tampered backup writes outside the data directory or restores configuration that grants access. | L/H | Medium | Archive paths validated (no absolute paths, `..` or escaping links), format version and checksums verified, restore summary shown; restore runs on the host only. | I7 | implemented |
 | INST-06 | T | Updates pull unpinned or unsigned images. | M/H | High | Images referenced by digest (ADR-0014), signature and provenance verified before switching, rollback path. | I7, SEC8 | planned |
 
 ### 5.11 Containers and deployment
@@ -317,10 +321,11 @@ These controls apply to every component; the tables in §5 refer to them.
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | CONT-01 | E | A web-tier compromise becomes host compromise through the Docker socket, privileged mode or root inside the container. | L/H | Medium | No Docker socket, non-root user, `no-new-privileges`, dropped capabilities, read-only root filesystem, no privileged containers; Docker management only through a separate restricted component (ADR-0014). | I2, I3, SEC4 | implemented |
 | CONT-02 | I | PostgreSQL or Valkey is reachable from the LAN or internet, or Valkey runs without authentication on the shared network. | M/H | High | No published ports for data services; generated strong passwords; Valkey authentication; internal network only. | I3 | implemented |
-| CONT-03 | I | Secrets in environment variables are visible through `docker inspect`, `/proc` or support bundles. | M/M | Medium | `*_FILE` settings with Docker secrets or 0600 files; diagnostics bundles redact secrets. | I3, B7 | partial |
+| CONT-03 | I | Secrets in environment variables are visible through `docker inspect`, `/proc` or support bundles. | M/M | Medium | `*_FILE` settings with Docker secrets or 0600 files; diagnostics bundles redact secrets. | I3, B7 | implemented |
 | CONT-04 | T | Released images contain vulnerable base image or OS packages. | H/M | High | Slim Debian base, scheduled rebuilds, image scanning in the security workflow once images exist, digest pinning. | I2, SEC2 | partial |
 | CONT-05 | E | GPU devices are mapped into the web container. | L/M | Low | Devices only for the transcode worker (ADR-0003). | I3 | planned |
 | CONT-06 | E | A tool process compromised by hostile input (FFmpeg, FFprobe, yt-dlp) reads its worker container's database and Valkey credentials and changes the database, for example by creating an administrator: workers use the same PostgreSQL superuser as Core. | L/H | Medium | Workers only on the internal network and without Core's configuration folder (exists); a database role for workers with rights on the job tables only, a Valkey ACL user limited to the job keys, tool processes without access to the secret files (separate user or sandbox). | SEC6, I6 | planned |
+| CONT-07 | E | A compromised downloader (it runs yt-dlp and deno on content from the internet) uses its database and Valkey access against the rest of the system: it reads or changes other queues' jobs, queues media jobs, or publishes events that the event hub delivers to every socket, because a bus message names its own audience. | M/H | High | Own database role `framehall_downloader` with grants on the job tables and the source tables only (DL-1), row-level security that limits it to the sources queue (DR-1) and column grants on libraries (DR-2); own Valkey user limited to `PING` and the job wake-up channel, never the event bus (DR-5); only its own credentials mounted; egress only through the gateway (DL-2). | SEC6, B5, I6 | planned |
 
 ### 5.12 Plugins (Phase 9)
 
@@ -336,14 +341,14 @@ These controls apply to every component; the tables in §5 refer to them.
 | WEB-01 | E | Stored cross-site scripting from untrusted text (titles, file names, provider metadata, user names, subtitles) runs in an administrator's browser with their session. | M/H | High | React escaping, no raw HTML insertion (lint rule), strict Content Security Policy without inline scripts, subtitles rendered as text, a sanitiser for the few rich-text fields. | F6, SEC4 | planned |
 | WEB-02 | E | Third-party scripts run in the FRAMEHALL origin: today the API documentation page loads Swagger UI from a public CDN (finding F-01); later fonts, analytics or embeds could do the same. | M/H | High | No third-party script origins; self-hosted assets; `script-src 'self'`; API documentation disabled by default in production. | B8, SEC4 | open |
 | WEB-03 | T | Clickjacking of administrative actions. | L/M | Low | `frame-ancestors 'none'`. | SEC4 | planned |
-| WEB-04 | S | Open redirect after login used for phishing. | L/M | Low | Redirect targets limited to relative same-origin paths. | F5 | planned |
+| WEB-04 | S | Open redirect after login used for phishing. | L/M | Low | Redirect targets limited to relative same-origin paths. | F5 | implemented |
 | WEB-05 | I | Browsers or caches keep sensitive API responses. | L/M | Low | `Cache-Control: no-store` on authentication and personal endpoints. | B2, SEC4 | implemented |
 
 ### 5.14 Apple applications
 
 | ID | STRIDE | Threat | L/I | Risk | Mitigation | Owner | Status |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| APPLE-01 | I | Tokens stored outside the Keychain or with a broad accessibility class are read from backups or by other processes. | L/H | Medium | Keychain with a this-device-only accessibility class (after first unlock for background downloads); no tokens in preferences or logs. | A1 | planned |
+| APPLE-01 | I | Tokens stored outside the Keychain or with a broad accessibility class are read from backups or by other processes. | L/H | Medium | Keychain with a this-device-only accessibility class (after first unlock for background downloads); no tokens in preferences or logs. On tvOS the sign-in is kept for the device, not per Apple TV user (`kSecUseUserIndependentKeychain`): everyone using the Apple TV shares it, so profile PINs and child profiles are the boundary there, and the Top Shelf shows only titles of profiles that turned it on (AT-1, AT-2). | A1 | planned |
 | APPLE-02 | I | Offline downloads are readable on a lost device or by another profile on a shared iPad; restrictions are not applied to offline content. | M/M | Medium | File protection classes, per-profile offline storage, restrictions checked when a download is authorised, remote session revocation documented as stopping sync, not already downloaded files. | A1 | planned |
 | APPLE-03 | S | Self-signed certificates or plain HTTP on the LAN lead to blanket transport security exceptions or "accept any certificate" options, enabling interception. | M/H | High | Valid TLS preferred; for self-signed servers trust-on-first-use pinning with explicit confirmation; no global transport security exception; clear warnings for HTTP. | A1, I6 | planned |
 | APPLE-04 | S | Typing passwords with a TV remote pushes users towards short passwords. | M/M | Medium | Device authorisation flow: the TV shows a short code that a signed-in device approves (AUTH_REQUIREMENTS SE-9). | A1, B2 | planned |
@@ -395,7 +400,7 @@ pass pull request text through environment variables.
 | ID | Question | Recommendation | Decides |
 | --- | --- | --- | --- |
 | D-1 | How does Studio authenticate over plain HTTP on a LAN, where browsers refuse `Secure` cookies (AUTH-06)? | **Decided 2026-12-08, [ADR-0015](../adr/0015-https-by-default.md):** HTTPS by default, including LAN installations; plain HTTP only as an explicit opt-in with a permanent warning in Studio and the apps (AUTH_REQUIREMENTS BR-4). | Decided |
-| D-2 | How does Studio authenticate the WebSocket when its access token is an `HttpOnly` cookie (WS-01)? | One-time socket ticket over REST, sent as the first message (AUTH_REQUIREMENTS BR-6); amend ADR-0007. | Backend, CTO |
+| D-2 | How does Studio authenticate the WebSocket when its access token is an `HttpOnly` cookie (WS-01)? | **Implemented in B6** (53812a6): a one-time socket ticket from `POST /api/v1/events/ticket` (CSRF-protected, 30 seconds, stored hashed, rate-limited), sent as the first message (AUTH_REQUIREMENTS BR-6). | Decided |
 | D-3 | Is the setup token written to the log (ADR-0006) or only to the file (AUTH-03)? | **Implemented in B2:** file only (mode 0600); the log names the file and `framehall setup-token`, which prints a new token while no SUPERADMIN exists. Still open: a validity limit of 24 hours (AUTH-03 stays partial). | Backend, Installer/DevOps |
 | D-4 | Plugin isolation model (PLUG-01). | ADR before Phase 9 implementation (SEC7). | CTO, Security |
 | D-5 | Egress control for the sources queue, because yt-dlp opens its own connections (SRC-01). | **Decided:** a policy-enforcing egress proxy (`framehall.sources.egress`, on `main`, reviewed by Security) that checks every tool connection against the SRC-01 policy. Still open: the sources worker container that runs behind it, with egress only through the proxy (Installer/DevOps). | Decided |
@@ -440,6 +445,7 @@ checks that this table and §5 agree.
 | INST-06 | High | Unpinned or unsigned updates | I7, SEC8 |
 | CONT-02 | High | Data services reachable | I3 |
 | CONT-04 | High | Vulnerable images | I2, SEC2 |
+| CONT-07 | High | Downloader access to jobs and the event bus | SEC6, B5, I6 |
 | PLUG-01 | Critical | In-process plugins | SEC7 |
 | PLUG-02 | High | Tampered plugin packages | SEC7 |
 | WEB-01 | High | Stored cross-site scripting | F6, SEC4 |
@@ -461,7 +467,7 @@ here.
 
 | WP | Work package | Covers | Proposed owner | Depends on |
 | --- | --- | --- | --- | --- |
-| SEC6 | Isolation of untrusted-input processing: FFmpeg and FFprobe protocol and demuxer allowlists, hostile-input fixtures, process and container limits, egress control for the sources queue (D-5), least-privilege database and Valkey credentials for workers, with Media Engine and Source Manager | MEDIA-01, MEDIA-02, MEDIA-03, SRC-01, CONT-06 | Security | M2, M4, S2, I2 |
+| SEC6 | Isolation of untrusted-input processing: FFmpeg and FFprobe protocol and demuxer allowlists, hostile-input fixtures, process and container limits, egress control for the sources queue (D-5), least-privilege database and Valkey credentials for workers, with Media Engine and Source Manager | MEDIA-01, MEDIA-02, MEDIA-03, SRC-01, CONT-06, CONT-07 | Security | M2, M4, S2, I2 |
 | SEC7 | Plugin security model ADR: isolation, permissions, signing and update policy, before any plugin loading is implemented | PLUG-01, PLUG-02 | Security with Backend | – |
 | SEC8 | Release integrity: SBOM, image signing and provenance, verification in the bootstrap, installer and updates, with Installer/DevOps | INST-01, INST-06, SUP-05 | Security | I1, I2 |
 
@@ -478,33 +484,41 @@ here.
 | --- | --- | --- |
 | 1 | 2026-12-08 | First version (WP-SEC1); D-1 decided in ADR-0015. |
 | 2 | 2026-12-08 | Statuses checked against `main` (0a7c990), evidence in §10.1; FILE-07 and CONT-06 added; D-3 implemented, D-5 decided. |
+| 3 | 2026-12-08 | Statuses checked against `main` (0b2b4c4): events, profiles, Studio sign-in, installer maintenance and the metadata providers count now; STR-06, STR-07, FILE-08, META-05 and CONT-07 added; D-2 implemented. |
 
-### 10.1 Status evidence (version 2)
+### 10.1 Status evidence (version 3)
 
-Statuses changed in version 2, each with what exists on `main` at 0a7c990 and
-what is still missing. `implemented` means the whole mitigation exists and has
-tests; `partial` lists the missing part. Changes that are reviewed but not yet
-on `main` (profiles, events, libraries, stream serving, Studio sign-in, root CA
-endpoint) do not count yet.
+Statuses changed since version 1, each with what exists on `main` at 0b2b4c4
+and what is still missing. `implemented` means the whole mitigation exists and
+has tests; `partial` lists the missing part. Changes that are reviewed but not
+yet on `main` (libraries, playback sessions, HLS streaming and subtitles,
+download jobs and their credentials, metadata matching and artwork, the worker
+services) do not count yet.
 
 | ID | Status | On `main` | Missing |
 | --- | --- | --- | --- |
 | API-01 | partial | Router-level authentication; `test_every_backend_endpoint_is_covered` fails on a Backend endpoint missing from the role matrix | Inventory over every `/api/v1` route of every workstream (SEC3) |
-| API-02 | partial | Users and auth models with `extra="forbid"`; roles only through the user administration endpoints | Profiles and later resources (B4 on) |
-| API-03 | partial | Sessions and users scoped to the caller or to administrators | Profiles, progress, downloads and playback sessions |
+| API-02 | partial | Separate input and output models; roles only through the user administration endpoints; profile restrictions changed only through the checks in the profile service | Unknown fields are ignored, not refused: no model sets `extra="forbid"` yet; later resources |
+| API-03 | partial | Sessions, users and profiles scoped to the caller or to administrators; other accounts' profiles answer 404 | Progress, downloads and playback sessions (not on `main`) |
 | API-06 | implemented | Trusted proxies validated as addresses or networks, `*` and `/0` refused in production (F-04); one `client_ip`; behind Caddy only private ranges trusted (c2dfa0f) | Follow-up: a dedicated frontend network with a pinned subnet |
 | AUTH-01 | partial | Per-account and per-client limits (IPv6 per /64), Argon2id, common-password list and derived-password checks, identical failures, `auth.login.failed` audit events | Alerting on bursts of failures |
 | AUTH-02 | implemented | 256-bit setup token in a 0600 file, consumed atomically, setup closed once a SUPERADMIN exists (`tests/auth/test_setup.py`) | – |
 | AUTH-03 | partial | The token is never logged; the log names the file (D-3) | 24-hour validity |
-| AUTH-04 | partial | Opaque hashed tokens, short access tokens, rotation with reuse detection, session list and revoke, revocation on password change | Closing open sockets on revocation (B6) |
-| AUTH-05 | partial | `SameSite=Strict`, CSRF token header for cookie requests, `Origin` and `Sec-Fetch-Site` checks in Core | Studio sends the header (F3, reviewed, not on `main`) |
-| AUTH-06 | partial | HTTPS through Caddy by default in the Compose stack, `FRAMEHALL_COOKIE_SECURE=always`, `https_required` for cookie logins over HTTP | Root CA distribution to clients (I8), plain-HTTP warning in Studio (BR-4) |
+| AUTH-04 | implemented | Opaque hashed tokens, short access tokens, rotation with reuse detection, session list and revoke, revocation on password change; open sockets check their session per event and every `events_revalidate_seconds` and close when it ends (53812a6, `tests/events`) | – |
+| AUTH-05 | implemented | `SameSite=Strict`, CSRF token header for cookie requests, `Origin` and `Sec-Fetch-Site` checks in Core; Studio sends `X-CSRF-Token` on every request (421bbe3, `studio/src/api/session.test.ts`) | – |
+| AUTH-06 | partial | HTTPS through Caddy by default in the Compose stack, `FRAMEHALL_COOKIE_SECURE=always`, `https_required` for cookie logins over HTTP; the internal root and its fingerprint served for clients (547beca) | Plain-HTTP warning in Studio (BR-4) |
 | AUTH-07 | implemented | Dummy hash for unknown users; `test_wrong_password_and_unknown_user_look_the_same` | – |
 | AUTH-08 | implemented | Limits checked before hashing, bounded hashing that fails fast (`test_hashing_fails_fast_when_too_much_work_waits`), password length cap | – |
-| AUTH-10 | partial | Audit events for logins, re-authentication, token reuse, session revocation and user administration | Profile restriction changes, PIN lockouts, server settings (B4, B7) |
+| AUTH-09 | partial | Peppered PIN hashes; 5 wrong PINs lock the profile in that session, 10 a day until the account password is entered; child accounts select only child profiles (`tests/profiles/test_profiles.py`) | Exactly four digits and refusal of trivial PINs (PIN-1, PIN-4; Backend, reviewed, not on `main`, which accepts 4 to 8 digits) |
+| AUTH-10 | partial | Audit events for logins, re-authentication, token reuse, session revocation, user administration and profiles (`profile.restrictions.changed`, `profile.pin.locked` and others) | Server settings (B7) |
 | AUTH-11 | implemented | `framehall users reset-password` on the host, audited as `user.password.reset` (`tests/users/test_account_security.py`) | – |
 | AUTHZ-01 | implemented | Fixed role permissions, role matrix test over every Backend endpoint, guarded administrator takeovers (14400eb) | – |
-| AUTHZ-05 | partial | Role and disabled flag read per request; disabling revokes sessions | Closing sockets (B6) |
+| AUTHZ-03 | implemented | The active profile lives on the auth session (`auth_sessions.profile_id`); `active_profile` never takes a profile id from the request (`test_the_restriction_comes_from_the_sessions_own_profile`, `test_pins_protect_selection`) | – |
+| AUTHZ-05 | implemented | Role and disabled flag read per request; disabling revokes sessions; open sockets apply role and restriction changes and close for disabled accounts (`test_role_changes_apply_to_open_sockets`, `test_disabled_accounts_cannot_connect`) | – |
+| WS-01 | implemented | Socket tickets: 30 seconds, stored hashed, CSRF-protected and rate-limited endpoint, refused for revoked sessions; same-origin check for browser handshakes (53812a6, `tests/events/test_socket.py`) | – |
+| WS-02 | implemented | Audience per event on the server: users, sessions, roles and content age rating against the active profile (`test_content_events_follow_the_active_profile`, `test_a_restriction_change_applies_to_open_sockets`) | Follow-up: library progress events must use the content audience (LIB-3, with the libraries) |
+| WS-03 | implemented | First message within 5 seconds, at most 256 unauthenticated sockets and 16 per client address, 16 sockets per user, 64 KiB messages, send queue of 256 (53812a6, 2e2c039, `test_unauthenticated_sockets_are_capped`, `test_sockets_per_user_are_capped`) | – |
+| STR-01 | partial | The Media Engine opens Direct Play files at use time below a pinned library root and refuses links out of it (ce9155d, 8ba1d4a) | Stream endpoints by media version id (M6–M9, B10, not on `main`) |
 | MEDIA-02 | implemented | Protocol and demuxer allowlists before every `-i` (`input_options`), `file:` inputs; HLS playlists and concat lists refused (`tests/media/test_analysis_errors.py`) | – |
 | MEDIA-03 | implemented | Argument lists only, `file:` paths, escaped filter arguments (M4 review) | – |
 | MEDIA-04 | partial | Tool timeouts; a tool that runs too long or whose caller is cancelled is killed and reaped | `-probesize` and `-analyzeduration` limits, memory and CPU limits for tool processes (M2, SEC6) |
@@ -515,16 +529,20 @@ endpoint) do not count yet.
 | SRC-04 | partial | Provider secret fields typed as secrets, masked in status output and logs, a masked value refused as input | API without secret read-back (B7), encryption at rest with a key outside the database (S2 review, finding 3) |
 | SRC-05 | partial | Download manager limits and free-space checks (S5 domain logic) | Wiring into jobs, subscription limits (S6) |
 | SRC-06 | partial | Remote titles kept out of paths and templates | Studio and app rendering (F6) |
-| FILE-01 | partial | Containment for local source roots (S4) and download targets (S5) | Shared helper for libraries and streaming (B9, M7, not on `main`) |
+| META-04 | implemented | Provider clients go through `SafeHttpClient` with certificate verification and the provider's own hosts only (`provider_policy`); responses validated by frozen models that refuse unknown fields (8238b92, `tests/metadata`) | – |
+| FILE-01 | partial | Containment for local source roots (S4) and download targets (S5); the Media Engine opens files at use time below a pinned root (`MediaRoot`, ce9155d, 8ba1d4a) | Library scans and the stream endpoints (B9, M6–M9, not on `main`) |
 | FILE-03 | partial | Core mounts media read-only in the Compose stack | Worker and transcoder services (I6 follow-up, reviewed) |
 | FILE-04 | partial | Sanitised names, containment and exclusive create in the download manager | Wiring into download jobs (S5-1..3) |
 | FILE-05 | partial | Free-space checks before downloads | Transcode cache limits (M8), log rotation |
+| INST-03 | implemented | 256-bit secrets from `/dev/urandom`, files 0400 owned by the one service that reads them, never in `.env`, Compose files, environment variables or command lines; the installer checks their owners (`plan/ownership.py`) and keeps the setup token out of its log (bbcee13) | – |
+| INST-05 | implemented | Restore only from root-owned files, checked once (043daa2); format version and SHA-256 per file verified; entries outside their folder, links, devices, unknown owners and group- or world-writable modes refused; extraction with `O_EXCL` and `O_NOFOLLOW` into a fresh target (`installer/tests/test_manage_backup.py`) | – |
 | CONT-01 | implemented | Every service non-root, read-only root filesystem, `cap_drop: ALL`, `no-new-privileges`, no Docker socket; checked by `deploy/tests/compose-stack-test.sh` | – |
 | CONT-02 | implemented | PostgreSQL and Valkey unpublished on an internal network, Valkey password required; checked by the stack test | – |
-| CONT-03 | partial | Credentials as Docker secrets and `*_FILE` settings | Redaction in diagnostics bundles (I7, reviewed) |
+| CONT-03 | implemented | Credentials as Docker secrets and `*_FILE` settings; the diagnostic report is checked to hold no password (`installer/tests/e2e/maintain-on-this-machine.sh`, 49d444f) | – |
 | CONT-04 | partial | Slim Debian base pinned by digest | Image scanning job, scheduled rebuilds (SEC2, I2) |
+| WEB-04 | implemented | `safeNext` keeps return paths on Studio's own relative paths (3063526, `studio/src/app/next-path.test.ts`) | – |
 | WEB-05 | implemented | `Cache-Control: no-store` on API responses without their own caching (`tests/auth/test_sessions.py`) | – |
 
-Findings in §6 on `main`: F-02 and F-04 are fixed. F-01 (API documentation
-loads Swagger UI from a CDN) and F-03 (`serve` binds `0.0.0.0` by default)
-are still open.
+Findings in §6 on `main` at 0b2b4c4: F-02 and F-04 are fixed. F-01 (API
+documentation loads Swagger UI from a CDN) and F-03 (`serve` binds `0.0.0.0`
+by default) are still open.
