@@ -22,7 +22,7 @@ vi.mock("../api/query-client", async (importOriginal) => {
     ...actual,
     createQueryClient: () =>
       new QueryClient({
-        defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+        defaultOptions: { queries: { retry: false }, mutations: { retry: false, gcTime: 0 } },
       }),
   };
 });
