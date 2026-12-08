@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import re
 import uuid
 from datetime import datetime
 
@@ -10,20 +9,7 @@ from pydantic import BaseModel, Field, field_validator
 
 from framehall.auth.passwords import PASSWORD_MAX_LENGTH, PASSWORD_MIN_LENGTH
 from framehall.profiles.models import DISPLAY_NAME_MAX_LENGTH
-from framehall.users.models import USERNAME_PATTERN, User, UserRole
-
-_USERNAME = re.compile(USERNAME_PATTERN)
-
-
-def normalize_username_field(value: str) -> str:
-    normalized = value.strip().lower()
-    if not _USERNAME.fullmatch(normalized):
-        msg = (
-            "must be 3-32 characters: letters, digits, '.', '_' or '-', "
-            "starting with a letter or digit"
-        )
-        raise ValueError(msg)
-    return normalized
+from framehall.users.models import User, UserRole, validate_username
 
 
 class UserOut(BaseModel):
@@ -68,7 +54,7 @@ class UserCreate(BaseModel):
     @field_validator("username")
     @classmethod
     def _check_username(cls, value: str) -> str:
-        return normalize_username_field(value)
+        return validate_username(value)
 
 
 class UserUpdate(BaseModel):
