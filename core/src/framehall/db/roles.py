@@ -1,13 +1,22 @@
-"""Restricted database roles for processes that need less than Core (Security DL-1).
+"""Restricted database roles for processes that need less than Core.
 
-The downloader runs only the ``sources`` queue and talks to the internet, so
-it connects as ``framehall_downloader``: a role with grants on the tables its
-jobs use and nothing else (no ``users``, sessions or audit). Migrations create
-the role (``NOLOGIN``) and grant per table; ``framehall migrate`` gives it a
-login when a password is configured (``FRAMEHALL_DOWNLOADER_DB_PASSWORD_FILE``).
+Every process that runs jobs connects as its own role with grants on the
+tables its jobs use and nothing else (no accounts, sessions or audit unless a
+job really writes them; docs/DATABASE.md, "Database roles"):
+
+- ``framehall_downloader``: the ``sources`` queue (Security DL-1);
+- ``framehall_worker``: the ``media`` queue, library scans and keyframes;
+- ``framehall_transcoder``: the ``transcode`` and ``copies`` queues (FFmpeg);
+- ``framehall_metadata``: the ``metadata`` queue (provider answers);
+- ``framehall_subscriptions``: the ``default`` queue (the Source Manager's
+  subscription cycle).
+
+Migrations create the roles (``NOLOGIN``) and grant per table; ``framehall
+migrate`` gives a role a login when its password is configured (for example
+``FRAMEHALL_DOWNLOADER_DB_PASSWORD_FILE``).
 
 Roles belong to the whole PostgreSQL cluster, grants to one database: creating
-the role is idempotent and downgrades only revoke grants, never drop the role.
+a role is idempotent and downgrades only revoke grants, never drop the role.
 """
 
 from __future__ import annotations
@@ -24,15 +33,30 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncConnection
 
 DOWNLOADER_ROLE: Final = "framehall_downloader"
+WORKER_ROLE: Final = "framehall_worker"
+TRANSCODER_ROLE: Final = "framehall_transcoder"
+METADATA_ROLE: Final = "framehall_metadata"
+SUBSCRIPTIONS_ROLE: Final = "framehall_subscriptions"
 SCRAM_ITERATIONS: Final = 4096
 _IDENTIFIER = re.compile(r"^[a-z_][a-z0-9_]{0,62}$")
 _PRIVILEGES: Final = frozenset({"SELECT", "INSERT", "UPDATE", "DELETE"})
 
 
-def _ensure_role() -> str:
+def restricted_roles() -> tuple[str, ...]:
+    """Every restricted role, read at call time (tests rename them)."""
+    return (DOWNLOADER_ROLE, WORKER_ROLE, TRANSCODER_ROLE, METADATA_ROLE, SUBSCRIPTIONS_ROLE)
+
+
+def _role(role: str) -> str:
+    if not _IDENTIFIER.fullmatch(role):
+        msg = f"not a plain role name: {role!r}"
+        raise ValueError(msg)
+    return role
+
+
+def _ensure_role(role: str) -> str:
     """Create the role unless it exists. Creating it needs ``CREATEROLE``; an
     administrator may create it beforehand instead (docs/DATABASE.md)."""
-    role = DOWNLOADER_ROLE
     return f"""
 DO $$
 BEGIN
@@ -50,14 +74,14 @@ END
 $$"""
 
 
-def _if_role_exists(*statements: str) -> str:
+def _if_role_exists(role: str, *statements: str) -> str:
     """Run SQL ``statements`` (string expressions) only where the role exists:
     a downgrade never fails because an administrator dropped it."""
     body = "\n".join(f"        EXECUTE {statement};" for statement in statements)
     return f"""
 DO $$
 BEGIN
-    IF EXISTS (SELECT FROM pg_roles WHERE rolname = '{DOWNLOADER_ROLE}') THEN
+    IF EXISTS (SELECT FROM pg_roles WHERE rolname = '{role}') THEN
 {body}
     END IF;
 END
@@ -74,12 +98,12 @@ def _checked(table: str, privileges: tuple[str, ...]) -> str:
     return ", ".join(sorted(set(privileges)))
 
 
-def grant_to_downloader(table: str, *privileges: str) -> None:
-    """In a migration: let ``framehall_downloader`` use ``table`` (creating the role
-    if needed). Name exactly the privileges its jobs need."""
+def grant_to(role: str, table: str, *privileges: str) -> None:
+    """In a migration: let ``role`` use ``table`` (creating the role if needed).
+    Name exactly the privileges its jobs need."""
     listed = _checked(table, privileges)
-    role = DOWNLOADER_ROLE
-    op.execute(_ensure_role())
+    role = _role(role)
+    op.execute(_ensure_role(role))
     op.execute(
         f"""
 DO $$
@@ -92,41 +116,67 @@ $$"""
     op.execute(f"GRANT {listed} ON TABLE {table} TO {role}")
 
 
-def grant_columns_to_downloader(table: str, privilege: str, *columns: str) -> None:
-    """In a migration, after ``grant_to_downloader``: ``privilege`` (``UPDATE``,
-    ``INSERT``) on these columns of ``table`` only."""
+def grant_columns_to(role: str, table: str, privilege: str, *columns: str) -> None:
+    """In a migration: ``privilege`` (``SELECT``, ``UPDATE``, ``INSERT``) on these
+    columns of ``table`` only (creating the role if needed)."""
     _checked(table, (privilege,))
     if not columns or not all(_IDENTIFIER.fullmatch(column) for column in columns):
         msg = f"not plain column names: {columns!r}"
         raise ValueError(msg)
+    role = _role(role)
+    op.execute(_ensure_role(role))
     listed = ", ".join(columns)
-    op.execute(f"GRANT {privilege} ({listed}) ON TABLE {table} TO {DOWNLOADER_ROLE}")
+    op.execute(f"GRANT {privilege} ({listed}) ON TABLE {table} TO {role}")
 
 
-def revoke_from_downloader(table: str) -> None:
+def revoke_from(role: str, table: str) -> None:
     """In a downgrade: take every privilege on ``table`` back (the role stays)."""
     _checked(table, ("SELECT",))
-    op.execute(_if_role_exists(f"'REVOKE ALL ON TABLE {table} FROM {DOWNLOADER_ROLE}'"))
+    role = _role(role)
+    op.execute(_if_role_exists(role, f"'REVOKE ALL ON TABLE {table} FROM {role}'"))
 
 
-def revoke_database_from_downloader() -> None:
+def revoke_database_from(role: str) -> None:
     """In a downgrade: no more connecting to or looking into this database."""
-    role = DOWNLOADER_ROLE
+    role = _role(role)
     op.execute(
         _if_role_exists(
+            role,
             f"'REVOKE USAGE ON SCHEMA public FROM {role}'",
             f"format('REVOKE CONNECT ON DATABASE %I FROM {role}', current_database())",
         )
     )
 
 
-async def downloader_role_exists(connection: AsyncConnection) -> bool:
+# The downloader's helpers, as the migrations that created its role call them.
+
+
+def grant_to_downloader(table: str, *privileges: str) -> None:
+    grant_to(DOWNLOADER_ROLE, table, *privileges)
+
+
+def grant_columns_to_downloader(table: str, privilege: str, *columns: str) -> None:
+    grant_columns_to(DOWNLOADER_ROLE, table, privilege, *columns)
+
+
+def revoke_from_downloader(table: str) -> None:
+    revoke_from(DOWNLOADER_ROLE, table)
+
+
+def revoke_database_from_downloader() -> None:
+    revoke_database_from(DOWNLOADER_ROLE)
+
+
+async def role_exists(connection: AsyncConnection, role: str) -> bool:
     return bool(
         await connection.scalar(
-            text("SELECT EXISTS (SELECT FROM pg_roles WHERE rolname = :role)"),
-            {"role": DOWNLOADER_ROLE},
+            text("SELECT EXISTS (SELECT FROM pg_roles WHERE rolname = :role)"), {"role": role}
         )
     )
+
+
+async def downloader_role_exists(connection: AsyncConnection) -> bool:
+    return await role_exists(connection, DOWNLOADER_ROLE)
 
 
 def scram_verifier(
@@ -153,8 +203,8 @@ def scram_verifier(
     return f"SCRAM-SHA-256${iterations}:{b64(salt)}${b64(stored_key)}:{b64(server_key)}"
 
 
-async def downloader_role_problems(connection: AsyncConnection) -> list[str]:
-    """What makes ``framehall_downloader`` more than its grants (Security DR-3):
+async def role_problems(connection: AsyncConnection, role: str) -> list[str]:
+    """What makes a restricted role more than its grants (Security DR-3):
     attributes like ``SUPERUSER`` or ``BYPASSRLS``, and other roles it belongs to.
     An administrator who creates the role beforehand might add them."""
     row = (
@@ -176,7 +226,7 @@ async def downloader_role_problems(connection: AsyncConnection) -> list[str]:
                 FROM pg_roles r WHERE r.rolname = :role
                 """
             ),
-            {"role": DOWNLOADER_ROLE},
+            {"role": role},
         )
     ).first()
     if row is None:
@@ -185,13 +235,24 @@ async def downloader_role_problems(connection: AsyncConnection) -> list[str]:
     return [*attributes, *memberships]
 
 
-async def enable_downloader_login(connection: AsyncConnection, password: str) -> bool:
-    """Give ``framehall_downloader`` a login with ``password``; False if the role
-    does not exist (migrations have not created it)."""
-    if not await downloader_role_exists(connection):
+async def downloader_role_problems(connection: AsyncConnection) -> list[str]:
+    return await role_problems(connection, DOWNLOADER_ROLE)
+
+
+async def enable_role_login(connection: AsyncConnection, role: str, password: str) -> bool:
+    """Give ``role`` a login with ``password``; False if the role does not exist
+    (migrations have not created it)."""
+    role = _role(role)
+    if not await role_exists(connection, role):
         return False
     verifier = scram_verifier(password)  # base64, "$" and ":" only: safe in a literal
     # A utility statement takes no bind parameters; sent as is, past SQLAlchemy's
     # own ":name" parameter parsing.
-    await connection.exec_driver_sql(f"ALTER ROLE {DOWNLOADER_ROLE} LOGIN PASSWORD '{verifier}'")
+    await connection.exec_driver_sql(f"ALTER ROLE {role} LOGIN PASSWORD '{verifier}'")
     return True
+
+
+async def enable_downloader_login(connection: AsyncConnection, password: str) -> bool:
+    """Give ``framehall_downloader`` a login with ``password``; False if the role
+    does not exist (migrations have not created it)."""
+    return await enable_role_login(connection, DOWNLOADER_ROLE, password)

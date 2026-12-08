@@ -158,12 +158,12 @@ async def test_the_role_logs_in_with_its_password_only(
 async def test_apply_role_logins_follows_the_settings(
     make_settings: SettingsFactory, db_engine: AsyncEngine, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    assert await migrations.apply_role_logins(make_settings()) is False
+    assert await migrations.apply_role_logins(make_settings()) == []
     async with db_engine.connect() as connection:
         assert not await _can_login(connection)
 
     configured = make_settings(downloader_db_password=secrets.token_hex(16))
-    assert await migrations.apply_role_logins(configured) is True
+    assert await migrations.apply_role_logins(configured) == [DOWNLOADER_ROLE]
     async with db_engine.connect() as connection:
         assert await _can_login(connection)
 
@@ -238,7 +238,7 @@ async def test_a_role_with_more_than_its_grants_is_reported(
 ) -> None:
     """Security DR-3: an administrator who made the role may have given it more."""
     settings = make_settings()
-    assert await migrations.check_role_privileges(settings) == []
+    assert await migrations.check_role_privileges(settings) == {}
     group = "framehall_test_group"
     async with db_engine.connect() as connection:
         if not await _is_superuser(connection):
@@ -249,17 +249,15 @@ async def test_a_role_with_more_than_its_grants_is_reported(
         await connection.exec_driver_sql(f"ALTER ROLE {DOWNLOADER_ROLE} CREATEDB BYPASSRLS")
         await connection.commit()
     try:
-        assert await migrations.check_role_privileges(settings) == [
-            "CREATEDB",
-            "BYPASSRLS",
-            f"member of {group}",
-        ]
+        assert await migrations.check_role_privileges(settings) == {
+            DOWNLOADER_ROLE: ["CREATEDB", "BYPASSRLS", f"member of {group}"]
+        }
     finally:
         async with db_engine.connect() as connection:
             await connection.exec_driver_sql(f"ALTER ROLE {DOWNLOADER_ROLE} NOCREATEDB NOBYPASSRLS")
             await connection.exec_driver_sql(f"DROP ROLE {group}")
             await connection.commit()
-    assert await migrations.check_role_privileges(settings) == []
+    assert await migrations.check_role_privileges(settings) == {}
 
 
 async def _row_security(connection: AsyncConnection) -> set[str]:

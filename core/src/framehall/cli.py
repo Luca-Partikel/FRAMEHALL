@@ -57,8 +57,8 @@ def _migrate(settings: Settings) -> int:
 
     configure_logging(settings)
     asyncio.run(upgrade(settings))
-    if asyncio.run(apply_role_logins(settings)):
-        structlog.get_logger(__name__).info("database_role_login_set", role="framehall_downloader")
+    for role in asyncio.run(apply_role_logins(settings)):
+        structlog.get_logger(__name__).info("database_role_login_set", role=role)
     asyncio.run(check_role_privileges(settings))
     return 0
 
