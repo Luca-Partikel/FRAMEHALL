@@ -21,3 +21,9 @@ regexes = [
   '''^eyJhbGciOiJIUzI1NiJ9\.eyJhdWQiOiJmcmFtZWhhbGwtZTJlIn0\.ZTJlLXNpZ25hdHVyZS1vbmx5$''',
   '''^eyJhbGciOiJIUzI1NiJ9\.eyJhdWQiOiJmcmFtZWhhbGwtdGVzdCJ9\.c2lnbmF0dXJlLWZvci10ZXN0cw$''',
 ]
+
+[[allowlists]]
+description = "A Swift type name in the Apple test certificates, not a key"
+condition = "AND"
+paths = ['''^apple/FramehallKit/Tests/FramehallKitTests/TestCertificates\.swift$''']
+regexes = ['''^P256\.Signing\.PrivateKey$''']
