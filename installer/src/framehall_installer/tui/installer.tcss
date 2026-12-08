@@ -81,6 +81,15 @@ Label {
     width: 24;
 }
 
+.ports.subnets {
+    margin-top: 0;
+}
+
+#frontend-subnet,
+#gateway-subnet {
+    width: 20;
+}
+
 #https-options,
 #direct-options {
     height: auto;

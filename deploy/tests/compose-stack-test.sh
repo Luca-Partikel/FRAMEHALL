@@ -28,8 +28,9 @@
 #   2. data survives `docker compose down` and a new `up`;
 #   3. managed Caddy mode: Core is unpublished and ready over HTTPS with a
 #      certificate from Caddy's internal CA, by host name and by IP address;
-#      plain HTTP redirects to HTTPS; a client cannot spoof its address with
-#      X-Forwarded-For; replacing the root as DEPLOYMENT.md describes for a
+#      plain HTTP redirects to HTTPS; neither a client nor a worker can spoof
+#      its address with X-Forwarded-For, because Core trusts only the
+#      IPv4-only network it shares with Caddy alone; replacing the root as DEPLOYMENT.md describes for a
 #      leaked key gives a new root that alone verifies the server;
 #   4. init-data-root.sh run again changes nothing and refuses a lone half of
 #      a secret pair; with a media directory elsewhere it creates only the
@@ -46,9 +47,11 @@ set -eu
 
 repo=$(cd "$(dirname "$0")/../.." && pwd)
 project="framehall-stacktest-$$"
-# The downloader's network has a fixed subnet (compose.yaml); one of its own
-# keeps the test apart from an installation on the same machine.
+# The downloader's network and the one between Caddy and Core have fixed
+# subnets (compose.yaml); its own keep the test apart from an installation on
+# the same machine.
 gateway_subnet="10.217.$(($$ % 200 + 40)).16/28"
+frontend_subnet="10.217.$(($$ % 200 + 40)).32/28"
 
 log() { printf '==> %s\n' "$*"; }
 fail() { printf 'FAIL: %s\n' "$*" >&2; exit 1; }
@@ -127,6 +130,7 @@ write_env() {
         printf 'FRAMEHALL_DATA_ROOT=%s\n' "$root"
         printf 'FRAMEHALL_IMAGE=%s\n' "$FRAMEHALL_IMAGE"
         printf 'FRAMEHALL_GATEWAY_SUBNET=%s\n' "$gateway_subnet"
+        printf 'FRAMEHALL_FRONTEND_SUBNET=%s\n' "$frontend_subnet"
         shift
         printf '%s\n' "$@"
     } | $sudo tee "$compose_dir/.env" >/dev/null
@@ -223,6 +227,21 @@ compose up --detach --wait --wait-timeout 180
 [ "$($sudo docker inspect --format '{{.State.ExitCode}}' "$(compose ps --all --quiet migrate)")" = 0 ] \
     || fail "the migrate service did not exit with 0"
 check_ready "http://127.0.0.1:$core_port"
+
+# DEPLOYMENT.md tells a reverse proxy on the same host which address to
+# trust: Docker forwards the port over frontend (backend is internal).
+log "checking the address Core sees for a client on this host"
+bridge=$(python3 -c 'import ipaddress, sys
+print(next(ipaddress.ip_network(sys.argv[1]).hosts()))' "$frontend_subnet")
+probe="probe-$$-$(od -An -N4 -tx1 /dev/urandom | tr -d ' \n')"
+curl --fail --silent --show-error --max-time 10 --noproxy '*' --output /dev/null \
+    "http://127.0.0.1:$core_port/health/live?$probe"
+access=$(compose logs --no-color --no-log-prefix core | grep -F "$probe" || true)
+printf '%s\n' "$access"
+case $access in
+    *"$bridge:"*) ;;
+    *) fail "Core did not see this host at $bridge, the frontend bridge address" ;;
+esac
 
 log "checking that PostgreSQL, Valkey and the workers are not published"
 check_unpublished postgres
@@ -822,6 +841,41 @@ printf '%s\n' "$access"
 case $access in
     *203.0.113.7*) fail "Core took the client's X-Forwarded-For as its address" ;;
     *"$caddy_ip:"*) fail "Core logged Caddy ($caddy_ip) instead of the client" ;;
+esac
+
+# Core trusts forwarded headers only from the network it shares with Caddy
+# alone: the workers share the backend network with Core and must not be able
+# to pick the address Core logs and rate-limits (Security API-06).
+log "checking that Core trusts forwarded headers only from Caddy's network"
+frontend=$($sudo docker network inspect \
+    --format '{{.EnableIPv6}} {{range .IPAM.Config}}{{.Subnet}} {{end}}' "${project}_frontend")
+printf 'frontend: %s members: %s\n' "$frontend" "$(members frontend)"
+[ "$frontend" = "false $frontend_subnet " ] \
+    || fail "the frontend network is '$frontend', not IPv4-only $frontend_subnet"
+[ "$(members frontend)" = "${project}-caddy-1 ${project}-core-1 " ] \
+    || fail "the frontend network holds more than Caddy and Core: $(members frontend)"
+[ "$caddy_ip" = "$(ips caddy | tr -d ' ')" ] || fail "Caddy is on more than one network"
+python3 -c 'import ipaddress, sys
+sys.exit(ipaddress.ip_address(sys.argv[1]) not in ipaddress.ip_network(sys.argv[2]))' \
+    "$caddy_ip" "$frontend_subnet" || fail "Caddy's address $caddy_ip is not in $frontend_subnet"
+trusted=$(compose exec -T core printenv FRAMEHALL_TRUSTED_PROXIES)
+[ "$trusted" = "$frontend_subnet" ] || fail "Core trusts '$trusted', not $frontend_subnet alone"
+probe="probe-$$-$(od -An -N4 -tx1 /dev/urandom | tr -d ' \n')"
+status=$(python_in worker '
+import http.client, sys
+connection = http.client.HTTPConnection("core", 8080, timeout=10)
+connection.request("GET", "/health/live?" + sys.argv[1], headers={"X-Forwarded-For": "203.0.113.7"})
+print(connection.getresponse().status)
+' "$probe")
+[ "$status" = 200 ] || fail "the worker's probe got $status from Core"
+worker_ip=$(ips worker | tr -d ' ')
+access=$(compose logs --no-color --no-log-prefix core | grep -F "$probe" || true)
+printf '%s\n' "$access"
+[ -n "$access" ] || fail "no access log line for the worker's probe"
+case $access in
+    *203.0.113.7*) fail "Core took a worker's X-Forwarded-For as its address" ;;
+    *"$worker_ip:"*) ;;
+    *) fail "Core did not log the worker's own address $worker_ip" ;;
 esac
 
 # The steps of DEPLOYMENT.md, "If the root's key leaks".

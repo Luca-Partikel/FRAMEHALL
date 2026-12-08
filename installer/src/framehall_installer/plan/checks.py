@@ -28,10 +28,10 @@ from framehall_installer.plan.settings import (
     AccessMode,
     InstallSettings,
     TlsIssuer,
-    gateway_subnet,
     is_ip_address,
     metadata_country,
     metadata_language,
+    private_subnet,
 )
 
 GIB = 1024**3
@@ -288,36 +288,51 @@ def check_settings(
         *_check_storage(settings, measure, ownership),
         *_check_media(settings, measure),
         *_check_network(settings, report, own_ports=own_ports),
-        *_check_gateway_subnet(settings, report),
+        *_check_subnets(settings, report),
         *_check_metadata(settings),
     )
 
 
 _SUBNET_HINT = (
-    "Choose another free private network such as 10.217.39.0/28: --gateway-subnet with "
-    "--yes, or in a custom installation on the network screen."
+    "Choose another free private network, such as 10.217.39.0/28: --frontend-subnet or "
+    "--gateway-subnet with --yes, or in a custom installation on the network screen."
 )
 
 
-def _check_gateway_subnet(settings: InstallSettings, report: SystemReport) -> list[Finding]:
-    """The downloader's fixed network must be valid and free on this server.
+def _check_subnets(settings: InstallSettings, report: SystemReport) -> list[Finding]:
+    """FRAMEHALL's fixed networks must be valid, apart and free on this server.
 
     Docker refuses a network that overlaps one of its own, and one that
     overlaps the server's network would hide those addresses from the server.
-    The subnet's own bridge (on a second run) is not a clash.
+    A subnet's own bridge (on a second run) is not a clash.
     """
-    try:
-        subnet = ipaddress.IPv4Network(gateway_subnet(settings.gateway_subnet))
-    except ValueError as exc:
-        return [
+    found: list[Finding] = []
+    subnets: list[tuple[str, ipaddress.IPv4Network]] = []
+    for label, value in (
+        ("The network between Caddy and Core", settings.frontend_subnet),
+        ("The downloader's network", settings.gateway_subnet),
+    ):
+        try:
+            subnets.append((label, ipaddress.IPv4Network(private_subnet(value))))
+        except ValueError as exc:
+            found.append(
+                Finding(
+                    severity=Severity.ERROR,
+                    topic=Topic.NETWORK,
+                    message=f"{label}: {exc}.",
+                    hint=_SUBNET_HINT,
+                )
+            )
+    if len(subnets) == 2 and subnets[0][1].overlaps(subnets[1][1]):
+        (first, one), (_, other) = subnets
+        found.append(
             Finding(
                 severity=Severity.ERROR,
                 topic=Topic.NETWORK,
-                message=f"The downloader's network: {exc}.",
+                message=f"{first} {one} overlaps the downloader's network {other}.",
                 hint=_SUBNET_HINT,
             )
-        ]
-    found: list[Finding] = []
+        )
     for interface in report.network.interfaces if report.network is not None else ():
         for address in interface.addresses:
             if address.prefix_length is None:
@@ -328,18 +343,17 @@ def _check_gateway_subnet(settings: InstallSettings, report: SystemReport) -> li
                 ).network
             except ValueError:
                 continue
-            if network.version != 4 or network == subnet or not network.overlaps(subnet):
-                continue
-            found.append(
-                Finding(
-                    severity=Severity.ERROR,
-                    topic=Topic.NETWORK,
-                    message=(
-                        f"The downloader's network {subnet} overlaps {network} on {interface.name}."
-                    ),
-                    hint=_SUBNET_HINT,
+            for label, subnet in subnets:
+                if network.version != 4 or network == subnet or not network.overlaps(subnet):
+                    continue
+                found.append(
+                    Finding(
+                        severity=Severity.ERROR,
+                        topic=Topic.NETWORK,
+                        message=f"{label} {subnet} overlaps {network} on {interface.name}.",
+                        hint=_SUBNET_HINT,
+                    )
                 )
-            )
     return found
 
 
@@ -672,4 +686,41 @@ def _check_network(
                     hint="Enter your proxy's address, or allow plain HTTP.",
                 )
             )
+        found.extend(_check_loopback_proxies(settings))
     return found
+
+
+def _check_loopback_proxies(settings: InstallSettings) -> list[Finding]:
+    """A proxy on this server never reaches Core from a loopback address.
+
+    Docker forwards a published port to Core over the frontend network (the
+    backend network is internal), so Core sees such a proxy at the frontend
+    bridge's address, the first one of FRAMEHALL_FRONTEND_SUBNET.
+    """
+    loopback = [
+        proxy
+        for proxy in settings.trusted_proxies
+        if (network := _network_or_none(proxy)) is not None and network.is_loopback
+    ]
+    if not loopback:
+        return []
+    try:
+        bridge = str(next(ipaddress.IPv4Network(private_subnet(settings.frontend_subnet)).hosts()))
+    except ValueError:
+        bridge = "the first address of the network between Caddy and Core"
+    return [
+        Finding(
+            severity=Severity.WARNING,
+            topic=Topic.NETWORK,
+            message=f"Core never sees a proxy at {', '.join(loopback)}: Docker forwards "
+            f"connections from this server to Core from {bridge}.",
+            hint=f"For a reverse proxy on this server, enter {bridge} as its address.",
+        )
+    ]
+
+
+def _network_or_none(text: str) -> ipaddress.IPv4Network | ipaddress.IPv6Network | None:
+    try:
+        return ipaddress.ip_network(text.strip(), strict=False)
+    except ValueError:
+        return None

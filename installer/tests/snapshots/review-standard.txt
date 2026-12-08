@@ -12,8 +12,8 @@
   │ Details          en, age ratings US, no TMDB key (shows only, from TVmaze)                 │
   │ Core image       framehall-core:local                                                      │
   ╰────────────────────────────────────────────────────────────────────────────────────────────╯
-
-  Findings                                                                                      ▇▇
+                                                                                                ▁▁
+  Findings
   ! The installer runs inside a container (docker).
     Install FRAMEHALL on the host or in a virtual machine.
   i Certificates come from FRAMEHALL's own certificate authority.

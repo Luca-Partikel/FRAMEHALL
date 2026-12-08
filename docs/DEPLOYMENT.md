@@ -235,7 +235,12 @@ files of 10 MB per container; services restart `unless-stopped`.
 
 The worker and the transcoder are only on the `backend` network, which is
 `internal` (no published ports, no route out), with PostgreSQL and Valkey.
-Core is on `backend` and `frontend`; Caddy only on `frontend`. PostgreSQL and
+Core is on `backend` and `frontend`; Caddy only on `frontend`, which holds
+only the two of them and has IPv6 off. `frontend` has a fixed subnet,
+`FRAMEHALL_FRONTEND_SUBNET` (default `10.217.37.0/28`), because Core trusts
+forwarded headers from it alone (below); the installer writes it into `.env`,
+checks it like the gateway's subnet, and takes another with
+`--frontend-subnet`. PostgreSQL and
 Valkey are also on `metadata-backend` and `downloader-backend`, the internal
 networks of the metadata worker and the downloader.
 
@@ -331,23 +336,28 @@ still hold the old root and its key: after a restore or rollback to one of
 them, replace the root again. The copy also holds the database and the
 service passwords; these steps cover only the certificate authority.
 
-Core trusts forwarded headers in this mode from the private address ranges
-(`FRAMEHALL_TRUSTED_PROXIES=10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,fc00::/7`),
-which is where Docker takes container addresses from. Only containers on the
-Compose networks can reach Core, and Caddy is the only HTTP client among
-them. Core refuses `*` in production. Caddy replaces an `X-Forwarded-For`
-header sent by a client with the client's real address, so Core logs and
-rate-limits the real client. If Docker is configured to give networks
-public IPv6 addresses, Caddy may connect from one of them; Core then sees
-Caddy's address for every client, which shares the rate limits between all
-of them, but cannot be used to forge an address.
+Core trusts forwarded headers in this mode only from the `frontend` network
+(`FRAMEHALL_TRUSTED_PROXIES=${FRAMEHALL_FRONTEND_SUBNET}`), which holds only
+Caddy and Core. The worker and the transcoder reach Core on `backend`, but a
+forwarded header from them is ignored: Core logs and rate-limits their own
+address (Security API-06). Core refuses `*` in production. Caddy replaces an
+`X-Forwarded-For` header sent by a client with the client's real address, so
+Core logs and rate-limits the real client. `frontend` has IPv6 off, so Caddy
+always reaches Core from its address there. Processes on the server itself
+reach `frontend` from its bridge address, the first one of the subnet, which
+Core trusts as well: anyone who can run programs on the server can set the
+client address that Core logs.
 
 **Direct port (`compose.yaml:compose.direct.yaml`).** Core is published on
 `FRAMEHALL_CORE_BIND:FRAMEHALL_CORE_PORT` (default `0.0.0.0:8080`). Two uses:
 
 - behind a reverse proxy you run yourself that terminates HTTPS: bind to
   `127.0.0.1` when the proxy runs on the same host, and list the address the
-  proxy connects from in `FRAMEHALL_TRUSTED_PROXIES`;
+  proxy connects from in `FRAMEHALL_TRUSTED_PROXIES`. Docker forwards the
+  port to Core over `frontend` (`backend` is internal), so a proxy on the
+  same host reaches Core from the first address of
+  `FRAMEHALL_FRONTEND_SUBNET` (`10.217.37.1` by default), not from
+  `127.0.0.1`; a proxy on another machine keeps its own address;
 - plain HTTP on a local network, as an explicit opt-in (ADR-0015): set
   `FRAMEHALL_COOKIE_SECURE=auto` as well. With the default `always`, Core
   refuses browser logins over plain HTTP (Backend implements the setting with
@@ -505,7 +515,8 @@ prepares a throwaway data root, installs the project into it as above and
 checks:
 
 - direct mode: the migrations run once, Core becomes healthy and every
-  readiness check is `ok`; Core, the worker, the transcoder, PostgreSQL and
+  readiness check is `ok`; a client on the host reaches Core from the first
+  address of `FRAMEHALL_FRONTEND_SUBNET`; Core, the worker, the transcoder, PostgreSQL and
   Valkey run as their own non-root users with read-only root filesystems, no
   capabilities and `no-new-privileges`; PostgreSQL, Valkey, the worker and
   the transcoder are not published; Valkey refuses commands without its
@@ -542,7 +553,10 @@ checks:
   10002; `/health/ready` answers over HTTPS with a certificate from the
   internal CA, by IP address (no server name sent) and by host name; plain
   HTTP redirects to HTTPS; a client's own `X-Forwarded-For` does not reach
-  Core's access log; after the steps for a leaked root key, Caddy has a new
+  Core's access log; `frontend` is IPv4-only, has the subnet from `.env` and
+  holds only Caddy and Core, which trusts forwarded headers from that subnet
+  alone, so the worker's forged `X-Forwarded-For` is logged with the worker's
+  own address; after the steps for a leaked root key, Caddy has a new
   root, serves it at the download address, and the old root no longer
   verifies the server;
 - the metadata worker starts on the `metadata` queue, only on

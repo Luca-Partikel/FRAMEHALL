@@ -1,6 +1,5 @@
  ⭘                        FRAMEHALL Installer — Preview: changes nothing
 
-     - Access: HTTPS through FRAMEHALL's Caddy, certificates from its own certificate authority
   3. Download the container images
      - FRAMEHALL Core: framehall-core:local, PostgreSQL 17, Valkey 8, Caddy 2
      - Images are pinned by digest in compose.yaml
@@ -13,12 +12,13 @@
   Settings file config/compose/.env
   ╭────────────────────────────────────────────────────────────────────────────────────────────╮
   │ # Written by the FRAMEHALL installer. Secrets are files in config/secrets/.                │
-  │ COMPOSE_FILE='compose.yaml:compose.caddy.yaml'                                             │▁▁
+  │ COMPOSE_FILE='compose.yaml:compose.caddy.yaml'                                             │
   │ FRAMEHALL_DATA_ROOT='/srv/framehall'                                                       │
-  │ FRAMEHALL_IMAGE='framehall-core:local'                                                     │
+  │ FRAMEHALL_IMAGE='framehall-core:local'                                                     │▇▇
   │ FRAMEHALL_SERVER_NAME='FRAMEHALL'                                                          │
   │ FRAMEHALL_METADATA_LANGUAGE='en'                                                           │
   │ FRAMEHALL_METADATA_COUNTRY='US'                                                            │
+  │ FRAMEHALL_FRONTEND_SUBNET='10.217.37.0/28'                                                 │
   │ FRAMEHALL_GATEWAY_SUBNET='10.217.38.0/28'                                                  │
   │ FRAMEHALL_SITE_ADDRESS='1d007dee16b5, 172.17.0.2'                                          │
   │ FRAMEHALL_TLS_ISSUER='internal'                                                            │

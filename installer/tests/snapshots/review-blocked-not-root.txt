@@ -11,7 +11,7 @@
   │ Certificates     FRAMEHALL's own certificate authority                                     │
   │ Details          en, age ratings US, no TMDB key (shows only, from TVmaze)                 │
   │ Core image       framehall-core:local                                                      │
-  ╰────────────────────────────────────────────────────────────────────────────────────────────╯▇▇
+  ╰────────────────────────────────────────────────────────────────────────────────────────────╯
 
   Findings
   ✗ The installer is not running as root.

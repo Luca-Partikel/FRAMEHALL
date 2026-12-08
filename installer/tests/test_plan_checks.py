@@ -333,6 +333,49 @@ def test_direct_mode_needs_a_proxy_or_the_plain_http_opt_in(report: SystemReport
     assert any("unencrypted" in m for m in _messages(_network(plain, report), Severity.WARNING))
 
 
+@pytest.mark.parametrize(
+    ("proxies", "frontend", "named", "bridge"),
+    [
+        (("127.0.0.1",), "10.217.37.0/28", "127.0.0.1", "10.217.37.1"),
+        (
+            ("192.168.1.2", "127.0.0.0/8", "::1"),
+            "10.217.37.0/28",
+            "127.0.0.0/8, ::1",
+            "10.217.37.1",
+        ),
+        (("127.0.0.1/32",), "192.168.250.16/28", "127.0.0.1/32", "192.168.250.17"),
+    ],
+)
+def test_a_proxy_on_loopback_gets_the_bridge_address(
+    report: SystemReport, proxies: tuple[str, ...], frontend: str, named: str, bridge: str
+) -> None:
+    # Verified with Docker 29: the backend network is internal, so a published
+    # port reaches Core over the frontend network, from its bridge address.
+    settings = _settings(
+        access=AccessMode.DIRECT, trusted_proxies=proxies, frontend_subnet=frontend
+    )
+    (finding,) = [f for f in _network(settings, report) if "never sees" in f.message]
+    assert finding.severity is Severity.WARNING
+    assert finding.message == (
+        f"Core never sees a proxy at {named}: Docker forwards connections from this server "
+        f"to Core from {bridge}."
+    )
+    assert finding.hint == f"For a reverse proxy on this server, enter {bridge} as its address."
+
+
+@pytest.mark.parametrize("proxies", [("10.217.37.1",), ("192.168.1.2", "fd00::1"), ("not one",)])
+def test_other_proxy_addresses_get_no_loopback_warning(
+    report: SystemReport, proxies: tuple[str, ...]
+) -> None:
+    settings = _settings(access=AccessMode.DIRECT, trusted_proxies=proxies)
+    assert not [f for f in _network(settings, report) if "never sees" in f.message]
+
+
+def test_the_loopback_warning_is_for_direct_mode_only(report: SystemReport) -> None:
+    settings = _settings(trusted_proxies=("127.0.0.1",))
+    assert not [f for f in _network(settings, report) if "never sees" in f.message]
+
+
 def test_direct_mode_checks_its_port_and_address(report: SystemReport) -> None:
     settings = _settings(access=AccessMode.DIRECT, core_bind="not an address", core_port=0)
     errors = _messages(_network(settings, report), Severity.ERROR)
@@ -348,7 +391,10 @@ def test_media_directory_is_checked_even_when_space_is_unknown(report: SystemRep
     )
 
 
-# --- the downloader's network to its gateway ------------------------------------------------
+# --- FRAMEHALL's own networks: Caddy to Core, downloader to gateway --------------------------
+
+FRONTEND = "The network between Caddy and Core"
+DOWNLOADER = "The downloader's network"
 
 
 def _with_interface(report: SystemReport, name: str, address: str, prefix: int) -> SystemReport:
@@ -364,35 +410,36 @@ def _with_interface(report: SystemReport, name: str, address: str, prefix: int) 
     return replace(report, network=network)
 
 
-def test_the_default_gateway_subnet_is_free_on_the_recorded_system(report: SystemReport) -> None:
+def test_the_default_subnets_are_free_on_the_recorded_system(report: SystemReport) -> None:
     findings = _network(_settings(), report)
-    assert not [f for f in findings if "downloader's network" in f.message]
+    assert not [f for f in findings if FRONTEND in f.message or DOWNLOADER in f.message]
 
 
 @pytest.mark.parametrize(
+    ("field", "label"), [("frontend_subnet", FRONTEND), ("gateway_subnet", DOWNLOADER)]
+)
+@pytest.mark.parametrize(
     ("subnet", "fragment"),
     [
-        ("10.217.38.1/28", "is an address in 10.217.38.0/28"),
-        ("10.217.38.0", "has no prefix length"),
+        ("10.217.40.1/28", "is an address in 10.217.40.0/28"),
+        ("10.217.40.0", "has no prefix length"),
         ("10.0.0.0/8", "is not from /16 to /29"),
         ("8.8.8.0/28", "is not in 10.0.0.0/8"),
         ("my network", "is not an IPv4 network"),
     ],
 )
-def test_a_wrong_gateway_subnet_is_an_error(
-    report: SystemReport, subnet: str, fragment: str
+def test_a_wrong_subnet_is_an_error(
+    report: SystemReport, field: str, label: str, subnet: str, fragment: str
 ) -> None:
-    errors = _messages(_network(_settings(gateway_subnet=subnet), report), Severity.ERROR)
-    assert any(
-        message.startswith("The downloader's network: ") and fragment in message
-        for message in errors
-    ), errors
+    errors = _messages(_network(_settings(**{field: subnet}), report), Severity.ERROR)
+    assert any(message.startswith(f"{label}: ") and fragment in message for message in errors), (
+        errors
+    )
 
 
 @pytest.mark.parametrize(
     ("address", "prefix", "clash"),
     [
-        ("10.217.0.5", 16, "10.217.0.0/16"),  # the LAN holds the whole subnet
         ("10.217.38.9", 29, "10.217.38.8/29"),  # a smaller network inside it
         ("10.217.38.1", 28, None),  # its own bridge, on a second run
         ("10.217.39.1", 28, None),  # next door
@@ -405,11 +452,62 @@ def test_a_gateway_subnet_in_use_on_the_server_is_an_error(
     changed = _with_interface(report, "enp3s0", address, prefix)
     errors = _messages(_network(_settings(), changed), Severity.ERROR)
     clashes = [message for message in errors if "overlaps" in message]
-    expected = [f"The downloader's network 10.217.38.0/28 overlaps {clash} on enp3s0."]
+    expected = [f"{DOWNLOADER} 10.217.38.0/28 overlaps {clash} on enp3s0."]
     assert clashes == (expected if clash else []), errors
 
 
-def test_another_gateway_subnet_avoids_the_clash(report: SystemReport) -> None:
+@pytest.mark.parametrize(
+    ("address", "prefix", "clash"),
+    [
+        ("10.217.37.3", 30, "10.217.37.0/30"),
+        ("10.217.37.1", 28, None),  # its own bridge, on a second run
+        ("10.217.36.1", 28, None),
+    ],
+)
+def test_a_frontend_subnet_in_use_on_the_server_is_an_error(
+    report: SystemReport, address: str, prefix: int, clash: str | None
+) -> None:
+    changed = _with_interface(report, "enp3s0", address, prefix)
+    errors = _messages(_network(_settings(), changed), Severity.ERROR)
+    clashes = [message for message in errors if "overlaps" in message]
+    expected = [f"{FRONTEND} 10.217.37.0/28 overlaps {clash} on enp3s0."]
+    assert clashes == (expected if clash else []), errors
+
+
+def test_a_lan_holding_both_subnets_clashes_with_both(report: SystemReport) -> None:
     changed = _with_interface(report, "enp3s0", "10.217.0.5", 16)
-    findings = _network(_settings(gateway_subnet="10.218.38.0/28"), changed)
-    assert not has_errors(findings)
+    errors = _messages(_network(_settings(), changed), Severity.ERROR)
+    assert [message for message in errors if "overlaps" in message] == [
+        f"{FRONTEND} 10.217.37.0/28 overlaps 10.217.0.0/16 on enp3s0.",
+        f"{DOWNLOADER} 10.217.38.0/28 overlaps 10.217.0.0/16 on enp3s0.",
+    ]
+
+
+def test_other_subnets_avoid_the_clash(report: SystemReport) -> None:
+    changed = _with_interface(report, "enp3s0", "10.217.0.5", 16)
+    settings = _settings(frontend_subnet="10.218.37.0/28", gateway_subnet="10.218.38.0/28")
+    assert not has_errors(_network(settings, changed))
+
+
+@pytest.mark.parametrize(
+    ("frontend", "gateway"),
+    [
+        ("10.217.38.0/28", "10.217.38.0/28"),
+        ("10.217.0.0/16", "10.217.38.0/28"),
+        ("10.217.38.0/28", "10.217.38.8/29"),
+    ],
+)
+def test_the_two_subnets_must_not_overlap(
+    report: SystemReport, frontend: str, gateway: str
+) -> None:
+    settings = _settings(frontend_subnet=frontend, gateway_subnet=gateway)
+    errors = _messages(_network(settings, report), Severity.ERROR)
+    assert f"{FRONTEND} {frontend} overlaps the downloader's network {gateway}." in errors, errors
+
+
+def test_the_hint_names_both_options(report: SystemReport) -> None:
+    findings = _network(_settings(frontend_subnet="8.8.8.0/28"), report)
+    hints = [f.hint for f in findings if f.message.startswith(FRONTEND)]
+    assert hints, findings
+    assert "--frontend-subnet" in (hints[0] or "")
+    assert "--gateway-subnet" in (hints[0] or "")
