@@ -687,79 +687,160 @@ Index `ix_source_subscription_items_subscription_id_state` for the cycle.
 
 ## Database roles
 
-Core, the worker and the transcoder connect as the database's owner. The
-downloader runs only jobs of the `sources` queue and fetches from the
-internet, so it connects as `framehall_downloader` (Security DL-1), a role
-that can use only what those jobs need:
+Core and `framehall migrate` connect as the database's owner. The workers
+run FFprobe, FFmpeg, provider parsers and downloads on input nobody checked,
+so each of them connects as its own role that can use only what its jobs
+need (Security DL-1, CONT-06):
+
+| Role | Service | Queues |
+| --- | --- | --- |
+| `framehall_worker` | `worker` | `media` (library scans, keyframes) |
+| `framehall_transcoder` | `transcoder` | `transcode`, `copies` |
+| `framehall_metadata` | `metadata` | `metadata` |
+| `framehall_subscriptions` | `subscriptions` | `default` (the Source Manager's subscription cycle) |
+| `framehall_downloader` | `downloader` | `sources` |
+
+None of them can read accounts, passwords, sign-in sessions' tokens,
+profiles, watch progress, server settings or the audit log, create roles,
+tables or other objects, or run programs.
+
+### Grants per role
+
+Every role has `SELECT`, `INSERT`, `DELETE` on `jobs`, `SELECT`, `INSERT` on
+`job_events` (both limited by row-level security, below) and `UPDATE` of
+these `jobs` columns only: `state`, `attempts`, `run_after`, `lease_owner`,
+`lease_expires_at`, `interruption`, `progress`, `result`, `error`,
+`started_at`, `finished_at`, `updated_at`. Never a job's type, queue,
+payload, priority or creator. Events are deleted with their job by the
+foreign key, which runs as the table owner.
+
+**`framehall_worker`** (`media`):
 
 | Table | Privileges | Why |
 | --- | --- | --- |
-| `jobs` | `SELECT`, `INSERT`, `UPDATE`, `DELETE`, limited by row-level security | Claim, lease, retry and finish jobs; enqueue; delete finished jobs after the retention time |
-| `job_events` | `SELECT`, `INSERT`, limited by row-level security | Record transitions. They are deleted with their job by the foreign key, which runs as the table owner |
+| `libraries` | `SELECT`; `UPDATE` of `scan_state`, `scan_job_id`, `scan_again`, `scan_started_at`, `scan_finished_at`, `updated_at` | Run a library's scan and record its state |
+| `library_roots` | `SELECT` | The folders to scan |
+| `media_items`, `media_versions`, `media_version_keyframes`, `item_artwork` | `SELECT`, `INSERT`, `UPDATE`, `DELETE` | What a scan finds, removes and analyses; artwork next to the files |
+
+**`framehall_transcoder`** (`transcode`, `copies`):
+
+| Table | Privileges | Why |
+| --- | --- | --- |
+| `library_roots`, `media_items`, `media_versions` | `SELECT` | The file to stream or copy and its root |
+| `playback_sessions` | `SELECT`; `UPDATE` of `state`, `ended_reason`, `ended_at`, `error_code`, `video_encoder` | Run a stream, end stale streams |
+| `offline_downloads` | `SELECT`; `UPDATE` of `state`, `progress`, `copy_size_bytes`, `copy_etag`, `error_code`, `expires_at`, `updated_at` | Make offline copies, remove expired ones |
+| `auth_sessions` | `SELECT` of `id`, `profile_id`, `revoked_at`, `expires_at`, `refresh_expires_at` only | The stale-stream sweep ends streams whose sign-in session ended or switched profile. No token, client or address column |
+
+**`framehall_metadata`** (`metadata`):
+
+| Table | Privileges | Why |
+| --- | --- | --- |
+| `media_items` | `SELECT`; `UPDATE` of the descriptive and matching columns (`title`, `sort_title`, `original_title`, `year`, `release_date`, `overview`, `tagline`, `runtime_minutes`, `genres`, `studios`, `certification`, `age_rating`, `external_ids`, `metadata_state`, `metadata_provider`, `metadata_provider_id`, `metadata_checked_at`, `metadata_refreshed_at`, `match_candidates`, `updated_at`) | Match items and store what the provider says. Never an item's library, kind, parent or files |
+| `item_artwork` | `SELECT`, `INSERT`; `UPDATE` of `source`, `source_url`, `file_name`, `content_type`, `size_bytes`, `version`, `updated_at` | Provider artwork |
+| `people` | `SELECT`, `INSERT`; `UPDATE` of `name`, `image_file`, `image_content_type`, `image_source_url`, `image_version` | Cast and crew |
+| `item_people`, `item_ratings` | `SELECT`, `INSERT`, `DELETE` | Credits and ratings, replaced on each refresh |
+
+**`framehall_subscriptions`** (`default`):
+
+| Table | Privileges | Why |
+| --- | --- | --- |
+| `libraries`, `library_roots`, `source_providers`, `source_import_roots` | `SELECT` | Check a subscription's target and provider |
+| `source_subscriptions` | `SELECT`; `UPDATE` of `title`, `enabled`, `paused_reason`, `checks`, `failures`, `next_check_at`, `last_checked_at`, `last_error`, `job_id`, `job_action`, `updated_at` | Schedule checks, pause failing subscriptions. Never a subscription's owner, provider or target |
+| `source_subscription_items` | `SELECT`, `INSERT`, `UPDATE`, `DELETE` | What a check found |
+| `source_downloads` | `SELECT`; `INSERT` (row-level security); `UPDATE` of `state`, `attempts`, `job_id`, `started_at`, `deadline_at` | Queue new episodes and hand them to the downloader |
+| `users` | `SELECT` of `id`, `role`, `disabled_at` only | Whether a subscription's owner may still download (SUB-1) |
+| `audit_events` | `INSERT` (row-level security); `SELECT` of `created_at` | Record a pause and the downloads it creates; inserting returns `created_at` |
+
+**`framehall_downloader`** (`sources`):
+
+| Table | Privileges | Why |
+| --- | --- | --- |
 | `libraries` | `SELECT`; `UPDATE` of `scan_state`, `scan_job_id`, `scan_again`, `updated_at` only | Find the library of an import root and ask for its scan |
 | `library_roots` | `SELECT` | Check the import root (Security IR-1) |
 | `source_providers` | `SELECT` | Load the providers' settings for each attempt |
-| `source_downloads` | `SELECT`, `UPDATE` | Claim attempts, write progress and results; Core creates the rows |
+| `source_downloads` | `SELECT`, `UPDATE` | Claim attempts, write progress and results; Core and the subscription cycle create the rows |
 | `source_import_roots` | `SELECT` | Compare the mounted import root with what Core recorded (Security IR-10) |
 
-Nothing else: no accounts, sessions, profiles, audit log, catalogue,
-`source_tasks` or subscriptions.
-`CONNECT` on the database and `USAGE` on `public` are granted with the first
-table.
+The media worker, transcoder and metadata worker get no Source Manager
+table; the downloader no accounts, sessions, profiles, audit log,
+catalogue, `source_tasks` or subscriptions. `CONNECT` on the database and
+`USAGE` on `public` are granted with the first table.
+`tests/test_worker_roles.py` and `tests/library/test_downloader_role.py`
+list each role's complete set of privileges.
 
-**Row-level security** (Security DR-1) on `jobs` and `job_events` keeps the
-role to its own queue. Policies for `framehall_downloader` only; Core and
-the other workers connect as the owner, which row-level security does not
-restrict:
+### Row-level security
+
+On `jobs` and `job_events` (Security DR-1, WR-4) every restricted role has
+policies of its own; the owner, which Core connects as, is not restricted
+by them:
 
 | Table | Command | Rows |
 | --- | --- | --- |
-| `jobs` | `SELECT` | Its own jobs, or scans (`type = 'library.scan' AND queue = 'media'`): queueing a scan returns it and finds a waiting one |
-| `jobs` | `INSERT` | Its own jobs, and a normal scan after an import (`payload->>'full'` missing or false; a full scan analyses every file again) |
+| `jobs` | `SELECT` | Its own jobs, and the types it queues on other queues |
+| `jobs` | `INSERT` | The same, and only without a creator (`created_by_user_id IS NULL`, Security WR-1) |
 | `jobs` | `UPDATE`, `DELETE` | Its own jobs only, before and after the change |
 | `job_events` | `SELECT`, `INSERT` | Events of a job it may see |
 
-Its own jobs are `queue = 'sources'` with one of the job types declared on
-that queue (`sources.cleanup`, `sources.download`, `sources.lookup`,
-`sources.monitor`, `sources.refresh`, `sources.tick`; Security PJ-1). Another queue's type on
-`sources` would hold that type's idempotency key without ever running, for
-example stopping a periodic type's cycle. A new job type on `sources`
-needs a migration that adds it to the four `jobs` policies;
-`tests/library/test_downloader_role.py` fails until it has one.
+Its own jobs are those on its queues with one of the job types declared on
+that queue (Security PJ-1). Another queue's type on its queue would hold
+that type's idempotency key without ever running, for example stopping a
+periodic type's cycle. The job types a role queues on another queue:
 
-So it cannot read other queues' payloads, cancel or change their runs, or
-hand the workers that run as the owner (worker, transcoder) any job but a
-normal library scan. Every other role that is not the owner sees no rows of
-these tables: a future restricted role needs its own policies.
+| Role | Queues | Why |
+| --- | --- | --- |
+| `framehall_worker` | `library.metadata` on `metadata` | A scan asks for metadata of what it found |
+| `framehall_subscriptions` | `sources.monitor`, `sources.download`, `sources.tick` on `sources` | A check looks for new episodes, queues their downloads and starts the downloader's tick that hands them out |
+| `framehall_downloader` | `library.scan` on `media`, normal scans only (`payload->>'full'` missing or false; a full scan analyses every file again) | Scan the library after an import |
+
+So no role can read other queues' payloads, cancel, pause or change their
+runs, or name a job's creator: the creator the jobs view shows was always
+stored by Core. A new job type needs a migration that adds it to its role's
+policies; `tests/test_worker_roles.py` (and
+`tests/library/test_downloader_role.py` for `sources`) fails until it has
+one. Every other role that is not the owner sees no rows of these tables: a
+future restricted role needs its own policies.
+
+`source_downloads` and `audit_events` have row-level security for the
+subscription cycle:
+
+| Table | Role | Command | Rows |
+| --- | --- | --- | --- |
+| `source_downloads` | `framehall_subscriptions` | `INSERT` | Downloads of an enabled subscription, created in its owner's name |
+| `source_downloads` | `framehall_subscriptions`, `framehall_downloader` | `SELECT`, `UPDATE` | Every row |
+| `audit_events` | `framehall_subscriptions` | `INSERT` | `source.subscription.paused` without an actor on a `source_subscription`, and `source.download.created` on a download of a subscription whose owner is the actor |
+| `audit_events` | `framehall_subscriptions` | `SELECT` | Those two actions (only `created_at` is granted) |
+
+### Logins and migrations
 
 - **Roles belong to the cluster, grants to a database.** Migrations create
-  the role with `NOLOGIN` if it does not exist yet and grant per table with
-  `framehall.db.roles.grant_to_downloader(table, *privileges)`, naming exactly
-  the privileges the jobs need. A downgrade revokes with
-  `revoke_from_downloader(table)` and never drops the role, which other
-  databases of the cluster may use.
-- **Login.** `framehall migrate` gives the role `LOGIN` and its password
-  when `FRAMEHALL_DOWNLOADER_DB_PASSWORD_FILE` (or
-  `FRAMEHALL_DOWNLOADER_DB_PASSWORD`) is set, after the migrations ran. It
-  sends a SCRAM-SHA-256 verifier computed in Python, never the password, so
-  the password is not in the server's statement log. The password is 16 to
-  512 printable ASCII characters without spaces. Without it the role cannot
-  log in.
-- **Privileges needed to migrate.** Creating the role needs `CREATEROLE` (the
+  each role with `NOLOGIN` if it does not exist yet and grant per table with
+  `framehall.db.roles.grant_to(role, table, *privileges)` and
+  `grant_columns_to(role, table, privilege, *columns)`, naming exactly the
+  privileges the jobs need. A downgrade revokes with `revoke_from(role,
+  table)` and never drops a role, which other databases of the cluster may
+  use. A table added later that a worker's jobs use gets its grant in the
+  migration that creates it.
+- **Login.** `framehall migrate` gives each role `LOGIN` and its password
+  when its password file is set, after the migrations ran:
+  `FRAMEHALL_WORKER_DB_PASSWORD_FILE`, `FRAMEHALL_TRANSCODER_DB_PASSWORD_FILE`,
+  `FRAMEHALL_METADATA_DB_PASSWORD_FILE`,
+  `FRAMEHALL_SUBSCRIPTIONS_DB_PASSWORD_FILE`,
+  `FRAMEHALL_DOWNLOADER_DB_PASSWORD_FILE` (or the same names without
+  `_FILE`). It sends a SCRAM-SHA-256 verifier computed in Python, never the
+  password, so the password is not in the server's statement log. A password
+  is 16 to 512 printable ASCII characters without spaces. Without one the
+  role cannot log in.
+- **Privileges needed to migrate.** Creating a role needs `CREATEROLE` (the
   bundled PostgreSQL's `framehall` user is a superuser). Where the migrating
   user may not create roles, the migration stops and says so; an
-  administrator then runs `CREATE ROLE framehall_downloader NOLOGIN` once and
-  the migration goes through (the end-to-end harness does this). Setting the
-  password always needs `CREATEROLE`.
-- **More than its grants.** An administrator who creates the role may give
-  it attributes (`SUPERUSER`, `CREATEROLE`, `CREATEDB`, `BYPASSRLS`,
+  administrator then runs `CREATE ROLE <role> NOLOGIN` once for each role
+  and the migration goes through (the end-to-end harness does this).
+  Setting a password always needs `CREATEROLE`.
+- **More than its grants.** An administrator who creates a role may give it
+  attributes (`SUPERUSER`, `CREATEROLE`, `CREATEDB`, `BYPASSRLS`,
   `REPLICATION`) or other roles. `framehall migrate` then logs the warning
-  `database_role_too_powerful` with what to take back (Security DR-3).
-- A table added later that downloader jobs use gets its grant in the
-  migration that creates it (`grant_columns_to_downloader` for single
-  columns). The test
-  `tests/library/test_downloader_role.py` lists the role's complete set of
-  privileges.
+  `database_role_too_powerful` with the role and what to take back
+  (Security DR-3).
 
 ## Planned schema overview
 

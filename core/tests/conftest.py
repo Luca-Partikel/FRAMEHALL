@@ -19,7 +19,7 @@ from __future__ import annotations
 import os
 import secrets
 import uuid
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
@@ -34,7 +34,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, create_async_engin
 from framehall.app import create_app
 from framehall.config import Settings
 from framehall.db import migrations
-from framehall.db.roles import DOWNLOADER_ROLE, enable_downloader_login
+from framehall.db.roles import DOWNLOADER_ROLE, enable_downloader_login, enable_role_login
 from framehall.jobs.registry import load_job_types
 from framehall.jobs.types import JOB_TYPES, JobContext
 from framehall.jobs.worker import Worker
@@ -134,6 +134,38 @@ async def downloader_url(database_url: str, db_engine: AsyncEngine) -> AsyncIter
         async with db_engine.connect() as connection:
             await connection.exec_driver_sql(f"ALTER ROLE {DOWNLOADER_ROLE} NOLOGIN PASSWORD NULL")
             await connection.commit()
+
+
+RoleEngine = Callable[[str], Awaitable[AsyncEngine]]
+
+
+@pytest.fixture
+async def role_engine(database_url: str, db_engine: AsyncEngine) -> AsyncIterator[RoleEngine]:
+    """Engines on the migrated database that log in as a restricted role.
+
+    The role belongs to the whole cluster: it gets a login with a fresh
+    password for the test and is back to ``NOLOGIN`` afterwards.
+    """
+    opened: dict[str, AsyncEngine] = {}
+
+    async def engine_for(role: str) -> AsyncEngine:
+        if role not in opened:
+            password = secrets.token_hex(24)
+            async with db_engine.connect() as connection:
+                assert await enable_role_login(connection, role, password)
+                await connection.commit()
+            url = make_url(database_url).set(username=role, password=password)
+            opened[role] = create_async_engine(url.render_as_string(hide_password=False))
+        return opened[role]
+
+    try:
+        yield engine_for
+    finally:
+        for role, engine in opened.items():
+            await engine.dispose()
+            async with db_engine.connect() as connection:
+                await connection.exec_driver_sql(f"ALTER ROLE {role} NOLOGIN PASSWORD NULL")
+                await connection.commit()
 
 
 @pytest.fixture
