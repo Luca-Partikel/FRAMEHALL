@@ -33,7 +33,11 @@ from framehall.sources.paths import PathRejectedError, PathRejection
 from framehall.sources.providers import BUILTIN_PROVIDERS
 from framehall.sources.providers.youtube import YouTubeConfig, YouTubeProvider
 from framehall.sources.providers.youtube.provider import EGRESS_HOSTS, file_stem
-from framehall.sources.providers.youtube.runner import DownloadResult, RunnerSettings
+from framehall.sources.providers.youtube.runner import (
+    DownloadResult,
+    RunnerSettings,
+    staging_directory,
+)
 from tests.sources.conftest import FakeResolver
 from tests.sources.youtube_data import CHANNEL_ID, VIDEO_ID, listing, video
 
@@ -372,3 +376,24 @@ async def test_self_test_reports_tools(resolver: FakeResolver) -> None:
     assert checks["yt_dlp"].detail == "yt-dlp 2026.12.06"
     assert checks["egress_proxy"].passed
     assert {"javascript_runtime", "ffmpeg"} <= set(checks)
+
+
+async def test_partial_files_of_an_abandoned_download_are_removed(
+    resolver: FakeResolver, tmp_path: Path
+) -> None:
+    provider = make(FakeRunner(), resolver, tmp_path)
+    library = tmp_path / "library"
+    staging = staging_directory(library, VIDEO_ID)
+    staging.mkdir(parents=True)
+    (staging / "download.f137.mp4.part").write_bytes(b"partial")
+    outside = tmp_path / "outside.mkv"
+    outside.write_bytes(b"keep")
+    (staging / "link").symlink_to(outside)
+    (library / "Other video.mkv").write_bytes(b"keep")
+    await provider.discard_partial(VIDEO_ID, library)
+    assert not staging.exists()
+    assert outside.read_bytes() == b"keep"
+    assert [path.name for path in library.iterdir()] == ["Other video.mkv"]
+    await provider.discard_partial(VIDEO_ID, library)  # nothing left: no error
+    with pytest.raises(PathRejectedError):
+        await provider.discard_partial(VIDEO_ID, tmp_path / "$HOME")

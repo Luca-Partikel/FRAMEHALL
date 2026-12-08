@@ -14,6 +14,9 @@ transaction. The rules:
   reserve after every running download there has finished. A download that
   does not fit waits; smaller ones behind it may start. A download of
   unknown size needs some room above the reserve.
+- **One per target:** a download whose item and destination are already
+  being downloaded waits, because both would share partial files (for
+  YouTube the staging directory).
 - **Time limits:** running downloads past their deadline are listed as
   ``overdue`` for the worker to stop (review note N7).
 """
@@ -99,18 +102,22 @@ def plan(
     per_provider = Counter(item.provider_id for item in running)
     free_slots = limits.max_running - len(running)
     budget = _storage_budget(running, available_bytes or {})
+    busy = {item.target for item in running}
 
     start: list[Download] = []
     waiting: list[Download] = []
     for candidate in sorted((item for item in items if item.is_due(now)), key=queue_order):
         if free_slots <= 0:
             break
+        if candidate.target in busy:
+            continue
         if per_provider[candidate.provider_id] >= limits.for_provider(candidate.provider_id):
             continue
         if not _fits(candidate, budget):
             waiting.append(candidate)
             continue
         start.append(candidate)
+        busy.add(candidate.target)
         free_slots -= 1
         per_provider[candidate.provider_id] += 1
         if candidate.destination_id in budget:

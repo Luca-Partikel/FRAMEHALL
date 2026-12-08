@@ -44,6 +44,17 @@ them one to one:
   download that crashes the worker every time cannot loop forever.
 - **Manual retry** (`retry_now`) resets the failure count of a failed or
   cancelled download and moves a scheduled retry forward.
+- **One per target.** `target` is the item at its provider and the
+  destination; partial files are keyed by it (YouTube's staging directory
+  `framehall-<hex>` too). `idempotency_key` (`download:<sha256>`) is meant
+  for the job framework's unique index on non-final jobs, so the same
+  target cannot be queued twice; the scheduler also never runs two
+  downloads of one target at once.
+- **Abandoned partial files.** When a download is cancelled, or a failed
+  one is removed from the history, the worker deletes its partial files:
+  for YouTube with `YouTubeProvider.discard_partial(external_id,
+  directory)`, which removes the staging directory (files and links only,
+  never what a link points to).
 
 ## 2. Retries
 
@@ -76,6 +87,8 @@ transaction.
 
 - **Order:** higher priority first (`HIGH`, `NORMAL`, `LOW`), then the
   oldest. Paused, interrupted and retried downloads keep their place.
+- **One per target:** a download whose item and destination are already
+  being downloaded waits.
 - **Limits** (`QueueLimits`): at most `max_running` downloads (default 3)
   and at most `max_running_per_provider` per provider (default 2, with
   overrides per provider id), so no platform gets many parallel connections
@@ -165,8 +178,8 @@ through it.
   (WP-B5). The worker then: plans, starts, runs the provider's `download`
   under `AttemptGuard` and `asyncio.timeout`, records progress through
   `ProgressMeter`, classifies failures, expires overdue attempts, deletes
-  partial files on cancel (for YouTube: `remove_staging`) and imports the
-  result.
+  partial files of abandoned downloads (for YouTube: `discard_partial`) and
+  imports the result.
 - A common download entry point across providers (their `download`
   signatures differ today: URL, item id, quality, rights basis).
 - Server settings and API for limits, storage policy and templates (WP-B7,
