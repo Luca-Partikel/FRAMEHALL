@@ -5,8 +5,9 @@ name: End-to-end
 # The workflow runs for every pull request and push, without `paths`
 # filters, so its job can be a required check: GitHub keeps a required check
 # pending when a `paths` filter skips its workflow. The first step decides
-# whether the change can affect the stack; if not, the remaining steps are
-# skipped and the job reports success.
+# with tools/ci_changes.py, as the module workflows do, whether the change
+# can affect the stack; if not, the remaining steps are skipped and the job
+# reports success.
 
 on:
   pull_request:
@@ -61,31 +62,13 @@ jobs:
 
       - name: Decide whether the stack is affected
         id: scope
-        env:
-          EVENT_NAME: ${{ github.event_name }}
-          PR_BASE: ${{ github.event.pull_request.base.sha }}
-          PUSH_BEFORE: ${{ github.event.before }}
-        run: |
-          if [ "$EVENT_NAME" = "pull_request" ]; then
-            base="$PR_BASE"
-          elif [ "$EVENT_NAME" = "push" ]; then
-            base="$PUSH_BEFORE"
-          else
-            base=""
-          fi
-          if [ -z "$base" ] || ! git cat-file -e "${base}^{commit}" 2>/dev/null; then
-            echo "No usable base commit ($EVENT_NAME): running the suite."
-            echo "run=true" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          changed=$(git diff --name-only "$base" HEAD)
-          printf '%s\n' "$changed"
-          if printf '%s\n' "$changed" | grep -qE '^(core/|e2e/|deploy/|\.github/workflows/e2e\.yml$)'; then
-            echo "run=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "No change in core/, e2e/, deploy/ or this workflow: skipping the suite."
-            echo "run=false" >> "$GITHUB_OUTPUT"
-          fi
+        run: >-
+          python3 tools/ci_changes.py detect --output "$GITHUB_OUTPUT"
+          'core/**'
+          'e2e/**'
+          'deploy/**'
+          '.github/workflows/e2e.yml'
+          'tools/ci_changes.py'
 
       - name: Set up uv
         if: steps.scope.outputs.run == 'true'
