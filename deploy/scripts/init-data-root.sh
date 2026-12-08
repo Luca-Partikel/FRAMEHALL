@@ -34,6 +34,11 @@ esac
 if [ -n "$media" ] && [ ! -d "$media" ]; then
     fail "the media directory $media does not exist; mount or create it first"
 fi
+# Docker follows links in a bind source each time a container starts, so a
+# linked media directory or import root would mount wherever the link points.
+if [ -n "$media" ] && [ -L "$media" ]; then
+    fail "the media directory $media is a symbolic link; configure the directory it points to"
+fi
 [ -r /dev/urandom ] || fail "/dev/urandom is not readable"
 
 created=0
@@ -79,6 +84,7 @@ make_dir "$root/config/caddy/config" "$CADDY_UID:$CADDY_UID" 0700
 make_dir "$root/database" "$POSTGRES_UID:$POSTGRES_UID" 0700
 if [ -z "$media" ]; then
     media="$root/media"
+    [ -L "$media" ] && fail "$media is a symbolic link; move the media there or set FRAMEHALL_MEDIA_ROOT"
     make_dir "$media" root:root 0755
     for library in movies series documentaries music personal; do
         make_dir "$media/$library" root:root 0755
@@ -87,20 +93,25 @@ fi
 # The import root: the one media folder the downloader writes (finished
 # downloads, Security IR-1 to IR-8). Everything else in media stays read-only.
 # A share may refuse the folder or its owner (read-only, root squashing): then
-# say what the share needs instead of failing halfway.
+# say what the share needs instead of failing halfway. Others may be able to
+# write the media directory (share users), so the import root must not be a
+# link (Security IR-9): it is created with its mode in one step, given away
+# with chown -h, which never follows a link, and checked again afterwards.
 imports="$media/Downloads"
 share_hint="on a network share, create it there and map it to uid $CORE_UID (NFS anonuid, SMB uid= mount option)"
+link_refusal="the import root $imports is a symbolic link, which would give the downloader the folder it points to; remove the link and run this again"
+[ -L "$imports" ] && fail "$link_refusal"
 if [ ! -e "$imports" ]; then
-    mkdir "$imports" 2>/dev/null ||
+    mkdir -m 0750 "$imports" 2>/dev/null ||
         fail "cannot create the import root $imports; $share_hint"
-    if ! chown "$CORE_UID:$CORE_UID" "$imports" 2>/dev/null ||
-        ! chmod 0750 "$imports" 2>/dev/null; then
-        rmdir "$imports"
+    if ! chown -h "$CORE_UID:$CORE_UID" "$imports" 2>/dev/null; then
+        [ -L "$imports" ] || rmdir "$imports"
         fail "cannot give the import root $imports to uid $CORE_UID; $share_hint"
     fi
     printf 'created  %s\n' "$imports"
     created=$((created + 1))
 fi
+[ -L "$imports" ] && fail "$link_refusal"
 [ -d "$imports" ] || fail "$imports exists and is not a directory"
 if [ "$(stat -c %u "$imports")" != "$CORE_UID" ]; then
     fail "the import root $imports does not belong to uid $CORE_UID, so downloads cannot be imported into it; chown $CORE_UID:$CORE_UID $imports and chmod 0750 it, or rename it if it holds other files; $share_hint"
