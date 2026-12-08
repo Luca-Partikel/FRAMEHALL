@@ -1687,6 +1687,7 @@ export interface components {
       | "video_interlaced_unsupported"
       | "video_codec_tag_unsupported"
       | "video_not_streamable"
+      | "video_keyframes_too_dense"
       | "audio_codec_unsupported"
       | "audio_channels_unsupported"
       | "audio_sample_rate_unsupported"
