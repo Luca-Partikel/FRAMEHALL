@@ -23,10 +23,11 @@ from framehall.api.pagination import (
     encode_cursor,
 )
 from framehall.auth import service as auth_service
-from framehall.auth.dependencies import client_ip, request_id
+from framehall.auth.dependencies import client_ip, get_settings, request_id
 from framehall.auth.models import SessionRevocationReason
 from framehall.auth.permissions import SessionsManager, UsersManager, UsersReader
 from framehall.auth.schemas import SessionInfo
+from framehall.config import Settings
 from framehall.db.session import get_session
 from framehall.users import service
 from framehall.users.models import UserRole
@@ -35,6 +36,7 @@ from framehall.users.schemas import UserCreate, UserOut, UserUpdate
 router = APIRouter(prefix="/users", tags=["users"])
 
 DbSession = Annotated[AsyncSession, Depends(get_session)]
+AppSettings = Annotated[Settings, Depends(get_settings)]
 
 
 def _problems(*codes: int) -> dict[int | str, dict[str, Any]]:
@@ -71,7 +73,11 @@ async def list_users(
     responses=_problems(401, 403, 409, 422),
 )
 async def create_user(
-    body: UserCreate, principal: UsersManager, request: Request, db: DbSession
+    body: UserCreate,
+    principal: UsersManager,
+    request: Request,
+    db: DbSession,
+    settings: AppSettings,
 ) -> UserOut:
     user = await service.create_user(
         db,
@@ -81,6 +87,7 @@ async def create_user(
         role=body.role,
         display_name=body.display_name,
         origin=_origin(request),
+        server_name=settings.server_name,
     )
     return UserOut.of(user)
 
@@ -100,11 +107,21 @@ async def get_user(user_id: uuid.UUID, principal: UsersReader, db: DbSession) ->
     responses=_problems(401, 403, 404, 409, 422),
 )
 async def update_user(
-    user_id: uuid.UUID, body: UserUpdate, principal: UsersManager, request: Request, db: DbSession
+    user_id: uuid.UUID,
+    body: UserUpdate,
+    principal: UsersManager,
+    request: Request,
+    db: DbSession,
+    settings: AppSettings,
 ) -> UserOut:
     changes = body.model_dump(include=body.model_fields_set, exclude_none=True)
     user = await service.update_user(
-        db, principal, user_id, changes=changes, origin=_origin(request)
+        db,
+        principal,
+        user_id,
+        changes=changes,
+        origin=_origin(request),
+        server_name=settings.server_name,
     )
     return UserOut.of(user)
 

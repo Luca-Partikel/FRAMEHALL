@@ -247,6 +247,7 @@ async def post_password(
     request: Request,
     db: DbSession,
     limiter: Limiter,
+    settings: AppSettings,
 ) -> None:
     await service.change_own_password(
         db,
@@ -256,6 +257,7 @@ async def post_password(
         current_password=body.current_password,
         new_password=body.new_password,
         origin=_origin(request),
+        server_name=settings.server_name,
     )
 
 

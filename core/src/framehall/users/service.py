@@ -141,10 +141,11 @@ async def create_user(
     role: UserRole,
     display_name: str | None,
     origin: RequestOrigin,
+    server_name: str | None = None,
 ) -> User:
     if not can_manage(actor.role, role):
         raise RoleNotAssignableError
-    check_password_policy(password, username=username, role=role)
+    check_password_policy(password, username=username, role=role, server_name=server_name)
     await db.commit()  # no pooled connection is held while Argon2 runs
     password_hash = await hash_password(password)
     user = User(id=uuid7(), username=username, role=role, password_hash=password_hash)
@@ -177,6 +178,7 @@ async def update_user(
     *,
     changes: dict[str, Any],
     origin: RequestOrigin,
+    server_name: str | None = None,
 ) -> User:
     """Apply ``changes`` (keys ``role``, ``disabled``, ``password``) to an account."""
     user = await get_user(db, user_id, for_update=True)
@@ -190,7 +192,9 @@ async def update_user(
     if user.id == actor.user_id and (password is not None or disable is True):
         raise OwnAccountError
     if password is not None:
-        check_password_policy(password, username=user.username, role=new_role or user.role)
+        check_password_policy(
+            password, username=user.username, role=new_role or user.role, server_name=server_name
+        )
 
     loses_superadmin = _is_active_superadmin(user) and (
         (new_role is not None and new_role != UserRole.SUPERADMIN) or disable is True

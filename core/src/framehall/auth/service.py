@@ -280,7 +280,9 @@ async def complete_setup(
         raise InvalidSetupTokenError
 
     name = normalize_username(username)
-    check_password_policy(password, username=name, role=UserRole.SUPERADMIN)
+    check_password_policy(
+        password, username=name, role=UserRole.SUPERADMIN, server_name=settings.server_name
+    )
     user = User(
         id=uuid7(),
         username=name,
@@ -584,6 +586,7 @@ async def change_own_password(
     current_password: str,
     new_password: str,
     origin: RequestOrigin,
+    server_name: str | None = None,
 ) -> None:
     """Self-service password change; every other session of the user is signed out."""
     subject = str(user.id)
@@ -593,7 +596,9 @@ async def change_own_password(
         await limiter.hit(PASSWORD_CHANGE_FAILURES, subject)
         raise InvalidCurrentPasswordError
     await limiter.reset(PASSWORD_CHANGE_FAILURES, subject)
-    check_password_policy(new_password, username=user.username, role=user.role)
+    check_password_policy(
+        new_password, username=user.username, role=user.role, server_name=server_name
+    )
     user.password_hash = await hash_password(new_password)
     revoked = await revoke_user_sessions(
         db, user.id, SessionRevocationReason.PASSWORD_CHANGED, except_session_id=current_session_id
