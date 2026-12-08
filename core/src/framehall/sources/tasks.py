@@ -376,7 +376,9 @@ def _item(provider_id: str, data: ItemResult) -> RemoteItem:
 
 
 def _error_code(error: object) -> str:
-    code = error.get("code") if isinstance(error, dict) else None
+    """The code of a job's failure (``{"type": code, "message": text}``, as
+    the worker records it); the message is never shown (S9-7)."""
+    code = error.get("type") if isinstance(error, dict) else None
     if isinstance(code, str) and _ERROR_CODE.fullmatch(code):
         return code
     return UNKNOWN_FAILURE

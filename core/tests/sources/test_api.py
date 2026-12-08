@@ -18,11 +18,12 @@ from framehall.auth.models import AuthSession
 from framehall.auth.permissions import ROLE_PERMISSIONS, Permission
 from framehall.jobs.models import Job, JobState
 from framehall.jobs.types import PermanentJobError
+from framehall.jobs.worker import describe_failure, error_details
 from framehall.server.models import AuditEvent
 from framehall.sources import jobs as jobs_module
 from framehall.sources import tasks as tasks_module
 from framehall.sources.downloads.jobtypes import DOWNLOAD
-from framehall.sources.errors import UrlRejectedError
+from framehall.sources.errors import ItemUnavailableError, UrlRejectedError
 from framehall.sources.tables import SourceDownload, SourceTask
 from framehall.sources.tasktypes import LOOKUP, REFRESH, LookupPayload, SourceTaskKind
 from framehall.users.models import UserRole
@@ -556,13 +557,17 @@ async def test_failed_tasks_show_only_an_error_code(
     """S9-7: never the downloader's message, which can carry paths and URLs."""
     await enable(sessions, resolver, "direct-url")
     admin = callers.headers["admin"]
-    for code, shown in (("item_unavailable", "item_unavailable"), ("Bad Code!", "lookup_failed")):
+    message = "/srv/framehall/secret https://x.example/?key=1"
+    failures = (
+        (describe_failure(ItemUnavailableError("removed")), "item_unavailable"),
+        (describe_failure(PermanentJobError(message, code="provider_changed")), "provider_changed"),
+        (describe_failure(RuntimeError(message)), "internal_error"),
+        (error_details("Bad Code!", message), "lookup_failed"),
+        ({"code": "item_unavailable"}, "lookup_failed"),
+    )
+    for error, shown in failures:
         task = await url_lookup(client, admin)
-        await downloader.finish(
-            task["id"],
-            state=JobState.FAILED,
-            error={"code": code, "message": "/srv/framehall/secret https://x.example/?key=1"},
-        )
+        await downloader.finish(task["id"], state=JobState.FAILED, error=error)
         response = await client.get(f"{SOURCES}/tasks/{task['id']}", headers=admin)
         assert response.json()["error"] == {"code": shown}
         assert "secret" not in response.text
@@ -773,7 +778,9 @@ async def test_downloads_come_only_from_a_fresh_lookup_of_the_caller(
     pending = await url_lookup(client, admin)
     assert (await create(admin, pending["id"])).json()["reason"] == "not_finished"
     failed = await url_lookup(client, admin)
-    await downloader.finish(failed["id"], state=JobState.FAILED, error={"code": "timeout"})
+    await downloader.finish(
+        failed["id"], state=JobState.FAILED, error=error_details("timeout", "Too slow.")
+    )
     assert (await create(admin, failed["id"])).json()["reason"] == "failed"
     test = await client.post(f"{SOURCES}/providers/direct-url/test", headers=admin)
     await downloader.finish(test.json()["id"], {"passed": True, "checks": []})
