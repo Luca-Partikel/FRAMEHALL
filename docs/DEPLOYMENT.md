@@ -184,7 +184,7 @@ hand with an image built from source (see [Manual setup](#manual-setup)).
 | Service | Image | Runs as | Role |
 | --- | --- | --- | --- |
 | `postgres` | `postgres:17`, pinned by digest | uid 999 | Database in `database/`; health check `pg_isready` |
-| `valkey` | `valkey/valkey:8`, pinned by digest | uid 999 | Password required; no persistence, because Valkey holds no durable state (ADR-0004) |
+| `valkey` | `valkey/valkey:8`, pinned by digest | uid 999 | Password required; no persistence, because Valkey holds no durable state (ADR-0004). Another image (`FRAMEHALL_VALKEY_IMAGE`) must be Valkey or Redis 7.2 or later: older servers do not know the `client\|setinfo` permission of the downloader's user and refuse to start |
 | `migrate` | Core image | uid 10001 | One-shot `framehall migrate`; Core starts only after it exited with 0 |
 | `core` | Core image (`FRAMEHALL_IMAGE`) | uid 10001 | `framehall serve`; media mounted read-only |
 | `worker` | Core image | uid 10001 | `framehall worker` on the `default` (2 at a time) and `media` (1) queues, for example library scans with FFprobe; media mounted read-only; its health check only says the process is up, because it serves no HTTP |
