@@ -187,6 +187,19 @@ test.describe("on a German device", () => {
     ).toBeVisible();
     await expectGermanScreenFits(page);
 
+    // A link of a provider that is off names it.
+    core.media.provider("youtube").enabled = false;
+    await page
+      .getByRole("textbox", { name: "Link" })
+      .fill("https://www.youtube.com/watch?v=cabin1");
+    await page.getByRole("button", { name: "Nachschlagen" }).click();
+    await expect(
+      page.getByText("YouTube ist ausgeschaltet. Schalte es unter Anbieter ein."),
+    ).toBeVisible();
+    await expect(page.getByRole("link", { name: "Anbieter öffnen" })).toBeVisible();
+    await expectGermanScreenFits(page);
+    core.media.provider("youtube").enabled = true;
+
     await page.getByRole("link", { name: "Anbieter", exact: true }).click();
     await expect(page.getByRole("region", { name: "Privatkopien" })).toBeVisible();
     await expectGermanScreenFits(page);

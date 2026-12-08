@@ -26,7 +26,7 @@ import { Skeleton } from "../../design-system/Skeleton";
 import { TextField } from "../../design-system/TextField";
 import { toast } from "../../design-system/toast-queue";
 import { useFormat } from "../../i18n/format";
-import { destinationName } from "./destinations";
+import { destinationName, requestedDestination } from "./destinations";
 import { sourceProblem } from "./problems";
 import {
   followable,
@@ -113,7 +113,7 @@ export function SubscriptionDialog({
 
   const onError = (error: unknown) => {
     if (error instanceof ApiProblem && URL_CODES.includes(error.code)) {
-      setUrlError(sourceProblem(error).title);
+      setUrlError(sourceProblem(error, { providers, provider }).title);
     }
   };
   const onSuccess = (saved: Subscription) => {
@@ -141,7 +141,9 @@ export function SubscriptionDialog({
         ...(mode !== subscription.import_mode && { import_mode: mode }),
         ...(rules.since !== subscription.since && { since: rules.since }),
         ...(interval !== subscription.interval_minutes && { interval_minutes: interval }),
-        ...(chosenDestination !== savedDestination && { destination: chosenDestination }),
+        ...(chosenDestination !== savedDestination && {
+          destination: requestedDestination(destinations.data, chosenDestination),
+        }),
         ...(askRights && rights !== subscription.rights_basis && { rights_basis: rights }),
       };
       update.mutate(changes, { onSuccess, onError });
@@ -164,7 +166,7 @@ export function SubscriptionDialog({
       ...rules,
       item_order: "listing",
       max_entries: 1000,
-      destination: chosenDestination,
+      destination: requestedDestination(destinations.data, chosenDestination),
       priority: "normal",
       filename_template: "{title} [{id}]",
       ...(askRights && rights && { rights_basis: rights }),
@@ -175,7 +177,7 @@ export function SubscriptionDialog({
 
   const failure =
     save.error && !(save.error instanceof ApiProblem && URL_CODES.includes(save.error.code))
-      ? sourceProblem(save.error)
+      ? sourceProblem(save.error, { providers, provider })
       : undefined;
 
   if (!subscription && candidates.length === 0) {

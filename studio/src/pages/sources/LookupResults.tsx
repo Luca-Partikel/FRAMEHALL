@@ -11,7 +11,13 @@ import { Spinner } from "../../design-system/Spinner";
 import { EmptyState, ErrorState } from "../../design-system/StatePanel";
 import { DownloadDialog } from "./DownloadDialog";
 import { useMediaFormat } from "./format";
-import { sourceCodeText, sourceProblem } from "./problems";
+import {
+  isUnavailableReason,
+  sourceCodeText,
+  sourceProblem,
+  taskErrorReason,
+  unavailableText,
+} from "./problems";
 
 export interface LookupResultsProps {
   taskId: string;
@@ -47,13 +53,16 @@ export function LookupResults({ taskId, providers, onRetry }: LookupResultsProps
     body = <Waiting />;
   } else if (data.state === "failed") {
     const code = data.error?.code ?? "unknown";
+    const reason = taskErrorReason(data.error);
+    // The provider's own reason (a bot check, a private video) does not change on a retry.
+    const lasting = code === "item_unavailable" && isUnavailableReason(reason);
     body = (
       <ErrorState
         headingLevel={3}
         title={t("sources.results.failed")}
-        description={sourceCodeText(code)}
+        description={lasting ? unavailableText(reason, provider?.name) : sourceCodeText(code)}
         code={code}
-        onRetry={onRetry}
+        onRetry={lasting ? undefined : onRetry}
       />
     );
   } else if (!data.items || data.items.length === 0) {

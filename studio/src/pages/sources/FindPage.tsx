@@ -10,8 +10,9 @@ import {
   useProviders,
   useStartLookup,
 } from "../../api/sources";
+import { usePermissions } from "../../api/permissions";
 import { usePageTitle } from "../../app/use-page-title";
-import { Button } from "../../design-system/Button";
+import { Button, LinkButton } from "../../design-system/Button";
 import { FormAlert } from "../../design-system/FormAlert";
 import { Select, SelectItem } from "../../design-system/Select";
 import { TextField } from "../../design-system/TextField";
@@ -23,6 +24,7 @@ export function FindPage() {
   const { t } = useTranslation();
   usePageTitle(t("sources.find.pageTitle"));
   const providers = useProviders();
+  const permissions = usePermissions();
   const start = useStartLookup();
   const [taskId, setTaskId] = useState<string | null>(null);
   const [last, setLast] = useState<LookupRequest | null>(null);
@@ -63,7 +65,12 @@ export function FindPage() {
     });
   };
 
-  const failure = start.error ? sourceProblem(start.error) : undefined;
+  const failure = start.error
+    ? sourceProblem(start.error, { providers: providers.data })
+    : undefined;
+  // The owner can turn on the provider that a link belongs to.
+  const providerOff =
+    failure?.code === "provider_disabled" && permissions?.has("sources.configure") === true;
   const failedKind = start.variables?.kind;
 
   return (
@@ -75,7 +82,18 @@ export function FindPage() {
           </h2>
           <Form onSubmit={lookUp} className="flex flex-col gap-4">
             {failure && failedKind === "url" && (
-              <FormAlert title={failure.title}>{failure.description}</FormAlert>
+              <FormAlert
+                title={failure.title}
+                action={
+                  providerOff && (
+                    <LinkButton href="/sources/providers" variant="secondary" size="sm">
+                      {t("sources.results.openProviders")}
+                    </LinkButton>
+                  )
+                }
+              >
+                {failure.description}
+              </FormAlert>
             )}
             <TextField
               label={t("sources.find.link")}

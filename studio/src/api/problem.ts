@@ -28,6 +28,8 @@ export class ApiProblem extends Error {
   readonly reason: string | undefined;
   /** Invalid provider settings (`invalid_provider_config`). */
   readonly configErrors: readonly FieldProblem[];
+  /** The provider an answer is about (`provider_disabled`). */
+  readonly providerId: string | undefined;
 
   constructor(init: {
     status: number;
@@ -39,6 +41,7 @@ export class ApiProblem extends Error {
     retryAfterSeconds?: number | undefined;
     reason?: string | undefined;
     configErrors?: readonly FieldProblem[];
+    providerId?: string | undefined;
   }) {
     super(`${init.status} ${init.code}: ${init.title}`);
     this.status = init.status;
@@ -50,6 +53,7 @@ export class ApiProblem extends Error {
     this.retryAfterSeconds = init.retryAfterSeconds;
     this.reason = init.reason;
     this.configErrors = init.configErrors ?? [];
+    this.providerId = init.providerId;
   }
 }
 
@@ -121,6 +125,7 @@ export function problemFromResponse(response: Response, body: unknown): ApiProbl
     retryAfterSeconds: retryAfter(response.headers),
     reason: typeof problem.reason === "string" ? problem.reason : undefined,
     configErrors: fieldProblems(problem.config_errors),
+    providerId: typeof problem.provider_id === "string" ? problem.provider_id : undefined,
   });
 }
 
