@@ -25,6 +25,8 @@ export default defineConfig({
   build: {
     target: "es2023",
     sourcemap: true,
+    // Emit every asset as a file: no data: URIs, so the Content Security Policy can stay strict.
+    assetsInlineLimit: 0,
   },
   test: {
     environment: "jsdom",

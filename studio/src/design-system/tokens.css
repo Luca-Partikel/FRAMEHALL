@@ -1,0 +1,278 @@
+/*
+ * FRAMEHALL design tokens.
+ *
+ * The single source of truth for colour, typography, spacing, radius,
+ * elevation, motion and layout in Studio. Every token is documented in
+ * docs/design/DESIGN_SYSTEM.md; src/design-system/tokens.test.ts fails when
+ * the two disagree and checks the contrast of every text colour.
+ *
+ * Tokens inside @theme are also Tailwind utilities (bg-canvas, text-fg,
+ * rounded-md, shadow-2, ease-standard ...). Tailwind's default palette and
+ * scales are reset so that only these tokens can be used.
+ */
+
+@theme {
+  --color-*: initial;
+  --font-*: initial;
+  --text-*: initial;
+  --radius-*: initial;
+  --shadow-*: initial;
+  --inset-shadow-*: initial;
+  --drop-shadow-*: initial;
+  --text-shadow-*: initial;
+  --ease-*: initial;
+  --animate-*: initial;
+  --aspect-*: initial;
+  --breakpoint-*: initial;
+
+  /* Colour: surfaces, darkest first */
+  --color-canvas: #0a0a0c;
+  --color-surface: #111114;
+  --color-surface-raised: #18181c;
+  --color-surface-overlay: #1f1f24;
+  --color-surface-inverse: #f3efe6;
+
+  /* Colour: translucent fills and lines for controls on any surface or artwork */
+  --color-fill: rgb(243 239 230 / 0.07);
+  --color-fill-hover: rgb(243 239 230 / 0.12);
+  --color-fill-pressed: rgb(243 239 230 / 0.16);
+  --color-line: rgb(243 239 230 / 0.09);
+  --color-line-strong: rgb(243 239 230 / 0.18);
+  --color-scrim: rgb(5 5 7 / 0.74);
+
+  /* Colour: text and icons */
+  --color-fg: #f3efe6;
+  --color-fg-muted: #aaa59c;
+  --color-fg-subtle: #928e86;
+  --color-fg-inverse: #121215;
+
+  /* Colour: accent ("projector light") */
+  --color-accent: #d9bd8c;
+  --color-accent-hover: #e6cfa6;
+  --color-accent-pressed: #c9a971;
+  --color-accent-fg: #1a150c;
+  --color-accent-subtle: rgb(217 189 140 / 0.14);
+  --color-focus: #f0d7a6;
+
+  /* Colour: status. Plain values are for text and icons on dark surfaces,
+     -subtle for tinted backgrounds, -solid for filled controls. */
+  --color-danger: #f07a72;
+  --color-danger-subtle: rgb(240 122 114 / 0.14);
+  --color-danger-solid: #b8322f;
+  --color-danger-solid-hover: #c23834;
+  --color-success: #6fd3a0;
+  --color-success-subtle: rgb(111 211 160 / 0.14);
+  --color-warning: #efb45f;
+  --color-warning-subtle: rgb(239 180 95 / 0.14);
+  --color-info: #8db8f2;
+  --color-info-subtle: rgb(141 184 242 / 0.14);
+
+  /* Typography: families */
+  --font-sans: "Mona Sans Variable", ui-sans-serif, system-ui, sans-serif;
+  --font-display: "Instrument Serif", ui-serif, Georgia, serif;
+  --font-mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+
+  /* Typography: scale (size, line height, tracking) */
+  --text-display-1: 4.5rem;
+  --text-display-1--line-height: 1;
+  --text-display-1--letter-spacing: -0.01em;
+  --text-display-2: 3.25rem;
+  --text-display-2--line-height: 1.05;
+  --text-display-2--letter-spacing: -0.005em;
+  --text-display-3: 2.25rem;
+  --text-display-3--line-height: 1.1;
+  --text-title-1: 1.75rem;
+  --text-title-1--line-height: 1.2;
+  --text-title-1--letter-spacing: -0.01em;
+  --text-title-2: 1.375rem;
+  --text-title-2--line-height: 1.25;
+  --text-title-2--letter-spacing: -0.005em;
+  --text-title-3: 1.125rem;
+  --text-title-3--line-height: 1.35;
+  --text-body-lg: 1.0625rem;
+  --text-body-lg--line-height: 1.55;
+  --text-body: 0.9375rem;
+  --text-body--line-height: 1.5;
+  --text-body-sm: 0.8125rem;
+  --text-body-sm--line-height: 1.45;
+  --text-caption: 0.75rem;
+  --text-caption--line-height: 1.35;
+  --text-eyebrow: 0.6875rem;
+  --text-eyebrow--line-height: 1.2;
+  --text-eyebrow--letter-spacing: 0.16em;
+
+  /* Spacing: one base unit; utilities multiply it (p-4 = 1rem) */
+  --spacing: 0.25rem;
+
+  /* Radius */
+  --radius-xs: 0.25rem;
+  --radius-sm: 0.375rem;
+  --radius-md: 0.625rem;
+  --radius-lg: 0.875rem;
+  --radius-xl: 1.25rem;
+  --radius-artwork: 0.5rem;
+  --radius-full: 9999px;
+
+  /* Elevation */
+  --shadow-1: 0 1px 2px rgb(0 0 0 / 0.4);
+  --shadow-2: 0 2px 6px rgb(0 0 0 / 0.3), 0 10px 24px -8px rgb(0 0 0 / 0.6);
+  --shadow-3: 0 0 0 1px rgb(243 239 230 / 0.06), 0 28px 64px -16px rgb(0 0 0 / 0.8);
+  --shadow-artwork: 0 18px 40px -14px rgb(0 0 0 / 0.85);
+  --inset-shadow-highlight: inset 0 1px 0 rgb(243 239 230 / 0.06);
+
+  /* Motion: easing curves */
+  --ease-standard: cubic-bezier(0.2, 0, 0, 1);
+  --ease-enter: cubic-bezier(0.05, 0.7, 0.1, 1);
+  --ease-exit: cubic-bezier(0.3, 0, 0.8, 0.15);
+
+  /* Motion: named animations */
+  --animate-fade-in: fh-fade-in var(--duration-base) var(--ease-enter);
+  --animate-fade-out: fh-fade-out var(--duration-fast) var(--ease-exit) forwards;
+  --animate-dialog-in: fh-dialog-in var(--duration-slow) var(--ease-enter);
+  --animate-dialog-out: fh-dialog-out var(--duration-fast) var(--ease-exit) forwards;
+  --animate-sheet-in: fh-sheet-in var(--duration-slow) var(--ease-enter);
+  --animate-sheet-out: fh-sheet-out var(--duration-base) var(--ease-exit) forwards;
+  --animate-toast-in: fh-toast-in var(--duration-slow) var(--ease-enter);
+  --animate-shimmer: fh-shimmer 1.6s linear infinite;
+  --animate-spin: fh-spin 0.9s linear infinite;
+
+  /* Artwork aspect ratios */
+  --aspect-poster: 2 / 3;
+  --aspect-backdrop: 16 / 9;
+  --aspect-square: 1 / 1;
+
+  /* Breakpoints: phone < sm, tablet sm-lg, desktop lg+, large 2xl+, ten-foot 3xl+ */
+  --breakpoint-sm: 40rem;
+  --breakpoint-md: 48rem;
+  --breakpoint-lg: 64rem;
+  --breakpoint-xl: 80rem;
+  --breakpoint-2xl: 96rem;
+  --breakpoint-3xl: 120rem;
+}
+
+:root {
+  /* Motion: durations */
+  --duration-instant: 80ms;
+  --duration-fast: 140ms;
+  --duration-base: 220ms;
+  --duration-slow: 360ms;
+  --duration-cinematic: 640ms;
+
+  /* Focus */
+  --focus-ring-width: 2px;
+  --focus-ring-offset: 2px;
+
+  /* Layout */
+  --layout-gutter: 1rem;
+  --layout-topbar: 3.5rem;
+  --layout-rail: 5rem;
+  --layout-sidebar: 16rem;
+  --layout-content-max: 100rem;
+
+  /* Layering */
+  --z-shell: 30;
+  --z-overlay: 40;
+  --z-toast: 50;
+
+  /* Scrims: the only gradients in the interface, for text on artwork */
+  --scrim-bottom: linear-gradient(
+    to top,
+    rgb(10 10 12 / 0.94) 0%,
+    rgb(10 10 12 / 0.6) 38%,
+    rgb(10 10 12 / 0) 72%
+  );
+  --scrim-start: linear-gradient(
+    to right,
+    rgb(10 10 12 / 0.92) 0%,
+    rgb(10 10 12 / 0.55) 45%,
+    rgb(10 10 12 / 0) 80%
+  );
+}
+
+@media (width >= 40rem) {
+  :root {
+    --layout-gutter: 1.5rem;
+  }
+}
+
+@media (width >= 64rem) {
+  :root {
+    --layout-gutter: 2.5rem;
+  }
+}
+
+@media (width >= 96rem) {
+  :root {
+    --layout-gutter: 3.5rem;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --duration-instant: 0ms;
+    --duration-fast: 0ms;
+    --duration-base: 0ms;
+    --duration-slow: 0ms;
+    --duration-cinematic: 0ms;
+  }
+}
+
+@keyframes fh-fade-in {
+  from {
+    opacity: 0;
+  }
+}
+
+@keyframes fh-fade-out {
+  to {
+    opacity: 0;
+  }
+}
+
+@keyframes fh-dialog-in {
+  from {
+    opacity: 0;
+    transform: translateY(0.75rem) scale(0.97);
+  }
+}
+
+@keyframes fh-dialog-out {
+  to {
+    opacity: 0;
+    transform: scale(0.98);
+  }
+}
+
+@keyframes fh-sheet-in {
+  from {
+    transform: translateX(-100%);
+  }
+}
+
+@keyframes fh-sheet-out {
+  to {
+    transform: translateX(-100%);
+  }
+}
+
+@keyframes fh-toast-in {
+  from {
+    opacity: 0;
+    transform: translateY(0.75rem);
+  }
+}
+
+@keyframes fh-shimmer {
+  from {
+    background-position: 150% 0;
+  }
+  to {
+    background-position: -50% 0;
+  }
+}
+
+@keyframes fh-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}

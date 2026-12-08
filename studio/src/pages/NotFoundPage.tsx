@@ -1,15 +1,25 @@
-import { Link } from "react-router";
+import { ArrowLeft, MapPinOff } from "lucide-react";
+
+import { usePageTitle } from "../app/use-page-title";
+import { LinkButton } from "../design-system/Button";
+import { EmptyState } from "../design-system/StatePanel";
 
 export function NotFoundPage() {
+  usePageTitle("Page not found");
   return (
-    <main className="grid min-h-dvh place-items-center bg-neutral-950 p-8 text-neutral-100">
-      <div className="text-center">
-        <h1 className="text-2xl font-semibold">Page not found</h1>
-        <p className="mt-2 text-neutral-400">This address does not exist in FRAMEHALL Studio.</p>
-        <Link className="mt-6 inline-block underline underline-offset-4" to="/">
-          Go to the start page
-        </Link>
-      </div>
-    </main>
+    <>
+      <h1 className="sr-only">Page not found</h1>
+      <EmptyState
+        icon={<MapPinOff />}
+        title="This page does not exist"
+        description="The address may be mistyped, or the page has moved."
+        action={
+          <LinkButton href="/" variant="secondary" icon={<ArrowLeft aria-hidden="true" />}>
+            Go to the overview
+          </LinkButton>
+        }
+        className="mx-auto mt-12 max-w-xl"
+      />
+    </>
   );
 }

@@ -3,14 +3,15 @@
 The web interface of FRAMEHALL: administration, media management and the web
 player. React + TypeScript single-page app built with Vite and served by Core
 from the same origin. Stack and reasons: [ADR-0008](../docs/adr/0008-frontend-stack.md).
+Design system: [docs/design/DESIGN_SYSTEM.md](../docs/design/DESIGN_SYSTEM.md).
 
 ## Status
 
-| Part | Maturity |
-| --- | --- |
-| Scaffold, tooling, CI (WP-F1) | implemented, tested |
-| Design system, app shell, gallery (WP-F2) | in progress |
-| API layer (WP-F3), onboarding (WP-F4), sign-in and profiles (WP-F5) | planned |
+| Part                                                                | Maturity            |
+| ------------------------------------------------------------------- | ------------------- |
+| Scaffold, tooling, CI (WP-F1)                                       | implemented, tested |
+| Design system, app shell, gallery at `/design-system` (WP-F2)       | implemented, tested |
+| API layer (WP-F3), onboarding (WP-F4), sign-in and profiles (WP-F5) | planned             |
 
 Studio does not yet talk to Core: there is no sign-in, no data and no
 administration screen. Those arrive with the work packages above, each on top
@@ -46,17 +47,20 @@ set `PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH` to its executable.
 
 ## Layout
 
-| Path | Contents |
-| --- | --- |
-| `src/app/` | Router, route table, root layout |
-| `src/pages/` | Route screens |
-| `src/test/` | Test setup and helpers |
-| `e2e/` | Playwright end-to-end, responsive and accessibility tests |
+| Path                 | Contents                                                                      |
+| -------------------- | ----------------------------------------------------------------------------- |
+| `src/app/`           | Router, route table, root layout                                              |
+| `src/shell/`         | Application shell: navigation rail, top bar, mobile drawer                    |
+| `src/design-system/` | Tokens (`tokens.css`) and FRAMEHALL components built on React Aria Components |
+| `src/pages/`         | Route screens                                                                 |
+| `src/test/`          | Test setup and helpers (router rendering, axe)                                |
+| `e2e/`               | Playwright end-to-end, responsive and accessibility tests                     |
 
 ## Rules
 
-- Use design tokens only (WP-F2 defines them): no hex colours, pixel values or
-  ad-hoc durations in components.
+- Use design tokens only: no hex colours, pixel values or ad-hoc durations in
+  components. Tokens live in `src/design-system/tokens.css` and are
+  documented in `docs/design/DESIGN_SYSTEM.md`; a unit test keeps both in sync.
 - Every screen has loading, empty and error states, works with the keyboard
   and shows a visible focus ring.
 - Core enforces authorisation. Studio may hide controls, but never relies on
