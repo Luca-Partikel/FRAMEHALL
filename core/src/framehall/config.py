@@ -31,7 +31,12 @@ _FILE_BACKED = ("database_url", "redis_url", "downloader_db_password", "tmdb_api
 # Same rule as ``framehall.jobs.models.QUEUE_PATTERN``.
 _QUEUE_NAME = re.compile(r"^[a-z][a-z0-9_]{0,31}$")
 MAX_QUEUE_CONCURRENCY = 64
-DEFAULT_WORKER_QUEUES = {"default": 2, "media": 1, "transcode": 1, "sources": 2, "metadata": 1}
+# Queues of a plain ``framehall worker``. ``sources`` is left out on purpose: download
+# jobs run only in the downloader service (its own database role and Valkey user, egress
+# through the gateway), so a worker takes them only when ``sources`` is named explicitly.
+DEFAULT_WORKER_QUEUES = {"default": 2, "media": 1, "transcode": 1, "metadata": 1}
+# Concurrency of a queue named without ``=n``.
+QUEUE_CONCURRENCY = {**DEFAULT_WORKER_QUEUES, "sources": 2}
 METADATA_PROVIDERS = ("tmdb", "tvmaze")
 _LANGUAGE_TAG = re.compile(r"^[a-z]{2}(?:-[A-Z]{2})?$")
 _COUNTRY = re.compile(r"^[A-Z]{2}$")
@@ -302,7 +307,7 @@ class Settings(BaseSettings):
     @classmethod
     def _parse_worker_queues(cls, value: Any) -> Any:
         if isinstance(value, str):
-            return parse_worker_queues(value, DEFAULT_WORKER_QUEUES)
+            return parse_worker_queues(value, QUEUE_CONCURRENCY)
         if isinstance(value, Mapping):
             return parse_worker_queues(",".join(f"{name}={count}" for name, count in value.items()))
         return value
