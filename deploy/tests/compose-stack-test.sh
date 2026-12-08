@@ -255,6 +255,9 @@ compose up --detach --wait --wait-timeout 180
 [ "$($sudo docker inspect --format '{{.State.ExitCode}}' "$(compose ps --all --quiet migrate)")" = 0 ] \
     || fail "the migrate service did not exit with 0"
 check_ready "http://127.0.0.1:$core_port"
+log "direct mode: GET / answers with Studio"
+sh "$repo/deploy/tests/studio-check.sh" "http://127.0.0.1:$core_port" \
+    || fail "Core does not serve Studio as expected"
 
 # DEPLOYMENT.md tells a reverse proxy on the same host which address to
 # trust: Docker forwards the port over frontend (backend is internal).
@@ -954,6 +957,10 @@ check_ready "https://127.0.0.1:$https_port" --cacert "$ca"
 log "GET /health/ready over HTTPS by host name"
 check_ready "https://framehall.test:$https_port" --cacert "$ca" \
     --resolve "framehall.test:$https_port:127.0.0.1"
+log "GET / over HTTPS by host name: Studio through Caddy"
+sh "$repo/deploy/tests/studio-check.sh" "https://framehall.test:$https_port" --cacert "$ca" \
+    --resolve "framehall.test:$https_port:127.0.0.1" \
+    || fail "Studio is not served as expected through Caddy"
 
 log "GET the internal root certificate that the apps download"
 root_ca_url="https://127.0.0.1:$https_port/.well-known/framehall/root-ca.crt"
