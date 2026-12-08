@@ -19,9 +19,18 @@ OpenAPI document is the authoritative contract.
 
 ### OpenAPI
 
-- FastAPI generates the OpenAPI document. It will be exported to
-  `core/openapi.json` and checked in CI (WP-B8); Studio and the Apple apps
-  generate or verify their API types from it.
+- FastAPI generates the OpenAPI document (OpenAPI 3.1). The server serves it
+  at `/api/v1/openapi.json`, and `core/openapi.json` holds the same document
+  in the repository (WP-B8); Studio and the Apple apps generate or verify
+  their API types from that file.
+- Every change to an endpoint, schema or description regenerates the file:
+  `cd core && uv run framehall openapi --output openapi.json` (needs no
+  configuration or database). `tests/test_openapi.py` fails in CI when the
+  file is stale. On a merge conflict in `core/openapi.json`, regenerate it
+  rather than merge by hand.
+- `operationId` is the endpoint function's name (`list_users`,
+  `select_profile`), unique across the API; code generators use it for
+  method names, so renaming an endpoint function is an API change.
 
 ### Data format
 

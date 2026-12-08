@@ -18,7 +18,7 @@ Foundation skeleton plus the database foundation (WP-B1), authentication
   migration: `server_instance`, `users`, `profiles`, `auth_sessions`,
   `audit_events` (schema in [`docs/DATABASE.md`](../docs/DATABASE.md)), plus
   `record_audit_event()` for writing audit records
-- the CLI: `framehall serve | worker | migrate | check-config | setup-token | users reset-password`
+- the CLI: `framehall serve | worker | migrate | check-config | setup-token | users reset-password | openapi`
 - first-run setup with a one-time setup token, login, refresh token rotation
   with reuse detection, logout and session management for bearer (apps) and
   cookie + CSRF (browser) clients, Argon2id hashing and Redis rate limits
@@ -31,6 +31,8 @@ Foundation skeleton plus the database foundation (WP-B1), authentication
 - the persistent job framework (WP-B5): `jobs` and `job_events` tables,
   `framehall.jobs` (typed job types, scheduling, cancel, pause, resume,
   progress) and the worker with leases, retries and per-queue concurrency
+- the OpenAPI document checked in as [`openapi.json`](openapi.json) and
+  kept current by a test (WP-B8)
 - a test suite that runs against real PostgreSQL and Redis
 
 It does **not** yet contain job endpoints, events or any media
@@ -59,6 +61,7 @@ uv run ruff check .
 uv run ruff format --check .
 uv run mypy
 uv run pytest
+uv run framehall openapi --output openapi.json   # after any API change
 ```
 
 The tests create throwaway databases (the role in
