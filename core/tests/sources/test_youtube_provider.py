@@ -16,6 +16,7 @@ import pytest
 from framehall.sources import (
     Capability,
     DownloadNotPermittedError,
+    DownloadRequest,
     InvalidCursorError,
     ItemUnavailableError,
     NetworkRules,
@@ -397,3 +398,16 @@ async def test_partial_files_of_an_abandoned_download_are_removed(
     await provider.discard_partial(VIDEO_ID, library)  # nothing left: no error
     with pytest.raises(PathRejectedError):
         await provider.discard_partial(VIDEO_ID, tmp_path / "$HOME")
+
+
+async def test_fetch_for_the_download_manager(resolver: FakeResolver, tmp_path: Path) -> None:
+    runner = FakeRunner()
+    provider = make(runner, resolver, tmp_path)
+    request = DownloadRequest(VIDEO_ID, rights_basis=RightsBasis.WRITTEN_PERMISSION)
+    outcome = await provider.fetch(request, tmp_path)
+    assert outcome.path == tmp_path / "download.mkv"
+    _, (download_url, options) = runner.calls[-1]
+    assert download_url == WATCH
+    assert options["stem"] == "download"
+    with pytest.raises(DownloadNotPermittedError):
+        await provider.fetch(DownloadRequest(VIDEO_ID), tmp_path)

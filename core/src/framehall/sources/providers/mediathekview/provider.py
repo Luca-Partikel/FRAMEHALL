@@ -51,6 +51,7 @@ from framehall.sources.models import (
 from framehall.sources.numbers import parse_decimal
 from framehall.sources.paths import safe_filename
 from framehall.sources.provider import (
+    DownloadRequest,
     Provider,
     ProviderConfig,
     ProviderContext,
@@ -480,6 +481,19 @@ class MediathekViewProvider(Provider):
                 check_media=_check_media,
                 progress=progress,
             )
+
+    async def fetch(
+        self,
+        request: DownloadRequest,
+        directory: Path,
+        *,
+        progress: ProgressCallback | None = None,
+    ) -> DownloadOutcome:
+        """Download manager entry point; option ``quality`` (default ``hd``)."""
+        quality = Quality(request.options.get("quality", Quality.HD.value))
+        return await self.download(
+            request.external_id, directory, quality=quality, progress=progress
+        )
 
     async def self_test(self) -> list[SelfTestCheck]:
         settings = self.settings

@@ -18,7 +18,10 @@ from framehall.sources.egress import EgressProxy
 from framehall.sources.errors import (
     CapabilityNotSupportedError,
     ConfigFieldError,
+    DestinationError,
     DownloadAbortedError,
+    DownloadExistsError,
+    DownloadNotFoundError,
     DownloadNotPermittedError,
     DownloadStateError,
     FilenameTemplateError,
@@ -30,6 +33,7 @@ from framehall.sources.errors import (
     ProviderDisabledError,
     ProviderNotReadyError,
     ProviderRegistrationError,
+    SecretStorageUnavailableError,
     SourceError,
     UnknownProviderError,
     UrlRejectedError,
@@ -54,6 +58,7 @@ from framehall.sources.models import (
 )
 from framehall.sources.netinfo import detect_network_rules
 from framehall.sources.provider import (
+    DownloadRequest,
     Provider,
     ProviderConfig,
     ProviderContext,
@@ -70,6 +75,7 @@ from framehall.sources.registry import (
     ProviderStatus,
     ProviderTestResult,
 )
+from framehall.sources.transfer import DownloadOutcome, ProgressCallback
 from framehall.sources.urls import (
     NetworkRules,
     NetworkScope,
@@ -92,10 +98,15 @@ __all__ = [
     "CollectionKind",
     "CollectionPage",
     "ConfigFieldError",
+    "DestinationError",
     "DownloadAbortedError",
     "DownloadDecision",
+    "DownloadExistsError",
+    "DownloadNotFoundError",
     "DownloadNotPermittedError",
+    "DownloadOutcome",
     "DownloadReason",
+    "DownloadRequest",
     "DownloadRules",
     "DownloadStateError",
     "EgressProxy",
@@ -113,6 +124,7 @@ __all__ = [
     "NetworkRules",
     "NetworkScope",
     "NoProviderForUrlError",
+    "ProgressCallback",
     "Provider",
     "ProviderConfig",
     "ProviderConfigError",
@@ -134,6 +146,7 @@ __all__ = [
     "SearchOrder",
     "SearchPage",
     "SearchQuery",
+    "SecretStorageUnavailableError",
     "SelfTestCheck",
     "SourceError",
     "SubtitleTrack",

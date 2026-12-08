@@ -34,8 +34,8 @@ class Capability(StrEnum):
 class RightsBasis(StrEnum):
     """Why the administrator may store copies from a source.
 
-    Recorded per source by an administrator, with the time and the user who
-    recorded it (persistence comes with WP-S6).
+    Recorded by an administrator, with the time and the user who recorded
+    it: per download (``source_downloads``), per source with WP-S6.
     """
 
     RIGHTS_HOLDER = "rights_holder"

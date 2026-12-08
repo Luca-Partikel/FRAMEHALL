@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from datetime import UTC, datetime
+from pathlib import Path
 
 from pydantic import Field, SecretStr
 
@@ -11,6 +12,8 @@ from framehall.sources import (
     Capability,
     CollectionKind,
     CollectionPage,
+    DownloadOutcome,
+    DownloadRequest,
     DownloadRules,
     ItemKind,
     ItemReference,
@@ -24,6 +27,7 @@ from framehall.sources import (
     UrlPolicy,
     ValidatedUrl,
 )
+from framehall.sources.transfer import ProgressCallback
 
 PUBLISHED = datetime(2026, 12, 1, 12, 0, tzinfo=UTC)
 
@@ -83,6 +87,17 @@ class VideoSiteProvider(Provider):
             entries=(ItemReference(external_id="v1", url="https://videos.example.com/watch?v=v1"),),
         )
 
+    async def fetch(
+        self,
+        request: DownloadRequest,
+        directory: Path,
+        *,
+        progress: ProgressCallback | None = None,
+    ) -> DownloadOutcome:
+        target = directory / "download.mp4"
+        target.write_bytes(b"video")
+        return DownloadOutcome(path=target, size_bytes=5, resumed=False, content_type=None)
+
     async def self_test(self) -> Sequence[SelfTestCheck]:
         assert isinstance(self.config, VideoSiteConfig)
         ok = self.config.api_key.get_secret_value() != "revoked"
@@ -137,6 +152,15 @@ class AnyPublicUrlProvider(Provider):
             title=url.path,
             url=url.url,
         )
+
+    async def fetch(
+        self,
+        request: DownloadRequest,
+        directory: Path,
+        *,
+        progress: ProgressCallback | None = None,
+    ) -> DownloadOutcome:
+        raise NotImplementedError
 
 
 class LanProvider(AnyPublicUrlProvider):
