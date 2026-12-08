@@ -1,7 +1,8 @@
 # FRAMEHALL Media Engine
 
 Package `framehall.media`: media analysis, playback decisions, the FFmpeg
-commands for HLS streaming and subtitles, and hardware encoder detection;
+commands for HLS streaming and subtitles, hardware encoder detection, and the
+building blocks of the stream URLs (file serving, segment plans, playlists);
 streaming endpoints and transcode sessions follow ([ADR-0009](../../../../docs/adr/0009-media-engine.md),
 work packages M1–M9 in [TASKS.md](../../../../docs/TASKS.md)).
 
@@ -13,6 +14,7 @@ work packages M1–M9 in [TASKS.md](../../../../docs/TASKS.md)).
 | M4 FFmpeg command builder | IN_REVIEW | tested with software encoders (sessions and endpoints are M7–M9) |
 | M5 hardware acceleration | IN_REVIEW | tested with simulated GPUs and a fake FFmpeg; not yet run on real GPUs; settings storage and the admin API come with M6–M9 |
 | M7/M8 groundwork: segment plans, playlists, codec strings, byte ranges | IN_REVIEW | tested against FFmpeg's output; endpoints and sessions wait for the job framework and libraries (B5, B9, B10) |
+| M7 file serving | IN_REVIEW | tested (opening at use time, Direct Play responses); the stream router waits for the playback session table (B10) |
 
 Other modules import only from `framehall.media`, never from submodules.
 
@@ -310,6 +312,34 @@ Testing with real players (Safari/AVPlayer, hls.js) decides between this and
 simply waiting for a copy, which runs far faster than real time, to reach the
 seek point.
 
+## Serving files
+
+`open_media_file(path, allowed_roots)` (`files.py`) opens a library file the
+way every stream and download request must (Security LR-2):
+1. `resolve_media_file` resolves links and checks the result lies in a root.
+2. The resolved path is opened again component by component from the root's
+   directory with `O_NOFOLLOW`, so a directory or file swapped for a link in
+   between makes the open fail instead of leaving the root.
+3. The last component opens with `O_NONBLOCK` (a FIFO swapped in cannot hang
+   the server) and must be a regular file.
+
+The result holds the descriptor, size, modification time, a strong `etag`
+(`"<size>-<mtime_ns>"` in hex) and the `fingerprint` to store with the
+analysis. Everything afterwards reads from the descriptor.
+
+`plan_file_reply(...)` (`serving.py`) answers `GET` and `HEAD` without
+touching the file: `304` for a matching `If-None-Match`, `206` for one
+satisfiable range on `GET` (with `If-Range` absent or matching), `416` with
+`Content-Range: bytes */size`, otherwise `200`. `MediaFileResponse` sends
+the chosen bytes from the descriptor in 256 KiB reads on worker threads and
+closes the file when the response ends, fails or the player disconnects.
+
+Every stream response carries `stream_headers()` (Security ST-6):
+`Referrer-Policy: no-referrer`, `X-Content-Type-Options: nosniff`,
+`Cache-Control: private` (playlists `private, no-store`), and a type from
+`media_content_type()`, which maps media extensions only and never returns an
+HTML, script or image type.
+
 ## Safety
 
 - **Paths:** `resolve_media_file()` resolves every symbolic link and accepts
@@ -327,6 +357,9 @@ seek point.
 - **Bounded:** every run has a time limit; stdout is capped (16 MiB) and stderr
   truncated (64 KiB). On timeout, error or cancellation of the caller, the tool
   is killed and reaped before the exception propagates.
+- **Open at use:** files that are served are opened with
+  `open_media_file()`, which checks containment again while opening and then
+  reads only from the descriptor (see "Serving files").
 - **Read-only:** analysis never writes to media files. FFmpeg commands open
   the original only as input; their output directory (or subtitle file) must
   exist outside every library root, also through symbolic links, and a
@@ -407,7 +440,9 @@ finished playlist. The segment tests compare the plans with the segments
 FFmpeg cuts (remux of the irregular-keyframe file and of HEVC, transcode),
 read FRAMEHALL's own playlist back through FFprobe, and check the codec
 strings of every encoder and of Dolby Vision outputs; for H.264 and AAC they
-equal those in FFmpeg's own master playlist.
+equal those in FFmpeg's own master playlist. The serving tests open files through
+links swapped in at the last moment (directory, file, FIFO) and send files
+through a real ASGI app, including a disconnect halfway.
 
 ## Limitations
 
