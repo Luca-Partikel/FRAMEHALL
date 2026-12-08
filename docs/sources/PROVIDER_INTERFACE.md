@@ -1,14 +1,15 @@
-# Provider interface, registry and URL safety
+# Provider interface, registry, URL safety and the first providers
 
-Status: **implemented and tested (WP-S2), 2026-12-08.** Code:
+Status: **implemented and tested (WP-S2, security fixes, WP-S4), 2026-12-08.** Code:
 `core/src/framehall/sources/`; tests: `core/tests/sources/`. Decision record:
 [ADR-0010](../adr/0010-source-manager.md). Provider research and the
 download permission of each provider: [PROVIDERS.md](PROVIDERS.md).
 
-This package is the base for every source integration. It contains no real
-provider yet: yt-dlp (WP-S3), direct URLs and local directories (WP-S4) and
-the broadcasters (WP-S8) build on it. Persistence of provider state in
-PostgreSQL and the API come later (see "Limitations").
+This package is the base for every source integration. It ships two
+providers: direct URLs and local directories (WP-S4, section 7). yt-dlp
+(WP-S3) and the broadcasters (WP-S8) build on the same interface.
+Persistence of provider state in PostgreSQL and the API come later (see
+"Limitations").
 
 ## 1. Modules
 
@@ -18,9 +19,13 @@ PostgreSQL and the API come later (see "Limitations").
 | `netinfo.py` | Detection of the server's own addresses and attached networks from `/proc/net` |
 | `capabilities.py` | `Capability`, `DownloadRules`, `RightsBasis`, `decide_download` with `DownloadReason` |
 | `models.py` | `RemoteItem`, `LicenseInfo`, `CollectionPage`, `ItemReference`, `MediaFormat`, `SubtitleTrack` |
-| `provider.py` | `Provider` base class, `ProviderInfo`, `ProviderConfig`, registration checks |
+| `provider.py` | `Provider` base class, `ProviderInfo`, `ProviderConfig`, `ProviderContext`, registration checks |
 | `registry.py` | `ProviderRegistry`, `ProviderStateStore` protocol, in-memory store |
-| `errors.py` | Errors with stable codes; messages never contain URLs or configuration values |
+| `http.py` | `SafeHttpClient`: HTTP requests pinned to checked addresses, redirects re-checked |
+| `paths.py` | Path safety for local files: `LocalRoot`, `resolve_inside`, `scan_directory`, `safe_filename` |
+| `media.py` | Media type detection from file extensions and `Content-Type` |
+| `providers/` | Built-in providers (`BUILTIN_PROVIDERS`): direct URL, local directory |
+| `errors.py` | Errors with stable codes; messages never contain URLs, paths or configuration values |
 
 Other modules import only from `framehall.sources`.
 
@@ -31,10 +36,11 @@ Other modules import only from `framehall.sources`.
 | `resolve_item` | `resolve_item(url)` → `RemoteItem` | – |
 | `list_playlist` | `list_playlist(url, cursor=)` → `CollectionPage` | – |
 | `list_channel` | `list_channel(url, cursor=)` → `CollectionPage` | – |
-| `monitor` | (listings with stable ids, used by monitoring jobs) | `list_playlist` or `list_channel` |
+| `list_directory` | `list_directory(location, cursor=)` → `CollectionPage` | – |
+| `monitor` | (listings with stable ids, used by monitoring jobs) | `list_playlist`, `list_channel` or `list_directory` |
 | `list_formats` | `list_formats(item)` | `resolve_item` |
 | `subtitles` | `list_subtitles(item)` | `resolve_item` |
-| `download` | (transfer interface arrives with WP-S4/S5) | `resolve_item` and non-empty download rules |
+| `download` | provider-specific for now (section 7); the download manager (WP-S5) adds the common job interface | `resolve_item` or `list_directory`, and non-empty download rules |
 | `external_link` | `external_link(item)` | `resolve_item` |
 
 `ProviderRegistry.register` refuses a provider that declares a capability
@@ -70,7 +76,8 @@ Every URL a user submits, and every redirect target, is checked twice.
 **Text checks (`validate_url`)**, without network access:
 
 - At most 2048 characters; no whitespace, control characters, backslashes or
-  invisible characters (header injection, parser confusion).
+  invisible and format characters such as U+202E (header injection, parser
+  confusion, disguised link text).
 - Scheme must be in the provider's allowlist and be `http` or `https`. The
   default policy accepts only `https` on port 443; providers widen it
   explicitly (for example the direct URL provider adds `http` and port 80).
@@ -112,8 +119,12 @@ detected facts. `detect_network_rules()` reads `/proc/net/route`,
 `/proc/net/fib_trie` and `/proc/net/if_inet6`: the server's own addresses
 are always refused, and the networks it is attached to (inside Docker: the
 FRAMEHALL service network with PostgreSQL and Valkey, and the host gateway)
-are refused unless the administrator lists them. The registry applies the
-rules to every provider's policy.
+are refused unless the administrator lists them. Inside an attached network
+only a listing at least as narrow as that network counts: listing the LAN
+`192.168.1.0/24` works under host networking, but a broad `172.16.0.0/12`
+does not open the FRAMEHALL service network `172.18.0.0/16` inside it (list
+single hosts there if that is really wanted). The registry applies the rules
+to every provider's policy through `ProviderContext`.
 
 **Redirects (`validate_redirect`)**: at most 5; relative targets are
 resolved against the current URL; the target is validated like a new URL
@@ -139,9 +150,13 @@ accepted = await registry.accept_url(raw)   # plus the DNS destination check
   Validation errors list field locations and error types, never the
   submitted values. Credentials must use `SecretStr`: registration refuses
   a configuration field with a sensitive name (`api_key`, `password`,
-  `token`, `cookies`, ...) of another type, also in nested models. Status
-  output masks secrets as `**********`; that mask is refused as a submitted
-  value, and a secret left out of `configure()` keeps its stored value.
+  `token`, `cookies`, `passphrase`, `netrc`, any name ending in `key` such
+  as `access_key` or `private_key`, ...) of another type, also in nested
+  models. Secrets must be top-level fields (`SecretStr`, `SecretBytes`,
+  optionally `None`); secrets inside nested models, lists or mappings are
+  refused at registration. Status output masks secrets as `**********`;
+  that mask is refused as a submitted value, and a secret left out of
+  `configure()` keeps its stored value.
 - Stored configuration that no longer validates (after an update) disables
   the provider and logs the failing fields; stored state for providers that
   are no longer registered is ignored with a warning.
@@ -154,7 +169,12 @@ accepted = await registry.accept_url(raw)   # plus the DNS destination check
   when the model is built. Local directory items use `local:<root>/<path>`
   locators, which are never links.
 - URL routing reports an unsafe URL (`UrlRejectedError` with its reason)
-  in preference to "no provider", so users see why a URL was refused.
+  in preference to "no provider", so users see why a URL was refused. A
+  port outside a provider's allowlist is reported as `port_not_allowed`
+  when that provider would otherwise take the URL.
+- Providers get a `ProviderContext` from the registry: resolver, network
+  rules, HTTP transport (tests inject a fake one) and clock. They make HTTP
+  requests only through `SafeHttpClient` with that context.
 
 ## 6. Adding a provider
 
@@ -166,9 +186,71 @@ accepted = await registry.accept_url(raw)   # plus the DNS destination check
    timezone-aware times; set `drm_protected`, `availability` and the
    availability window from the provider's data; set `LicenseInfo.spdx_id`
    only for an exactly identified licence.
-3. Use recorded fixtures for tests; never contact the provider in CI.
+3. Fetch over HTTP only with `SafeHttpClient` (section 7), never with a
+   plain client: also for thumbnails, subtitles and other URLs a provider
+   returns, because `check_remote_url` checks only their syntax.
+4. Use recorded fixtures for tests; never contact the provider in CI.
 
-## 7. Limitations
+## 7. HTTP client and built-in providers
+
+**`SafeHttpClient`** (`http.py`) is the only way providers fetch over HTTP:
+
+- Every request runs `check_destination` first and connects to a checked IP
+  address, sending the original host name as `Host` header and TLS server
+  name, so certificates are verified against the name and a changing DNS
+  answer cannot redirect the connection. If the first address refuses the
+  connection, the next checked address is tried.
+- Redirects are followed by the client itself (at most 5): each target is
+  validated with the provider's policy, resolved and checked again. Proxy
+  variables from the environment are ignored (`trust_env=False`), because a
+  proxy would resolve names itself.
+- `GET` and `HEAD` only; 30 s timeout (10 s to connect); a fixed
+  `User-Agent`. `iter_bytes(max_bytes=)` stops a body at a size limit.
+  Failures are `FetchError` with a code (`connection_failed`, `timeout`,
+  `http_status`, `too_large`, `not_media`, `protocol_error`) and no URL.
+
+**Direct URL** (`direct-url`, `providers/direct_url.py`): single video or
+audio files on any public web server.
+
+- Accepts `https` and `http` on ports 80 and 443; the administrator can add
+  ports (`extra_ports`) and allow the listed local networks
+  (`allow_local_network`, then on 80, 443 and the listed local ports only).
+  It is registered last because it accepts any URL that is otherwise valid.
+- `resolve_item` sends `HEAD` (or a one-byte range request where `HEAD` is
+  refused) and builds the item from `Content-Type`, `Content-Length`,
+  `Last-Modified` and `Content-Disposition`. Web pages and streaming
+  manifests (HLS, DASH) are refused as `not_media`; files larger than
+  `max_file_size_mib` (default 50 GiB) as `too_large`.
+- Downloads need a recorded rights basis (`rights_holder` or
+  `written_permission`), see [PROVIDERS.md](PROVIDERS.md).
+- `download(url, directory, filename, progress=)` writes `<name>.part` and
+  resumes it with a range request when the server supports ranges; a server
+  that ignores the range restarts the file, a wrong range answer resets it.
+  The size limit also holds without `Content-Length`. The finished file is
+  published with a hard link (rename where links are unsupported) and never
+  replaces an existing file. File names pass `safe_filename` (no directory
+  parts, no control characters, at most 255 bytes, extension kept); partial
+  files are opened with `O_NOFOLLOW`, so a planted symbolic link is refused.
+
+**Local directory** (`local-directory`, `providers/local_directory.py`):
+media files on the server or on mounted shares (NAS).
+
+- The administrator configures named roots (`roots: {"movies":
+  "/srv/media/incoming"}`). Locations are `<root>/<relative path>`; items
+  carry `local:<root>/<path>` locators, which are never links. It takes no
+  URLs.
+- Paths are checked twice: as text (no absolute paths, `..`, NUL or control
+  characters, at most 4096 bytes) and after resolving symbolic links, which
+  must stay inside the root. Links that lead outside a root and special
+  files (devices, sockets, FIFOs) are skipped in listings and refused when
+  named. Hidden files are skipped unless configured.
+- Listings are recursive (`max_depth`, default 8), capped at `max_entries`
+  (default 10,000, marked `truncated`), sorted, and paged with an opaque
+  cursor. Files are only read, never changed, moved or deleted.
+- Downloads are permitted as the administrator's own storage
+  (`own_storage`); the media library imports the file in place.
+
+## 8. Limitations
 
 - Provider state is kept in the in-memory store. The PostgreSQL store (table
   `providers`) needs the first migration from WP-B1. Before it lands, secret
@@ -178,9 +260,13 @@ accepted = await registry.accept_url(raw)   # plus the DNS destination check
   them. The yt-dlp provider (WP-S3) ships only together with an egress proxy
   that applies these network rules to every connection (security review
   finding 2).
-- There is no transfer (download) method yet; WP-S4 adds the HTTP client
-  that connects only to the addresses `check_destination` returned and
-  re-checks every redirect.
+- Network facts (own addresses, attached networks) are detected once, when
+  the registry is built; a network attached later is refused only after a
+  restart. Inside a Docker bridge network the host's own LAN address is not
+  visible, so the installer should pass it as a deny list entry, and the
+  settings should suggest listing single hosts rather than the whole LAN.
+- Downloads are provider methods for now; queueing, retries, limits and
+  progress reporting come with the download manager (WP-S5).
 - The administrator settings in `NetworkRules` (local networks, hosts,
   ports, deny list) are constructor arguments for now; they become server
   settings with WP-B7 and the Source Manager API (WP-S9). Until then nothing

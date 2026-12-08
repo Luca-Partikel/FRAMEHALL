@@ -13,10 +13,12 @@ import re
 import types
 import typing
 from abc import ABC, abstractmethod
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field, replace
+from datetime import UTC, datetime
 from typing import ClassVar, Final
 
+import httpx
 from pydantic import BaseModel, ConfigDict, SecretBytes, SecretStr
 
 from framehall.logging import is_sensitive_key
@@ -66,12 +68,22 @@ class ProviderInfo:
     limitations: tuple[str, ...] = ()
 
 
+def _utc_now() -> datetime:
+    return datetime.now(UTC)
+
+
 @dataclass(frozen=True, slots=True)
 class ProviderContext:
-    """Server-wide services and rules the registry hands to every provider."""
+    """Server-wide services and rules the registry hands to every provider.
+
+    Providers never open network connections outside these: tests replace
+    the resolver and the HTTP transport.
+    """
 
     resolver: Resolver = system_resolver
     network_rules: NetworkRules = field(default_factory=NetworkRules)
+    http_transport: httpx.AsyncBaseTransport | None = None
+    clock: Callable[[], datetime] = _utc_now
 
 
 @dataclass(frozen=True, slots=True)
@@ -121,6 +133,9 @@ class Provider(ABC):
     async def list_channel(self, url: ValidatedUrl, *, cursor: str | None = None) -> CollectionPage:
         raise self._unsupported(Capability.LIST_CHANNEL)
 
+    async def list_directory(self, location: str, *, cursor: str | None = None) -> CollectionPage:
+        raise self._unsupported(Capability.LIST_DIRECTORY)
+
     async def list_formats(self, item: RemoteItem) -> Sequence[MediaFormat]:
         raise self._unsupported(Capability.LIST_FORMATS)
 
@@ -148,16 +163,19 @@ _CAPABILITY_METHODS: Final = {
     Capability.RESOLVE_ITEM: "resolve_item",
     Capability.LIST_PLAYLIST: "list_playlist",
     Capability.LIST_CHANNEL: "list_channel",
+    Capability.LIST_DIRECTORY: "list_directory",
     Capability.LIST_FORMATS: "list_formats",
     Capability.SUBTITLES: "list_subtitles",
 }
 
 # A capability on the left needs at least one of the capabilities on the right.
 _CAPABILITY_REQUIREMENTS: Final = {
-    Capability.MONITOR: frozenset({Capability.LIST_PLAYLIST, Capability.LIST_CHANNEL}),
+    Capability.MONITOR: frozenset(
+        {Capability.LIST_PLAYLIST, Capability.LIST_CHANNEL, Capability.LIST_DIRECTORY}
+    ),
     Capability.LIST_FORMATS: frozenset({Capability.RESOLVE_ITEM}),
     Capability.SUBTITLES: frozenset({Capability.RESOLVE_ITEM}),
-    Capability.DOWNLOAD: frozenset({Capability.RESOLVE_ITEM}),
+    Capability.DOWNLOAD: frozenset({Capability.RESOLVE_ITEM, Capability.LIST_DIRECTORY}),
     Capability.EXTERNAL_LINK: frozenset({Capability.RESOLVE_ITEM}),
 }
 
@@ -172,19 +190,66 @@ def _field_types(annotation: object) -> tuple[object, ...]:
     return (annotation,)
 
 
+# Names that end in "key" but hold no secret.
+_NOT_SECRET_KEY_NAMES: Final = frozenset({"sort_key", "group_key", "cache_key", "dedupe_key"})
+_EXTRA_SECRET_NAMES: Final = ("passphrase", "netrc")
+
+
+def is_secret_field_name(name: str) -> bool:
+    """Whether a config field name suggests a secret.
+
+    Covers the log redaction names (``password``, ``token``, ``api_key``...) and
+    further ones such as ``access_key``, ``signing_key``, ``passphrase`` and
+    ``netrc``: any name ending in ``key`` or ``keys`` except a few known
+    harmless ones.
+    """
+    lowered = name.lower()
+    if is_sensitive_key(lowered) or any(part in lowered for part in _EXTRA_SECRET_NAMES):
+        return True
+    return lowered.endswith(("key", "keys")) and lowered not in _NOT_SECRET_KEY_NAMES
+
+
 def unprotected_secret_fields(model: type[BaseModel], prefix: str = "") -> list[str]:
     """Fields with sensitive names (``api_key``, ``password``, ``cookies``...)
     that are not typed ``SecretStr`` or ``SecretBytes``."""
     found: list[str] = []
     for name, model_field in model.model_fields.items():
         kinds = _field_types(model_field.annotation)
-        if (is_sensitive_key(name) or name.lower() in {"cookies", "cookie_file"}) and not all(
-            kind in _SECRET_TYPES for kind in kinds
-        ):
+        if is_secret_field_name(name) and not all(kind in _SECRET_TYPES for kind in kinds):
             found.append(prefix + name)
         for kind in kinds:
             if isinstance(kind, type) and issubclass(kind, BaseModel):
                 found.extend(unprotected_secret_fields(kind, f"{prefix}{name}."))
+    return found
+
+
+def _contains_secret(annotation: object, seen: set[type[BaseModel]]) -> bool:
+    if annotation in _SECRET_TYPES:
+        return True
+    if isinstance(annotation, type) and issubclass(annotation, BaseModel):
+        if annotation in seen:
+            return False
+        seen.add(annotation)
+        return any(
+            _contains_secret(model_field.annotation, seen)
+            for model_field in annotation.model_fields.values()
+        )
+    return any(_contains_secret(arg, seen) for arg in typing.get_args(annotation))
+
+
+def nested_secret_fields(model: type[BaseModel]) -> list[str]:
+    """Top-level fields that hold secrets other than as a plain secret value.
+
+    The registry masks secrets and keeps them when an update omits them only
+    for top-level ``SecretStr``/``SecretBytes`` fields (optionally ``None``),
+    so secrets inside nested models, lists or mappings are refused.
+    """
+    found: list[str] = []
+    for name, model_field in model.model_fields.items():
+        for kind in _field_types(model_field.annotation):
+            if kind not in _SECRET_TYPES and _contains_secret(kind, set()):
+                found.append(name)
+                break
     return found
 
 
@@ -222,6 +287,8 @@ def validate_provider_class(cls: type[Provider]) -> ProviderInfo:
     else:
         for name in unprotected_secret_fields(info.config_model):
             problems.append(f"config field {name} looks sensitive and must be SecretStr")
+        for name in nested_secret_fields(info.config_model):
+            problems.append(f"config field {name} nests secrets; make them top-level fields")
     if problems:
         msg = f"provider {info.id!r} is invalid: " + "; ".join(problems)
         raise ProviderRegistrationError(msg)

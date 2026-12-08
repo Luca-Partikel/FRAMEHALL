@@ -108,6 +108,13 @@ class NoProviderForUrlError(SourceError):
         super().__init__("No enabled provider supports this URL.")
 
 
+class InvalidCursorError(SourceError):
+    code: ClassVar[str] = "invalid_cursor"
+
+    def __init__(self) -> None:
+        super().__init__("The listing cursor is not valid.")
+
+
 @dataclass(frozen=True, slots=True)
 class ConfigFieldError:
     """One invalid configuration field, without the submitted value."""

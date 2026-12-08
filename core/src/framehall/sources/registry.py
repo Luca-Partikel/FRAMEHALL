@@ -13,10 +13,11 @@ import asyncio
 import time
 import typing
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from typing import Any, Final, Protocol
 
+import httpx
 import structlog
 from pydantic import BaseModel, SecretBytes, SecretStr, ValidationError
 from pydantic_core import to_jsonable_python
@@ -72,6 +73,21 @@ _NOT_MINE: Final = frozenset(
         UrlRejection.PORT_NOT_ALLOWED,
     }
 )
+
+
+def _only_port_differs(provider: Provider, raw_url: str) -> bool:
+    """True when ``provider`` would handle ``raw_url`` on one of its allowed ports.
+
+    A port rejection then tells the user what is wrong with the URL, instead of
+    the vaguer "no provider supports this URL".
+    """
+    try:
+        url = validate_url(raw_url, replace(provider.url_policy, ports=None))
+    except UrlRejectedError as rejection:
+        # Refused again for the port: the network rules allow only some ports
+        # for local destinations, and scheme and host have already passed.
+        return rejection.reason is UrlRejection.PORT_NOT_ALLOWED
+    return provider.handles(url)
 
 
 @dataclass(frozen=True, slots=True)
@@ -178,6 +194,7 @@ class ProviderRegistry:
         clock: Callable[[], datetime] = lambda: datetime.now(UTC),
         self_test_timeout: float = SELF_TEST_TIMEOUT_SECONDS,
         network_rules: NetworkRules | None = None,
+        http_transport: httpx.AsyncBaseTransport | None = None,
     ) -> None:
         """``network_rules`` defaults to the detected own addresses and attached
         networks with an empty administrator allowlist."""
@@ -186,7 +203,12 @@ class ProviderRegistry:
         self._store: ProviderStateStore = store or InMemoryProviderStateStore()
         self._resolver = resolver
         self._clock = clock
-        self._context = ProviderContext(resolver=resolver, network_rules=network_rules)
+        self._context = ProviderContext(
+            resolver=resolver,
+            network_rules=network_rules,
+            http_transport=http_transport,
+            clock=clock,
+        )
         self._self_test_timeout = self_test_timeout
         self._entries: dict[str, _Entry] = {}
         self._lock = asyncio.Lock()
@@ -363,7 +385,9 @@ class ProviderRegistry:
             try:
                 url = validate_url(raw_url, provider.url_policy)
             except UrlRejectedError as rejection:
-                if rejection.reason not in _NOT_MINE and problem is None:
+                if problem is None and (
+                    rejection.reason not in _NOT_MINE or _only_port_differs(provider, raw_url)
+                ):
                     problem = rejection
                 continue
             if provider.handles(url):

@@ -1,0 +1,30 @@
+"""Providers that ship with FRAMEHALL.
+
+Register them in this order: URL routing picks the first enabled provider
+that accepts a URL, and the direct URL provider accepts any public URL, so
+it comes last.
+"""
+
+from framehall.sources.provider import Provider
+from framehall.sources.providers.direct_url import (
+    DirectUrlConfig,
+    DirectUrlProvider,
+    DownloadOutcome,
+    Probe,
+)
+from framehall.sources.providers.local_directory import (
+    LocalDirectoryConfig,
+    LocalDirectoryProvider,
+)
+
+BUILTIN_PROVIDERS: tuple[type[Provider], ...] = (LocalDirectoryProvider, DirectUrlProvider)
+
+__all__ = [
+    "BUILTIN_PROVIDERS",
+    "DirectUrlConfig",
+    "DirectUrlProvider",
+    "DownloadOutcome",
+    "LocalDirectoryConfig",
+    "LocalDirectoryProvider",
+    "Probe",
+]
