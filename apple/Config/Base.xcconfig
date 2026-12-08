@@ -1,0 +1,24 @@
+// Shared build settings for the FRAMEHALL Apple apps.
+//
+// Signing stays out of the repository: copy Local.xcconfig.example to Local.xcconfig
+// (ignored by git) and set your own team there. Simulator builds need no team.
+
+MARKETING_VERSION = 0.1.0
+CURRENT_PROJECT_VERSION = 1
+PRODUCT_BUNDLE_IDENTIFIER_BASE = de.framehall.app
+CODE_SIGN_STYLE = Automatic
+DEVELOPMENT_TEAM =
+
+// Apple TV: run as the current Apple TV user, so each person opens their own profile
+// (user-management entitlement; the sign-in stays shared). A team whose provisioning
+// profiles can't carry it sets this to nothing in Local.xcconfig: the Apple TV app then
+// asks who is watching at every launch.
+FRAMEHALL_TV_ENTITLEMENTS = Config/FramehallTV.entitlements
+
+// Apple TV Top Shelf: the app writes what it shows into this app group, the Top Shelf
+// extension reads it from there. Teams that sign with their own bundle identifier get a
+// group of the same name.
+FRAMEHALL_APP_GROUP = group.$(PRODUCT_BUNDLE_IDENTIFIER_BASE)
+FRAMEHALL_TOP_SHELF_ENTITLEMENTS = Config/FramehallTopShelf.entitlements
+
+#include? "Local.xcconfig"

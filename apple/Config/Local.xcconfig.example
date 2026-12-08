@@ -1,0 +1,15 @@
+// Copy to Local.xcconfig (ignored by git) and fill in your Apple Developer team ID.
+// You can also override the bundle identifier if you sign with your own team.
+
+DEVELOPMENT_TEAM = ABCDE12345
+// PRODUCT_BUNDLE_IDENTIFIER_BASE = com.example.framehall
+
+// Uncomment if your team's profiles can't carry the Apple TV user-management capability
+// (the Apple TV app then asks who is watching at every launch):
+// FRAMEHALL_TV_ENTITLEMENTS = Config/FramehallTV-SharedUser.entitlements
+
+// Uncomment all three if your team can't use App Groups either (the Top Shelf then shows
+// its static image instead of what you are watching):
+// FRAMEHALL_TV_ENTITLEMENTS =
+// FRAMEHALL_TOP_SHELF_ENTITLEMENTS =
+// FRAMEHALL_APP_GROUP =
