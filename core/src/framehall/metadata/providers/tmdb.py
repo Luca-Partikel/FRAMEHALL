@@ -15,8 +15,11 @@ from datetime import date
 from typing import Any, ClassVar, Final, Literal
 from urllib.parse import urlencode
 
+from framehall.metadata.genres import TMDB_GENRES, genre_keys
 from framehall.metadata.ids import ExternalIdKey, clean_external_ids
 from framehall.metadata.models import (
+    MAX_KEYWORD_LENGTH,
+    MAX_KEYWORDS,
     Attribution,
     Candidate,
     Details,
@@ -158,6 +161,26 @@ def _people(document: dict[str, Any]) -> tuple[Person, ...]:
     return tuple(people)
 
 
+def _genre_keys(document: dict[str, Any]) -> tuple[str, ...]:
+    """Keys by TMDB genre id (the same in every language), else by name."""
+    found: dict[str, None] = {}
+    for entry in v.items(document.get("genres"), 30):
+        number = v.integer(entry, "id", maximum=10_000_000)
+        name = v.text(entry, "name", 100)
+        keys = TMDB_GENRES.get(number, ()) if number is not None else ()
+        for key in keys or (genre_keys(name) if name else ()):
+            found.setdefault(key)
+    return tuple(found)
+
+
+def _keywords(document: dict[str, Any]) -> tuple[str, ...]:
+    """Keywords of a movie (``keywords.keywords``) or show (``keywords.results``)."""
+    holder = v.obj(document.get("keywords"))
+    entries = holder.get("keywords") if "keywords" in holder else holder.get("results")
+    names = v.names(entries, limit=MAX_KEYWORDS * 2)
+    return tuple(name for name in names if len(name) <= MAX_KEYWORD_LENGTH)[:MAX_KEYWORDS]
+
+
 def _ratings(document: dict[str, Any]) -> tuple[Rating, ...]:
     votes = v.integer(document, "vote_count")
     value = v.number(document, "vote_average", maximum=10.0)
@@ -286,10 +309,10 @@ class TmdbProvider(MetadataProvider):
         image_languages = ",".join(dict.fromkeys([language[:2], "en", "null"]))
         if media_type is MediaType.MOVIE:
             path = f"/movie/{number}"
-            extras = "credits,release_dates,external_ids,images"
+            extras = "credits,release_dates,external_ids,images,keywords"
         else:
             path = f"/tv/{number}"
-            extras = "credits,content_ratings,external_ids,images"
+            extras = "credits,content_ratings,external_ids,images,keywords"
         document = await self._get(
             path,
             language=language,
@@ -333,6 +356,8 @@ class TmdbProvider(MetadataProvider):
             status=v.text(document, "status", 40),
             runtime_minutes=v.integer(document, "runtime", maximum=10_000) or None,
             genres=v.names(document.get("genres")),
+            genre_keys=_genre_keys(document),
+            keywords=_keywords(document),
             studios=v.names(document.get("production_companies")),
             countries=tuple(
                 code
@@ -393,6 +418,8 @@ class TmdbProvider(MetadataProvider):
             status=status,
             runtime_minutes=runtime,
             genres=v.names(document.get("genres")),
+            genre_keys=_genre_keys(document),
+            keywords=_keywords(document),
             studios=v.names(document.get("networks")),
             countries=tuple(
                 code

@@ -32,6 +32,7 @@ from framehall.metadata.providers.imdb import (
     import_imdb_ratings,
     select_ratings,
 )
+from framehall.metadata.providers.lookup import best_lookup_candidate, lookup_title
 from framehall.metadata.providers.tmdb import TmdbProvider, check_api_key, tmdb_http
 from framehall.metadata.providers.tvmaze import TvmazeProvider, tvmaze_http
 
@@ -52,11 +53,13 @@ __all__ = [
     "RateLimiter",
     "TmdbProvider",
     "TvmazeProvider",
+    "best_lookup_candidate",
     "check_api_key",
     "check_language",
     "identify",
     "image_type",
     "import_imdb_ratings",
+    "lookup_title",
     "match_query",
     "provider_policy",
     "select_ratings",

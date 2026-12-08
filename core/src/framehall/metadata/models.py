@@ -15,13 +15,16 @@ from enum import StrEnum
 from typing import Annotated, Final
 from urllib.parse import urlsplit
 
-from pydantic import AfterValidator, BaseModel, ConfigDict, Field
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field, field_validator
 
+from framehall.metadata.genres import GENRE_KEYS
 from framehall.metadata.ratings import age_from_certification
 
 MAX_URL_LENGTH: Final = 2048
 MAX_TITLE_LENGTH: Final = 500
 MAX_OVERVIEW_LENGTH: Final = 20_000
+MAX_KEYWORDS: Final = 30
+MAX_KEYWORD_LENGTH: Final = 100
 
 
 def check_image_url(value: str) -> str:
@@ -155,7 +158,11 @@ class Details(_Model):
     end_date: date | None = Field(default=None, description="Shows: last air date when ended")
     status: str | None = Field(default=None, max_length=40)
     runtime_minutes: int | None = Field(default=None, ge=0)
-    genres: tuple[str, ...] = ()
+    genres: tuple[str, ...] = Field(default=(), description="Names as the provider gives them")
+    genre_keys: tuple[str, ...] = Field(
+        default=(), description="Stable keys from framehall.metadata.genres"
+    )
+    keywords: tuple[str, ...] = Field(default=(), max_length=MAX_KEYWORDS)
     studios: tuple[str, ...] = Field(default=(), description="Studios or networks")
     countries: tuple[str, ...] = Field(default=(), description="ISO 3166-1 alpha-2")
     certifications: dict[str, str] = Field(
@@ -168,6 +175,23 @@ class Details(_Model):
     collection: str | None = Field(default=None, max_length=MAX_TITLE_LENGTH)
     collection_id: str | None = Field(default=None, max_length=40)
     seasons: tuple[SeasonInfo, ...] = ()
+
+    @field_validator("genre_keys")
+    @classmethod
+    def _known_genres(cls, value: tuple[str, ...]) -> tuple[str, ...]:
+        unknown = set(value) - GENRE_KEYS
+        if unknown:
+            msg = f"unknown genre keys: {sorted(unknown)}"
+            raise ValueError(msg)
+        return value
+
+    @field_validator("keywords")
+    @classmethod
+    def _short_keywords(cls, value: tuple[str, ...]) -> tuple[str, ...]:
+        if any(not keyword or len(keyword) > MAX_KEYWORD_LENGTH for keyword in value):
+            msg = f"keywords must be 1 to {MAX_KEYWORD_LENGTH} characters"
+            raise ValueError(msg)
+        return value
 
     def age_rating(self, country: str, *, fallback: tuple[str, ...] = ("US",)) -> int | None:
         """Age for ``country``'s certification, else the first fallback that has one.

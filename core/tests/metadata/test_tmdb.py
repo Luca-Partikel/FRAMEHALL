@@ -114,7 +114,7 @@ async def test_movie_details() -> None:
     server.route(API, "/3/movie/27205", handler)
     details = await provider(server).details(MediaType.MOVIE, "27205", language="de-DE")
     first = server.seen[0].query
-    assert first["append_to_response"] == "credits,release_dates,external_ids,images"
+    assert first["append_to_response"] == "credits,release_dates,external_ids,images,keywords"
     assert first["include_image_language"] == "de,en,null"
     assert details.title == "Inception"
     assert details.overview is not None
@@ -124,6 +124,8 @@ async def test_movie_details() -> None:
     assert details.release_date == date(2010, 7, 15)
     assert details.runtime_minutes == 148
     assert details.genres == ("Action", "Science Fiction")
+    assert details.genre_keys == ("action", "science_fiction")
+    assert details.keywords == ("dream", "heist")
     assert details.studios == ("Legendary Pictures", "Syncopy")
     assert details.countries == ("US", "GB")
     assert details.certifications == {"DE": "12", "US": "PG-13"}
@@ -162,6 +164,11 @@ async def test_show_details_and_season() -> None:
     assert show.runtime_minutes == 45
     assert show.studios == ("AMC",)
     assert show.countries == ("US",)
+    assert show.genres == ("Drama", "Krimi", "x")
+    # Id 18 is drama, "Krimi" has no id and is read by name, 10765 is two genres.
+    assert show.genre_keys == ("drama", "crime", "science_fiction", "fantasy")
+    assert show.keywords == ("drug dealer", "meth")
+    assert server.seen[0].query["append_to_response"].endswith(",keywords")
     assert show.age_rating("DE") == 16
     assert show.external_ids == {"tmdb": "1396", "imdb": "tt0903747", "tvdb": "81189"}
     assert [(s.season_number, s.episode_count) for s in show.seasons] == [(0, 9), (1, 7)]

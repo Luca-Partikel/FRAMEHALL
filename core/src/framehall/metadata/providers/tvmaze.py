@@ -12,6 +12,7 @@ from collections import OrderedDict
 from typing import Any, ClassVar, Final
 from urllib.parse import urlencode
 
+from framehall.metadata.genres import genre_keys_of
 from framehall.metadata.ids import ExternalIdKey, clean_external_ids
 from framehall.metadata.models import (
     Attribution,
@@ -159,6 +160,11 @@ class TvmazeProvider(MetadataProvider):
                 genre[:100]
                 for genre in (document.get("genres") or [])[:30]
                 if isinstance(genre, str)
+            )
+            if isinstance(document.get("genres"), list)
+            else (),
+            genre_keys=genre_keys_of(
+                genre for genre in (document.get("genres") or [])[:30] if isinstance(genre, str)
             )
             if isinstance(document.get("genres"), list)
             else (),
