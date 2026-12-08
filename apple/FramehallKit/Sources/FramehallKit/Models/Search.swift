@@ -1,0 +1,298 @@
+import Foundation
+
+/// `GET /search`: titles, people, a year or decade, a genre, and suggestions when the title
+/// isn't on the server (contract `handoff/apple/contracts/search.md`). Every list only holds
+/// what the active profile may open.
+public struct SearchResults: Codable, Sendable, Equatable {
+    public var q: String
+    public var items: [MediaItem]
+    public var people: [PersonMatch]
+    public var year: YearMatch?
+    public var genre: GenreMatch?
+    public var suggestions: Suggestions?
+
+    public init(
+        q: String, items: [MediaItem] = [], people: [PersonMatch] = [], year: YearMatch? = nil,
+        genre: GenreMatch? = nil, suggestions: Suggestions? = nil
+    ) {
+        self.q = q
+        self.items = items
+        self.people = people
+        self.year = year
+        self.genre = genre
+        self.suggestions = suggestions
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        q = try container.decodeIfPresent(String.self, forKey: .q) ?? ""
+        items = try container.decodeIfPresent([MediaItem].self, forKey: .items) ?? []
+        people = try container.decodeIfPresent([PersonMatch].self, forKey: .people) ?? []
+        year = try container.decodeIfPresent(YearMatch.self, forKey: .year)
+        genre = try container.decodeIfPresent(GenreMatch.self, forKey: .genre)
+        suggestions = try container.decodeIfPresent(Suggestions.self, forKey: .suggestions)
+    }
+
+    /// Nothing found and nothing to suggest.
+    public var isEmpty: Bool {
+        items.isEmpty && people.isEmpty && (year?.items.isEmpty ?? true) && (genre?.items.isEmpty ?? true)
+            && (suggestions?.items.isEmpty ?? true)
+    }
+}
+
+/// What a person did on a film or series.
+public enum CreditRole: String, Codable, Sendable, Equatable {
+    case cast
+    case director
+    case writer
+    case creator
+    case unknown
+
+    public init(from decoder: any Decoder) throws {
+        let value = try decoder.singleValueContainer().decode(String.self)
+        self = CreditRole(rawValue: value) ?? .unknown
+    }
+}
+
+public struct PersonMatch: Codable, Sendable, Equatable, Identifiable, Hashable {
+    public var id: String
+    public var name: String
+    /// Portrait path on the server (like artwork: bearer header, cache by URL).
+    public var image: String?
+    public var knownFor: CreditRole?
+    public var itemCount: Int?
+    public var items: [MediaItem]
+
+    public init(
+        id: String, name: String, image: String? = nil, knownFor: CreditRole? = nil, itemCount: Int? = nil,
+        items: [MediaItem] = []
+    ) {
+        self.id = id
+        self.name = name
+        self.image = image
+        self.knownFor = knownFor
+        self.itemCount = itemCount
+        self.items = items
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decode(String.self, forKey: .id)
+        name = try container.decode(String.self, forKey: .name)
+        image = try container.decodeIfPresent(String.self, forKey: .image)
+        knownFor = try container.decodeIfPresent(CreditRole.self, forKey: .knownFor)
+        itemCount = try container.decodeIfPresent(Int.self, forKey: .itemCount)
+        items = try container.decodeIfPresent([MediaItem].self, forKey: .items) ?? []
+    }
+
+    public func hash(into hasher: inout Hasher) { hasher.combine(id) }
+}
+
+/// A year (`1999`) or a decade (`90s`, `90er`).
+public struct YearMatch: Codable, Sendable, Equatable {
+    public var from: Int
+    public var to: Int
+    public var items: [MediaItem]
+
+    public init(from: Int, to: Int, items: [MediaItem]) {
+        self.from = from
+        self.to = to
+        self.items = items
+    }
+}
+
+public struct GenreMatch: Codable, Sendable, Equatable {
+    public var name: String
+    public var items: [MediaItem]
+
+    public init(name: String, items: [MediaItem]) {
+        self.name = name
+        self.items = items
+    }
+}
+
+/// Library titles like the one searched for, when it isn't on the server.
+public struct Suggestions: Codable, Sendable, Equatable {
+    /// The title the server found at its metadata provider; nil means suggestions by spelling.
+    public var lookedUp: LookedUp?
+    public var items: [Suggestion]
+
+    public init(lookedUp: LookedUp? = nil, items: [Suggestion]) {
+        self.lookedUp = lookedUp
+        self.items = items
+    }
+
+    public struct LookedUp: Codable, Sendable, Equatable {
+        public var title: String
+        public var year: Int?
+        public var kind: ItemKind?
+        public var provider: String?
+
+        public init(title: String, year: Int? = nil, kind: ItemKind? = nil, provider: String? = nil) {
+            self.title = title
+            self.year = year
+            self.kind = kind
+            self.provider = provider
+        }
+    }
+}
+
+public struct Suggestion: Codable, Sendable, Equatable, Identifiable {
+    public var item: MediaItem
+    public var because: [Because]
+    public var id: String { item.id }
+
+    public init(item: MediaItem, because: [Because]) {
+        self.item = item
+        self.because = because
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        item = try container.decode(MediaItem.self, forKey: .item)
+        because = try container.decodeIfPresent([Because].self, forKey: .because) ?? []
+    }
+
+    enum CodingKeys: String, CodingKey { case item, because }
+
+    /// Why a title is suggested.
+    public struct Because: Codable, Sendable, Equatable {
+        public enum Kind: String, Codable, Sendable {
+            /// The looked-up title is in the library under another name ("Der Pate" for "The Godfather").
+            case sameTitle = "same_title"
+            case person, genre, year, keyword, spelling, unknown
+
+            public init(from decoder: any Decoder) throws {
+                let value = try decoder.singleValueContainer().decode(String.self)
+                self = Kind(rawValue: value) ?? .unknown
+            }
+        }
+
+        public var kind: Kind
+        public var role: CreditRole?
+        public var name: String?
+
+        public init(kind: Kind, role: CreditRole? = nil, name: String? = nil) {
+            self.kind = kind
+            self.role = role
+            self.name = name
+        }
+
+        /// "Same director: Christopher Nolan", "With Anna Berg", "Also Drama".
+        public var text: String? { text(year: nil) }
+
+        /// Like `text`, with the suggested item's year for a year reason that names none.
+        public func text(year: Int?) -> String? {
+            switch kind {
+            case .person:
+                guard let name else { return nil }
+                switch role {
+                case .director: return "Same director: \(name)"
+                case .writer: return "Same writer: \(name)"
+                case .creator: return "Same creator: \(name)"
+                default: return "With \(name)"
+                }
+            case .genre: return name.map { "Also \($0)" }
+            case .year: return (name ?? year.map(String.init)).map { "Also from \($0)" }
+            case .keyword: return name.map { "Also about \($0)" }
+            case .sameTitle, .spelling, .unknown: return nil
+            }
+        }
+    }
+}
+
+/// What a typed search means before the server answers.
+public enum SearchQuery {
+    /// A year (`1999`) or a decade (`1990s`, `90s`, `'90s`, `90er`, `1990er`), else nil.
+    public static func years(in text: String, now: Date = Date()) -> ClosedRange<Int>? {
+        var value = text.trimmingCharacters(in: .whitespaces).lowercased()
+        value = value.replacingOccurrences(of: "\u{2019}", with: "'")
+        if value.hasPrefix("'") { value.removeFirst() }
+        let current = Calendar(identifier: .gregorian).component(.year, from: now)
+        if value.count == 4, let year = Int(value), (1880...(current + 1)).contains(year) {
+            return year...year
+        }
+        for suffix in ["'s", "s", "er"] where value.hasSuffix(suffix) {
+            let digits = String(value.dropLast(suffix.count))
+            guard digits.allSatisfy(\.isASCII), let number = Int(digits), number % 10 == 0 else { continue }
+            let start: Int
+            switch digits.count {
+            case 2: start = number >= 30 ? 1900 + number : 2000 + number
+            case 4: start = number
+            default: continue
+            }
+            guard (1880...current).contains(start) else { continue }
+            return start...(start + 9)
+        }
+        return nil
+    }
+}
+
+/// The search screen's sections, in the order the apps show them.
+public struct SearchSection: Sendable, Equatable, Identifiable {
+    public enum ID: String, Sendable {
+        case sameTitle, items, year, genre, suggestions
+    }
+
+    public var id: ID
+    public var title: String
+    /// A second line, such as "Not on this server".
+    public var detail: String?
+    public var items: [MediaItem]
+    /// A line under a card, by item id ("Same director: …").
+    public var captions: [String: String]
+
+    public init(id: ID, title: String, detail: String? = nil, items: [MediaItem], captions: [String: String] = [:]) {
+        self.id = id
+        self.title = title
+        self.detail = detail
+        self.items = items
+        self.captions = captions
+    }
+}
+
+extension SearchResults {
+    public var sections: [SearchSection] {
+        var sections: [SearchSection] = []
+        if let year, !year.items.isEmpty {
+            let title = year.from == year.to ? "From \(year.from)" : "From the \(year.from)s"
+            sections.append(SearchSection(id: .year, title: title, items: year.items))
+        }
+        if let genre, !genre.items.isEmpty {
+            sections.append(SearchSection(id: .genre, title: genre.name, items: genre.items))
+        }
+        if !items.isEmpty {
+            let title = sections.isEmpty ? "Films and series" : "Titles with \u{201C}\(q)\u{201D}"
+            sections.insert(SearchSection(id: .items, title: title, items: items), at: 0)
+        }
+        if let suggestions, !suggestions.items.isEmpty {
+            let isSameTitle = { (suggestion: Suggestion) in suggestion.because.contains { $0.kind == .sameTitle } }
+            let same = suggestions.items.filter(isSameTitle)
+            let close = suggestions.items.filter { !isSameTitle($0) }
+            let captions = Dictionary(
+                close.compactMap { suggestion in
+                    suggestion.because.lazy.compactMap { $0.text(year: suggestion.item.year) }.first
+                        .map { (suggestion.item.id, $0) }
+                }, uniquingKeysWith: { first, _ in first })
+            if let lookedUp = suggestions.lookedUp {
+                let year = lookedUp.year.map { " (\($0))" } ?? ""
+                if let here = same.first {
+                    let title = same.count == 1 ? "On this server as \(here.item.title)" : "On this server"
+                    sections.insert(SearchSection(
+                        id: .sameTitle, title: title, detail: "\(lookedUp.title)\(year) has another title here.",
+                        items: same.map(\.item)), at: 0)
+                }
+                if !close.isEmpty {
+                    sections.append(SearchSection(
+                        id: .suggestions, title: "Like \(lookedUp.title)",
+                        detail: same.isEmpty ? "\(lookedUp.title)\(year) isn't on this server. These are close." : nil,
+                        items: close.map(\.item), captions: captions))
+                }
+            } else {
+                sections.append(SearchSection(
+                    id: .suggestions, title: "Did you mean", items: suggestions.items.map(\.item), captions: captions))
+            }
+        }
+        return sections
+    }
+}
