@@ -214,8 +214,9 @@ artwork; Core reads it from there.
 The downloader writes exactly one media folder, the import root
 `Downloads/` inside the media folder, mounted read-write at
 `/srv/framehall/media/Downloads`, the path under which Core and the workers
-see it read-only. `FRAMEHALL_SOURCES_IMPORT_ROOTS` names it in Core and in the
-downloader; the downloader gets `FRAMEHALL_MEDIA_ROOTS` as a setting only, to
+see it read-only. `FRAMEHALL_SOURCES_IMPORT_ROOTS` names it in Core, in the
+downloader and in `worker`, where subscriptions create their downloads with
+Core's checks of the import root; the downloader gets `FRAMEHALL_MEDIA_ROOTS` as a setting only, to
 check the import root against it, without a mount of the rest. A download is
 staged in a hidden folder inside the import root, so its final rename never
 crosses a mount (two bind mounts give `EXDEV` even on one file system), and

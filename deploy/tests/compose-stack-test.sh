@@ -500,7 +500,7 @@ if denied=$(compose exec -T core sh -c ': > /srv/framehall/media/Downloads/writt
 fi
 printf 'core: %s\n' "$denied"
 compose exec -T downloader rm /srv/framehall/media/Downloads/stack-test-import.mkv
-for service in core downloader; do
+for service in core worker downloader; do
     roots=$(compose exec -T "$service" printenv FRAMEHALL_SOURCES_IMPORT_ROOTS)
     [ "$roots" = /srv/framehall/media/Downloads ] \
         || fail "$service has FRAMEHALL_SOURCES_IMPORT_ROOTS=$roots"

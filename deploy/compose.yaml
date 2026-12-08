@@ -209,6 +209,10 @@ services:
     environment:
       <<: *core-environment
       FRAMEHALL_WORKER_QUEUES: default=2,media=1
+      # Subscriptions create their downloads here (sources.subscriptions),
+      # with Core's checks of the import root: a setting only, the worker
+      # sees it read-only in the media folder and never writes it.
+      FRAMEHALL_SOURCES_IMPORT_ROOTS: /srv/framehall/media/Downloads
     volumes:
       - ${FRAMEHALL_MEDIA_ROOT:-${FRAMEHALL_DATA_ROOT}/media}:/srv/framehall/media:ro
       - ${FRAMEHALL_DATA_ROOT}/metadata:/srv/framehall/metadata
