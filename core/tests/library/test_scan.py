@@ -393,12 +393,16 @@ async def test_a_scan_queues_metadata_matching(
     enabled = make_settings(media_roots=[media_dir])
     await _scan(sessions, enabled, music)
     assert await queued() == []
+    # The scan worker holds no TMDB key; the metadata worker that has it decides.
+    keyless = make_settings(media_roots=[media_dir], metadata_providers="tmdb")
+    assert keyless.tmdb_api_key is None
+    await _scan(sessions, keyless, movies)
+    expected = [{"library_id": str(movies), "item_id": None, "refresh": False, "match": None}]
+    assert await queued() == expected
     await _scan(sessions, enabled, movies)
     await _scan(sessions, enabled, movies)
     # One unfinished job per library.
-    assert await queued() == [
-        {"library_id": str(movies), "item_id": None, "refresh": False, "match": None}
-    ]
+    assert await queued() == expected
 
 
 async def test_an_episode_keeps_its_own_higher_age_rating(

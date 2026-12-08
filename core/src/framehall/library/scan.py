@@ -674,8 +674,12 @@ async def run_scan(payload: ScanPayload, context: JobContext) -> ScanResult:
 async def _queue_metadata(
     sessions: async_sessionmaker[AsyncSession], settings: Settings, library_id: uuid.UUID
 ) -> None:
-    """Match what the scan found at the metadata providers (``library.metadata``)."""
-    if not settings.active_metadata_providers:
+    """Match what the scan found at the metadata providers (``library.metadata``).
+
+    Checks only that providers are configured: the scan worker holds no TMDB
+    key, the metadata worker does and decides which providers can answer.
+    """
+    if not settings.metadata_providers:
         return
     async with sessions() as db:
         library = await db.get(Library, library_id)

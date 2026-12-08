@@ -89,7 +89,10 @@ def parse_worker_queues(spec: str, defaults: Mapping[str, int] | None = None) ->
 class Settings(BaseSettings):
     """FRAMEHALL Core settings. Unknown ``FRAMEHALL_*`` variables are ignored."""
 
-    model_config = SettingsConfigDict(env_prefix="FRAMEHALL_", extra="ignore", frozen=True)
+    # hide_input_in_errors: a refused secret never shows in str(ValidationError) (MA-3).
+    model_config = SettingsConfigDict(
+        env_prefix="FRAMEHALL_", extra="ignore", frozen=True, hide_input_in_errors=True
+    )
 
     environment: Environment = "development"
     database_url: SecretStr = Field(

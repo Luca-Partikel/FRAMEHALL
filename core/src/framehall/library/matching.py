@@ -30,6 +30,7 @@ Rules:
 from __future__ import annotations
 
 import asyncio
+import re
 import uuid
 from collections.abc import AsyncIterator, Sequence
 from contextlib import asynccontextmanager
@@ -39,6 +40,7 @@ from typing import Any, Final, Protocol
 
 import structlog
 from sqlalchemy import and_, delete, exists, or_, select
+from sqlalchemy.exc import DataError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from sqlalchemy.orm import aliased
 
@@ -155,8 +157,22 @@ def _now() -> datetime:
     return datetime.now(UTC)
 
 
+# C0 and C1 control characters but tab and line breaks, DEL, and bidirectional
+# overrides and isolates: PostgreSQL refuses NUL, and the rest only disguises
+# text (Security MA-1).
+_UNSAFE = re.compile("[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f\u200e\u200f\u202a-\u202e\u2066-\u2069]")
+OVERVIEW_MAX_LENGTH: Final = 10_000
+
+
 def _text(value: str | None, limit: int = TITLE_MAX_LENGTH) -> str | None:
-    text = " ".join((value or "").split())
+    """One line of provider text: unsafe characters removed, spaces collapsed."""
+    text = " ".join(_UNSAFE.sub("", value or "").split())
+    return text[:limit] or None
+
+
+def _long_text(value: str | None, limit: int = OVERVIEW_MAX_LENGTH) -> str | None:
+    """Provider text with paragraphs (overviews)."""
+    text = _UNSAFE.sub("", value or "").replace("\r\n", "\n").replace("\r", "\n").strip()
     return text[:limit] or None
 
 
@@ -173,8 +189,8 @@ def candidate_json(scored: ScoredCandidate) -> dict[str, Any]:
         "provider": candidate.provider,
         "provider_id": candidate.provider_id,
         "media_type": candidate.media_type.value,
-        "title": candidate.title,
-        "original_title": candidate.original_title,
+        "title": _text(candidate.title) or "?",
+        "original_title": _text(candidate.original_title),
         "year": candidate.year,
         "overview": _text(candidate.overview, 1000),
         "score": round(scored.score, 3),
@@ -670,14 +686,16 @@ def apply_details(item: MediaItem, details: Details, settings: Settings, now: da
             item.year = details.year
         if details.release_date is not None:
             item.release_date = details.release_date
-        item.overview = details.overview or item.overview
+        item.overview = _long_text(details.overview) or item.overview
         item.tagline = _text(details.tagline)
         if details.runtime_minutes is not None:
             item.runtime_minutes = min(details.runtime_minutes, _MAX_SMALLINT)
         if details.genres:
-            item.genres = list(dict.fromkeys(genre[:100] for genre in details.genres))[:50]
+            genres = (_text(genre, 100) for genre in details.genres)
+            item.genres = list(dict.fromkeys(genre for genre in genres if genre))[:50]
         if details.studios:
-            item.studios = list(dict.fromkeys(studio[:200] for studio in details.studios))[:50]
+            studios = (_text(studio, 200) for studio in details.studios)
+            item.studios = list(dict.fromkeys(studio for studio in studios if studio))[:50]
     country = settings.metadata_country
     certification = _text(details.certifications.get(country), 20)
     item.certification = certification
@@ -831,7 +849,7 @@ async def _apply_seasons(
             if child.kind == ItemKind.SEASON:
                 child.title = _text(season.title) or child.title
                 child.sort_title = sort_title(child.title)
-                child.overview = season.overview or child.overview
+                child.overview = _long_text(season.overview) or child.overview
                 child.release_date = season.air_date or child.release_date
             else:
                 if child.episode_number is not None:
@@ -843,7 +861,7 @@ async def _apply_seasons(
                 if episode is not None:
                     child.title = _text(episode.title) or child.title
                     child.sort_title = sort_title(child.title)
-                    child.overview = episode.overview or child.overview
+                    child.overview = _long_text(episode.overview) or child.overview
                     child.release_date = episode.air_date or child.release_date
                     if episode.runtime_minutes is not None:
                         child.runtime_minutes = min(episode.runtime_minutes, _MAX_SMALLINT)
@@ -878,6 +896,13 @@ async def run_metadata(payload: MetadataPayload, context: JobContext) -> Metadat
             except MetadataProviderError as error:
                 # One entry the provider describes badly: leave the item for next week.
                 log.warning("metadata_item_failed", item_id=str(item_id), error=error.code)
+                await run.mark_checked(item_id)
+            except DataError as error:
+                # Values the database refuses (Security MA-1): the same, so one
+                # entry cannot stop every later item of the library.
+                log.warning(
+                    "metadata_item_failed", item_id=str(item_id), error=type(error.orig).__name__
+                )
                 await run.mark_checked(item_id)
             await context.report_progress(done, len(pending))
         if payload.item_id is None:

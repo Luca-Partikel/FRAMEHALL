@@ -11,10 +11,11 @@
 
 from __future__ import annotations
 
-import os
 import uuid
+from dataclasses import replace
 from typing import Annotated, Any
 
+import anyio.to_thread
 from fastapi import APIRouter, Depends, Query, Request, status
 from fastapi.responses import FileResponse
 from redis.asyncio import Redis
@@ -28,7 +29,7 @@ from framehall.config import Settings
 from framehall.db.session import get_session
 from framehall.jobs.models import Job, JobState
 from framehall.jobs.service import enqueue, wake_workers
-from framehall.library.artwork import artwork_path
+from framehall.library.artwork import open_artwork
 from framehall.library.item_schemas import (
     AttributionOut,
     MatchCandidateOut,
@@ -53,6 +54,7 @@ from framehall.library.models import (
 )
 from framehall.library.models import Person as PersonRow
 from framehall.library.service import get_library
+from framehall.media import MediaFileResponse, plan_file_reply
 from framehall.metadata import MediaType
 from framehall.metadata.providers import TmdbProvider, TvmazeProvider
 from framehall.profiles.restrictions import restriction_for
@@ -121,18 +123,22 @@ def _problems(*codes: int) -> dict[int | str, dict[str, Any]]:
     }
 
 
-def _image(settings: Settings, file_name: str, content_type: str, fresh: bool) -> FileResponse:
-    path = artwork_path(settings, file_name)
-    if not os.path.isfile(path):
+async def _image(
+    request: Request, settings: Settings, file_name: str, content_type: str, fresh: bool
+) -> MediaFileResponse:
+    file = await anyio.to_thread.run_sync(open_artwork, settings, file_name)
+    if file is None:
         raise ArtworkNotFoundError
-    return FileResponse(
-        path,
-        media_type=content_type,
-        headers={
-            "Cache-Control": IMMUTABLE if fresh else REVALIDATE,
-            "X-Content-Type-Options": "nosniff",
-        },
+    reply = plan_file_reply(
+        method="GET",
+        size=file.size,
+        etag=file.etag,
+        last_modified=file.last_modified,
+        content_type=content_type,
+        if_none_match=request.headers.get("if-none-match"),
     )
+    headers = {**reply.headers, "cache-control": IMMUTABLE if fresh else REVALIDATE}
+    return MediaFileResponse(file, replace(reply, headers=headers))
 
 
 _IMAGE_RESPONSE: dict[int | str, dict[str, Any]] = {
@@ -158,14 +164,15 @@ async def get_artwork(
     principal: CurrentPrincipal,
     db: DbSession,
     settings: AppSettings,
+    request: Request,
     v: Annotated[int | None, Query(ge=1, description="Version from the URL.")] = None,
-) -> FileResponse:
+) -> MediaFileResponse:
     restriction = await restriction_for(db, principal)
     await visible_item(db, restriction, item_id)
     row = await db.get(ItemArtwork, (item_id, kind))
     if row is None:
         raise ArtworkNotFoundError
-    return _image(settings, row.file_name, row.content_type, v == row.version)
+    return await _image(request, settings, row.file_name, row.content_type, v == row.version)
 
 
 @router.get(
@@ -180,8 +187,9 @@ async def get_person_image(
     principal: CurrentPrincipal,
     db: DbSession,
     settings: AppSettings,
+    request: Request,
     v: Annotated[int | None, Query(ge=1, description="Version from the URL.")] = None,
-) -> FileResponse:
+) -> MediaFileResponse:
     restriction = await restriction_for(db, principal)
     person = await db.get(PersonRow, person_id)
     credited = await db.scalar(
@@ -200,7 +208,9 @@ async def get_person_image(
         or person.image_content_type is None
     ):
         raise ArtworkNotFoundError
-    return _image(settings, person.image_file, person.image_content_type, v == person.image_version)
+    return await _image(
+        request, settings, person.image_file, person.image_content_type, v == person.image_version
+    )
 
 
 async def _matchable(db: AsyncSession, item_id: uuid.UUID) -> MediaItem:
