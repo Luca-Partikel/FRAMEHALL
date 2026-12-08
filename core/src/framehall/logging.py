@@ -8,11 +8,16 @@ before rendering.
 The HTTP client loggers stay at WARNING whatever the log level: httpx logs
 every request with its full URL inside the message, where the masking cannot
 see it, and URLs can carry API keys or signed download tokens.
+
+Stream URLs of playback sessions carry their token in the path
+(``/api/v1/stream/{id}/{token}/...``). Every rendered line, Uvicorn's access
+log included, passes :func:`redact_stream_tokens` (Security ST-1).
 """
 
 from __future__ import annotations
 
 import logging
+import re
 import sys
 from collections.abc import Mapping, MutableMapping
 from typing import Any
@@ -38,6 +43,11 @@ _SENSITIVE_PARTS = (
 )
 # Loggers that write request URLs into their messages; held at WARNING.
 URL_LOGGERS = ("httpx", "httpcore")
+
+# The segment after the session id in a stream path, and any stream token.
+_STREAM_PATH = re.compile(r"(/stream/[^/\s?#\"']+/)[^/\s?#\"']+")
+_STREAM_TOKEN = re.compile(r"fhp_[A-Za-z0-9_-]+")
+_MASK = "***"
 
 
 def _is_key_name(lowered: str) -> bool:
@@ -75,6 +85,34 @@ def redact_sensitive(_: WrappedLogger, __: str, event_dict: EventDict) -> EventD
     return event_dict
 
 
+def redact_stream_tokens(text: str) -> str:
+    """``text`` with the token segment of stream paths and any ``fhp_`` token masked."""
+    if "/stream/" not in text and "fhp_" not in text:
+        return text
+    return _STREAM_TOKEN.sub("fhp_" + _MASK, _STREAM_PATH.sub(r"\g<1>" + _MASK, text))
+
+
+def _redact_strings(value: Any) -> Any:
+    if isinstance(value, str):
+        return redact_stream_tokens(value)
+    if isinstance(value, Mapping):
+        return {key: _redact_strings(item) for key, item in value.items()}
+    if isinstance(value, list | tuple):
+        return [_redact_strings(item) for item in value]
+    return value
+
+
+def redact_stream_urls(_: WrappedLogger, __: str, event_dict: EventDict) -> EventDict:
+    """structlog processor: stream tokens out of every value, the message included.
+
+    It runs in the formatter after exceptions are rendered, so it sees
+    structlog events and standard-library records (Uvicorn's access log) alike.
+    """
+    for key, value in event_dict.items():
+        event_dict[key] = _redact_strings(value)
+    return event_dict
+
+
 def _shared_processors() -> list[Processor]:
     return [
         structlog.contextvars.merge_contextvars,
@@ -109,6 +147,7 @@ def configure_logging(settings: Settings) -> None:
         processors=[
             structlog.stdlib.ProcessorFormatter.remove_processors_meta,
             structlog.processors.format_exc_info,
+            redact_stream_urls,
             renderer,
         ],
     )
