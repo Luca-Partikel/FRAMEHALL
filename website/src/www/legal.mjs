@@ -59,7 +59,8 @@ function impressum(legal, lang) {
 <h2>Anbieter</h2>
 ${address(legal, lang)}
 <h2>Über dieses Projekt</h2>
-<p>FRAMEHALL ist ein nicht-kommerzielles Open-Source-Projekt. Diese Website stellt die Software vor und dokumentiert sie. Es gibt nichts zu kaufen.</p>
+<p>FRAMEHALL ist ein nicht-kommerzielles Open-Source-Projekt. Die Software ist kostenlos und frei nutzbar: Unter der <a href="https://github.com/Luca-Partikel/FRAMEHALL/blob/main/LICENSE">GNU Affero General Public License v3 (AGPL-3.0)</a> darf sie jeder nutzen, untersuchen, verändern und weitergeben.</p>
+<p>Der Anbieter verdient mit FRAMEHALL und dieser Website kein Geld. Es gibt nichts zu kaufen, kein Abo, keine Werbung und kein Tracking. Diese Website stellt die Software nur vor und dokumentiert sie.</p>
 <h2>Sicherheitslücken</h2>
 <p>Bitte melde Sicherheitslücken vertraulich auf dem Weg, den die <a href="https://github.com/Luca-Partikel/FRAMEHALL/blob/main/SECURITY.md">Sicherheitsrichtlinie</a> beschreibt, nicht per E-Mail an die Adresse oben.</p>`;
   }
@@ -67,7 +68,8 @@ ${address(legal, lang)}
 <h2>Operator</h2>
 ${address(legal, lang)}
 <h2>About this project</h2>
-<p>FRAMEHALL is a non-commercial open-source project. This website presents and documents the software. There is nothing to buy.</p>
+<p>FRAMEHALL is a non-commercial open-source project. The software is free of charge and free to use: under the <a href="https://github.com/Luca-Partikel/FRAMEHALL/blob/main/LICENSE">GNU Affero General Public License v3 (AGPL-3.0)</a>, anyone may use, study, change and share it.</p>
+<p>The operator earns no money from FRAMEHALL or this website. There is nothing to buy, no subscription, no advertising and no tracking. This website only presents and documents the software.</p>
 <h2>Vulnerabilities</h2>
 <p>Please report vulnerabilities privately as the <a href="https://github.com/Luca-Partikel/FRAMEHALL/blob/main/SECURITY.md">security policy</a> describes, not by e-mail to the address above.</p>`;
 }
