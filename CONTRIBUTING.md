@@ -15,6 +15,8 @@ problems are never reported in public issues; see [SECURITY.md](SECURITY.md).
   planned, who owns which area, and the acceptance criteria of each work package
 - [docs/development/DEVELOPMENT.md](docs/development/DEVELOPMENT.md) – setting
   up a development environment
+- [docs/testing/TEST_STRATEGY.md](docs/testing/TEST_STRATEGY.md) – which tests
+  a change needs, test data rules and how to report results
 
 ## Issues
 

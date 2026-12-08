@@ -32,3 +32,12 @@ changes.
 - Project documents: README, LICENSE (GNU AGPL v3), CONTRIBUTING,
   CODE_OF_CONDUCT (Contributor Covenant 2.1), SECURITY, API, DATABASE,
   DEPLOYMENT, INSTALLATION and DEVELOPMENT guides.
+- Database foundation: `server_instance`, `users`, `profiles`,
+  `auth_sessions` and `audit_events` with the first migration, naming
+  conventions and an audit record helper.
+- Source Manager provider research (`docs/sources/PROVIDERS.md`) and the
+  provider interface with registry and URL safety checks
+  (`core/src/framehall/sources/`).
+- Test strategy and test review checklist (`docs/testing/`).
+- End-to-end test harness for a running stack (`e2e/`) and the `End-to-end`
+  workflow.
