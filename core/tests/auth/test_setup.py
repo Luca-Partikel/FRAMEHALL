@@ -17,7 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 from framehall.app import create_app
 from framehall.auth.setup import setup_token_path
 from framehall.config import Settings
-from tests.auth.conftest import PASSWORD, UserFactory, bearer, fetch_value, login_body
+from tests.accounts import PASSWORD, UserFactory, bearer, fetch_value, login_body
 from tests.conftest import SettingsFactory, open_client
 
 

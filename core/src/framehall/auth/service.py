@@ -30,6 +30,7 @@ from framehall.auth.passwords import check_password_policy, hash_password, verif
 from framehall.auth.rate_limit import (
     LOGIN_FAILURES_PER_ACCOUNT,
     LOGIN_PER_CLIENT,
+    PASSWORD_CHANGE_FAILURES,
     REFRESH_PER_CLIENT,
     SETUP_PER_CLIENT,
     RateLimiter,
@@ -147,6 +148,11 @@ class InvalidSetupTokenError(AppError):
             "The setup token is not valid. It is in the setup-token file of the "
             "configuration directory; `framehall setup-token` issues a new one.",
         )
+
+
+class InvalidCurrentPasswordError(AppError):
+    def __init__(self) -> None:
+        super().__init__(403, "invalid_current_password", "The current password is incorrect.")
 
 
 class SessionNotFoundError(AppError):
@@ -551,3 +557,58 @@ async def list_active_sessions(
     if after is not None:
         statement = statement.where(AuthSession.id > after)
     return list((await db.scalars(statement)).all())
+
+
+async def revoke_user_sessions(
+    db: AsyncSession,
+    user_id: uuid.UUID,
+    reason: SessionRevocationReason,
+    *,
+    except_session_id: uuid.UUID | None = None,
+) -> int:
+    """Revoke every active session of a user (optionally keeping one). Does not commit."""
+    statement = (
+        update(AuthSession)
+        .where(AuthSession.user_id == user_id, AuthSession.revoked_at.is_(None))
+        .values(revoked_at=_now(), revoked_reason=reason, updated_at=func.now())
+        .returning(AuthSession.id)
+    )
+    if except_session_id is not None:
+        statement = statement.where(AuthSession.id != except_session_id)
+    revoked = (await db.execute(statement)).scalars().all()
+    return len(revoked)
+
+
+async def change_own_password(
+    db: AsyncSession,
+    limiter: RateLimiter,
+    *,
+    user: User,
+    current_session_id: uuid.UUID,
+    current_password: str,
+    new_password: str,
+    origin: RequestOrigin,
+) -> None:
+    """Self-service password change; every other session of the user is signed out."""
+    subject = str(user.id)
+    await limiter.check(PASSWORD_CHANGE_FAILURES, subject)
+    if not (await verify_password(user.password_hash, current_password)).valid:
+        await limiter.hit(PASSWORD_CHANGE_FAILURES, subject)
+        raise InvalidCurrentPasswordError
+    await limiter.reset(PASSWORD_CHANGE_FAILURES, subject)
+    check_password_policy(new_password, username=user.username, role=user.role)
+    user.password_hash = await hash_password(new_password)
+    revoked = await revoke_user_sessions(
+        db, user.id, SessionRevocationReason.PASSWORD_CHANGED, except_session_id=current_session_id
+    )
+    record_audit_event(
+        db,
+        "user.password.changed",
+        actor_user_id=user.id,
+        target_type="user",
+        target_id=user.id,
+        ip_address=origin.ip_address,
+        request_id=origin.request_id,
+        details={"sessions_revoked": revoked},
+    )
+    await db.commit()

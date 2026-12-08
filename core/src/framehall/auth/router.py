@@ -37,6 +37,7 @@ from framehall.auth.schemas import (
     ClientDescription,
     LoginRequest,
     MeResponse,
+    PasswordChangeRequest,
     RefreshRequest,
     SessionInfo,
     SetupRequest,
@@ -231,6 +232,31 @@ async def post_logout(
         request_id=request_id(request),
     )
     clear_auth_cookies(response, request, settings)
+
+
+@auth_router.post(
+    "/password",
+    status_code=status.HTTP_204_NO_CONTENT,
+    summary="Change the current user's password",
+    description="Every other session of the user is signed out; this one stays.",
+    responses=_problems(401, 403, 422, 429, 503),
+)
+async def post_password(
+    body: PasswordChangeRequest,
+    principal: CurrentPrincipal,
+    request: Request,
+    db: DbSession,
+    limiter: Limiter,
+) -> None:
+    await service.change_own_password(
+        db,
+        limiter,
+        user=principal.user,
+        current_session_id=principal.session.id,
+        current_password=body.current_password,
+        new_password=body.new_password,
+        origin=_origin(request),
+    )
 
 
 @auth_router.get("/me", summary="The current user and session", responses=_problems(401))

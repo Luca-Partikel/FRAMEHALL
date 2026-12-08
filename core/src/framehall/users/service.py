@@ -1,0 +1,275 @@
+"""Account administration (WP-B3).
+
+Rules enforced here, on the server:
+
+- Who may change whom: ``framehall.auth.permissions.can_manage`` (ADMINs
+  manage USER and CHILD accounts, SUPERADMINs every account), for the target
+  account's current role and for any role being assigned.
+- The last active SUPERADMIN cannot be demoted, disabled or deleted.
+  Operations that could reduce the number of active SUPERADMINs take a
+  transaction-level advisory lock, so two of them cannot race past the check.
+- Disabling an account or resetting its password signs out all its sessions.
+- Nobody disables their own account or resets their own password here: the
+  own password changes through ``POST /auth/password``, which asks for the
+  current one.
+- New and reset passwords follow the password policy for the account's role.
+"""
+
+from __future__ import annotations
+
+import uuid
+from datetime import UTC, datetime
+from typing import Any
+
+from sqlalchemy import func, select
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from framehall.api.errors import AppError
+from framehall.auth.dependencies import Principal
+from framehall.auth.models import SessionRevocationReason
+from framehall.auth.passwords import check_password_policy, hash_password
+from framehall.auth.permissions import can_manage
+from framehall.auth.service import RequestOrigin, revoke_user_sessions
+from framehall.db.ids import uuid7
+from framehall.profiles.models import Profile
+from framehall.server.audit import record_audit_event
+from framehall.users.models import User, UserRole
+
+# pg_advisory_xact_lock key for changes that may remove a SUPERADMIN.
+SUPERADMIN_LOCK_KEY = 0x46485355  # "FHSU"
+
+
+class UserNotFoundError(AppError):
+    def __init__(self) -> None:
+        super().__init__(404, "user_not_found", "No such user.")
+
+
+class CannotManageUserError(AppError):
+    def __init__(self) -> None:
+        super().__init__(403, "cannot_manage_user", "Your role cannot change this account.")
+
+
+class RoleNotAssignableError(AppError):
+    def __init__(self) -> None:
+        super().__init__(403, "role_not_assignable", "Your role cannot assign this role.")
+
+
+class UsernameTakenError(AppError):
+    def __init__(self) -> None:
+        super().__init__(409, "username_taken", "This username is already in use.")
+
+
+class LastSuperadminError(AppError):
+    def __init__(self) -> None:
+        super().__init__(
+            409,
+            "last_superadmin",
+            "This is the last active SUPERADMIN; promote another account first.",
+        )
+
+
+class CannotDeleteSelfError(AppError):
+    def __init__(self) -> None:
+        super().__init__(409, "cannot_delete_self", "You cannot delete your own account.")
+
+
+class OwnAccountError(AppError):
+    def __init__(self) -> None:
+        super().__init__(
+            409,
+            "own_account",
+            "You cannot disable your own account or reset your own password here; "
+            "change your password with POST /api/v1/auth/password.",
+        )
+
+
+def _now() -> datetime:
+    return datetime.now(UTC)
+
+
+async def get_user(db: AsyncSession, user_id: uuid.UUID, *, for_update: bool = False) -> User:
+    user = await db.get(User, user_id, with_for_update=for_update)
+    if user is None:
+        raise UserNotFoundError
+    return user
+
+
+async def list_users(
+    db: AsyncSession, *, limit: int, after: uuid.UUID | None, role: UserRole | None
+) -> list[User]:
+    """Users ordered by id (creation time); returns up to ``limit + 1`` rows."""
+    statement = select(User).order_by(User.id).limit(limit + 1)
+    if after is not None:
+        statement = statement.where(User.id > after)
+    if role is not None:
+        statement = statement.where(User.role == role)
+    return list((await db.scalars(statement)).all())
+
+
+def ensure_can_manage(actor: Principal, target: User) -> None:
+    if not can_manage(actor.role, target.role):
+        raise CannotManageUserError
+
+
+async def _ensure_other_active_superadmin(db: AsyncSession, target: User) -> None:
+    """Raise unless an active SUPERADMIN other than ``target`` exists. Takes the lock."""
+    await db.execute(select(func.pg_advisory_xact_lock(SUPERADMIN_LOCK_KEY)))
+    others = await db.scalar(
+        select(func.count())
+        .select_from(User)
+        .where(
+            User.role == UserRole.SUPERADMIN,
+            User.disabled_at.is_(None),
+            User.id != target.id,
+        )
+    )
+    if not others:
+        raise LastSuperadminError
+
+
+def _is_active_superadmin(user: User) -> bool:
+    return user.role == UserRole.SUPERADMIN and not user.is_disabled
+
+
+async def create_user(
+    db: AsyncSession,
+    actor: Principal,
+    *,
+    username: str,
+    password: str,
+    role: UserRole,
+    display_name: str | None,
+    origin: RequestOrigin,
+) -> User:
+    if not can_manage(actor.role, role):
+        raise RoleNotAssignableError
+    check_password_policy(password, username=username, role=role)
+    user = User(
+        id=uuid7(),
+        username=username,
+        role=role,
+        password_hash=await hash_password(password),
+    )
+    db.add(user)
+    db.add(Profile(id=uuid7(), user_id=user.id, display_name=display_name or username))
+    record_audit_event(
+        db,
+        "user.created",
+        actor_user_id=actor.user_id,
+        target_type="user",
+        target_id=user.id,
+        ip_address=origin.ip_address,
+        request_id=origin.request_id,
+        details={"username": username, "role": role.value},
+    )
+    try:
+        await db.commit()
+    except IntegrityError as exc:
+        await db.rollback()
+        if "uq_users_username" in str(exc.orig):
+            raise UsernameTakenError from exc
+        raise
+    return user
+
+
+async def update_user(
+    db: AsyncSession,
+    actor: Principal,
+    user_id: uuid.UUID,
+    *,
+    changes: dict[str, Any],
+    origin: RequestOrigin,
+) -> User:
+    """Apply ``changes`` (keys ``role``, ``disabled``, ``password``) to an account."""
+    user = await get_user(db, user_id, for_update=True)
+    ensure_can_manage(actor, user)
+
+    new_role: UserRole | None = changes.get("role")
+    disable: bool | None = changes.get("disabled")
+    password: str | None = changes.get("password")
+    if new_role is not None and not can_manage(actor.role, new_role):
+        raise RoleNotAssignableError
+    if user.id == actor.user_id and (password is not None or disable is True):
+        raise OwnAccountError
+    if password is not None:
+        check_password_policy(password, username=user.username, role=new_role or user.role)
+
+    loses_superadmin = _is_active_superadmin(user) and (
+        (new_role is not None and new_role != UserRole.SUPERADMIN) or disable is True
+    )
+    if loses_superadmin:
+        await _ensure_other_active_superadmin(db, user)
+
+    audit: dict[str, Any] = {}
+    revoke_reason: SessionRevocationReason | None = None
+    if new_role is not None and new_role != user.role:
+        audit["role"] = {"from": user.role.value, "to": new_role.value}
+        user.role = new_role
+    if disable is True and not user.is_disabled:
+        user.disabled_at = _now()
+        audit["disabled"] = True
+        revoke_reason = SessionRevocationReason.USER_DISABLED
+    elif disable is False and user.is_disabled:
+        user.disabled_at = None
+        audit["disabled"] = False
+    if password is not None:
+        user.password_hash = await hash_password(password)
+        revoke_reason = revoke_reason or SessionRevocationReason.PASSWORD_CHANGED
+
+    revoked = 0
+    if revoke_reason is not None:
+        revoked = await revoke_user_sessions(db, user.id, revoke_reason)
+    if audit:
+        if audit.get("disabled") is True:
+            audit["sessions_revoked"] = revoked
+        _audit(db, "user.updated", actor, user, origin, audit)
+    if password is not None:
+        # A separate action: audit details mask keys that mention passwords.
+        _audit(db, "user.password.reset", actor, user, origin, {"sessions_revoked": revoked})
+    await db.commit()
+    return user
+
+
+def _audit(
+    db: AsyncSession,
+    action: str,
+    actor: Principal,
+    user: User,
+    origin: RequestOrigin,
+    details: dict[str, Any],
+) -> None:
+    record_audit_event(
+        db,
+        action,
+        actor_user_id=actor.user_id,
+        target_type="user",
+        target_id=user.id,
+        ip_address=origin.ip_address,
+        request_id=origin.request_id,
+        details=details,
+    )
+
+
+async def delete_user(
+    db: AsyncSession, actor: Principal, user_id: uuid.UUID, *, origin: RequestOrigin
+) -> None:
+    """Delete an account with its profiles and sessions."""
+    user = await get_user(db, user_id, for_update=True)
+    ensure_can_manage(actor, user)
+    if user.id == actor.user_id:
+        raise CannotDeleteSelfError
+    if _is_active_superadmin(user):
+        await _ensure_other_active_superadmin(db, user)
+    record_audit_event(
+        db,
+        "user.deleted",
+        actor_user_id=actor.user_id,
+        target_type="user",
+        target_id=user.id,
+        ip_address=origin.ip_address,
+        request_id=origin.request_id,
+        details={"username": user.username, "role": user.role.value},
+    )
+    await db.delete(user)
+    await db.commit()

@@ -52,6 +52,9 @@ LOGIN_PER_CLIENT = Limit("login-client", attempts=20, window_seconds=15 * 60)
 LOGIN_FAILURES_PER_ACCOUNT = Limit("login-account", attempts=10, window_seconds=15 * 60)
 REFRESH_PER_CLIENT = Limit("refresh-client", attempts=60, window_seconds=60)
 SETUP_PER_CLIENT = Limit("setup-client", attempts=10, window_seconds=15 * 60)
+# Wrong current passwords when changing one's own password (a stolen session
+# must not become a password oracle).
+PASSWORD_CHANGE_FAILURES = Limit("password-change", attempts=5, window_seconds=15 * 60)
 
 
 class RateLimiterUnavailableError(AppError):

@@ -9,7 +9,7 @@ import pytest
 from fastapi import FastAPI
 
 from framehall.app import create_app
-from tests.auth.conftest import UserFactory, login_body
+from tests.accounts import UserFactory, login_body
 from tests.conftest import SettingsFactory, open_client
 
 
