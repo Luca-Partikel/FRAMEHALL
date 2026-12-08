@@ -22,6 +22,7 @@ from framehall.jobs.worker import Worker, WorkerConfig
 from framehall.library.jobs import SCAN
 from framehall.library.models import Library, LibraryRoot, ScanState
 from framehall.sources import RightsBasis
+from framehall.sources import jobs as jobs_module
 from framehall.sources.downloads.model import DownloadState
 from framehall.sources.downloads.service import (
     NewDownload,
@@ -432,6 +433,39 @@ async def test_an_interrupted_attempt_keeps_its_folder_while_its_thread_runs(
         os.close(fd)
     assert os.listdir(other) == []
     assert (_workdir(env.downloads, row) / "late.mp4.part").read_bytes() == b"late"
+
+
+async def test_the_next_attempt_waits_until_the_interrupted_one_lets_go(
+    env: DownloadEnv, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """DJ-7e: a resumed download starts only once the interrupted attempt,
+    whose thread may still write into the same work directory, closed it."""
+    monkeypatch.setattr("framehall.sources.jobs.HOLD_AFTER_INTERRUPTION", 0.3)
+    monkeypatch.setattr("framehall.sources.jobs.LINGER_POLL", 0.02)
+    started = asyncio.Event()
+    lingering_at_start: list[bool] = []
+    row = await _create(env)
+
+    async def fetch(
+        request: DownloadRequest, directory: Path, *, progress: ProgressCallback | None = None
+    ) -> DownloadOutcome:
+        lingering_at_start.append(row.id in jobs_module._lingering)
+        if len(lingering_at_start) == 1:
+            started.set()
+            await asyncio.Event().wait()
+        raise OSError(5, "boom")
+
+    monkeypatch.setattr(env.registry.get("direct-url"), "fetch", fetch)
+    task = asyncio.create_task(_attempt(env, row))
+    await started.wait()
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert row.id in jobs_module._lingering
+    done = await _attempt(env, row)  # the job runs again, as after a worker stopped
+    assert lingering_at_start == [False, False]
+    assert done.failure_reason == "eio"
+    assert row.id not in jobs_module._lingering
 
 
 async def test_progress_is_written_while_downloading(

@@ -89,7 +89,13 @@ log = structlog.get_logger(__name__)
 
 PROGRESS_INTERVAL: Final = 2.0
 HOLD_AFTER_INTERRUPTION: Final = 120.0
-"""Seconds an attempt whose provider did not return keeps its work directory open."""
+"""Seconds an interrupted attempt keeps its work directory open (DJ-7d)."""
+LINGER_POLL: Final = 1.0
+# Downloads whose interrupted attempt still holds the work directory open, in
+# this process (the ``downloader`` runs one worker process). Changed from the
+# event loop and from the timers that close the folders.
+_lingering: set[uuid.UUID] = set()
+_lingering_lock = threading.Lock()
 INSUFFICIENT_SPACE: Final = DownloadFailure(
     code="storage_full", reason="insufficient_space", retryable=True
 )
@@ -434,9 +440,10 @@ async def run_attempt(
     attempt = await _claim(context, download_id)
     if attempt is None:
         return
+    await _wait_while_lingering(attempt.id)
     # The work directory stays open until the file is placed (DJ-7c).
     held = ExitStack()
-    holding = fetched = False
+    holding = interrupted = False
     try:
         try:
             identity = await _check_destination(context, attempt, settings, config)
@@ -446,34 +453,59 @@ async def run_attempt(
             )
             holding = True
             finished = await _fetch(context, attempt, registry, config, workdir)
-            fetched = True
         except asyncio.CancelledError:
+            interrupted = holding
             raise
         except _AttemptFailedError as error:
             await _record_failure(context, attempt, error.failure, config)
             return
         except Exception as error:  # every other failure is recorded on the download
+            # The time limit cancels the provider; any other error reached us
+            # after the provider's own awaits, threads included, had ended.
+            interrupted = (
+                holding and isinstance(error, DownloadAbortedError) and error.reason == "time_limit"
+            )
             await _record_failure(context, attempt, classify(error), config)
             return
         await _record_success(context, attempt, _Fetched(finished, identity), config)
     finally:
-        if holding and not fetched:
-            _close_later(held)
+        if interrupted:
+            _close_later(held, attempt.id)
         else:
             held.close()
 
 
-def _close_later(held: ExitStack) -> None:
+def _close_later(held: ExitStack, download_id: uuid.UUID) -> None:
     """Close the work directory once the provider's threads have surely stopped.
 
-    asyncio cannot stop a thread: after a cancellation, a time limit or an
-    error, a thread the provider started (yt-dlp, a file write) may still
-    write through ``/proc/<pid>/fd/<n>`` for a while. Closing at once would
-    let ``<n>`` name the next attempt's work directory (review note DJ-7d).
+    asyncio cannot stop a thread: after a cancellation or the time limit, a
+    thread the provider started (yt-dlp, a file write) may still write
+    through ``/proc/<pid>/fd/<n>`` for a while. Closing at once would let
+    ``<n>`` name the next attempt's work directory (review note DJ-7d).
     """
-    timer = threading.Timer(HOLD_AFTER_INTERRUPTION, held.close)
+
+    def close() -> None:
+        held.close()
+        with _lingering_lock:
+            _lingering.discard(download_id)
+
+    with _lingering_lock:
+        _lingering.add(download_id)
+    timer = threading.Timer(HOLD_AFTER_INTERRUPTION, close)
     timer.daemon = True
     timer.start()
+
+
+async def _wait_while_lingering(download_id: uuid.UUID) -> None:
+    """Start only once an interrupted attempt of the same download has let go
+    of its work directory, whose thread may still be writing (DJ-7e)."""
+    waited = 0.0
+    while waited < HOLD_AFTER_INTERRUPTION + LINGER_POLL:
+        with _lingering_lock:
+            if download_id not in _lingering:
+                return
+        await asyncio.sleep(LINGER_POLL)
+        waited += LINGER_POLL
 
 
 @DOWNLOAD.handler
