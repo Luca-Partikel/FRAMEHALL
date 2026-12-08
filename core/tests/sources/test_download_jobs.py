@@ -1,0 +1,394 @@
+"""Download attempts, ticks and cleanup as jobs (``framehall.sources.jobs``),
+against real PostgreSQL, real files and FFprobe, with the internet faked."""
+
+from __future__ import annotations
+
+import asyncio
+import os
+import uuid
+from datetime import timedelta
+from pathlib import Path
+
+import httpx
+import pytest
+from sqlalchemy import delete, func, select, update
+
+from framehall.jobs.models import Job, JobState
+from framehall.jobs.types import JobError
+from framehall.jobs.worker import Worker, WorkerConfig
+from framehall.library.jobs import SCAN
+from framehall.library.models import LibraryRoot
+from framehall.sources import RightsBasis
+from framehall.sources.downloads.model import DownloadState
+from framehall.sources.downloads.service import (
+    NewDownload,
+    cancel_download,
+    create_download,
+    pause_download,
+)
+from framehall.sources.downloads.workdir import STAGING_FOLDER
+from framehall.sources.jobs import clean_up, run_attempt
+from framehall.sources.provider import DownloadRequest
+from framehall.sources.settings import get_sources_settings
+from framehall.sources.tables import SourceDownload
+from framehall.sources.transfer import DownloadOutcome, ProgressCallback
+from tests.conftest import SettingsFactory
+from tests.fixtures.media import CATALOG, MediaFixtureCache
+from tests.media.conftest import media_cache as media_cache
+from tests.media.conftest import media_tools as media_tools
+from tests.sources.conftest import FakeResolver
+from tests.sources.download_env import FILM_URL, DownloadEnv, Sessions, make_env
+from tests.sources.fake_http import Handler, media_file
+
+REAL_URL = "https://videos.example.com/films/real.mp4"
+BROKEN_URL = "https://videos.example.com/films/broken.mp4"
+ALLOWED = RightsBasis.RIGHTS_HOLDER
+
+
+@pytest.fixture
+def film(media_cache: MediaFixtureCache) -> bytes:
+    fixture = next(item for item in CATALOG if item.name == "h264_aac_mp4")
+    return media_cache.ensure(fixture).read_bytes()
+
+
+@pytest.fixture
+async def env(
+    make_settings: SettingsFactory,
+    sessions: Sessions,
+    resolver: FakeResolver,
+    tmp_path: Path,
+    film: bytes,
+) -> DownloadEnv:
+    settings = make_settings(media_roots=[tmp_path / "media"])
+    env = await make_env(settings, sessions, resolver, tmp_path)
+    env.server.route("videos.example.com", "/films/real.mp4", media_file(film))
+    env.server.route("videos.example.com", "/films/broken.mp4", _fails_on_get(film))
+    return env
+
+
+def _fails_on_get(body: bytes) -> Handler:
+    """Answers HEAD like a file server and GET with 503 Service Unavailable."""
+    serve = media_file(body)
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.method == "GET":
+            return httpx.Response(503)
+        return serve(request)
+
+    return handler
+
+
+async def _create(
+    env: DownloadEnv, url: str = REAL_URL, destination: Path | None = None
+) -> SourceDownload:
+    async with env.sessions() as db:
+        request = NewDownload(
+            url=url, rights_basis=ALLOWED, destination=destination, filename_template="{title}"
+        )
+        row = await create_download(
+            db, env.registry, env.settings, env.config, request, user_id=None
+        )
+        await db.commit()
+        return row
+
+
+async def _attempt(env: DownloadEnv, row: SourceDownload) -> SourceDownload:
+    assert row.job_id is not None
+    await run_attempt(
+        row.id,
+        env.context(row.job_id),
+        registry=env.registry,
+        settings=env.settings,
+        config=env.config,
+    )
+    async with env.sessions() as db:
+        fresh = await db.get(SourceDownload, row.id)
+        assert fresh is not None
+        return fresh
+
+
+def _workdir(root: Path, row: SourceDownload) -> Path:
+    return root / STAGING_FOLDER / str(row.id)
+
+
+async def test_an_attempt_downloads_probes_and_places_the_file(
+    env: DownloadEnv, film: bytes
+) -> None:
+    row = await _create(env)
+    done = await _attempt(env, row)
+    assert done.state == DownloadState.SUCCEEDED
+    assert done.relative_path == "real.mp4"
+    assert done.bytes_done == done.bytes_total == len(film)
+    placed = env.downloads / "real.mp4"
+    assert placed.read_bytes() == film
+    assert oct(placed.stat().st_mode & 0o777) == oct(0o640)
+    assert not _workdir(env.downloads, row).exists()
+    async with env.sessions() as db:
+        assert (
+            await db.scalar(select(func.count()).select_from(Job).where(Job.type == SCAN.name)) == 0
+        )
+
+
+async def test_an_import_lands_in_the_library_and_is_scanned(env: DownloadEnv, film: bytes) -> None:
+    library_id = await env.add_library(env.import_root)
+    row = await _create(env, destination=env.import_root)
+    done = await _attempt(env, row)
+    assert done.state == DownloadState.SUCCEEDED
+    assert (env.import_root / "real.mp4").read_bytes() == film
+    async with env.sessions() as db:
+        (scan,) = await db.scalars(select(Job).where(Job.type == SCAN.name))
+    assert scan.payload == {"library_id": str(library_id), "full": False}
+    assert scan.queue == "media"
+
+
+async def test_the_extension_comes_from_the_file(env: DownloadEnv, film: bytes) -> None:
+    env.server.route(
+        "videos.example.com",
+        "/films/trailer.nfo",
+        media_file(film, content_type="video/mp4"),
+    )
+    row = await _create(env, url="https://videos.example.com/films/trailer.nfo")
+    done = await _attempt(env, row)
+    assert done.relative_path == "trailer.mp4"
+
+
+async def test_files_that_are_not_media_are_not_imported(env: DownloadEnv) -> None:
+    row = await _create(env, url=FILM_URL)  # serves bytes that are not a video
+    done = await _attempt(env, row)
+    assert done.state == DownloadState.FAILED
+    assert done.failure_code == "not_media"
+    assert list(env.downloads.iterdir()) == [env.downloads / STAGING_FOLDER]
+
+
+async def test_server_errors_are_retried_later(env: DownloadEnv) -> None:
+    row = await _create(env, url=BROKEN_URL)
+    done = await _attempt(env, row)
+    assert done.state == DownloadState.RETRY_SCHEDULED
+    assert (done.failure_code, done.failure_reason) == ("fetch_failed", "http_503")
+    assert done.failure_retryable
+    assert done.next_attempt_at is not None
+
+
+async def test_a_full_disk_means_a_retry(env: DownloadEnv) -> None:
+    row = await _create(env)
+    env.config = env.config.model_copy(update={"min_free_gib": 100_000})
+    done = await _attempt(env, row)
+    assert done.state == DownloadState.RETRY_SCHEDULED
+    assert (done.failure_code, done.failure_reason) == ("storage_full", "insufficient_space")
+    assert not [
+        request
+        for request in env.server.seen
+        if request.path.endswith("real.mp4") and request.method == "GET"
+    ]
+
+
+async def test_a_finished_file_from_an_earlier_attempt_is_used(
+    env: DownloadEnv, film: bytes
+) -> None:
+    row = await _create(env)
+    seen_before = len(env.server.seen)
+    workdir = _workdir(env.downloads, row)
+    workdir.mkdir(parents=True, mode=0o700)
+    workdir.parent.chmod(0o700)
+    (workdir / "real.mp4").write_bytes(film)
+    done = await _attempt(env, row)
+    assert done.state == DownloadState.SUCCEEDED
+    assert len(env.server.seen) == seen_before
+    assert (env.downloads / "real.mp4").read_bytes() == film
+
+
+async def test_a_planted_link_fails_the_attempt(env: DownloadEnv, tmp_path: Path) -> None:
+    """DJ-1: a partial file that is a link to another file is never resumed."""
+    row = await _create(env)
+    victim = tmp_path / "imported-earlier.mp4"
+    victim.write_bytes(b"keep me")
+    workdir = _workdir(env.downloads, row)
+    workdir.mkdir(parents=True, mode=0o700)
+    workdir.parent.chmod(0o700)
+    (workdir / "real.mp4.part").symlink_to(victim)
+    done = await _attempt(env, row)
+    assert done.state == DownloadState.FAILED
+    assert (done.failure_code, done.failure_reason) == ("invalid_destination", "unsafe_path")
+    assert victim.read_bytes() == b"keep me"
+    assert (workdir / "real.mp4.part").is_symlink()
+
+
+async def test_the_destination_is_checked_again(env: DownloadEnv) -> None:
+    await env.add_library(env.import_root)
+    row = await _create(env, destination=env.import_root)
+    async with env.sessions() as db:
+        await db.execute(delete(LibraryRoot))
+        await db.commit()
+    done = await _attempt(env, row)
+    assert done.state == DownloadState.FAILED
+    assert (done.failure_code, done.failure_reason) == ("invalid_destination", "no_library")
+    assert not (env.import_root / "real.mp4").exists()
+
+
+async def test_a_provider_disabled_after_the_request_stops_the_download(
+    env: DownloadEnv,
+) -> None:
+    row = await _create(env)
+    await env.registry.disable("direct-url")
+    done = await _attempt(env, row)
+    assert done.state == DownloadState.FAILED
+    assert (done.failure_code, done.failure_retryable) == ("provider_disabled", False)
+    assert not (env.downloads / "real.mp4").exists()
+
+
+async def test_a_job_whose_attempt_was_paused_does_nothing(env: DownloadEnv) -> None:
+    row = await _create(env)
+    async with env.sessions() as db:
+        await pause_download(db, env.config, row.id)
+        await db.commit()
+    done = await _attempt(env, row)
+    assert done.state == DownloadState.PAUSED
+    assert not _workdir(env.downloads, row).exists()
+
+
+async def test_cancellation_leaves_the_row_and_the_partial_files(
+    env: DownloadEnv, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    started = asyncio.Event()
+
+    async def hanging(
+        request: DownloadRequest, directory: Path, *, progress: ProgressCallback | None = None
+    ) -> DownloadOutcome:
+        (directory / "real.mp4.part").write_bytes(b"half")
+        started.set()
+        await asyncio.Event().wait()
+        raise AssertionError  # pragma: no cover
+
+    monkeypatch.setattr(env.registry.get("direct-url"), "fetch", hanging)
+    row = await _create(env)
+    task = asyncio.create_task(_attempt(env, row))
+    await started.wait()
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    async with env.sessions() as db:
+        current = await db.get(SourceDownload, row.id)
+    assert current is not None
+    assert current.state == DownloadState.RUNNING  # a stopping worker requeues the job
+    assert (_workdir(env.downloads, row) / "real.mp4.part").read_bytes() == b"half"
+
+
+async def test_progress_is_written_while_downloading(
+    env: DownloadEnv, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("framehall.sources.jobs.PROGRESS_INTERVAL", 0.01)
+    release = asyncio.Event()
+    seen: list[int] = []
+
+    async def slow(
+        request: DownloadRequest, directory: Path, *, progress: ProgressCallback | None = None
+    ) -> DownloadOutcome:
+        assert progress is not None
+        progress(4096, 8192)
+        await release.wait()
+        raise OSError(5, "boom")
+
+    monkeypatch.setattr(env.registry.get("direct-url"), "fetch", slow)
+    row = await _create(env)
+    task = asyncio.create_task(_attempt(env, row))
+    for _ in range(200):
+        async with env.sessions() as db:
+            current = await db.get(SourceDownload, row.id)
+            assert current is not None
+            seen.append(current.bytes_done)
+        if current.bytes_done:
+            break
+        await asyncio.sleep(0.01)
+    release.set()
+    done = await task
+    assert 4096 in seen
+    assert env.progress[-1].current == 4096
+    assert env.progress[-1].total == 8192
+    assert (done.failure_code, done.failure_reason) == ("io_error", "eio")
+
+
+async def test_cleanup_waits_for_the_attempt_then_removes_the_work_directory(
+    env: DownloadEnv,
+) -> None:
+    row = await _create(env)
+    assert row.job_id is not None
+    async with env.sessions() as db:
+        await db.execute(
+            update(Job)
+            .where(Job.id == row.job_id)
+            .values(
+                state=JobState.RUNNING,
+                lease_owner="test-worker",
+                lease_expires_at=func.now() + timedelta(minutes=1),
+                attempts=1,
+            )
+        )
+        await db.commit()
+    workdir = _workdir(env.downloads, row)
+    workdir.mkdir(parents=True, mode=0o700)
+    workdir.parent.chmod(0o700)
+    (workdir / "real.mp4.part").write_bytes(b"half")
+    async with env.sessions() as db:
+        await cancel_download(db, env.config, row.id)
+        await db.commit()
+    context = env.context(uuid.uuid4())
+    with pytest.raises(JobError, match="still stopping"):
+        await clean_up(row.id, context, settings=env.settings, config=env.config)
+    async with env.sessions() as db:
+        await db.execute(
+            update(Job)
+            .where(Job.id == row.job_id)
+            .values(
+                state=JobState.CANCELLED,
+                lease_owner=None,
+                lease_expires_at=None,
+                interruption=None,
+                finished_at=func.now(),
+            )
+        )
+        await db.commit()
+    await clean_up(row.id, context, settings=env.settings, config=env.config)
+    assert not workdir.exists()
+
+
+async def test_a_worker_runs_a_local_copy_end_to_end(
+    env: DownloadEnv,
+    sessions: Sessions,
+    tmp_path: Path,
+    film: bytes,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The registered handlers, the stored provider settings and a real worker."""
+    incoming = tmp_path / "incoming"
+    incoming.mkdir()
+    (incoming / "Holiday.mp4").write_bytes(film)
+    monkeypatch.setenv("FRAMEHALL_SOURCES_DOWNLOADS_DIR", str(env.downloads))
+    get_sources_settings.cache_clear()
+    try:
+        await env.registry.configure("local-directory", {"roots": {"incoming": str(incoming)}})
+        await env.registry.enable("local-directory")
+        async with sessions() as db:
+            request = NewDownload(
+                provider_id="local-directory",
+                external_id="incoming/Holiday.mp4",
+                filename_template="Copies/{title}",
+            )
+            row = await create_download(
+                db, env.registry, env.settings, get_sources_settings(), request, user_id=None
+            )
+            await db.commit()
+        config = WorkerConfig(queues={"sources": 2}, poll_interval=0.05, retention=None)
+        await Worker(sessions, config, settings=env.settings, name="test").run(burst=True)
+    finally:
+        get_sources_settings.cache_clear()
+    async with sessions() as db:
+        done = await db.get(SourceDownload, row.id)
+        assert done is not None
+        jobs = list(await db.scalars(select(Job).where(Job.queue == "sources")))
+    assert done.state == DownloadState.SUCCEEDED, (done.failure_code, done.failure_reason)
+    assert done.relative_path == "Copies/Holiday.mp4"
+    assert (env.downloads / "Copies" / "Holiday.mp4").read_bytes() == film
+    assert (incoming / "Holiday.mp4").read_bytes() == film  # the source is never changed
+    states = {job.type: job.state for job in jobs}
+    assert states["sources.download"] == JobState.SUCCEEDED
+    assert os.listdir(env.downloads / STAGING_FOLDER) == []

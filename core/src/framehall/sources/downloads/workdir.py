@@ -1,0 +1,314 @@
+"""Work directories of running downloads and the step that puts a finished
+file into its destination folder (security review notes S5-1, S5-2, DJ-1,
+DJ-2, IR-3 to IR-5).
+
+A destination root is the downloads folder or an import root inside a
+library. Every attempt of a download writes into
+``<root>/.framehall-staging/<download id>/``: inside the root, so the
+finished file is moved with a hard link on the same file system (a rename
+between two bind mounts fails with ``EXDEV`` even on one disk), and in a dot
+folder, which the library scanner skips. Retries and resumed attempts use
+the same work directory and continue its partial files.
+
+Share users may be able to write in an import root, and yt-dlp opens files
+by name. So:
+
+- Folders are opened one component at a time relative to the descriptor of
+  the folder above, with ``O_NOFOLLOW``: a link planted in place of a folder
+  is refused, not followed.
+- The staging folder and the work directory must be owned by this process's
+  user with mode 0700, checked with ``fstat`` on the open descriptor.
+- Before an attempt resumes, every file in the work directory must be a
+  regular file of ours with one link (``check_work_directory``); a hard link
+  to someone else's file would otherwise be appended to and published.
+- The finished file is checked the same way from an open descriptor, made
+  mode 0640 and hard-linked into place, never replacing a file.
+- When a check fails, nothing is deleted.
+"""
+
+from __future__ import annotations
+
+import errno
+import os
+import shutil
+import stat
+from collections.abc import Iterator
+from contextlib import ExitStack, contextmanager
+from pathlib import Path, PurePosixPath
+from typing import Final
+
+from framehall.sources.errors import DestinationError
+from framehall.sources.paths import MAX_NAME_BYTES
+
+STAGING_FOLDER: Final = ".framehall-staging"
+PARTIAL_SUFFIXES: Final = (".part", ".part.validator", ".ytdl")
+MAX_NAME_CLASHES: Final = 99
+MAX_WORK_DEPTH: Final = 3
+FILE_MODE: Final = 0o640
+FOLDER_MODE: Final = 0o750
+PRIVATE_MODE: Final = 0o700
+# Names the library scanner reads as artwork or metadata (IR-5).
+SIDECAR_STEMS: Final = frozenset({"poster", "folder", "fanart", "cover", "banner", "logo", "thumb"})
+_ID_CHARACTERS: Final = frozenset("0123456789abcdef-")
+_DIRECTORY_FLAGS: Final = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
+_FILE_FLAGS: Final = os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC | os.O_NONBLOCK | os.O_NOCTTY
+
+
+def _unsafe() -> DestinationError:
+    return DestinationError("unsafe_path")
+
+
+def _open_directory(name: str | Path, *, dir_fd: int | None = None) -> int:
+    try:
+        return os.open(name, _DIRECTORY_FLAGS, dir_fd=dir_fd)
+    except FileNotFoundError:
+        raise DestinationError("unavailable") from None
+    except OSError as error:
+        if error.errno in (errno.ELOOP, errno.ENOTDIR):
+            raise _unsafe() from None
+        raise
+
+
+def _check_name(name: str) -> str:
+    if (
+        name in ("", ".", "..")
+        or "/" in name
+        or "\\" in name
+        or not name.isprintable()
+        or len(name.encode("utf-8")) > MAX_NAME_BYTES
+    ):
+        raise _unsafe()
+    return name
+
+
+def _check_private(fd: int) -> None:
+    """A folder of this process's user that nobody else can enter (DJ-1)."""
+    info = os.fstat(fd)
+    if (
+        not stat.S_ISDIR(info.st_mode)
+        or info.st_uid != os.geteuid()
+        or stat.S_IMODE(info.st_mode) != PRIVATE_MODE
+    ):
+        raise _unsafe()
+
+
+def _open_child(parent_fd: int, name: str, *, create: bool, private: bool) -> int:
+    _check_name(name)
+    if create:
+        try:
+            os.mkdir(name, PRIVATE_MODE if private else FOLDER_MODE, dir_fd=parent_fd)
+        except FileExistsError:
+            pass
+        except OSError as error:
+            if error.errno == errno.EXDEV:  # pragma: no cover - only on odd mounts
+                raise DestinationError("cross_device") from None
+            raise
+    fd = _open_directory(name, dir_fd=parent_fd)
+    if private:
+        try:
+            _check_private(fd)
+        except BaseException:
+            os.close(fd)
+            raise
+    return fd
+
+
+@contextmanager
+def open_root(root: Path) -> Iterator[int]:
+    """A descriptor of the destination root, which must be a real folder.
+
+    ``root`` is the path stored with the download; a link in its place, or a
+    root that no longer resolves to itself, is refused.
+    """
+    if not root.is_absolute():
+        raise _unsafe()
+    try:
+        if root.resolve(strict=True) != root:
+            raise _unsafe()
+    except FileNotFoundError:
+        raise DestinationError("unavailable") from None
+    fd = _open_directory(root)
+    try:
+        yield fd
+    finally:
+        os.close(fd)
+
+
+def _check_id(download_id: str) -> str:
+    if not 1 <= len(download_id) <= 64 or not set(download_id) <= _ID_CHARACTERS:
+        msg = "download ids are UUIDs"
+        raise ValueError(msg)
+    return download_id
+
+
+@contextmanager
+def _open_work(root: Path, download_id: str, *, create: bool) -> Iterator[tuple[int, int]]:
+    """Descriptors of the staging folder and the work directory, both checked."""
+    name = _check_id(download_id)
+    with ExitStack() as stack, open_root(root) as root_fd:
+        staging_fd = _open_child(root_fd, STAGING_FOLDER, create=create, private=True)
+        stack.callback(os.close, staging_fd)
+        work_fd = _open_child(staging_fd, name, create=create, private=True)
+        stack.callback(os.close, work_fd)
+        yield staging_fd, work_fd
+
+
+def work_directory(root: Path, download_id: str) -> Path:
+    """Create (or reuse) the private work directory of a download; return its path."""
+    with _open_work(root, download_id, create=True):
+        return root / STAGING_FOLDER / download_id
+
+
+def _check_own_file(info: os.stat_result) -> None:
+    if not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid() or info.st_nlink != 1:
+        raise _unsafe()
+
+
+def _check_tree(fd: int, depth: int) -> None:
+    for entry in os.scandir(fd):
+        info = entry.stat(follow_symlinks=False)
+        if stat.S_ISDIR(info.st_mode):
+            if depth >= MAX_WORK_DEPTH or info.st_uid != os.geteuid():
+                raise _unsafe()
+            child = _open_directory(entry.name, dir_fd=fd)
+            try:
+                _check_tree(child, depth + 1)
+            finally:
+                os.close(child)
+        else:
+            _check_own_file(info)
+
+
+def check_work_directory(root: Path, download_id: str) -> None:
+    """Before an attempt resumes: everything in the work directory is ours (DJ-1).
+
+    Every file must be a regular file of this process's user with a single
+    link, every folder ours; links and other file types are refused.
+    """
+    with _open_work(root, download_id, create=False) as (_, work_fd):
+        _check_tree(work_fd, 0)
+
+
+def finished_file(directory: Path) -> Path | None:
+    """The finished file in a work directory, if the provider has produced one.
+
+    Providers write partial files with a ``.part`` suffix (YouTube: in its
+    own staging folder) and give the finished file its final name only when
+    it is complete. Anything else (two finished files, a link) is refused.
+    """
+    found: list[Path] = []
+    try:
+        entries = list(os.scandir(directory))
+    except FileNotFoundError:
+        return None
+    for entry in entries:
+        if entry.name.startswith(".") or entry.name.endswith(PARTIAL_SUFFIXES):
+            continue
+        if entry.is_dir(follow_symlinks=False):
+            continue
+        if not entry.is_file(follow_symlinks=False):
+            raise _unsafe()
+        found.append(Path(entry.path))
+    if len(found) > 1:
+        raise _unsafe()
+    return found[0] if found else None
+
+
+def _check_stem(target_stem: PurePosixPath) -> tuple[str, ...]:
+    parts = target_stem.parts
+    if not parts or target_stem.is_absolute():
+        raise _unsafe()
+    for part in parts:
+        _check_name(part)
+        if part.startswith("."):
+            raise _unsafe()  # hidden from the library scanner (IR-5)
+    if parts[-1].lower() in SIDECAR_STEMS:
+        raise _unsafe()
+    return parts
+
+
+def _candidates(stem: str, extension: str) -> Iterator[str]:
+    for number in range(1, MAX_NAME_CLASHES + 1):
+        name = stem if number == 1 else f"{stem} ({number})"
+        yield _check_name(f"{name}{extension}")
+
+
+def place(
+    root: Path, download_id: str, source: Path, target_stem: PurePosixPath, extension: str
+) -> PurePosixPath:
+    """Link the finished ``source`` to ``<root>/<target_stem><extension>``.
+
+    ``source`` must be directly in the download's work directory, and
+    ``extension`` comes from probing the file, not from the provider (IR-5).
+    Creates the template's folders one at a time without following links
+    (S5-1). An existing file is never replaced: the name gets `` (2)``,
+    `` (3)`` and so on (DJ-2). Returns the path relative to the root.
+    """
+    parts = _check_stem(target_stem)
+    if extension and (not extension.startswith(".") or not extension[1:].isalnum()):
+        raise _unsafe()
+    if source.parent != root / STAGING_FOLDER / download_id:
+        raise _unsafe()
+    with ExitStack() as stack, _open_work(root, download_id, create=False) as (_, work_fd):
+        file_fd = os.open(source.name, _FILE_FLAGS, dir_fd=work_fd)
+        stack.callback(os.close, file_fd)
+        opened = os.fstat(file_fd)
+        _check_own_file(opened)
+        os.fchmod(file_fd, FILE_MODE)
+        root_fd = _open_directory(root)
+        stack.callback(os.close, root_fd)
+        folder_fd = root_fd
+        for part in parts[:-1]:
+            folder_fd = _open_child(folder_fd, part, create=True, private=False)
+            stack.callback(os.close, folder_fd)
+        for name in _candidates(parts[-1], extension):
+            outcome = _link(source.name, work_fd, name, folder_fd)
+            if outcome != "exists":
+                break
+        else:
+            raise DestinationError("name_clash")
+        placed = os.stat(name, dir_fd=folder_fd, follow_symlinks=False)
+        if (placed.st_dev, placed.st_ino) != (opened.st_dev, opened.st_ino):
+            raise _unsafe()  # pragma: no cover - only if swapped in between
+        if outcome == "linked":
+            os.unlink(source.name, dir_fd=work_fd)
+    return PurePosixPath(*parts[:-1], name)
+
+
+def _link(source: str, source_fd: int, target: str, target_fd: int) -> str:
+    """Hard-link without replacing: ``linked``, ``renamed`` or ``exists``."""
+    try:
+        os.link(source, target, src_dir_fd=source_fd, dst_dir_fd=target_fd, follow_symlinks=False)
+    except FileExistsError:
+        return "exists"
+    except OSError as error:
+        if error.errno == errno.EXDEV:
+            raise DestinationError("cross_device") from None
+        if error.errno not in (errno.EPERM, errno.EOPNOTSUPP, errno.EMLINK):
+            raise
+        # File systems without hard links (some network shares). There is no
+        # rename that refuses to replace in the standard library, so a file
+        # created between this check and the rename would be replaced.
+        try:
+            os.stat(target, dir_fd=target_fd, follow_symlinks=False)
+        except FileNotFoundError:
+            os.rename(source, target, src_dir_fd=source_fd, dst_dir_fd=target_fd)
+            return "renamed"
+        return "exists"
+    return "linked"
+
+
+def remove_work_directory(root: Path, download_id: str) -> None:
+    """Delete a download's work directory and its partial files, if any.
+
+    Only a work directory that passes the ownership checks is removed, with
+    a descriptor-based ``rmtree`` that never follows links (IR-3).
+    """
+    name = _check_id(download_id)
+    try:
+        with _open_work(root, download_id, create=False) as (staging_fd, _):
+            # rmtree with dir_fd never follows links (``rmtree.avoids_symlink_attacks``).
+            shutil.rmtree(name, dir_fd=staging_fd)
+    except DestinationError as error:
+        if error.reason != "unavailable":
+            raise
