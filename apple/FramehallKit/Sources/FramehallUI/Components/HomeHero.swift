@@ -49,7 +49,7 @@
             if let year = item.year { parts.append(String(year)) }
             switch item.kind {
             case .show:
-                if let seasons = item.childCount { parts.append(seasons == 1 ? "1 season" : "\(seasons) seasons") }
+                if let seasons = item.childCount { parts.append(MediaText.seasons(seasons)) }
             default:
                 if let left = MediaText.remaining(item) {
                     parts.append(left)
@@ -64,9 +64,9 @@
 
         /// "Resume" for a started film, "Continue" for a series the profile is in, else "Play".
         public static func playLabel(_ featured: FeaturedItem) -> String {
-            if featured.item.resumeSeconds != nil { return "Resume" }
-            if featured.reason == .resume || featured.reason == .nextUp { return "Continue" }
-            return "Play"
+            if featured.item.resumeSeconds != nil { return String(localized: "Resume") }
+            if featured.reason == .resume || featured.reason == .nextUp { return String(localized: "Continue") }
+            return String(localized: "Play")
         }
     }
 
@@ -187,7 +187,7 @@
                     .accessibilityAction(named: Text("Details")) { onOpen(item) }
                     .onTapGesture { onOpen(item) }
                     HStack(spacing: Space.s3) {
-                        if featured.reason == .new { Badge("New", tone: .accent) }
+                        if featured.reason == .new { Badge(String(localized: "New"), tone: .accent) }
                         Text(FeaturedText.facts(featured))
                             .textStyle(.bodySmall, weight: 500)
                             .foregroundStyle(Color.fh.fgMuted)

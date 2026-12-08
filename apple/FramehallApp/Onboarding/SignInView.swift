@@ -23,8 +23,8 @@ struct SignInView: View {
     var body: some View {
         PreShell(
             context: model.server?.name,
-            title: "Sign in",
-            lead: model.server.map { "to \($0.name)" },
+            title: String(localized: "Sign in"),
+            lead: model.server.map { String(localized: "to \($0.name)") },
             footer: model.server?.footerText
         ) {
             VStack(alignment: .leading, spacing: Space.s6) {
@@ -36,24 +36,24 @@ struct SignInView: View {
                 }
                 if model.server?.address.isEncrypted == false {
                     Notice(
-                        .warning, title: "Unencrypted connection",
-                        message: "This server uses plain HTTP. Your password crosses your local network unencrypted."
+                        .warning, title: String(localized: "Unencrypted connection"),
+                        message: String(localized: "This server uses plain HTTP. Your password crosses your local network unencrypted.")
                     )
                 }
                 FormField(
-                    "Username", text: $username, kind: .verbatim, error: usernameError,
+                    String(localized: "Username"), text: $username, kind: .verbatim, error: usernameError,
                     isFocused: focusBinding(.username)
                 )
                 .submitLabel(.next)
                 .onSubmit { focus = .password }
                 FormField(
-                    "Password", text: $password, kind: .password(new: false), error: passwordError,
+                    String(localized: "Password"), text: $password, kind: .password(new: false), error: passwordError,
                     isFocused: focusBinding(.password)
                 )
                 .submitLabel(.go)
                 .onSubmit(signIn)
                 PendingButton(
-                    "Sign in", fullWidth: true, isPending: pending, pendingLabel: "Signing in", action: signIn)
+                    String(localized: "Sign in"), fullWidth: true, isPending: pending, pendingLabel: String(localized: "Signing in"), action: signIn)
                 Button("Use another server") { model.chooseAnotherServer() }
                     .fhButton(.ghost)
             }
@@ -66,8 +66,8 @@ struct SignInView: View {
 
     private func signIn() {
         guard !pending else { return }
-        usernameError = username.trimmingCharacters(in: .whitespaces).isEmpty ? "Enter your username." : nil
-        passwordError = password.isEmpty ? "Enter your password." : nil
+        usernameError = username.trimmingCharacters(in: .whitespaces).isEmpty ? String(localized: "Enter your username.") : nil
+        passwordError = password.isEmpty ? String(localized: "Enter your password.") : nil
         guard usernameError == nil, passwordError == nil else { return }
         failure = nil
         pending = true
@@ -103,23 +103,26 @@ struct PasswordChangeView: View {
 
     var body: some View {
         PreShell(
-            title: "Choose your own password",
-            lead: "An administrator set your current password. Replace it with one only you know; your other devices will be signed out.",
+            title: String(localized: "Choose your own password"),
+            lead: String(
+                localized:
+                    "An administrator set your current password. Replace it with one only you know; your other devices will be signed out."
+            ),
             footer: model.server?.footerText
         ) {
             VStack(alignment: .leading, spacing: Space.s6) {
                 if let failure { Notice(.danger, message: failure) }
-                FormField("Current password", text: $current, kind: .password(new: false), error: currentError)
+                FormField(String(localized: "Current password"), text: $current, kind: .password(new: false), error: currentError)
                 FormField(
-                    "New password", text: $new, kind: .password(new: true),
+                    String(localized: "New password"), text: $new, kind: .password(new: true),
                     description: model.user?.isAdministrator == true
-                        ? "At least 15 characters. Not a common password, your username or the server's name."
-                        : "At least 12 characters. Not a common password, your username or the server's name.",
+                        ? String(localized: "At least 15 characters. Not a common password, your username or the server's name.")
+                        : String(localized: "At least 12 characters. Not a common password, your username or the server's name."),
                     error: newError)
-                FormField("Repeat new password", text: $confirmation, kind: .password(new: true), error: confirmationError)
+                FormField(String(localized: "Repeat new password"), text: $confirmation, kind: .password(new: true), error: confirmationError)
                     .onSubmit(change)
                 PendingButton(
-                    "Change password", fullWidth: true, isPending: pending, pendingLabel: "Changing password",
+                    String(localized: "Change password"), fullWidth: true, isPending: pending, pendingLabel: String(localized: "Changing password"),
                     action: change)
                 Button("Sign out") { Task { await model.signOut() } }
                     .fhButton(.ghost)
@@ -130,9 +133,9 @@ struct PasswordChangeView: View {
     private func change() {
         guard !pending else { return }
         failure = nil
-        currentError = current.isEmpty ? "Enter the password you signed in with." : nil
-        newError = new.isEmpty ? "Choose a new password." : nil
-        confirmationError = confirmation != new ? "The passwords don't match." : nil
+        currentError = current.isEmpty ? String(localized: "Enter the password you signed in with.") : nil
+        newError = new.isEmpty ? String(localized: "Choose a new password.") : nil
+        confirmationError = confirmation != new ? String(localized: "The passwords don't match.") : nil
         guard currentError == nil, newError == nil, confirmationError == nil else { return }
         pending = true
         Task {
@@ -170,7 +173,8 @@ struct UnavailableView: View {
 
     var body: some View {
         PreShell(
-            title: "\(model.server?.name ?? "Your server") can't be reached",
+            title: model.server.map { String(localized: "\($0.name) can't be reached") }
+                ?? String(localized: "Your server can't be reached"),
             lead: Messages.text(for: failure),
             footer: model.server?.footerText
         ) {
@@ -178,7 +182,7 @@ struct UnavailableView: View {
                 Text("You're still signed in. As soon as the server answers again, FRAMEHALL continues where you left off.")
                     .textStyle(.body)
                     .foregroundStyle(Color.fh.fgMuted)
-                PendingButton("Try again", fullWidth: true, isPending: pending, pendingLabel: "Connecting") {
+                PendingButton(String(localized: "Try again"), fullWidth: true, isPending: pending, pendingLabel: String(localized: "Connecting")) {
                     pending = true
                     Task {
                         await model.resumeSession()

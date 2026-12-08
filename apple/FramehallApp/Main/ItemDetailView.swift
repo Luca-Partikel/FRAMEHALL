@@ -156,13 +156,13 @@ struct ItemDetailView: View {
         if let code = MediaText.episodeCode(current) { parts.append(code) }
         if let year = current.year, current.kind != .episode { parts.append(String(year)) }
         if current.kind == .show, let seasons = current.childCount {
-            parts.append(seasons == 1 ? "1 season" : "\(seasons) seasons")
+            parts.append(MediaText.seasons(seasons))
         }
         if let length = MediaText.duration(current.durationSeconds ?? runtime) { parts.append(length) }
         if let rating = MetadataText.age(current, certification: detail?.certification) { parts.append(rating) }
         if let genres = detail?.genres, !genres.isEmpty { parts.append(genres.prefix(3).joined(separator: ", ")) }
         if let quality = detail.flatMap(MediaText.quality) { parts.append(quality) }
-        if current.isWatched { parts.append("Watched") }
+        if current.isWatched { parts.append(String(localized: "Watched")) }
         return parts.joined(separator: " · ")
     }
 
@@ -172,31 +172,50 @@ struct ItemDetailView: View {
         return Double(minutes * 60)
     }
 
+    /// Play, My List and more in one row; where that row doesn't fit, as with the longer
+    /// German labels on a phone, play gets a row of its own.
     private func actions(regular: Bool) -> some View {
-        let listed = feed.isListed(current)
-        return HStack(spacing: Space.s3) {
-            Button {
-                play(current)
-            } label: {
-                Label(playLabel, systemImage: "play.fill")
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: Space.s3) {
+                playButton(regular: regular, fullWidth: false)
+                listButton(regular: regular)
+                more
             }
-            .fhButton(.primary, size: regular ? .large : .medium)
-            if current.isListable {
-                Button {
-                    toggleList()
-                } label: {
-                    Label(listed ? "On My List" : "My List", systemImage: listed ? "checkmark" : "plus")
+            VStack(alignment: .leading, spacing: Space.s3) {
+                playButton(regular: regular, fullWidth: true)
+                HStack(spacing: Space.s3) {
+                    listButton(regular: regular)
+                    more
                 }
-                .fhButton(.secondary, size: regular ? .large : .medium)
             }
-            more
+        }
+    }
+
+    private func playButton(regular: Bool, fullWidth: Bool) -> some View {
+        Button {
+            play(current)
+        } label: {
+            Label(playLabel, systemImage: "play.fill")
+        }
+        .fhButton(.primary, size: regular ? .large : .medium, fullWidth: fullWidth)
+    }
+
+    @ViewBuilder private func listButton(regular: Bool) -> some View {
+        if current.isListable {
+            let listed = feed.isListed(current)
+            Button {
+                toggleList()
+            } label: {
+                Label(listed ? "On My List" : "My List", systemImage: listed ? "checkmark" : "plus")
+            }
+            .fhButton(.secondary, size: regular ? .large : .medium)
         }
     }
 
     private var playLabel: String {
-        if current.resumeSeconds != nil { return "Resume" }
-        if !current.kind.isPlayable, episodes.contains(where: { $0.progress != nil }) { return "Continue" }
-        return "Play"
+        if current.resumeSeconds != nil { return String(localized: "Resume") }
+        if !current.kind.isPlayable, episodes.contains(where: { $0.progress != nil }) { return String(localized: "Continue") }
+        return String(localized: "Play")
     }
 
     /// Download and watched state in one menu, so the header keeps two clear buttons.
@@ -312,8 +331,8 @@ struct ItemDetailView: View {
                     person = match
                 } else {
                     castNote = model.searchSuggests
-                        ? "\(credit.name) isn't in anything else on this server."
-                        : "This server can't look up people yet."
+                        ? String(localized: "\(credit.name) isn't in anything else on this server.")
+                        : String(localized: "This server can't look up people yet.")
                 }
             } catch {
                 castNote = Messages.text(for: error)
@@ -323,11 +342,11 @@ struct ItemDetailView: View {
 
     private func about(_ detail: MediaItemDetail, gutter: CGFloat) -> some View {
         let facts: [(String, String)] = [
-            ("Original title", detail.originalTitle ?? ""),
-            ("Studios", detail.studios.joined(separator: ", ")),
-            ("Released", detail.releaseDate ?? ""),
-            ("Audio", detail.versions.first.map { $0.audio.map { DownloadText.language($0.language, forced: false) }.joined(separator: ", ") } ?? ""),
-            ("Subtitles", detail.versions.first.map { $0.subtitles.map { DownloadText.language($0.language, forced: $0.forced) }.joined(separator: ", ") } ?? ""),
+            (String(localized: "Original title"), detail.originalTitle ?? ""),
+            (String(localized: "Studios"), detail.studios.formatted(.list(type: .and))),
+            (String(localized: "Released"), detail.releaseDate.map(MediaText.date) ?? ""),
+            (String(localized: "Audio"), detail.versions.first.map { $0.audio.map { DownloadText.language($0.language, forced: false) }.joined(separator: ", ") } ?? ""),
+            (String(localized: "Subtitles"), detail.versions.first.map { $0.subtitles.map { DownloadText.language($0.language, forced: $0.forced) }.joined(separator: ", ") } ?? ""),
         ].filter { !$0.1.isEmpty && $0.1 != detail.item.title }
         let links = detail.links.filter { $0.openableURL != nil }
         return VStack(alignment: .leading, spacing: Space.s4) {
@@ -489,9 +508,9 @@ struct EpisodeRow: View {
         .contentShape(Rectangle())
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(Text([
-            episode.episodeNumber.map { "Episode \($0)" }, episode.title,
+            episode.episodeNumber.map { String(localized: "Episode \($0)") }, episode.title,
             MediaText.remaining(episode) ?? MediaText.duration(episode.durationSeconds),
-            episode.isWatched ? "Watched" : nil,
+            episode.isWatched ? String(localized: "Watched") : nil,
         ].compactMap { $0 }.joined(separator: ", ")))
     }
 }

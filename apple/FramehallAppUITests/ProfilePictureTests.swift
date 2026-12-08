@@ -8,7 +8,8 @@ final class ProfilePictureTests: XCTestCase {
     override func setUp() async throws {
         continueAfterFailure = false
         app = XCUIApplication()
-        app.launchArguments = ["-demo-signed-in", "-demo-pictures", "-skip-intro"]
+        // English whatever the simulator speaks: the test finds controls by their English names.
+        app.launchArguments = ["-demo-signed-in", "-demo-pictures", "-skip-intro", "-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
         app.launch()
     }
 

@@ -17,17 +17,21 @@ public final class IdleChunkTransfer: ChunkTransfer {
 extension DownloadCenter {
     /// Fills the current profile's downloads with examples in every state, for the demo
     /// server's screenshots and UI tests. The finished file is sparse: it lists, but
-    /// doesn't play.
-    public func seedDemoDownloads(now: Date = Date()) async {
+    /// doesn't play. `describe` writes the line under each title from its year and length in
+    /// seconds, in the app's language.
+    public func seedDemoDownloads(
+        now: Date = Date(), describe: (_ year: Int, _ seconds: Double) -> String = { year, _ in String(year) }
+    ) async {
         guard let owner = currentOwner, !items.contains(where: { owner.owns($0) }) else { return }
-        let examples: [(String, String, String, DownloadQuality, Int64, OfflineItem.State, Double)] = [
-            ("Nosferatu", "1922 · 1 h 34 min", "nosferatu", .original, 1_310_000_000, .completed, 1),
-            ("Metropolis", "1927 · 2 h 33 min", "metropolis", .high, 2_870_000_000, .downloading, 0.42),
-            ("The General", "1926 · 1 h 18 min", "general", .medium, 960_000_000, .paused(reason: .network), 0.18),
-            ("Sherlock Jr.", "1924 · 45 min", "sherlock", .high, 540_000_000, .preparing(progress: 0.3), 0),
+        let examples: [(String, Int, Double, String, DownloadQuality, Int64, OfflineItem.State, Double)] = [
+            ("Nosferatu", 1922, 94 * 60, "nosferatu", .original, 1_310_000_000, .completed, 1),
+            ("Metropolis", 1927, 153 * 60, "metropolis", .high, 2_870_000_000, .downloading, 0.42),
+            ("The General", 1926, 78 * 60, "general", .medium, 960_000_000, .paused(reason: .network), 0.18),
+            ("Sherlock Jr.", 1924, 45 * 60, "sherlock", .high, 540_000_000, .preparing(progress: 0.3), 0),
         ]
         for (offset, example) in examples.enumerated() {
-            let (title, detail, slug, quality, size, state, fraction) = example
+            let (title, year, seconds, slug, quality, size, state, fraction) = example
+            let detail = describe(year, seconds)
             let id = "01JDEMODOWNLOAD\(String(format: "%011d", offset + 1))"
             let server = ServerDownload(
                 id: id, itemId: "demo-\(slug)", quality: quality, state: .ready, sizeBytes: size,

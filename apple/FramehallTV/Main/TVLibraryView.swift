@@ -11,6 +11,8 @@ struct TVLibraryView: View {
     @State private var cursor: String?
     @State private var loading = false
     @State private var failure: String?
+    /// True once the newest load finished, so the empty text never shows before the first answer.
+    @State private var loaded = false
 
     private var libraries: [Library] { feed.libraries.filter { $0.kind == .movies || $0.kind == .shows || $0.kind == .videos } }
 
@@ -27,7 +29,7 @@ struct TVLibraryView: View {
                     .focusSection()
                 }
                 if let failure { Text(failure).textStyle(.body).foregroundStyle(Color.fh.danger) }
-                if !loading, items.isEmpty, failure == nil {
+                if loaded, !loading, items.isEmpty, failure == nil {
                     Text("Nothing in this library for this profile yet.").textStyle(.body).foregroundStyle(Color.fh.fgMuted)
                 }
             }
@@ -41,6 +43,7 @@ struct TVLibraryView: View {
 
     private func reload() async {
         guard let library else { return }
+        loaded = false
         loading = true
         defer { loading = false }
         do throws(FramehallError) {
@@ -48,8 +51,12 @@ struct TVLibraryView: View {
             items = page.items
             cursor = page.nextCursor
             failure = nil
+            loaded = true
         } catch {
+            // A newer load took over (another library or order) and shows its own result.
+            guard error != .cancelled else { return }
             failure = Messages.text(for: error)
+            loaded = true
         }
     }
 
@@ -105,7 +112,7 @@ struct TVSearchView: View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: Space.s12) {
                 if trimmed.isEmpty {
-                    TVCoverSection(model: model, title: "Films and series", items: search.browse, onOpen: { opened = $0 }) {
+                    TVCoverSection(model: model, title: String(localized: "Films and series"), items: search.browse, onOpen: { opened = $0 }) {
                         Task { await search.loadMoreBrowse() }
                     }
                 } else if let failure = search.failure {
@@ -124,7 +131,7 @@ struct TVSearchView: View {
                             captions: section.captions, onOpen: { opened = $0 })
                     }
                 } else {
-                    LoadingLabel("Searching")
+                    LoadingLabel(String(localized: "Searching"))
                 }
             }
             // Six covers a row fill the screen inside the TV's safe area, centred.

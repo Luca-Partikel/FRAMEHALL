@@ -19,9 +19,9 @@ struct TVDevicesView: View {
             }
             switch state {
             case .loading where devices.isEmpty:
-                LoadingLabel("Loading devices").listRowBackground(Color.clear)
+                LoadingLabel(String(localized: "Loading devices")).listRowBackground(Color.clear)
             case .failed(let message) where devices.isEmpty:
-                StatePanel(systemImage: "exclamationmark.triangle", tone: .danger, title: "Devices couldn't be loaded", message: message) {
+                StatePanel(systemImage: "exclamationmark.triangle", tone: .danger, title: String(localized: "Devices couldn't be loaded"), message: message) {
                     Button("Try again") { Task { await load() } }.fhButton(.secondary)
                 }
                 .listRowBackground(Color.clear)
@@ -45,7 +45,7 @@ struct TVDevicesView: View {
         .navigationTitle("Devices")
         .task { await load() }
         .confirmationDialog(
-            revoking.map { "Sign out \($0.deviceName)?" } ?? "",
+            revoking.map { Text("Sign out \($0.deviceName)?") } ?? Text(verbatim: ""),
             isPresented: Binding(get: { revoking != nil }, set: { if !$0 { revoking = nil } }),
             titleVisibility: .visible
         ) {
@@ -97,7 +97,7 @@ private struct TVDeviceRow: View {
             VStack(alignment: .leading, spacing: Space.s1) {
                 HStack(spacing: Space.s3) {
                     Text(device.deviceName).fontWeight(.semibold)
-                    if device.current { Badge("This device", tone: .accent) }
+                    if device.current { Badge(String(localized: "This device"), tone: .accent) }
                 }
                 Text(details).textStyle(.bodySmall).opacity(0.8)
                 Text("Signed in \(device.createdAt.formatted(date: .abbreviated, time: .omitted))\(device.ipAddress.map { " · \($0)" } ?? "")")
@@ -111,7 +111,10 @@ private struct TVDeviceRow: View {
     private var details: String {
         let platform = Messages.platformName(device.platform)
         let version = device.clientVersion.map { " \($0)" } ?? ""
-        let seen = device.current ? "active now" : "last active \(device.lastSeenAt.formatted(.relative(presentation: .named)))"
+        let seen =
+            device.current
+            ? String(localized: "active now")
+            : String(localized: "last active \(device.lastSeenAt.formatted(.relative(presentation: .named)))")
         return "\(platform)\(version) · \(seen)"
     }
 

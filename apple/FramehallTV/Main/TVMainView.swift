@@ -38,7 +38,7 @@ struct TVMainView: View {
             Tab(value: TVTab.search, role: .search) {
                 NavigationStack { TVSearchView(model: model) }
             }
-            Tab(model.activeProfile?.displayName ?? "Profile", systemImage: "person.crop.circle", value: TVTab.profile) {
+            Tab(model.activeProfile?.displayName ?? String(localized: "Profile"), systemImage: "person.crop.circle", value: TVTab.profile) {
                 NavigationStack { TVSettingsView(model: model) }
             }
         }
@@ -134,7 +134,7 @@ struct TVHomeView: View {
             // A newer link started Home over, and that one opens.
             guard !Task.isCancelled else { return }
             failure = error.problem?.code == "item_not_found"
-                ? "That title isn't on this server any more, or this profile can't see it."
+                ? String(localized: "That title isn't on this server any more, or this profile can't see it.")
                 : Messages.text(for: error)
         }
     }
@@ -142,17 +142,19 @@ struct TVHomeView: View {
     @ViewBuilder private var rows: some View {
         switch feed.load {
         case .loading:
-            LoadingLabel("Loading your home").padding(.horizontal, Space.s24)
+            LoadingLabel(String(localized: "Loading your home")).padding(.horizontal, Space.s24)
         case .failed(let message):
-            StatePanel(systemImage: "wifi.exclamationmark", tone: .warning, title: "Home didn't load", message: message) {
+            StatePanel(systemImage: "wifi.exclamationmark", tone: .warning, title: String(localized: "Home didn't load"), message: message) {
                 Button("Try again") { Task { await feed.refresh() } }.fhButton(.secondary)
             }
             .frame(maxWidth: 1100)
             .padding(.horizontal, Space.s24)
         case .loaded where feed.rows.isEmpty:
             StatePanel(
-                systemImage: "film.stack", title: "Nothing to watch yet",
-                message: "\(model.server?.name ?? "This server") has no films or series for this profile yet. Once a library is added and scanned in Studio, they appear here."
+                systemImage: "film.stack", title: String(localized: "Nothing to watch yet"),
+                message: model.server.map {
+                    String(localized: "\($0.name) has no films or series for this profile yet. Once a library is added and scanned in Studio, they appear here.")
+                } ?? String(localized: "This server has no films or series for this profile yet. Once a library is added and scanned in Studio, they appear here.")
             )
             .frame(maxWidth: 1100)
             .padding(.horizontal, Space.s24)
@@ -268,7 +270,7 @@ struct TVFeaturedHero: View {
                     .minimumScaleFactor(0.6)
             }
             HStack(spacing: Space.s4) {
-                if featured.reason == .new { Badge("New", tone: .accent) }
+                if featured.reason == .new { Badge(String(localized: "New"), tone: .accent) }
                 Text(FeaturedText.facts(featured)).textStyle(.body, weight: 500).foregroundStyle(Color.fh.fgMuted)
             }
             if let overview = featured.overview, !overview.isEmpty {

@@ -9,7 +9,8 @@ final class SignInFlowTests: XCTestCase {
     override func setUp() async throws {
         continueAfterFailure = false
         app = XCUIApplication()
-        app.launchArguments = ["-demo-core", "-skip-intro"]
+        // English whatever the simulator speaks: the test finds controls by their English names.
+        app.launchArguments = ["-demo-core", "-skip-intro", "-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
         app.launch()
     }
 

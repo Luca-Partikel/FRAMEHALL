@@ -17,16 +17,20 @@ struct TVCertificateChangedView: View {
             lead: CertificateText.changedExplanation
         ) {
             VStack(alignment: .leading, spacing: Space.s8) {
-                Notice(.danger, title: "Connection stopped", message: "Nothing was sent to \(model.server?.address.description ?? "the server"). Your sign-in stays on this Apple TV.")
+                Notice(
+                    .danger, title: String(localized: "Connection stopped"),
+                    message: model.server.map {
+                        String(localized: "Nothing was sent to \($0.address.description). Your sign-in stays on this Apple TV.")
+                    } ?? String(localized: "Nothing was sent to the server. Your sign-in stays on this Apple TV."))
                 // The fingerprint stays hidden here: pairing again asks for its first
                 // characters from the server's own tools before showing it (AP-1).
                 VStack(alignment: .leading, spacing: Space.s2) {
                     Text("Presented certificate").textStyle(.bodySmall, weight: 600).foregroundStyle(Color.fh.fg)
-                    Text(presented.subject.isEmpty ? "Unnamed certificate" : presented.subject)
+                    Text(presented.subject.isEmpty ? String(localized: "Unnamed certificate") : presented.subject)
                         .textStyle(.body).foregroundStyle(Color.fh.fgMuted)
                 }
                 HStack(spacing: Space.s6) {
-                    PendingButton("Try again", variant: .secondary, size: .large, isPending: pending, pendingLabel: "Connecting") {
+                    PendingButton(String(localized: "Try again"), variant: .secondary, size: .large, isPending: pending, pendingLabel: String(localized: "Connecting")) {
                         pending = true
                         Task {
                             await model.resumeSession()
@@ -97,10 +101,10 @@ struct TVRepairView: View {
     @ViewBuilder private var controls: some View {
         switch flow.state {
         case .checking:
-            LoadingLabel("Fetching the server's certificate")
+            LoadingLabel(String(localized: "Fetching the server's certificate"))
             Button("Cancel", action: onDone).fhButton(.secondary, size: .large)
         case .unchanged:
-            Notice(.success, title: "Nothing to change", message: CertificateText.repairUnchanged)
+            Notice(.success, title: String(localized: "Nothing to change"), message: CertificateText.repairUnchanged)
             Button("Done", action: onDone).fhButton(.secondary, size: .large)
         case .failed(let failure):
             Notice(.danger, message: Messages.text(for: failure))
@@ -109,7 +113,7 @@ struct TVRepairView: View {
                 Button("Cancel", action: onDone).fhButton(.ghost, size: .large)
             }
         case .paired:
-            Notice(.success, title: "Paired", message: CertificateText.repairDone)
+            Notice(.success, title: String(localized: "Paired"), message: CertificateText.repairDone)
             Button("Done", action: onDone).fhButton(.primary, size: .large)
         case .awaitingCode:
             FormField(
@@ -124,10 +128,10 @@ struct TVRepairView: View {
                 Button("Cancel", action: onDone).fhButton(.secondary, size: .large)
             }
         case .offered:
-            Notice(.success, title: "The characters match", message: CertificateText.codeMatched)
+            Notice(.success, title: String(localized: "The characters match"), message: CertificateText.codeMatched)
             HStack(spacing: Space.s6) {
                 PendingButton(
-                    "Pair again", variant: .danger, size: .large, isPending: flow.isPairing, pendingLabel: "Pairing"
+                    String(localized: "Pair again"), variant: .danger, size: .large, isPending: flow.isPairing, pendingLabel: String(localized: "Pairing")
                 ) {
                     Task { await flow.confirm() }
                 }

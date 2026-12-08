@@ -20,24 +20,27 @@ struct TVConnectView: View {
 
     var body: some View {
         TVPreShell(
-            title: "Connect to your server",
-            lead: "FRAMEHALL plays from your own server. Enter the address the installer showed, for example media.example.com or 192.168.1.20:8443."
+            title: String(localized: "Connect to your server"),
+            lead: String(
+                localized:
+                    "FRAMEHALL plays from your own server. Enter the address the installer showed, for example media.example.com or 192.168.1.20:8443."
+            )
         ) {
             VStack(alignment: .leading, spacing: Space.s8) {
                 if let failure { Notice(.danger, message: failure) }
                 if let setupAddress {
                     Notice(
-                        .warning, title: "This server isn't set up yet",
-                        message: "Open \(setupAddress.url.absoluteString) in a browser to create the first account in Studio, then come back.")
+                        .warning, title: String(localized: "This server isn't set up yet"),
+                        message: String(localized: "Open \(setupAddress.url.absoluteString) in a browser to create the first account in Studio, then come back."))
                 }
-                FormField("Server address", text: $address, kind: .url, prompt: "media.example.com", error: fieldError)
+                FormField(String(localized: "Server address"), text: $address, kind: .url, prompt: "media.example.com", error: fieldError)
                     .onSubmit(connect)
                 if (try? ServerAddress.parse(address))?.isEncrypted == false {
                     Notice(
-                        .warning, title: "Unencrypted connection",
-                        message: "Plain HTTP works only on your local network, and anyone on it can read what this Apple TV sends, including your password.")
+                        .warning, title: String(localized: "Unencrypted connection"),
+                        message: String(localized: "Plain HTTP works only on your local network, and anyone on it can read what this Apple TV sends, including your password."))
                 }
-                PendingButton("Continue", size: .large, isPending: pending, pendingLabel: "Checking the server", action: connect)
+                PendingButton(String(localized: "Continue"), size: .large, isPending: pending, pendingLabel: String(localized: "Checking the server"), action: connect)
                 if !model.knownServers.isEmpty {
                     VStack(alignment: .leading, spacing: Space.s4) {
                         Text("Recent servers").textStyle(.title3, weight: 600).foregroundStyle(Color.fh.fg)
@@ -166,7 +169,7 @@ private struct TVChangedCertificateCover: View {
                 Color.fh.canvas.ignoresSafeArea()
                 VStack(alignment: .leading, spacing: Space.s8) {
                     Text(CertificateText.changedTitle).textStyle(.display3).foregroundStyle(Color.fh.fg)
-                    Notice(.danger, title: "Connection stopped", message: CertificateText.changedExplanation)
+                    Notice(.danger, title: String(localized: "Connection stopped"), message: CertificateText.changedExplanation)
                     VStack(alignment: .leading, spacing: Space.s2) {
                         Text("Presented certificate").textStyle(.bodySmall, weight: 600).foregroundStyle(Color.fh.fg)
                         Text(Fingerprint.short(check.certificate.sha256))

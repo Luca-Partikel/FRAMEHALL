@@ -29,7 +29,11 @@
                     await downloads.detach()
                     guard let context = model.downloadContext else { return }
                     await downloads.attach(context)
-                    if seedsDemo { await downloads.seedDemoDownloads() }
+                    if seedsDemo {
+                        await downloads.seedDemoDownloads { year, seconds in
+                            [String(year), MediaText.duration(seconds)].compactMap { $0 }.joined(separator: " · ")
+                        }
+                    }
                 }
         }
     }

@@ -27,7 +27,7 @@ struct ProfilePictureActions: View {
         !profile.isChild && model.user.map { $0.role != .child } == true
     }
 
-    private var chooseTitle: String { profile.avatar == nil ? "Choose picture" : "Change picture" }
+    private var chooseTitle: String { profile.avatar == nil ? String(localized: "Choose picture") : String(localized: "Change picture") }
 
     var body: some View {
         switch look {
@@ -91,13 +91,13 @@ struct ProfilePictureActions: View {
         guard let data = try? await chosen.loadTransferable(type: Data.self),
             let upload = await PictureEncoder.squareJPEG(from: data)
         else {
-            failure = "This picture can't be used. Choose another photo."
+            failure = String(localized: "This picture can't be used. Choose another photo.")
             return
         }
         do {
             try await model.setPicture(upload, for: profile)
             failure = nil
-            UIAccessibility.post(notification: .announcement, argument: "Picture changed")
+            UIAccessibility.post(notification: .announcement, argument: String(localized: "Picture changed"))
         } catch {
             failure = Messages.text(for: error)
         }
@@ -109,7 +109,7 @@ struct ProfilePictureActions: View {
         do {
             try await model.removePicture(for: profile)
             failure = nil
-            UIAccessibility.post(notification: .announcement, argument: "Picture removed")
+            UIAccessibility.post(notification: .announcement, argument: String(localized: "Picture removed"))
         } catch {
             failure = Messages.text(for: error)
         }

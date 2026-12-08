@@ -147,13 +147,13 @@ struct TVItemDetailView: View {
         if let code = MediaText.episodeCode(current) { parts.append(code) }
         if let year = current.year, current.kind != .episode { parts.append(String(year)) }
         if current.kind == .show, let seasons = current.childCount {
-            parts.append(seasons == 1 ? "1 season" : "\(seasons) seasons")
+            parts.append(MediaText.seasons(seasons))
         }
         if let length = MediaText.duration(current.durationSeconds ?? runtime) { parts.append(length) }
         if let rating = MetadataText.age(current, certification: detail?.certification) { parts.append(rating) }
         if let genres = detail?.genres, !genres.isEmpty { parts.append(genres.prefix(3).joined(separator: ", ")) }
         if let quality = detail.flatMap(MediaText.quality) { parts.append(quality) }
-        if current.isWatched { parts.append("Watched") }
+        if current.isWatched { parts.append(String(localized: "Watched")) }
         return parts.joined(separator: " · ")
     }
 
@@ -216,7 +216,7 @@ struct TVItemDetailView: View {
                 .focusSection()
             }
             MediaRow(
-                "Episodes", items: episodes, model: model, shape: .wide, cardWidth: 460, leading: Space.s24,
+                String(localized: "Episodes"), items: episodes, model: model, shape: .wide, cardWidth: 460, leading: Space.s24,
                 showTitle: { _ in nil }, onOpen: { opened = $0 }, onPlay: { play($0) })
         }
     }
@@ -256,8 +256,8 @@ struct TVItemDetailView: View {
                     person = match
                 } else {
                     castNote = model.searchSuggests
-                        ? "\(credit.name) isn't in anything else on this server."
-                        : "This server can't look up people yet."
+                        ? String(localized: "\(credit.name) isn't in anything else on this server.")
+                        : String(localized: "This server can't look up people yet.")
                 }
             } catch {
                 castNote = Messages.text(for: error)

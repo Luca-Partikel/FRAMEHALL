@@ -12,8 +12,8 @@ struct TVSignInView: View {
     var body: some View {
         TVPreShell(
             context: model.server?.name,
-            title: "Sign in",
-            lead: "Use your FRAMEHALL account. You can type with an iPhone nearby: a notification offers its keyboard.",
+            title: String(localized: "Sign in"),
+            lead: String(localized: "Use your FRAMEHALL account. You can type with an iPhone nearby: a notification offers its keyboard."),
             footer: model.server.map { "\($0.name) · \($0.address.description)" }
         ) {
             VStack(alignment: .leading, spacing: Space.s8) {
@@ -22,13 +22,13 @@ struct TVSignInView: View {
                 }
                 if let failure { Notice(.danger, message: failure) }
                 if model.server?.address.isEncrypted == false {
-                    Notice(.warning, title: "Unencrypted connection", message: "This server uses plain HTTP. Your password crosses your local network unencrypted.")
+                    Notice(.warning, title: String(localized: "Unencrypted connection"), message: String(localized: "This server uses plain HTTP. Your password crosses your local network unencrypted."))
                 }
-                FormField("Username", text: $username, kind: .verbatim)
-                FormField("Password", text: $password, kind: .password(new: false))
+                FormField(String(localized: "Username"), text: $username, kind: .verbatim)
+                FormField(String(localized: "Password"), text: $password, kind: .password(new: false))
                     .onSubmit(signIn)
                 HStack(spacing: Space.s6) {
-                    PendingButton("Sign in", size: .large, isPending: pending, pendingLabel: "Signing in", action: signIn)
+                    PendingButton(String(localized: "Sign in"), size: .large, isPending: pending, pendingLabel: String(localized: "Signing in"), action: signIn)
                     Button("Use another server") { model.chooseAnotherServer() }.fhButton(.secondary, size: .large)
                 }
             }
@@ -38,7 +38,7 @@ struct TVSignInView: View {
 
     private func signIn() {
         guard !pending, !username.isEmpty, !password.isEmpty else {
-            if username.isEmpty || password.isEmpty { failure = "Enter your username and password." }
+            if username.isEmpty || password.isEmpty { failure = String(localized: "Enter your username and password.") }
             return
         }
         failure = nil
@@ -65,18 +65,22 @@ struct TVPasswordChangeView: View {
 
     var body: some View {
         TVPreShell(
-            title: "Choose your own password",
-            lead: "An administrator set your current password. Replace it with one only you know; your other devices will be signed out."
+            title: String(localized: "Choose your own password"),
+            lead: String(
+                localized:
+                    "An administrator set your current password. Replace it with one only you know; your other devices will be signed out."
+            )
         ) {
             VStack(alignment: .leading, spacing: Space.s8) {
                 if let failure { Notice(.danger, message: failure) }
-                FormField("Current password", text: $current, kind: .password(new: false))
+                FormField(String(localized: "Current password"), text: $current, kind: .password(new: false))
                 FormField(
-                    "New password", text: $new, kind: .password(new: true),
-                    description: model.user?.isAdministrator == true ? "At least 15 characters." : "At least 12 characters.")
-                FormField("Repeat new password", text: $confirmation, kind: .password(new: true))
+                    String(localized: "New password"), text: $new, kind: .password(new: true),
+                    description: model.user?.isAdministrator == true
+                        ? String(localized: "At least 15 characters.") : String(localized: "At least 12 characters."))
+                FormField(String(localized: "Repeat new password"), text: $confirmation, kind: .password(new: true))
                 HStack(spacing: Space.s6) {
-                    PendingButton("Change password", size: .large, isPending: pending, pendingLabel: "Changing password", action: change)
+                    PendingButton(String(localized: "Change password"), size: .large, isPending: pending, pendingLabel: String(localized: "Changing password"), action: change)
                     Button("Sign out") { Task { await model.signOut() } }.fhButton(.secondary, size: .large)
                 }
             }
@@ -85,8 +89,8 @@ struct TVPasswordChangeView: View {
 
     private func change() {
         guard !pending else { return }
-        guard !current.isEmpty, !new.isEmpty else { failure = "Fill in both passwords."; return }
-        guard new == confirmation else { failure = "The new passwords don't match."; return }
+        guard !current.isEmpty, !new.isEmpty else { failure = String(localized: "Fill in both passwords."); return }
+        guard new == confirmation else { failure = String(localized: "The new passwords don't match."); return }
         failure = nil
         pending = true
         Task {
@@ -108,11 +112,12 @@ struct TVUnavailableView: View {
 
     var body: some View {
         TVPreShell(
-            title: "\(model.server?.name ?? "Your server") can't be reached",
+            title: model.server.map { String(localized: "\($0.name) can't be reached") }
+                ?? String(localized: "Your server can't be reached"),
             lead: Messages.text(for: failure)
         ) {
             HStack(spacing: Space.s6) {
-                PendingButton("Try again", size: .large, isPending: pending, pendingLabel: "Connecting") {
+                PendingButton(String(localized: "Try again"), size: .large, isPending: pending, pendingLabel: String(localized: "Connecting")) {
                     pending = true
                     Task {
                         await model.resumeSession()
