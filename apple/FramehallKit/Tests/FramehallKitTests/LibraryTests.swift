@@ -445,6 +445,8 @@ actor ConvertingSubtitles: HTTPTransport {
     var busy: Int
     let status: Int
     private(set) var requests = 0
+    /// Paths of the subtitle requests, to see which session they went to.
+    private(set) var paths: [String] = []
 
     init(busy: Int, status: Int = 200) {
         self.busy = busy
@@ -454,6 +456,7 @@ actor ConvertingSubtitles: HTTPTransport {
     func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
         guard let url = request.url, url.path.hasSuffix(".vtt") else { return try await inner.send(request) }
         requests += 1
+        paths.append(url.path)
         if busy > 0 {
             busy -= 1
             let response = HTTPURLResponse(url: url, statusCode: 503, httpVersion: "HTTP/1.1", headerFields: ["Retry-After": "2"])!

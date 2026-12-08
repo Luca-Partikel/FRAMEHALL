@@ -1,6 +1,17 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
+    "%@ (SDH)" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ (SDH)"
+          }
+        }
+      }
+    },
     "%@ (forced)" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -140,6 +151,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "%@, gesperrt"
+          }
+        }
+      }
+    },
+    "%lld channels" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld Kanäle"
           }
         }
       }
@@ -692,6 +714,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Passwort wird geändert"
+          }
+        }
+      }
+    },
+    "Changing the audio track" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tonspur wird gewechselt"
+          }
+        }
+      }
+    },
+    "Changing the subtitles" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Untertitel werden gewechselt"
           }
         }
       }
@@ -1924,6 +1968,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Mona Sans, Copyright 2022 The Mona Sans Project Authors, unter der SIL Open Font License 1.1."
+          }
+        }
+      }
+    },
+    "Mono" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mono"
           }
         }
       }
@@ -3281,6 +3336,17 @@
         }
       }
     },
+    "Stereo" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Stereo"
+          }
+        }
+      }
+    },
     "Stopped at %@" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -3420,6 +3486,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Dieser Titel ist nicht mehr auf diesem Server, oder dieses Profil kann ihn nicht sehen."
+          }
+        }
+      }
+    },
+    "The audio track couldn't be changed." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Die Tonspur konnte nicht gewechselt werden."
           }
         }
       }
@@ -3747,6 +3824,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Diese Zeichen passen nicht zu dem Zertifikat, das dieser Server jetzt anbietet. Prüfe sie noch einmal. Wenn sie stimmen, koppele nicht: Vielleicht fängt jemand die Verbindung ab."
+          }
+        }
+      }
+    },
+    "These subtitles couldn't be shown." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Diese Untertitel können gerade nicht angezeigt werden."
           }
         }
       }
@@ -4121,6 +4209,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Oben"
+          }
+        }
+      }
+    },
+    "Track %lld" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tonspur %lld"
           }
         }
       }

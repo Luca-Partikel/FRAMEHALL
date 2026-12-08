@@ -28,6 +28,8 @@
         var text: String?
         var position: SubtitlePosition
         var cues: [SubtitleCue] = []
+        /// A short note over the picture, such as a track change in progress.
+        var notice: String?
 
         init(position: SubtitlePosition) {
             self.position = position
@@ -73,6 +75,18 @@
                 .frame(maxWidth: .infinity)
                 .padding(.top, geometry.size.height * (state.position == .top ? 0.06 : 0))
                 .padding(.bottom, geometry.size.height * (state.position == .bottom ? 0.1 : 0))
+                .overlay(alignment: .center) {
+                    if let notice = state.notice {
+                        Text(notice)
+                            .font(Font(MonaSans.uiFont(size: max(15, size * 0.7), weight: 600) as CTFont))
+                            .foregroundStyle(Color.white)
+                            .multilineTextAlignment(.center)
+                            .padding(.horizontal, size * 0.6)
+                            .padding(.vertical, size * 0.3)
+                            .background(Color.black.opacity(0.72), in: Capsule())
+                            .frame(maxWidth: geometry.size.width * 0.7)
+                    }
+                }
             }
             .allowsHitTesting(false)
             .accessibilityHidden(true)

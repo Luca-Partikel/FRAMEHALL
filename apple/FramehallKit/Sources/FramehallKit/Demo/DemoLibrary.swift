@@ -493,11 +493,12 @@
             guard let detail = details[request.itemId], detail.item.kind.isPlayable, isVisible(detail.item, profile),
                 let version = detail.versions.first
             else { return .problem(404, "item_not_found") }
-            if let replaced = request.replaces { playback[replaced] = nil }
             if version.container != "mp4", !prepared.contains(detail.id) {
                 prepared.insert(detail.id)
                 return .problem(503, "playback_preparing", retryAfter: 1)
             }
+            // Like Core: the replaced session ends only when the new one starts.
+            if let replaced = request.replaces { playback[replaced] = nil }
             guard playback.count < 5 else { return .problem(429, "playback_session_limit") }
             counter += 1
             let id = String(format: "0193a1b2-p1a7-7000-8000-%012d", counter).replacingOccurrences(of: "p1a7", with: "b1a7")
@@ -515,8 +516,24 @@
                 },
                 durationSeconds: detail.item.durationSeconds, startSeconds: request.startSeconds,
                 reasons: direct ? [] : [PlaybackReason(code: "container_unsupported", streamIndex: nil, message: "Matroska isn't played directly.")],
-                expiresAt: Date().addingTimeInterval(4 * 3600))
+                expiresAt: Date().addingTimeInterval(4 * 3600),
+                decision: Self.decision(for: request.request, version: version))
             return .json(session)
+        }
+
+        /// Which audio track and subtitle the server would play, chosen as Core does: the
+        /// asked track, else the first track in a wished language, else the default one.
+        static func decision(for choices: PlaybackChoices, version: MediaVersion) -> PlaybackDecisionInfo {
+            let audio =
+                choices.audioStreamIndex.flatMap { index in version.audio.first { $0.index == index } }
+                ?? choices.audioLanguages.lazy.compactMap { language in version.audio.first { $0.language == language } }.first
+                ?? version.audio.first { $0.default } ?? version.audio.first
+            let subtitle = choices.subtitleStreamIndex.flatMap { index in version.subtitles.first { $0.index == index } }
+            return PlaybackDecisionInfo(
+                audio: audio.map { .init(streamIndex: $0.index) },
+                subtitle: subtitle.flatMap { subtitle in
+                    subtitle.index.map { .init(streamIndex: $0, delivery: subtitle.text ? "external" : "burn_in") }
+                })
         }
     }
 #endif
