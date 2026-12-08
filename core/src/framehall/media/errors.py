@@ -105,3 +105,9 @@ class TranscodeError(MediaToolError):
     """FFmpeg ran but failed; ``detail`` holds its cleaned error output."""
 
     code = "media_transcode_failed"
+
+
+class HardwareUnavailableError(MediaError):
+    """Hardware encoding is required but cannot be used, and CPU fallback is off."""
+
+    code = "media_hardware_unavailable"

@@ -1,8 +1,8 @@
 # FRAMEHALL Media Engine
 
-Package `framehall.media`: media analysis, playback decisions and the FFmpeg
-commands for HLS streaming and subtitles; hardware acceleration, streaming
-endpoints and transcode sessions follow ([ADR-0009](../../../../docs/adr/0009-media-engine.md),
+Package `framehall.media`: media analysis, playback decisions, the FFmpeg
+commands for HLS streaming and subtitles, and hardware encoder detection;
+streaming endpoints and transcode sessions follow ([ADR-0009](../../../../docs/adr/0009-media-engine.md),
 work packages M1–M9 in [TASKS.md](../../../../docs/TASKS.md)).
 
 | Work package | State | Maturity |
@@ -11,6 +11,7 @@ work packages M1–M9 in [TASKS.md](../../../../docs/TASKS.md)).
 | M2 FFprobe analysis | IN_REVIEW | tested (not yet wired into library import; that is M6) |
 | M3 playback decision | IN_REVIEW | tested (no API endpoint yet; that comes with M6–M9) |
 | M4 FFmpeg command builder | IN_REVIEW | tested with software encoders (sessions and endpoints are M7–M9) |
+| M5 hardware acceleration | IN_REVIEW | tested with simulated GPUs and a fake FFmpeg; not yet run on real GPUs; settings storage and the admin API come with M6–M9 |
 
 Other modules import only from `framehall.media`, never from submodules.
 
@@ -160,6 +161,72 @@ converts one text subtitle stream (SubRip, ASS, WebVTT, `mov_text`) from a
 video or a subtitle file into `webvtt`, `ass` or `srt`. Picture subtitles
 cannot become text and are refused.
 
+## Hardware acceleration
+
+`hwaccel.py` lets FFmpeg encode on the GPU with VAAPI (Intel and AMD), Intel
+Quick Sync (QSV) or NVIDIA NVENC. Decoding, deinterlacing, tone mapping,
+subtitle rendering and scaling stay on the CPU; the frames are uploaded just
+before the encoder, so every M4 feature works unchanged with any encoder.
+
+| Acceleration | Encoders | Device | Upload and options |
+| --- | --- | --- | --- |
+| `vaapi` | `h264_vaapi`, `hevc_vaapi`, `av1_vaapi` | render node, e.g. `/dev/dri/renderD128` | `format=nv12` or `p010le`, `hwupload`; forced keyframes become IDR frames |
+| `qsv` | `h264_qsv`, `hevc_qsv`, `av1_qsv` | Intel render node (opened through VAAPI) | `hwupload=extra_hw_frames=64`, `-preset veryfast/faster/medium`, `-forced_idr 1` |
+| `nvenc` | `h264_nvenc`, `hevc_nvenc`, `av1_nvenc` | GPU index (`0`, `1`, …) | `format=yuv420p` or `p010le`, `-preset p2/p4/p6`, `-rc vbr`, `-forced-idr 1`, `-gpu N` |
+
+**Detection.** `detect_hardware(tools)` lists render nodes in `/dev/dri` (vendor
+and kernel driver from sysfs) and NVIDIA GPUs (`/dev/nvidiaN`, driver
+version from `/proc/driver/nvidia/version`),
+checks whether the server may open them, asks FFmpeg which encoders and
+hardware methods it was built with, and runs a ten-frame test encode of a
+generated 720p picture for H.264, HEVC (8 and 10 bit) and AV1 (8 and 10 bit)
+on every acceleration. Each check ends `working`, `failed` (with FFmpeg's last
+error lines), `not_built`, `no_device` or `no_permission` (the server's user
+is not in the device's group). A hung driver is stopped after 20 seconds.
+The `HardwareReport` is a JSON-serialisable model for storage and the
+administration screen; it reports, and never installs or changes, drivers.
+
+**Settings and fallback.** `HardwareSettings` holds the acceleration (default
+`none`, so the CPU), an optional device and `allow_cpu_fallback` (default
+on). For each transcode:
+
+```python
+from framehall.media import (
+    TranscodeError,
+    TranscodeSettings,
+    build_hls_command,
+    choose_video_encoder,
+    cpu_fallback,
+    decide_playback,
+    preferred_video_codecs,
+    run_ffmpeg,
+)
+
+codecs = preferred_video_codecs(settings, report)
+decision = decide_playback(analysis, client, request, TranscodeSettings(video_encoders=codecs))
+plan = decision.video
+encoder, reason = choose_video_encoder(
+    plan.codec, ten_bit=plan.bit_depth == 10, settings=settings, report=report
+)
+command = build_hls_command(..., video_encoder=encoder)  # reason: why the CPU stands in
+try:
+    await run_ffmpeg(command, time_limit=...)
+except TranscodeError:
+    if (software := cpu_fallback(encoder, settings)) is None:
+        raise
+    await run_ffmpeg(build_hls_command(..., video_encoder=software), time_limit=...)
+```
+
+`choose_video_encoder` uses the GPU only when the report has a working check
+for that codec, bit depth and device, and otherwise returns the CPU encoder
+with a readable reason (for example "10-bit hevc encoding with vaapi failed
+the test encode: …"). With fallback off it raises `HardwareUnavailableError`
+instead. `preferred_video_codecs` offers the codecs the hardware encodes
+(HEVC, AV1, then H.264); without working hardware only H.264, because CPU
+HEVC and AV1 are too slow for live streams. Device names are validated (render
+nodes `/dev/dri/renderD<n>`, GPU indexes of one or two digits) before they
+reach an FFmpeg argument.
+
 ## Safety
 
 - **Paths:** `resolve_media_file()` resolves every symbolic link and accepts
@@ -205,6 +272,7 @@ cannot become text and are refused.
 | `PlaybackNotPossibleError` | `playback_not_possible` | No mode works; `reasons` says why |
 | `MediaCommandError` | `media_command_invalid` | The decision does not fit the file (missing stream, seek past the end, burn-in without transcode, unknown encoder) |
 | `TranscodeError` | `media_transcode_failed` | FFmpeg ran and failed; `detail` holds its last error lines |
+| `HardwareUnavailableError` | `media_hardware_unavailable` | Hardware encoding is configured, cannot be used for this transcode, and CPU fallback is off |
 
 All derive from `MediaError` and carry `message` and an optional `detail`.
 
@@ -246,7 +314,11 @@ mapping, HDR10/HLG passthrough, deinterlacing, rotation, Dolby Vision
 signalling (a test adds the configuration box to an HDR10 file), seeking,
 text and picture subtitle burn-in (checked on decoded pixels) and subtitle
 conversion. Outputs are validated through the playlist with FFprobe and by
-analysing the joined segments.
+analysing the joined segments. The hardware tests build simulated `/dev`,
+`/sys` and `/proc` trees and replace FFmpeg with a small script whose
+encoders work, fail or hang; the last of them run the real FFmpeg against a
+GPU that is not there and check the CPU fallback from detection to a
+finished playlist.
 
 ## Limitations
 
@@ -258,9 +330,17 @@ analysing the joined segments.
   the same demuxer and FFprobe does not report the EBML document type.
 - FFprobe's default probe size (5 MB) and analysis duration (5 s) are used;
   MPEG-TS recordings whose streams start late may need larger values later.
-- Commands use software encoders only; hardware encoders come with M5.
-  Software tone mapping is CPU-heavy, and Dolby Vision profile 5 (no HDR10
-  base layer) tone mapped this way shows wrong colours.
+- Software tone mapping is CPU-heavy, also when a GPU encodes, and Dolby
+  Vision profile 5 (no HDR10 base layer) tone mapped this way shows wrong
+  colours. GPU decoding, scaling and tone mapping are not used yet.
+- Hardware encoding is tested with simulated devices, a fake FFmpeg and the
+  real FFmpeg failing to open a missing GPU; no test machine has a GPU. HDR10
+  and HLG output from hardware encoders carries the BT.2020 colour tags but
+  no mastering display or light level metadata. AMD's AV1 and 10-bit
+  support depends on the GPU generation; the test encode decides.
+- The container needs the GPU passed through (`/dev/dri`, the render group,
+  or the NVIDIA container toolkit) and the VA or oneVPL drivers in the image;
+  that belongs to the deployment.
 - Picture subtitles burned into video that stays HDR are not adapted to PQ
   brightness and look too bright. Their canvas is centred horizontally and
   aligned to the bottom when it differs from the frame size (cropped films).
