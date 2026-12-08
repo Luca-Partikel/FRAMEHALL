@@ -251,8 +251,10 @@ services:
       # Every playing session holds one long job here, copy runs and
       # transcodes alike. Core's session limits allow 12 live runs (2 CPU
       # transcodes, 10 copy runs); 16 slots add room for 2 runs still
-      # stopping after a seek and for the stream sweep.
-      FRAMEHALL_WORKER_QUEUES: transcode=16
+      # stopping after a seek and for the stream sweep. Offline download
+      # copies for the apps have their own queue with one slot, so they
+      # never take a slot of live playback; FFmpeg runs them at nice 10.
+      FRAMEHALL_WORKER_QUEUES: transcode=16,copies=1
     volumes:
       - ${FRAMEHALL_MEDIA_ROOT:-${FRAMEHALL_DATA_ROOT}/media}:/srv/framehall/media:ro
       - ${FRAMEHALL_DATA_ROOT}/transcode:/srv/framehall/transcode

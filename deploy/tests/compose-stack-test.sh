@@ -317,7 +317,7 @@ check_worker() {
 log "checking the worker, the transcoder, the downloader and the metadata worker"
 check_worker worker '"default": 2, "media": 1' backend
 compose exec -T worker ffprobe -hide_banner -version | sed -n 1p
-check_worker transcoder '"transcode": 16' backend
+check_worker transcoder '"transcode": 16, "copies": 1' backend
 compose exec -T transcoder ffmpeg -hide_banner -version | sed -n 1p
 check_worker downloader '"sources": 4' downloader-backend downloader-gateway
 check_worker metadata '"metadata": 1' metadata-backend metadata-egress
