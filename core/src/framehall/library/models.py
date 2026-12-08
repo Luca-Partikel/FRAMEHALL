@@ -208,6 +208,19 @@ class MediaItem(UUIDPrimaryKey, Timestamps, Base):
         ),
         Index("ix_media_items_library_id_kind_sort_title", "library_id", "kind", "sort_title"),
         Index("ix_media_items_library_id_created_at", "library_id", "created_at"),
+        # Search (framehall.library.search): framehall_fold() comes from migration e6f674e4b4e9.
+        Index(
+            "ix_media_items_title_fold",
+            func.framehall_fold(text("title")).label("title_fold"),
+            postgresql_using="gin",
+            postgresql_ops={"title_fold": "gin_trgm_ops"},
+        ),
+        Index(
+            "ix_media_items_original_title_fold",
+            func.framehall_fold(text("original_title")).label("original_title_fold"),
+            postgresql_using="gin",
+            postgresql_ops={"original_title_fold": "gin_trgm_ops"},
+        ),
     )
 
     library_id: Mapped[uuid.UUID] = mapped_column(ForeignKey(Library.id, ondelete="CASCADE"))
@@ -446,6 +459,12 @@ class Person(UUIDPrimaryKey, Timestamps, Base):
         ),
         CheckConstraint(
             "(image_file IS NULL) = (image_content_type IS NULL)", name="image_complete"
+        ),
+        Index(
+            "ix_people_name_fold",
+            func.framehall_fold(text("name")).label("name_fold"),
+            postgresql_using="gin",
+            postgresql_ops={"name_fold": "gin_trgm_ops"},
         ),
     )
 
