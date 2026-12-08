@@ -23,7 +23,7 @@ struct TVSettingsView: View {
                             Task { await model.switchProfile(to: other) }
                         } label: {
                             HStack(spacing: Space.s4) {
-                                Avatar(name: other.displayName, size: .small)
+                                ProfileAvatar(model: model, profile: other, size: .small)
                                 Text("Switch to \(other.displayName)")
                                 if other.hasPin || other.pinLocked {
                                     Image(systemName: "lock.fill").accessibilityLabel(Text("PIN"))
@@ -162,7 +162,7 @@ struct TVSettingsView: View {
     private var summary: some View {
         VStack(alignment: .leading, spacing: Space.s6) {
             if let profile = model.activeProfile {
-                Avatar(name: profile.displayName, size: .extraLarge)
+                ProfileAvatar(model: model, profile: profile, size: .extraLarge)
                 VStack(alignment: .leading, spacing: Space.s2) {
                     Text(profile.displayName).textStyle(.title1, weight: 600).foregroundStyle(Color.fh.fg)
                     Text(profileDetail(profile)).textStyle(.body).foregroundStyle(Color.fh.fgMuted)

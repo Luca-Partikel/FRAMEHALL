@@ -66,6 +66,12 @@
                 return "This profile no longer exists."
             case "session_not_found":
                 return "That device is already signed out."
+            case "avatar_too_large":
+                return "This picture is too large. Choose one under 10 MB."
+            case "avatar_type_unsupported", "invalid_avatar":
+                return "This picture can't be used. Choose another photo."
+            case "avatar_processing_unavailable":
+                return "This server can't take pictures. An administrator can see why in the server's log."
             case "child_profile_active":
                 return "A child profile is active. Switch to another profile for this."
             case "profile_required":

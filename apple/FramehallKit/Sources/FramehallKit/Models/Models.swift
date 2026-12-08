@@ -118,11 +118,15 @@ public struct Profile: Codable, Sendable, Equatable, Identifiable, Hashable {
     public var active: Bool
     public var createdAt: Date
     public var updatedAt: Date
+    /// `/api/v1/profiles/{id}/avatar?v=`: the profile's picture, a 512 x 512 JPEG (bearer
+    /// header, cache by URL); nil shows the initial on the profile's tone.
+    public var avatar: String?
 
     public init(
         id: String, userId: String, displayName: String, isChild: Bool = false, maxAgeRating: Int? = nil,
         language: String? = nil, hasPin: Bool = false, pinLocked: Bool = false, active: Bool = false,
-        createdAt: Date = Date(timeIntervalSince1970: 0), updatedAt: Date = Date(timeIntervalSince1970: 0)
+        createdAt: Date = Date(timeIntervalSince1970: 0), updatedAt: Date = Date(timeIntervalSince1970: 0),
+        avatar: String? = nil
     ) {
         self.id = id
         self.userId = userId
@@ -135,6 +139,7 @@ public struct Profile: Codable, Sendable, Equatable, Identifiable, Hashable {
         self.active = active
         self.createdAt = createdAt
         self.updatedAt = updatedAt
+        self.avatar = avatar
     }
 }
 

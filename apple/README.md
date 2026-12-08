@@ -32,6 +32,7 @@ The app side of these is built and runs against the demo server (`-demo-core`).
 | Feature | Needs |
 |---|---|
 | Posters, backgrounds and title logos; tagline, ratings, cast and crew with photos, provider links (iPhone and iPad), the providers' credits under About | Backend B11 metadata matching (`artwork`, `people`, `ratings`, `links`, `GET /about/attributions`) |
+| Profile pictures in the profile hall, Settings and the profile menu; on iPhone and iPad a picture is chosen from photos and made into a square JPEG on the device, without the photo's place or other metadata | Backend profile pictures (`avatar` on profiles, `PUT` and `DELETE /profiles/{id}/avatar`) |
 | Playback with AVPlayer, from where the profile stopped; a confirmed private root plays through a local proxy on 127.0.0.1 | Media M9 stream router |
 | Offline downloads on iPhone and iPad (not on Apple TV, see ADR-0012) | Backend downloads API |
 | People, genres and suggestions in search | Backend `GET /search` (the apps use `GET /items` until then) |
@@ -98,15 +99,18 @@ enums the apps use) and a check that the Swift design tokens match Studio's `tok
 
 ### Demo server
 
-Debug builds accept two launch arguments, set in the schemes but switched off:
+Debug builds accept these launch arguments; the first two are set in the schemes but
+switched off:
 
 - `-demo-core` runs an in-process fake Core and stores nothing on the device. Any server
   address connects to it. Accounts: `anna` / `amethyst-hall-2026` (administrator, with
   the profiles Anna, Kids with PIN 2468 and Max with PIN 1357) and `ben` /
   `temporary-pass-42` (must change the password).
 - `-skip-intro` starts without the intro.
+- `-demo-signed-in` starts signed in to the demo server as `anna`.
+- `-demo-pictures`, with `-demo-signed-in`, gives Anna and Max a picture.
 
-Release builds ignore both.
+Release builds ignore all of them.
 
 ## Security notes
 

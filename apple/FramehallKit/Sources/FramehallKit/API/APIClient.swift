@@ -73,7 +73,10 @@ public struct APIClient: Sendable {
         request.httpMethod = endpoint.method.rawValue
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         request.setValue("FRAMEHALL-Apple/\(clientVersion)", forHTTPHeaderField: "User-Agent")
-        if let body = endpoint.body {
+        if let upload = endpoint.upload {
+            request.httpBody = upload.data
+            request.setValue(upload.contentType, forHTTPHeaderField: "Content-Type")
+        } else if let body = endpoint.body {
             request.httpBody = try JSONCoding.encoder().encode(body)
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         }
