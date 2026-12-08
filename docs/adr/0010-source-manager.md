@@ -1,6 +1,6 @@
 # ADR-0010: Source Manager provider model
 
-- Status: Accepted (baseline)
+- Status: Accepted (baseline; amended 2026-12-08: private copies)
 - Date: 2026-12-08
 - Owner: Source Manager
 
@@ -19,6 +19,15 @@
   restrictions. Download is offered only when provider and content permit it;
   otherwise only metadata and an external playback link.
 - Never bypass DRM, paywalls, geo-blocking or other technical protection.
+- Amendment (owner decision, 2026-12-08): programmes of ARD (including the
+  regional broadcasters), ZDF, ARTE and 3sat may be downloaded as private
+  copies through the MediathekView provider, but only after the
+  installation's administrator confirms private use (who confirmed, when,
+  and the server's country). The option is off by default. DRM,
+  geo-blocking, unavailability and availability windows are checked first,
+  so the confirmation never unlocks them. Other channels of the film list
+  stay link only until the owner decides otherwise (`docs/sources/PROVIDERS.md`
+  Q6). Details: `docs/sources/MEDIATHEKVIEW.md` section 4.
 - All monitoring and downloading runs as persistent jobs (ADR-0005); the
   frontend never downloads anything itself.
 

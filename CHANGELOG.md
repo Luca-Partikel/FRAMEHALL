@@ -55,6 +55,23 @@ changes.
 - FRAMEHALL Studio scaffold (`studio/`: Vite, React, strict TypeScript) with
   the design system, app shell and component gallery
   (`docs/design/DESIGN_SYSTEM.md`).
+- Media Engine: playback decision per client (Direct Play, Remux, Direct
+  Stream, Transcode), FFmpeg command builder for HLS fMP4 streaming and
+  subtitles, hardware encoder detection with CPU fallback, and HLS segment
+  plans, playlists, codec strings and byte ranges for the streaming
+  endpoints that follow.
+- Source Manager: direct URL and local directory providers, hardened file
+  transfers, the MediathekView provider for ARD, ZDF, ARTE and 3sat with
+  private copies after the administrator's confirmation (ADR-0010
+  amendment), and an egress proxy that checks every connection of external
+  tools.
+- Core image with FFmpeg and fonts for the Media Engine; the `Deploy`
+  workflow runs the Media Engine tests against the image's FFmpeg.
+- Production Compose stack (`deploy/compose.yaml`) with HTTPS by default,
+  and the interactive installer (`framehall-installer`) with plan review
+  and preview.
+- Studio API layer: typed client for Core with cookie and CSRF
+  authentication, problem-details errors and TanStack Query.
 - Test strategy and test review checklist (`docs/testing/`).
 - End-to-end test harness for a running stack (`e2e/`) and the `End-to-end`
   workflow.
