@@ -1,8 +1,9 @@
 """FRAMEHALL Source Manager: providers, URL safety and download permissions.
 
 Public interface for other modules. Architecture: ADR-0010 and
-``docs/sources/``. Subscriptions, monitoring, the download manager and the
-API follow in later work packages (``docs/TASKS.md`` section 4.3).
+``docs/sources/``. The download manager's domain logic is in
+``framehall.sources.downloads``. Subscriptions, monitoring and the API
+follow in later work packages (``docs/TASKS.md`` section 4.3).
 """
 
 from framehall.sources.capabilities import (
@@ -17,7 +18,10 @@ from framehall.sources.egress import EgressProxy
 from framehall.sources.errors import (
     CapabilityNotSupportedError,
     ConfigFieldError,
+    DownloadAbortedError,
     DownloadNotPermittedError,
+    DownloadStateError,
+    FilenameTemplateError,
     InvalidCursorError,
     ItemNotFoundError,
     ItemUnavailableError,
@@ -82,11 +86,14 @@ __all__ = [
     "CollectionKind",
     "CollectionPage",
     "ConfigFieldError",
+    "DownloadAbortedError",
     "DownloadDecision",
     "DownloadNotPermittedError",
     "DownloadReason",
     "DownloadRules",
+    "DownloadStateError",
     "EgressProxy",
+    "FilenameTemplateError",
     "InMemoryProviderStateStore",
     "InvalidCursorError",
     "ItemKind",

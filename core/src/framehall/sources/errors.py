@@ -155,6 +155,42 @@ class DownloadNotPermittedError(SourceError):
         self.reason = reason
 
 
+class DownloadStateError(SourceError):
+    """A download manager action does not fit the download's current state."""
+
+    code: ClassVar[str] = "invalid_download_state"
+
+    def __init__(self, state: str, action: str) -> None:
+        super().__init__(f"A download in state {state!r} cannot {action}.")
+        self.state = state
+        self.action = action
+
+
+class DownloadAbortedError(SourceError):
+    """The download manager stopped an attempt.
+
+    ``reason`` is ``time_limit`` (the attempt ran longer than allowed) or
+    ``too_slow`` (its average rate stayed below the minimum).
+    """
+
+    code: ClassVar[str] = "download_aborted"
+
+    def __init__(self, reason: str) -> None:
+        super().__init__(f"The download was stopped: {reason}.")
+        self.reason = reason
+
+
+class FilenameTemplateError(SourceError):
+    """A file name template is invalid. ``position`` is a character offset."""
+
+    code: ClassVar[str] = "invalid_filename_template"
+
+    def __init__(self, reason: str, position: int) -> None:
+        super().__init__(f"The file name template is invalid at character {position}: {reason}.")
+        self.reason = reason
+        self.position = position
+
+
 @dataclass(frozen=True, slots=True)
 class ConfigFieldError:
     """One invalid configuration field, without the submitted value."""

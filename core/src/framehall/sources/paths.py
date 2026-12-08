@@ -239,6 +239,85 @@ def safe_filename(
     return (stem or fallback) + suffix
 
 
+_OPEN_FLAGS: Final = (
+    os.O_RDONLY
+    | getattr(os, "O_NOFOLLOW", 0)
+    | getattr(os, "O_CLOEXEC", 0)
+    | getattr(os, "O_NOCTTY", 0)
+    | getattr(os, "O_NONBLOCK", 0)
+)
+_PROC_FD: Final = Path("/proc/self/fd")
+
+
+@dataclass(frozen=True, slots=True)
+class OpenedFile:
+    """A source file opened read-only after the checks of ``open_inside``.
+
+    Read through ``fd``; ``path`` is where it was found. Close it with
+    ``close()`` or use it as a context manager.
+    """
+
+    fd: int
+    path: Path
+    size_bytes: int
+    device: int
+    inode: int
+
+    def close(self) -> None:
+        os.close(self.fd)
+
+    def __enter__(self) -> OpenedFile:
+        return self
+
+    def __exit__(self, *_exc: object) -> None:
+        self.close()
+
+
+def open_inside(root: LocalRoot, relative: str) -> OpenedFile:
+    """Open a regular file inside ``root`` for reading, safe against swaps.
+
+    ``resolve_inside`` checks a path, but on a share that others can write
+    to a directory can be replaced by a symbolic link between that check and
+    an open (security review note N4). So after opening, the descriptor
+    itself is checked: it must be a regular file, the same file (device and
+    inode) that was checked, and, where ``/proc`` shows it, still inside the
+    root. Media import and the download manager open local files only
+    through this function.
+    """
+    real = resolve_inside(root, relative, expect="file")
+    try:
+        checked = real.stat(follow_symlinks=False)
+        fd = os.open(real, _OPEN_FLAGS)
+    except FileNotFoundError:
+        raise _reject(PathRejection.NOT_FOUND) from None
+    except OSError:
+        raise _reject(PathRejection.INVALID) from None
+    try:
+        opened = os.fstat(fd)
+        if not stat.S_ISREG(opened.st_mode):
+            raise _reject(PathRejection.SPECIAL_FILE)
+        if (opened.st_dev, opened.st_ino) != (checked.st_dev, checked.st_ino):
+            raise _reject(PathRejection.OUTSIDE_ROOT)
+        where = _descriptor_path(fd)
+        if where is not None and not root.contains(where):
+            raise _reject(PathRejection.OUTSIDE_ROOT)
+    except BaseException:
+        os.close(fd)
+        raise
+    return OpenedFile(
+        fd=fd, path=real, size_bytes=opened.st_size, device=opened.st_dev, inode=opened.st_ino
+    )
+
+
+def _descriptor_path(fd: int) -> Path | None:
+    """The path the kernel reports for ``fd``, or ``None`` without ``/proc``."""
+    try:
+        target = os.readlink(_PROC_FD / str(fd))
+    except OSError:
+        return None
+    return Path(target) if target.startswith("/") else None
+
+
 @dataclass(frozen=True, slots=True)
 class LocalFile:
     relative_path: str
