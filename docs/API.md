@@ -820,7 +820,9 @@ itself is served by the Media Engine under `/api/v1/stream/`.
   container index takes seconds), starting answers `503 playback_preparing`
   with `Retry-After: 5`. When the read failed, starting answers
   `422 keyframes_unavailable` and queues nothing, until the file changes or
-  a full scan of the library reads it again.
+  a full scan of the library reads it again. A file whose keyframes are so
+  close together that a segment would join more than 64 of them is
+  transcoded instead, with the reason `video_keyframes_too_dense`.
 - Limits: `429 playback_session_limit` beyond 5 sessions per account;
   `503 transcode_capacity` with `Retry-After: 30` beyond 2 transcodes or 10
   copied streams on the server (Direct Play counts only for the account).

@@ -19,6 +19,7 @@ from framehall.jobs.models import Job, JobState
 from framehall.jobs.service import enqueue
 from framehall.library.jobs import KEYFRAMES, KeyframesPayload, KeyframesResult
 from framehall.library.models import MediaVersion, MediaVersionKeyframes
+from framehall.media import SegmentPlan, fixed_segment_plan
 from framehall.playback import service as playback_service
 from framehall.playback.ending import end_stale_sessions
 from framehall.playback.models import EndedReason, PlaybackSession, PlaybackState
@@ -198,6 +199,51 @@ async def test_versions_modes_and_plans(
         capabilities=HEVC_PLAYER,
     )
     assert response.json()["code"] == "playback_preparing"
+
+
+async def test_copied_video_with_dense_keyframes_is_transcoded(
+    client: httpx.AsyncClient,
+    viewer: dict[str, str],
+    movies: Movies,
+    sessions: Sessions,
+    settings: Settings,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A copied segment is one open file per keyframe piece: a file needing
+    more pieces per segment than the cap is planned as a transcode of the
+    same version, with a fixed plan (Security RN-1)."""
+    await select_profile(client, viewer)
+    async with sessions() as db:
+        fingerprint = (await db.get_one(MediaVersion, movies.hook_mkv)).fingerprint
+    result = await run_job(
+        sessions,
+        settings,
+        KEYFRAMES,
+        KeyframesPayload(version_id=movies.hook_mkv, file_fingerprint=fingerprint),
+    )
+    assert isinstance(result, KeyframesResult)
+    assert result.stored
+    monkeypatch.setattr(playback_service, "MAX_PIECES_PER_SEGMENT", 0)
+
+    response = await start(
+        client,
+        viewer,
+        item_id=str(movies.hook),
+        version_id=str(movies.hook_mkv),
+        capabilities=HEVC_PLAYER,
+    )
+
+    assert response.status_code == 201, response.text
+    body = response.json()
+    assert (body["mode"], body["delivery"]) == ("transcode", "hls")
+    assert [reason["code"] for reason in body["reasons"]].count("video_keyframes_too_dense") == 1
+    assert body["decision"]["video"]["action"] == "transcode"
+    row = await _row(sessions, body["id"])
+    assert row.version_id == movies.hook_mkv
+    assert row.mode.value == "transcode"
+    assert row.decision["video"]["action"] == "transcode"
+    assert row.plan is not None
+    assert SegmentPlan.model_validate(row.plan) == fixed_segment_plan(body["duration_seconds"], 6)
 
 
 async def test_refusals(
