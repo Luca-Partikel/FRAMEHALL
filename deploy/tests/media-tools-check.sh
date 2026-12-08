@@ -6,6 +6,7 @@
 #   - ffmpeg and ffprobe report major version 6 or later
 #   - video encoders libx264, libx265, libvpx-vp9 and libsvtav1 encode frames
 #   - audio encoders aac, libopus, libmp3lame, ac3 and eac3 encode samples
+#   - the chromaprint muxer (libchromaprint) writes an audio fingerprint
 #   - HDR to SDR tone mapping with zscale (libzimg) and tonemap works
 #   - fontconfig finds fonts without a writable cache directory, and libass
 #     draws subtitle text into a frame (the frame changes)
@@ -63,6 +64,16 @@ for encoder in aac libopus libmp3lame ac3 eac3; do
     run_ffmpeg "audio encoder $encoder" \
         -f lavfi -i "$audio_source" -c:a "$encoder" -f null -
 done
+
+# Audio fingerprints for intro and credits detection: the markers job runs
+# `ffmpeg -f chromaprint -fp_format raw`. The muxer exists only in an FFmpeg
+# built with libchromaprint; a real run also shows that the library loads.
+# Chromaprint needs a few seconds of audio before it emits anything.
+run_ffmpeg "chromaprint muxer (libchromaprint)" \
+    -f lavfi -i sine=frequency=440:sample_rate=11025:duration=3 -ac 1 \
+    -f chromaprint -fp_format raw "$work/fingerprint.raw"
+[ -s "$work/fingerprint.raw" ] || fail "the chromaprint muxer wrote no fingerprint"
+log "ok: chromaprint fingerprint of $(wc -c <"$work/fingerprint.raw") bytes"
 
 # PQ (HDR10) test frames, tone mapped to BT.709 the way playback does it.
 hdr_source="$video_source,format=yuv420p10le,setparams=range=tv:color_primaries=bt2020:color_trc=smpte2084:colorspace=bt2020nc"

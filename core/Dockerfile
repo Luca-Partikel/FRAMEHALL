@@ -71,7 +71,8 @@ RUN groupadd --system --gid 10001 framehall \
 
 # Media tools: the Media Engine runs ffprobe and ffmpeg from PATH. Debian's
 # FFmpeg (7.1 in trixie) brings x264, x265, libvpx, SVT-AV1, Opus, LAME, zimg
-# (tone mapping) and libass (subtitle burn-in); DejaVu is the font libass
+# (tone mapping), libass (subtitle burn-in) and Chromaprint (audio
+# fingerprints for intro and credits detection); DejaVu is the font libass
 # finds through fontconfig. The font cache is built here, because the
 # container user cannot write one at run time (read-only root filesystem, no
 # home directory). Package versions follow the base image's Debian release
