@@ -1,6 +1,6 @@
 # ADR-0005: Persistent job system on PostgreSQL
 
-- Status: Accepted (principle); library choice under evaluation (Backend WP-B5)
+- Status: Accepted; in-house implementation chosen in WP-B5 (see Evaluation)
 - Date: 2026-12-08
 - Owner: Backend; consumers: Media Engine, Source Manager
 
@@ -29,8 +29,48 @@ concurrency limits, progress reporting.
 - Job handlers are registered by type and receive a typed payload; the public
   interface lives in `framehall.jobs` and is the only way other modules
   schedule work.
-- WP-B5 evaluates Procrastinate (PostgreSQL-based task queue) against an
-  in-house implementation of the above and records the result here.
+- WP-B5 evaluated Procrastinate (PostgreSQL-based task queue) against an
+  in-house implementation of the above; the result is below.
+
+## Evaluation (WP-B5, 2026-12-08)
+
+Procrastinate 3.12.0 (MIT, Python 3.11+, PostgreSQL 13+), checked against its
+documentation and API reference:
+
+| Requirement | Procrastinate | In-house |
+| --- | --- | --- |
+| Driver | psycopg 3, aiopg or psycopg2; no asyncpg connector, so a second driver and pool next to SQLAlchemy + asyncpg | the existing async SQLAlchemy sessions |
+| Schema | its own `procrastinate_*` tables and SQL migrations, outside Alembic; no foreign keys to our tables | `jobs` and `job_events` in our Alembic history |
+| Crash recovery | heartbeats per worker; stalled jobs are found by `get_stalled_jobs()`, which the application must call (for example from a periodic task) and retry itself | a lease per job, renewed by heartbeats and recovered by every worker |
+| Duplicate prevention | `queueing_lock` covers waiting jobs only | unique key over every unfinished job |
+| Cancellation | waiting jobs; running jobs only cooperatively (`should_abort()`) | waiting jobs at once, running jobs at the next heartbeat |
+| Pause and resume, progress | not available | built in |
+| Per-queue concurrency | one concurrency per worker | a concurrency per queue |
+| Typed payloads, job history | keyword arguments as JSON; history in its own tables | Pydantic payload per job type; `job_events` |
+| Retries with backoff, priorities | yes | yes |
+
+Decision: **in-house**, as described above. The missing pieces (pause and
+resume, progress, per-job leases, per-queue limits) and the second database
+driver outweigh what the library would save. The implementation is about
+1,300 lines including documentation, with tests for every failure mode.
+
+Implementation notes:
+
+- Package `framehall.jobs`: `JobType` (typed payload, queue, priority,
+  attempts, timeout, backoff, pausable), `enqueue` (in the caller's
+  transaction), `wake_workers` (after commit), `cancel_job`, `pause_job`,
+  `resume_job`; worker in `framehall.jobs.worker`, CLI `framehall worker`.
+- Leases default to 60 s, renewed every 20 s; an expired lease is retried
+  with the next attempt, or fails after the last one. A pending cancel or
+  pause request is honoured during recovery.
+- Retries wait `retry_delay * 2^(attempt-1)`, capped by `max_retry_delay`,
+  half fixed and half random.
+- Pausing, and stopping a worker, return the job without using an attempt;
+  a worker stopping waits `FRAMEHALL_WORKER_SHUTDOWN_GRACE_SECONDS` first.
+- Workers claim only job types they have a handler for; finished jobs are
+  purged after `FRAMEHALL_JOB_RETENTION_DAYS`.
+- Progress is stored on the job (at most one write per second); publishing
+  `job.progress` events is WP-B6.
 
 ## Alternatives considered
 

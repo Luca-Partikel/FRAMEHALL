@@ -474,7 +474,7 @@ Work package ids refer to [TASKS.md](TASKS.md).
 | Area | Work package |
 | --- | --- |
 | Profiles, PINs, profile selection, child restrictions | B4 |
-| Jobs (status, cancellation) | B5 |
+| Jobs (status, cancellation): the job framework is in place; the endpoints follow once B3 permissions are on `main` | B5 |
 | Events WebSocket | B6 |
 | Server settings, audit log, diagnostics | B7 |
 | OpenAPI export | B8 |
