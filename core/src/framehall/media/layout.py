@@ -72,13 +72,30 @@ from framehall.media.files import OpenMediaFile
 from framehall.media.fmp4 import MAX_INIT_SEGMENT_BYTES, codec_strings
 from framehall.media.segments import SegmentPlan
 
-__all__ = ["MAX_RUNS", "PieceKind", "RunStart", "StreamLayout", "open_piece"]
+__all__ = [
+    "MAX_PIECES_PER_SEGMENT",
+    "MAX_RUNS",
+    "PieceKind",
+    "RunStart",
+    "StreamLayout",
+    "densest_segment",
+    "open_piece",
+    "segment_pieces",
+]
 
 MAX_RUNS = 8
 """Most runs a stream keeps: the worker removes one before it starts another.
 
 Every lookup reads the records of all runs, so their number bounds the work
 of each poll.
+"""
+
+MAX_PIECES_PER_SEGMENT = 64
+"""Most keyframe pieces one segment of copied video may join.
+
+A segment is served as its pieces, one open file each. A file whose
+keyframes are closer together (see :func:`densest_segment`) is transcoded
+instead (``decide_playback(..., copy_video=False)``).
 """
 
 # Keyframe times and plan starts come from the same FFprobe output; allow
@@ -254,15 +271,7 @@ class StreamLayout:
         For GOP pieces ``keyframes`` are the keyframe times the plan was made
         from: a segment holds the keyframes from its start to the next one's.
         """
-        if not 0 <= segment < plan.count:
-            msg = f"segment {segment} is not in the plan"
-            raise ValueError(msg)
-        if self.kind is PieceKind.SEGMENT:
-            return range(segment, segment + 1)
-        first = _keyframe_at(keyframes, plan.starts[segment])
-        if segment + 1 < plan.count:
-            return range(first, _keyframe_at(keyframes, plan.starts[segment + 1]))
-        return range(first, len(keyframes))
+        return segment_pieces(self.kind, plan, segment, keyframes)
 
     def find_piece(self, runs: Sequence[RunStart], piece: int) -> RunStart | None:
         """The run whose complete file of ``piece`` is served (the oldest run first)."""
@@ -270,6 +279,44 @@ class StreamLayout:
             with self._open() as stream:
                 return stream.find(runs, piece, self.piece_name(piece))
         except OSError:
+            return None
+
+    def last_piece(self, run: RunStart, end: int) -> int | None:
+        """The last piece ``run`` has written, looking at pieces before ``end``.
+
+        FFmpeg writes the pieces of a run in order, so a binary search over
+        ``run.first`` to ``end - 1`` tells how far the run has come. ``None``
+        when it has written none of them.
+        """
+        try:
+            stream = self._open()
+        except OSError:
+            return None
+        with stream:
+            low, high, found = run.first, end - 1, None
+            while low <= high:
+                middle = (low + high) // 2
+                if stream.is_file(self.piece_name(middle), run.number):
+                    found, low = middle, middle + 1
+                else:
+                    high = middle - 1
+            return found
+
+    def first_missing(self, pieces: range) -> int | None:
+        """The first of ``pieces`` that no run may serve yet; ``None`` when all exist.
+
+        Only looks, opens nothing: while waiting, poll from the piece that was
+        missing last time and open the pieces once they all exist.
+        """
+        try:
+            stream = self._open()
+        except OSError:
+            return pieces.start if pieces else None
+        with stream:
+            runs = stream.runs()
+            for piece in pieces:
+                if stream.find(runs, piece, self.piece_name(piece)) is None:
+                    return piece
             return None
 
     def open_pieces(self, pieces: range) -> list[OpenMediaFile] | int:
@@ -489,6 +536,32 @@ class _OpenStream:
         except (MediaError, ValueError, KeyError, TypeError):
             return None
         return run if run.number == number else None
+
+
+def segment_pieces(
+    kind: PieceKind, plan: SegmentPlan, segment: int, keyframes: Sequence[float] = ()
+) -> range:
+    """The pieces of ``kind`` that make up ``segment`` of ``plan``.
+
+    See :meth:`StreamLayout.segment_pieces`.
+    """
+    if not 0 <= segment < plan.count:
+        msg = f"segment {segment} is not in the plan"
+        raise ValueError(msg)
+    if kind is PieceKind.SEGMENT:
+        return range(segment, segment + 1)
+    first = _keyframe_at(keyframes, plan.starts[segment])
+    if segment + 1 < plan.count:
+        return range(first, _keyframe_at(keyframes, plan.starts[segment + 1]))
+    return range(first, len(keyframes))
+
+
+def densest_segment(plan: SegmentPlan, keyframes: Sequence[float]) -> int:
+    """Most keyframe pieces in one segment of ``plan`` (copied video)."""
+    return max(
+        len(segment_pieces(PieceKind.GOP, plan, segment, keyframes))
+        for segment in range(plan.count)
+    )
 
 
 def open_piece(path: Path) -> OpenMediaFile:

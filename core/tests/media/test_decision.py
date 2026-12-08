@@ -253,6 +253,7 @@ class Case:
     reasons: tuple[ReasonCode, ...] = ()
     request: PlaybackRequest = field(default_factory=PlaybackRequest)
     settings: TranscodeSettings = field(default_factory=TranscodeSettings)
+    copy_video: bool = True
 
 
 CASES = [
@@ -359,6 +360,22 @@ CASES = [
         M.REMUX,
         (R.DIRECT_PLAY_DISABLED,),
         request=PlaybackRequest(allow_direct_play=False),
+    ),
+    Case(
+        "keyframes too dense to copy the video into segments",
+        media(),
+        BASELINE_CAPABILITIES,
+        M.TRANSCODE,
+        (R.DIRECT_PLAY_DISABLED, R.VIDEO_KEYFRAMES_TOO_DENSE),
+        request=PlaybackRequest(allow_direct_play=False),
+        copy_video=False,
+    ),
+    Case(
+        "dense keyframes do not stop direct play",
+        media(),
+        BASELINE_CAPABILITIES,
+        M.DIRECT_PLAY,
+        copy_video=False,
     ),
     Case(
         "remux works with transcoding disabled",
@@ -599,7 +616,9 @@ ERROR_CASES = [
 
 
 def _decide(case: Case) -> PlaybackDecision:
-    return decide_playback(case.analysis, case.client, case.request, case.settings)
+    return decide_playback(
+        case.analysis, case.client, case.request, case.settings, copy_video=case.copy_video
+    )
 
 
 @pytest.mark.parametrize("case", CASES, ids=[case.name for case in CASES])

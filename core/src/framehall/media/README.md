@@ -2,9 +2,10 @@
 
 Package `framehall.media`: media analysis, playback decisions, the FFmpeg
 commands for HLS streaming and subtitles, hardware encoder detection, and the
-building blocks of the stream URLs (file serving, segment plans, playlists);
-streaming endpoints and transcode sessions follow ([ADR-0009](../../../../docs/adr/0009-media-engine.md),
-work packages M1–M9 in [TASKS.md](../../../../docs/TASKS.md)).
+building blocks of the stream URLs (file serving, segment plans, playlists),
+and the stream router and transcode jobs of playback sessions
+([ADR-0009](../../../../docs/adr/0009-media-engine.md), work packages M1–M9
+in [TASKS.md](../../../../docs/TASKS.md)).
 
 | Work package | State | Maturity |
 | --- | --- | --- |
@@ -15,7 +16,8 @@ work packages M1–M9 in [TASKS.md](../../../../docs/TASKS.md)).
 | M5 hardware acceleration | IN_REVIEW | tested with simulated GPUs and a fake FFmpeg; not yet run on real GPUs; settings storage and the admin API come with M6–M9 |
 | M7/M8 groundwork: segment plans, playlists, codec strings, byte ranges | IN_REVIEW | tested against FFmpeg's output; endpoints and sessions wait for the job framework and libraries (B5, B9, B10) |
 | M7 file serving and keyframe index | IN_REVIEW | tested (opening at use time, Direct Play responses, MP4/Matroska index checked against FFprobe); the stream router waits for the playback session table (B10) |
-| M8 restartable HLS runs: keyframe pieces, stream layout, joined segments | IN_REVIEW | tested against FFmpeg (restarted runs on MP4 and Matroska fixtures); the session runner and the sweep wait for the playback sessions (B10) |
+| M8 restartable HLS runs: keyframe pieces, stream layout, joined segments | IN_REVIEW | tested against FFmpeg (restarted runs on MP4 and Matroska fixtures) |
+| M9 stream router, `media.stream` job, sweep | IN_REVIEW | tested end to end on Backend's playback sessions (Direct Play, remux, transcode, seeks served from several runs); subtitles, the cache budget and download copies follow |
 
 Other modules import only from `framehall.media`, never from submodules.
 
@@ -383,6 +385,83 @@ reports no progress for `STALL_SECONDS` (120 s), when the job is cancelled,
 or when it prints anything but progress lines; a failure carries FFmpeg's
 cleaned standard error.
 
+## Streaming playback sessions (M9)
+
+`framehall.media.streaming` connects the building blocks to Backend's
+playback sessions (`framehall.playback`). The package root never imports it,
+because `framehall.playback` imports `framehall.media`.
+
+**Core** serves `/api/v1/stream/{session}/{token}/...` (`streaming/router.py`,
+left out of the OpenAPI document: players get the URLs from
+`POST /api/v1/playback/sessions`):
+
+| Path | Answer |
+| --- | --- |
+| `file.<ext>` | Direct Play: the version's file through `open_media_file` below the pinned roots, with `Range`, `If-Range`, `If-None-Match` |
+| `master.m3u8` | One variant: codecs from the published init segment (waits for the first run), bandwidth, resolution, frame rate, video range |
+| `video.m3u8` | The full-length playlist of the session's frozen plan (`private, no-store`) |
+| `init.mp4` | The stream's published init segment |
+| `segment_NNNNN.m4s` | One planned segment, its pieces joined (`JoinedFilesResponse`) |
+
+- The token is checked first (`resolve_stream_request`, with the miss
+  limit per client), before any file access. Every refusal is one `404`
+  `stream_not_found`: unknown or ended session, wrong token, wrong kind
+  of session, a segment outside the plan, a version that is not analysed,
+  a changed file (which also ends the session with `file_changed`), and
+  any other path. Only `GET` and `HEAD`.
+- `last_request_at` is written at most every 30 s.
+- At most `REQUESTS_PER_SESSION` (6) requests per session are open at once,
+  counting both answers being sent and requests that wait. More get `503`
+  `stream_busy` with `Retry-After: 1`.
+- A segment whose pieces are missing waits at most `MAX_WAIT_SECONDS` (30),
+  then `503` `stream_not_ready`.
+  - While it waits it polls from the first missing piece and opens the
+    pieces once they all exist.
+  - Once a second it looks at the session's run. It waits for a run that
+    starts at or before the missing piece and will reach it soon (120 s of
+    media for copied video, 18 s for transcodes, measured from how far the
+    run has written).
+  - Otherwise it asks for a new run at that piece (`request_run`). That
+    cancels the current run, under a lock on the session row, so two
+    requests of one seek share a run.
+  - A request asks at most twice, and never replaces a run that another
+    request started.
+- Core never writes the transcode cache (mounted read-only).
+
+The **transcode worker** owns the cache (`streaming/jobs.py`, queue
+`transcode`):
+
+- `media.stream` (one attempt, no retries) runs FFmpeg for one session from
+  one piece to the end of the file (`run_stream`).
+  - Before it starts, it checks that the session is live and still points at
+    this job, and that the file is unchanged (otherwise `file_changed`). It
+    also checks that the library folder is inside the configured media
+    folders.
+  - It creates the stream folder without following links, and removes the
+    run farthest from the seek when the stream has `MAX_RUNS`.
+  - It marks the session `active` once the init segment is published.
+  - Every 15 s it checks that the session still wants the run, and stops
+    FFmpeg when the session ended, was deleted, or got another run (a
+    deleted account removes the row without cancelling the job).
+  - When FFmpeg fails, the session ends as `failed` with the error code.
+  - Copy runs go first (priority 10).
+- `media.stream.sweep` ends stale sessions (`end_stale_sessions`). It then
+  deletes the stream folders, named by session id, of sessions that are not
+  live.
+  - A folder is deleted only once it is 2 minutes old.
+  - Links are removed, never followed, and folders are deleted through
+    descriptors.
+  - The sweep queues itself every minute while sessions are live or folders
+    are left. Starting an HLS session queues it too.
+- `start_first_run` is registered with `set_run_starter` when the module is
+  imported (API through the router, workers through `JOB_MODULES`). It
+  queues the run at the segment that holds the session's start position.
+- Copied video whose keyframes are dense needs too many pieces per segment.
+  `densest_segment(plan, keyframes)` above `MAX_PIECES_PER_SEGMENT` (64)
+  means the session should be planned as a transcode:
+  `decide_playback(..., copy_video=False)` gives
+  `video_keyframes_too_dense`.
+
 ## Serving files
 
 Library roots are pinned as `MediaRoot` (Security M7-3): `MediaRoot.pin(path)`
@@ -421,12 +500,18 @@ worker threads under their own limiter, `media_read_limiter()` with
 `MEDIA_READ_THREADS` (16), not FastAPI's default pool: a share that stalls
 blocks other playback, never the API (Security M7-4).
 
-The stream router (M7, with B10) adds what the session knows: it answers
-every refusal (bad token, ended session, missing or swapped file, a file
-outside the roots) with the same `404` and no text, logs paths and tokens
-only redacted (ST-1, M7-5), serves only versions that passed analysis
-(M7-6), and caps the file responses open at once for each session (M7-4,
-ST-7), since each one holds a descriptor.
+The stream router (see "Streaming playback sessions") adds what the
+session knows:
+
+- it answers every refusal (bad token, ended session, missing or swapped
+  file, a file outside the roots) with the same `404`;
+- Backend's log processor masks paths and tokens (ST-1, M7-5);
+- it serves only versions that passed analysis (M7-6);
+- it caps the requests open at once for each session (M7-4, ST-7), since
+  each one holds descriptors.
+
+The responses call `on_close` once, after closing their files, so the router
+can free the session's slot.
 
 Every stream response carries `stream_headers()` (Security ST-6):
 `Referrer-Policy: no-referrer`, `X-Content-Type-Options: nosniff`,
@@ -591,7 +676,17 @@ through a real ASGI app, including a disconnect halfway.
 - Dolby Vision is tested for its signalling (configuration box and sample
   entry); the test files carry no Dolby Vision metadata of their own.
 - FFmpeg's own EVENT playlist is never served; players get FRAMEHALL's
-  full-length playlist. Starting and stopping runs (when to restart instead
-  of waiting), deleting stream directories and the cache budget belong to
-  the session runner, which waits for the playback sessions (B10) and the
-  job framework.
+  full-length playlist.
+- Streaming (M9):
+  - Text subtitles (`subtitles/{index}.vtt`, listed by `POST /playback/sessions`)
+    are not served yet; they get their own job next.
+  - A transcode runs to the end of the file, without throttling while the
+    player is paused.
+  - There is no budget for the transcode cache yet; the sweep removes ended
+    streams only.
+  - The encoder is the CPU one; the hardware settings come with the server
+    settings (B7).
+  - The transcode queue runs copy and transcode runs. Its concurrency should
+    be at least the transcode limit (2) plus room for copy runs (DevOps:
+    `transcode=4`).
+  - The slot count per session is per Core process.

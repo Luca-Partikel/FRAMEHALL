@@ -19,7 +19,7 @@ mount whose server is gone) then blocks other playback, never the API.
 from __future__ import annotations
 
 import os
-from collections.abc import AsyncGenerator, Mapping, Sequence
+from collections.abc import AsyncGenerator, Callable, Mapping, Sequence
 from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import PurePath
@@ -219,7 +219,8 @@ class MediaFileResponse(StreamingResponse):
     The response owns ``file`` from construction on: it is closed when the
     response finishes, fails or the player disconnects, and also when the
     response is never sent (call :meth:`discard` then). Reads run under
-    ``limiter`` (default :func:`media_read_limiter`).
+    ``limiter`` (default :func:`media_read_limiter`). ``on_close`` is called
+    once, after the file is closed.
     """
 
     def __init__(
@@ -229,11 +230,13 @@ class MediaFileResponse(StreamingResponse):
         *,
         chunk_size: int = CHUNK_SIZE,
         limiter: anyio.CapacityLimiter | None = None,
+        on_close: Callable[[], None] | None = None,
     ) -> None:
         if chunk_size <= 0:
             msg = "chunk_size must be positive"
             raise ValueError(msg)
         self._file = file
+        self._on_close = on_close
         self._chunks = _read_range(file, reply.body, chunk_size, limiter or media_read_limiter())
         super().__init__(self._chunks, status_code=reply.status, headers=dict(reply.headers))
 
@@ -245,8 +248,11 @@ class MediaFileResponse(StreamingResponse):
 
     async def discard(self) -> None:
         """Close the file without sending (idempotent)."""
-        await self._chunks.aclose()
-        self._file.close()
+        try:
+            await self._chunks.aclose()
+        finally:
+            self._file.close()
+            _call_once(self)
 
 
 class JoinedFilesResponse(StreamingResponse):
@@ -256,7 +262,7 @@ class JoinedFilesResponse(StreamingResponse):
     joined (see :mod:`framehall.media.layout`). The pieces never change once
     written, so ``Range`` is not offered (a ``200`` with the whole segment is
     always a valid answer). ``HEAD`` sends the headers only. Owns ``files``
-    like :class:`MediaFileResponse`.
+    like :class:`MediaFileResponse`, and calls ``on_close`` once after closing them.
     """
 
     def __init__(
@@ -267,6 +273,7 @@ class JoinedFilesResponse(StreamingResponse):
         content_type: str,
         chunk_size: int = CHUNK_SIZE,
         limiter: anyio.CapacityLimiter | None = None,
+        on_close: Callable[[], None] | None = None,
     ) -> None:
         if method not in {"GET", "HEAD"}:
             msg = f"method {method} is not served"
@@ -275,6 +282,7 @@ class JoinedFilesResponse(StreamingResponse):
             msg = "chunk_size must be positive"
             raise ValueError(msg)
         self._files = tuple(files)
+        self._on_close = on_close
         headers = stream_headers(content_type)
         headers["content-length"] = str(sum(file.size for file in self._files))
         self._chunks = _read_files(
@@ -290,9 +298,18 @@ class JoinedFilesResponse(StreamingResponse):
 
     async def discard(self) -> None:
         """Close the files without sending (idempotent)."""
-        await self._chunks.aclose()
-        for file in self._files:
-            file.close()
+        try:
+            await self._chunks.aclose()
+        finally:
+            for file in self._files:
+                file.close()
+            _call_once(self)
+
+
+def _call_once(response: MediaFileResponse | JoinedFilesResponse) -> None:
+    callback, response._on_close = response._on_close, None
+    if callback is not None:
+        callback()
 
 
 async def _read_files(

@@ -1,0 +1,463 @@
+"""``/api/v1/stream/...``: Direct Play files, HLS playlists, init segments and segments."""
+
+from __future__ import annotations
+
+import asyncio
+import os
+import uuid
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+
+import httpx
+import pytest
+from sqlalchemy import select, update
+
+from framehall.config import Settings
+from framehall.jobs.models import Job, JobState
+from framehall.media import MediaTools, PieceKind, run_tool
+from framehall.media.streaming import router as stream_router
+from framehall.media.streaming.jobs import STREAM, StreamPayload
+from framehall.media.streaming.router import SLOTS
+from framehall.playback.models import EndedReason, PlaybackSession, PlaybackState
+from tests.media.streaming.conftest import (
+    NO_DIRECT_PLAY,
+    SMALLER,
+    Films,
+    job_row,
+    run_stream_job,
+    select_profile,
+    session_row,
+    start_session,
+)
+from tests.playback.conftest import Sessions
+
+TIME_LIMIT = 120.0
+STREAM_HEADERS = {
+    "referrer-policy": "no-referrer",
+    "x-content-type-options": "nosniff",
+}
+
+
+def _base(url: str) -> str:
+    return url.rsplit("/", 1)[0]
+
+
+def _assert_stream_headers(response: httpx.Response, cache: str) -> None:
+    for name, value in STREAM_HEADERS.items():
+        assert response.headers[name] == value
+    assert response.headers["cache-control"] == cache
+    assert "access-control-allow-origin" not in response.headers
+
+
+@pytest.fixture
+def quick_wait(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Requests give up after a second and a half instead of thirty, and a run
+    is in reach for 5 seconds of media (the fixture is shorter than the 120
+    seconds a copy run is waited for)."""
+    monkeypatch.setattr(stream_router, "MAX_WAIT_SECONDS", 1.5)
+    monkeypatch.setattr(
+        stream_router, "REACH_SECONDS", {PieceKind.GOP: 5.0, PieceKind.SEGMENT: 5.0}
+    )
+
+
+async def test_direct_play_serves_the_file(
+    client: httpx.AsyncClient,
+    viewer: dict[str, str],
+    films: Films,
+    sessions: Sessions,
+    settings: Settings,
+) -> None:
+    await select_profile(client, viewer)
+    body = await start_session(client, viewer, sessions, settings, item_id=str(films.short))
+    assert (body["mode"], body["delivery"]) == ("direct_play", "file")
+    url = body["url"]
+    original = (films.root / "Short (2001)" / "Short (2001).mp4").read_bytes()
+
+    # No headers at all: the token in the path is the credential.
+    whole = await client.get(url)
+    assert whole.status_code == 200
+    assert whole.content == original
+    assert whole.headers["content-type"] == "video/mp4"
+    assert whole.headers["accept-ranges"] == "bytes"
+    _assert_stream_headers(whole, "private")
+    part = await client.get(url, headers={"range": "bytes=100-199"})
+    assert part.status_code == 206
+    assert part.content == original[100:200]
+    assert part.headers["content-range"] == f"bytes 100-199/{len(original)}"
+    head = await client.head(url)
+    assert head.status_code == 200
+    assert head.content == b""
+    assert head.headers["content-length"] == str(len(original))
+    cached = await client.get(url, headers={"if-none-match": whole.headers["etag"]})
+    assert cached.status_code == 304
+    assert SLOTS.open(uuid.UUID(body["id"])) == 0
+    assert (await client.post(url)).status_code == 405
+
+
+async def test_every_refusal_is_the_same_404(
+    client: httpx.AsyncClient,
+    viewer: dict[str, str],
+    films: Films,
+    sessions: Sessions,
+    settings: Settings,
+) -> None:
+    await select_profile(client, viewer)
+    body = await start_session(client, viewer, sessions, settings, item_id=str(films.short))
+    base = _base(body["url"])
+    session_id, token = base.split("/")[-2:]
+    other = await start_session(
+        client, viewer, sessions, settings, item_id=str(films.hevc)
+    )  # an HLS session of the same account
+    refusals = [
+        f"{base}/master.m3u8",  # a file session has no playlists
+        f"{base}/segment_00000.m4s",
+        f"{base}/subtitles/2.vtt",
+        f"{base}/anything",
+        base.replace(token, "fhp_" + "A" * 43) + "/file.mp4",
+        base.replace(token, token[:-1]) + "/file.mp4",
+        base.replace(session_id, str(uuid.uuid4())) + "/file.mp4",
+        base.replace(session_id, "not-a-session") + "/file.mp4",
+        f"{_base(other['url'])}/file.mkv",  # the other session is HLS
+        f"{_base(other['url'])}/segment_00001.m4s",  # outside its plan
+        f"{_base(other['url'])}/segment_x.m4s",
+        "/api/v1/stream/",
+    ]
+    for url in refusals:
+        response = await client.get(url)
+        assert response.status_code == 404, url
+        assert response.json()["code"] == "stream_not_found", url
+        assert response.headers["referrer-policy"] == "no-referrer"
+        assert response.headers["cache-control"] == "no-store"
+    # The session itself still plays.
+    assert (await client.get(body["url"])).status_code == 200
+
+
+async def test_a_changed_file_ends_the_session(
+    client: httpx.AsyncClient,
+    viewer: dict[str, str],
+    films: Films,
+    sessions: Sessions,
+    settings: Settings,
+) -> None:
+    await select_profile(client, viewer)
+    body = await start_session(client, viewer, sessions, settings, item_id=str(films.short))
+    path = films.root / "Short (2001)" / "Short (2001).mp4"
+    info = path.stat()
+    os.utime(path, ns=(info.st_atime_ns, info.st_mtime_ns + 1_000_000_000))
+    assert (await client.get(body["url"])).status_code == 404
+    row = await session_row(sessions, body["id"])
+    assert (row.state, row.ended_reason) == (PlaybackState.ENDED, EndedReason.FILE_CHANGED)
+
+
+async def test_requests_keep_the_session_alive_every_30_seconds(
+    client: httpx.AsyncClient,
+    viewer: dict[str, str],
+    films: Films,
+    sessions: Sessions,
+    settings: Settings,
+) -> None:
+    await select_profile(client, viewer)
+    body = await start_session(client, viewer, sessions, settings, item_id=str(films.short))
+    session_id = uuid.UUID(body["id"])
+
+    async def set_last_request(seconds_ago: int) -> datetime:
+        moment = datetime.now(UTC) - timedelta(seconds=seconds_ago)
+        async with sessions() as db:
+            await db.execute(
+                update(PlaybackSession)
+                .where(PlaybackSession.id == session_id)
+                .values(last_request_at=moment)
+            )
+            await db.commit()
+        return moment
+
+    recent = await set_last_request(10)
+    await client.head(body["url"])
+    assert (await session_row(sessions, session_id)).last_request_at == recent
+    old = await set_last_request(40)
+    await client.head(body["url"])
+    assert (await session_row(sessions, session_id)).last_request_at > old + timedelta(seconds=35)
+
+
+async def test_requests_per_session_are_limited(
+    client: httpx.AsyncClient,
+    viewer: dict[str, str],
+    films: Films,
+    sessions: Sessions,
+    settings: Settings,
+) -> None:
+    await select_profile(client, viewer)
+    body = await start_session(client, viewer, sessions, settings, item_id=str(films.short))
+    session_id = uuid.UUID(body["id"])
+    held = [SLOTS.take(session_id) for _ in range(stream_router.REQUESTS_PER_SESSION)]
+    busy = await client.get(body["url"])
+    assert busy.status_code == 503
+    assert busy.json()["code"] == "stream_busy"
+    assert busy.headers["retry-after"] == "1"
+    held.pop()()
+    assert (await client.get(body["url"])).status_code == 200
+    for release in held:
+        release()
+    assert SLOTS.open(session_id) == 0
+
+
+async def _decode(tools: MediaTools, directory: Path) -> float:
+    """Decode a served HLS stream from its playlist; returns its duration."""
+    decoded = await run_tool(
+        [
+            tools.ffmpeg,
+            "-v",
+            "error",
+            "-allowed_extensions",
+            "ALL",
+            "-i",
+            str(directory / "video.m3u8"),
+            "-f",
+            "null",
+            "-",
+        ],
+        time_limit=TIME_LIMIT,
+    )
+    assert decoded.returncode == 0, decoded.stderr
+    probed = await run_tool(
+        [
+            tools.ffprobe,
+            "-v",
+            "error",
+            "-allowed_extensions",
+            "ALL",
+            "-show_entries",
+            "format=duration",
+            "-of",
+            "csv=p=0",
+            str(directory / "video.m3u8"),
+        ],
+        time_limit=TIME_LIMIT,
+    )
+    assert probed.returncode == 0, probed.stderr
+    return float(probed.stdout.strip())
+
+
+async def _save_stream(
+    client: httpx.AsyncClient, base: str, directory: Path, segments: int
+) -> None:
+    await asyncio.to_thread(directory.mkdir)
+    for name in ("video.m3u8", "init.mp4", *(f"segment_{n:05d}.m4s" for n in range(segments))):
+        response = await client.get(f"{base}/{name}")
+        assert response.status_code == 200, (name, response.text)
+        (directory / name).write_bytes(response.content)
+
+
+async def test_a_remuxed_stream_from_start_to_end(
+    client: httpx.AsyncClient,
+    viewer: dict[str, str],
+    films: Films,
+    sessions: Sessions,
+    settings: Settings,
+    media_tools: MediaTools,
+    tmp_path: Path,
+) -> None:
+    await select_profile(client, viewer)
+    body = await start_session(
+        client, viewer, sessions, settings, item_id=str(films.long), request=NO_DIRECT_PLAY
+    )
+    assert (body["mode"], body["delivery"]) == ("remux", "hls")
+    base = _base(body["url"])
+    row = await session_row(sessions, body["id"])
+    assert row.state == PlaybackState.STARTING
+    job = await job_row(sessions, row.transcode_job_id)
+    assert (job.type, job.queue, job.payload) == (
+        STREAM.name,
+        "transcode",
+        {"session_id": body["id"], "piece": 0},
+    )
+    assert job.priority == 10  # copy runs go first
+
+    playlist = await client.get(f"{base}/video.m3u8")
+    assert playlist.status_code == 200
+    assert playlist.headers["content-type"] == "application/vnd.apple.mpegurl"
+    _assert_stream_headers(playlist, "private, no-store")
+    assert playlist.text.count("#EXTINF:") == 5  # keyframe plan 0, 7, 13, 25, 25.5
+    assert '#EXT-X-MAP:URI="init.mp4"' in playlist.text
+
+    result = await run_stream_job(sessions, settings, job.id)
+    assert (result.run, result.first, result.skipped) == (0, 0, None)
+    row = await session_row(sessions, body["id"])
+    assert row.state == PlaybackState.ACTIVE
+    assert row.video_encoder is None  # copied
+
+    master = await client.get(f"{base}/master.m3u8")
+    assert master.status_code == 200
+    _assert_stream_headers(master, "private, no-store")
+    assert 'CODECS="avc1.' in master.text
+    assert "mp4a.40.2" in master.text
+    assert "RESOLUTION=160x90" in master.text
+    assert master.text.strip().endswith("video.m3u8")
+    init = await client.get(f"{base}/init.mp4")
+    assert init.status_code == 200
+    assert init.headers["content-type"] == "video/mp4"
+    _assert_stream_headers(init, "private")
+    segment = await client.get(f"{base}/segment_00001.m4s")
+    assert segment.status_code == 200
+    assert segment.headers["content-length"] == str(len(segment.content))
+    assert "accept-ranges" not in segment.headers
+    head = await client.head(f"{base}/segment_00001.m4s")
+    assert (head.status_code, head.content) == (200, b"")
+    assert head.headers["content-length"] == segment.headers["content-length"]
+
+    served = tmp_path / "served"
+    await _save_stream(client, base, served, 5)
+    assert await _decode(media_tools, served) == pytest.approx(32.0, abs=0.1)
+    assert SLOTS.open(uuid.UUID(body["id"])) == 0
+
+
+async def test_a_seek_starts_another_run(
+    client: httpx.AsyncClient,
+    viewer: dict[str, str],
+    films: Films,
+    sessions: Sessions,
+    settings: Settings,
+    media_tools: MediaTools,
+    tmp_path: Path,
+    quick_wait: None,
+) -> None:
+    await select_profile(client, viewer)
+    body = await start_session(
+        client, viewer, sessions, settings, item_id=str(films.long), request=NO_DIRECT_PLAY
+    )
+    base = _base(body["url"])
+    first_job = (await session_row(sessions, body["id"])).transcode_job_id
+
+    # Segment 3 starts at keyframe 5 (25 s), out of reach of the queued run at 0.
+    waited = await client.get(f"{base}/segment_00003.m4s")
+    assert waited.status_code == 503
+    assert waited.json()["code"] == "stream_not_ready"
+    assert waited.headers["retry-after"] == "2"
+    row = await session_row(sessions, body["id"])
+    seek_job = await job_row(sessions, row.transcode_job_id)
+    assert seek_job.id != first_job
+    assert seek_job.payload["piece"] == 5
+    assert (await job_row(sessions, first_job)).state == JobState.CANCELLED
+    # Asking again waits for that run instead of starting another one.
+    assert (await client.get(f"{base}/segment_00004.m4s")).status_code == 503
+    assert (await session_row(sessions, body["id"])).transcode_job_id == seek_job.id
+
+    result = await run_stream_job(sessions, settings, seek_job.id)
+    assert (result.run, result.first) == (0, 4)  # one keyframe early
+    for number in (3, 4):
+        assert (await client.get(f"{base}/segment_{number:05d}.m4s")).status_code == 200
+    # Segment 2 is keyframe 4 alone: the seek run's warm-up piece, never served.
+    # Seeking back to it, and then to the start, starts a run each time.
+    for number, piece in ((2, 4), (0, 0)):
+        assert (await client.get(f"{base}/segment_{number:05d}.m4s")).status_code == 503
+        row = await session_row(sessions, body["id"])
+        back = await job_row(sessions, row.transcode_job_id)
+        assert back.payload["piece"] == piece
+        await run_stream_job(sessions, settings, back.id)
+
+    # The stream is served from three runs and plays like one.
+    stream = Path(settings.data_dir) / "transcode" / body["id"]
+    assert sorted(path.name for path in stream.iterdir()) == [
+        "init.mp4",
+        "run_0000",
+        "run_0001",
+        "run_0002",
+    ]
+    served = tmp_path / "served"
+    await _save_stream(client, base, served, 5)
+    assert await _decode(media_tools, served) == pytest.approx(32.0, abs=0.1)
+
+
+async def test_a_transcoded_stream(
+    client: httpx.AsyncClient,
+    viewer: dict[str, str],
+    films: Films,
+    sessions: Sessions,
+    settings: Settings,
+    media_tools: MediaTools,
+    tmp_path: Path,
+    quick_wait: None,
+) -> None:
+    await select_profile(client, viewer)
+    body = await start_session(
+        client, viewer, sessions, settings, item_id=str(films.long), request=SMALLER
+    )
+    assert (body["mode"], body["delivery"]) == ("transcode", "hls")
+    base = _base(body["url"])
+    row = await session_row(sessions, body["id"])
+    job = await job_row(sessions, row.transcode_job_id)
+    assert job.payload["piece"] == 0
+    assert job.priority == 0
+    playlist = await client.get(f"{base}/video.m3u8")
+    assert playlist.text.count("#EXTINF:") == 6  # 32 s in 6-second segments
+
+    # A seek to 26 s starts the encoder at segment 4: every segment of it is valid.
+    assert (await client.get(f"{base}/segment_00004.m4s")).status_code == 503
+    seek = await job_row(sessions, (await session_row(sessions, body["id"])).transcode_job_id)
+    assert seek.payload["piece"] == 4
+    result = await run_stream_job(sessions, settings, seek.id)
+    assert (result.run, result.first) == (0, 4)
+    row = await session_row(sessions, body["id"])
+    assert row.state == PlaybackState.ACTIVE
+    assert row.video_encoder == {"codec": "h264", "acceleration": "none", "device": None}
+    assert (await client.get(f"{base}/segment_00004.m4s")).status_code == 200
+    master = await client.get(f"{base}/master.m3u8")
+    assert 'CODECS="avc1.' in master.text
+
+    assert (await client.get(f"{base}/segment_00000.m4s")).status_code == 503
+    start_job = await job_row(sessions, (await session_row(sessions, body["id"])).transcode_job_id)
+    assert start_job.payload["piece"] == 0
+    await run_stream_job(sessions, settings, start_job.id)
+    served = tmp_path / "served"
+    await _save_stream(client, base, served, 6)
+    assert await _decode(media_tools, served) == pytest.approx(32.0, abs=0.2)
+
+
+async def test_a_session_starting_later_starts_its_run_there(
+    client: httpx.AsyncClient,
+    viewer: dict[str, str],
+    films: Films,
+    sessions: Sessions,
+    settings: Settings,
+) -> None:
+    await select_profile(client, viewer)
+    body = await start_session(
+        client,
+        viewer,
+        sessions,
+        settings,
+        item_id=str(films.long),
+        request=NO_DIRECT_PLAY,
+        start_seconds=26.0,
+    )
+    job = await job_row(sessions, (await session_row(sessions, body["id"])).transcode_job_id)
+    # Plan 0, 7, 13, 25, 25.5: 26 s plays in segment 4, which starts at keyframe 6.
+    assert job.payload["piece"] == 6
+    assert StreamPayload.model_validate(job.payload).piece == 6
+
+
+async def test_requests_of_one_seek_share_a_run(
+    client: httpx.AsyncClient,
+    viewer: dict[str, str],
+    films: Films,
+    sessions: Sessions,
+    settings: Settings,
+    quick_wait: None,
+) -> None:
+    await select_profile(client, viewer)
+    body = await start_session(
+        client, viewer, sessions, settings, item_id=str(films.long), request=NO_DIRECT_PLAY
+    )
+    base = _base(body["url"])
+    # Segments 3 and 4 start at keyframes 5 and 6 (25 s and 25.5 s): a player
+    # that asks for both at once after a seek gets one run, at keyframe 5.
+    answers = await asyncio.gather(
+        client.get(f"{base}/segment_00004.m4s"), client.get(f"{base}/segment_00003.m4s")
+    )
+    assert [answer.status_code for answer in answers] == [503, 503]
+    async with sessions() as db:
+        jobs = list(await db.scalars(select(Job).where(Job.type == STREAM.name)))
+    live = [job for job in jobs if not job.state.is_final]
+    assert [job.payload["piece"] for job in live] == [5]
+    row = await session_row(sessions, body["id"])
+    assert row.transcode_job_id == live[0].id
