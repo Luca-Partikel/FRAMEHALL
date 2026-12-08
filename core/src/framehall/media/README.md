@@ -588,13 +588,19 @@ Backend's downloads of quality `high`, `medium`, `low` or `compatible`
   `wanted`, `wanted_keys`, `progress`, `ready` and `failed`, all keyed by
   copy key; the job commits after each call. Without one, copies are still
   made and the sweep keeps every copy.
+- **Failures.** FFmpeg is stopped after 11.5 hours (`copy_timeout`), before
+  the job's 12 hour limit. Media errors are reported to the downloads at
+  once; any other error is tried again and reported as `copy_failed` after
+  the last attempt.
 - **Serving.** Core opens a copy with `open_download_copy` (descriptors,
-  no links followed) and sends it with the same `ETag` rule as library
-  files.
+  no links followed, a regular file with one name only) and sends it with
+  the same `ETag` rule as library files. Copies carry no tags of their
+  file (`-map_metadata -1`, no chapters, no titles), only track languages,
+  since several accounts share them.
 - **Sweep** (`media.download.sweep`, hourly). Removes copies whose key no
   download wants and work folders older than 13 hours (longer than the 12
   hour job limit). Other names are left alone; links are removed, never
-  followed.
+  followed, also one in place of the `downloads` folder.
 - **Memory.** A copy that encodes video uses the same FFmpeg filters and
   encoder settings as a live transcode, under the transcoder's shared memory
   and process limits (see Limitations for measured figures); a copy of

@@ -78,7 +78,11 @@ class CopyFile:
 
 
 def open_download_copy(root: Path, key: str) -> OpenMediaFile | None:
-    """Open the copy ``key`` for reading (``root``: the transcode cache); ``None`` if absent."""
+    """Open the copy ``key`` for reading (``root``: the transcode cache); ``None`` if absent.
+
+    Raises :class:`MediaPathError` when a link, or a file with more than one
+    name, stands where the copy or its folders belong.
+    """
     _check_key(key)
     try:
         key_fd = _walk(root, (COPY_FOLDER, key))
@@ -97,8 +101,9 @@ def open_download_copy(root: Path, key: str) -> OpenMediaFile | None:
             raise MediaPathError(msg) from exc
         try:
             info = os.fstat(fd)
-            if not stat.S_ISREG(info.st_mode):
-                msg = "the download copy is not a regular file"
+            # Copies are made in place; a second name means it was not.
+            if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+                msg = "the download copy is not a regular file with one name"
                 raise MediaPathError(msg)
         except BaseException:
             os.close(fd)
@@ -194,8 +199,8 @@ def _finish_file(work_fd: int, forced_subtitles: Sequence[bool]) -> None:
         raise MediaError(msg) from exc
     try:
         info = os.fstat(fd)
-        if not stat.S_ISREG(info.st_mode) or info.st_size == 0:
-            msg = "the download copy is empty or not a regular file"
+        if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or info.st_size == 0:
+            msg = "the download copy is empty or not a regular file with one name"
             raise MediaError(msg)
         mark_subtitle_tracks(fd, forced_subtitles)
         os.fchmod(fd, _OWNER_ONLY)
@@ -210,6 +215,10 @@ def discard_copy_work(root: Path, job_id: uuid.UUID) -> None:
         folder_fd = _walk(root, (COPY_FOLDER,))
     except FileNotFoundError:
         return
+    except OSError as exc:
+        if exc.errno not in (errno.ELOOP, errno.ENOTDIR):
+            raise
+        return  # not a folder: the sweep removes it, and nothing of ours is below
     try:
         _remove(folder_fd, _work_name(job_id))
     finally:
@@ -224,13 +233,23 @@ def remove_stale_copies(
     A copy whose key is not in ``keep`` goes once it is ``grace`` seconds old
     (a download may have been created after ``keep`` was read); a work folder
     once it is ``work_grace`` seconds old, longer than a job runs. Links are
-    removed, never followed; other names are left alone. Returns how many
-    folders were removed.
+    removed, never followed, also one in place of the ``downloads`` folder;
+    other names are left alone. Returns how many names were removed.
     """
     try:
         folder_fd = _walk(root, (COPY_FOLDER,))
     except FileNotFoundError:
         return 0
+    except OSError as exc:
+        if exc.errno not in (errno.ELOOP, errno.ENOTDIR):
+            raise
+        root_fd = _walk(root, ())
+        try:
+            _remove(root_fd, COPY_FOLDER)  # a link or a file: never ours
+        finally:
+            os.close(root_fd)
+        log.warning("media_copy_folder_replaced")
+        return 1
     removed = 0
     now = time.time()
     try:
