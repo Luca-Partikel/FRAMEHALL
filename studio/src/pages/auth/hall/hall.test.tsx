@@ -92,6 +92,44 @@ describe("profile hall", () => {
     expect(fake.activeProfile).toBe(kids?.id);
   });
 
+  it("takes the PIN beside the chosen profile while the others step back", async () => {
+    const user = userEvent.setup();
+    const fake = new FakeCore({ signedIn: false });
+    const anna = fake.users[0];
+    if (!anna) throw new Error("fake Core has no user");
+    const kids = fake.makeProfile("Kids", { pin: "2468", isChild: true });
+    fake.profilesOf(anna).push(kids, fake.makeProfile("Ben"));
+    installFakeCore(fake);
+    const { container } = await signIn(user);
+
+    expect(await focusedTile()).toBe("Anna");
+    await user.keyboard("{ArrowRight}{Enter}");
+    const form = await screen.findByRole("form", { name: "Enter the PIN for Kids" });
+    expect(within(form).getByLabelText("PIN")).toHaveFocus();
+    // Only the chosen profile and its PIN entry can be used.
+    const tiles = within(screen.getByRole("list", { name: "Who is watching?" }));
+    const usable = (name: string) =>
+      screen.getByRole("button", { name, hidden: true }).closest("[inert]") === null;
+    expect(usable("Kids, PIN protected")).toBe(true);
+    expect(usable("Anna")).toBe(false);
+    expect(usable("Sign out")).toBe(false);
+    expect(tiles.getAllByRole("button")).toHaveLength(3);
+    await expectNoAxeViolations(container);
+
+    await user.keyboard("{Escape}");
+    await waitFor(() => {
+      expect(screen.queryByRole("form")).not.toBeInTheDocument();
+    });
+    expect(document.activeElement).toHaveAccessibleName("Kids, PIN protected");
+    expect(usable("Anna")).toBe(true);
+
+    await user.keyboard("{Enter}");
+    const again = await screen.findByRole("form", { name: "Enter the PIN for Kids" });
+    await user.type(within(again).getByLabelText("PIN"), "2468{Enter}");
+    expect(await screen.findByRole("heading", OVERVIEW, { timeout: 3000 })).toBeVisible();
+    expect(fake.activeProfile).toBe(kids.id);
+  });
+
   it("opens the only profile's doorway at the end of the intro", async () => {
     setStartPreference("intro", true);
     const user = userEvent.setup();

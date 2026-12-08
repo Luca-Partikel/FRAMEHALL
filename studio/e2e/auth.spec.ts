@@ -164,7 +164,7 @@ test.describe("profiles", () => {
     await expectNoHorizontalOverflow(page);
 
     await page.getByRole("button", { name: /Kids/ }).click();
-    const dialog = page.getByRole("dialog", { name: "Enter the PIN for Kids" });
+    const dialog = page.getByRole("form", { name: "Enter the PIN for Kids" });
     await expect(dialog.getByLabel("PIN")).toBeFocused();
     await dialog.getByLabel("PIN").fill("1357");
     await dialog.getByLabel("PIN").press("Enter");
@@ -186,7 +186,7 @@ test.describe("profiles", () => {
 
     await page.goto("/");
     await page.getByRole("button", { name: /Kids/ }).click();
-    const dialog = page.getByRole("dialog", { name: "Enter the PIN for Kids" });
+    const dialog = page.getByRole("form", { name: "Enter the PIN for Kids" });
     // Not getByLabel: the pending button's "Checking the PIN" would match too.
     const pinField = dialog.getByRole("textbox", { name: "PIN" });
     for (const pin of ["1357", "9753"]) {

@@ -35,6 +35,9 @@ import {
   type Measured,
   OPEN,
   type Orientation,
+  PANEL_DIM,
+  PANEL_MS,
+  panelPlace,
   progress,
   R,
   type Rect,
@@ -83,6 +86,13 @@ export interface ProfileHallProps {
   opening: number | "door" | null;
   /** Called once the opened door covers the screen. */
   onOpened: () => void;
+  /**
+   * A PIN entry (or the unlock with the account password) beside profile `index`: the frame
+   * stays on that profile and the others step back until it closes.
+   */
+  panel?: { index: number; content: ReactNode } | null;
+  /** Escape in the hall while a panel is open. */
+  onPanelCancel?: () => void;
 }
 
 interface Elements {
@@ -101,6 +111,7 @@ interface Elements {
   frame: SVGSVGElement | null;
   framePath: SVGPathElement | null;
   door: HTMLSpanElement | null;
+  panel: HTMLDivElement | null;
   tiles: (HTMLButtonElement | null)[];
   names: (HTMLDivElement | null)[];
 }
@@ -123,6 +134,9 @@ interface Runtime {
   opened: boolean;
   stopSound: (() => void) | undefined;
   onOpened: () => void;
+  onPanelCancel: (() => void) | undefined;
+  /** The PIN entry: beside which profile (kept while it closes), since when, and where. */
+  panel: { index: number | null; open: boolean; at: number; place: Rect; side: string };
 }
 
 /** The tile shows one letter, large: the first of the name. */
@@ -170,6 +184,7 @@ function busyUntil(rt: Runtime): number {
     contentAt(rt) - R.tiles + R.actions + R.actionsDur,
     rt.statusAt + REDUCED_FADE_MS,
     s.focusAt + FOCUS_MS,
+    rt.panel.index === null ? -Infinity : rt.panel.at + PANEL_MS,
     s.openAt + OPEN.delay + OPEN.grow + OPEN.fade,
   ];
   return Math.max(...ends.filter(Number.isFinite));
@@ -183,6 +198,9 @@ function placeDoorway(element: HTMLElement, box: Rect, orientation: Orientation)
   element.style.backgroundSize = `${w}px ${h}px`;
   element.style.backgroundPosition = `${-x0 * w}px ${-y0 * h}px`;
 }
+
+const overlaps = (a: Rect, b: Rect) =>
+  a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
 
 function setRect(element: HTMLElement | SVGElement, r: Rect) {
   element.style.left = `${r.x}px`;
@@ -226,8 +244,20 @@ function paint(rt: Runtime, t: number) {
   const screen = { x: 0, y: rt.scrollTop, w: L.width, h: L.height };
   const shade = clamp01((grow - 0.15) / 0.6);
 
+  // A PIN entry beside one profile: the others step back.
+  const panel = rt.panel;
+  const panelIn = panel.open
+    ? progress(t, panel.at, PANEL_MS)
+    : 1 - progress(t, panel.at, PANEL_MS);
+  // What the entry covers goes away entirely, so that it reads on a calm background.
+  const stepBack = (i: number | null, box: Rect) =>
+    panel.index === null || i === panel.index
+      ? 1
+      : 1 - (overlaps(box, panel.place) ? 1 : PANEL_DIM) * panelIn;
+
   // Profiles: out of the doorway, carrying its light, into their own colour.
   const rects: Rect[] = [];
+  const steps: number[] = [];
   const crossFade = progress(t, s.tilesAt, REDUCED_FADE_MS);
   for (let i = 0; i < rt.count; i++) {
     const tile = el.tiles[i];
@@ -245,7 +275,11 @@ function paint(rt: Runtime, t: number) {
     setRect(tile, r);
     tile.style.borderRadius = `${radius}px`;
     const shown = reduced ? crossFade : departed ? 1 : 0;
-    tile.style.opacity = String(shown * (opening !== null && opening !== i ? 1 - othersOut : 1));
+    const step = stepBack(i, home);
+    steps[i] = step;
+    tile.style.opacity = String(
+      shown * step * (opening !== null && opening !== i ? 1 - othersOut : 1),
+    );
     const lift = focus * (1 - grow);
     tile.style.boxShadow =
       lift > 0.01
@@ -275,7 +309,11 @@ function paint(rt: Runtime, t: number) {
     const np = reduced
       ? crossFade
       : progress(t, s.tilesAt - R.tiles + R.names + i * R.nameStagger, R.nameDur, ease.enter);
-    name.style.opacity = String(np * (1 - othersOut));
+    const at = L.names[i] ?? { x: 0, y: 0 };
+    const nameBox = { x: at.x, y: at.y, w: (L.tiles[i]?.w ?? 0) * 1.2, h: name.offsetHeight };
+    // A name goes with its profile.
+    const step = Math.min(steps[i] ?? 1, stepBack(i, nameBox));
+    name.style.opacity = String(np * step * (1 - othersOut));
     name.style.transform = reduced ? "" : `translateY(${8 * u * (1 - np)}px)`;
     const focused = focusAmount(s, i, t) > 0.5;
     if (name.dataset.focused !== String(focused)) name.dataset.focused = String(focused);
@@ -292,7 +330,19 @@ function paint(rt: Runtime, t: number) {
   if (el.status) el.status.style.opacity = String(progress(t, rt.statusAt, REDUCED_FADE_MS));
   if (el.actions) {
     const ap = fadeIn(anchor - R.tiles + R.actions, R.actionsDur);
-    el.actions.style.opacity = String(ap * (1 - othersOut));
+    const actionsBox = {
+      x: L.left,
+      y: L.actionsTop,
+      w: el.actions.offsetWidth,
+      h: el.actions.offsetHeight,
+    };
+    el.actions.style.opacity = String(ap * stepBack(null, actionsBox) * (1 - othersOut));
+  }
+  if (el.panel) {
+    const pp = panel.open ? progress(t, panel.at, PANEL_MS, ease.enter) : 0;
+    const shift = (1 - pp) * 8 * u * (panel.side === "left" ? 1 : -1);
+    el.panel.style.opacity = String(pp * (1 - othersOut));
+    el.panel.style.transform = reduced || panel.side === "below" ? "" : `translateX(${shift}px)`;
   }
 
   // The doorway that opens by itself (one profile).
@@ -377,6 +427,8 @@ export function ProfileHall({
   onChoose,
   opening,
   onOpened,
+  panel,
+  onPanelCancel,
 }: ProfileHallProps) {
   const reduced = useMediaQuery("(prefers-reduced-motion: reduce)");
   const [withIntro] = useState(intro);
@@ -418,6 +470,7 @@ export function ProfileHall({
       frame: null,
       framePath: null,
       door: null,
+      panel: null,
       tiles: [],
       names: [],
     },
@@ -443,6 +496,8 @@ export function ProfileHall({
     opened: false,
     stopSound: undefined,
     onOpened,
+    onPanelCancel,
+    panel: { index: null, open: false, at: -Infinity, place: { x: 0, y: 0, w: 0, h: 0 }, side: "" },
   });
   const frameRequest = useRef(0);
   const introPlayingRef = useRef(withIntro);
@@ -553,8 +608,25 @@ export function ProfileHall({
     r.layout = layout;
     r.count = count;
     r.onOpened = onOpened;
+    r.onPanelCancel = onPanelCancel;
     if (s.reduced !== reduced) s.reduced = reduced;
     const t = time(r);
+    const panelIndex = panel && panel.index < count ? panel.index : null;
+    if (panelIndex !== null && (!r.panel.open || r.panel.index !== panelIndex)) {
+      r.panel = { ...r.panel, index: panelIndex, open: true, at: t };
+      if (panelIndex !== s.focus) {
+        s.previousFocus = s.focus;
+        s.focus = panelIndex;
+        s.focusAt = t;
+      }
+    } else if (panelIndex === null && r.panel.open) {
+      r.panel = { ...r.panel, open: false, at: t };
+    }
+    if (panelIndex !== null) {
+      const { side, ...place } = panelPlace(layout, panelIndex);
+      r.panel.side = side;
+      r.panel.place = { ...place, h: r.el.panel?.offsetHeight ?? place.h };
+    }
     if (profiles && s.tilesAt === Infinity) {
       s.tilesAt = Math.max(earliest(r), t);
       const first = Math.min(Math.max(0, initialFocus), Math.max(0, count - 1));
@@ -631,6 +703,13 @@ export function ProfileHall({
         if (!event.ctrlKey && !event.metaKey && !event.altKey) event.preventDefault();
         return;
       }
+      if (r.panel.open) {
+        if (event.key === "Escape" && r.scene.opening === null) {
+          event.preventDefault();
+          r.onPanelCancel?.();
+        }
+        return;
+      }
       const tiles = r.el.tiles.slice(0, r.count);
       const current = tiles.findIndex((tile) => tile === document.activeElement);
       if (current < 0 || r.scene.opening !== null || !r.layout) return;
@@ -665,6 +744,18 @@ export function ProfileHall({
     if (introPlaying) rt.current.el.skip?.querySelector("button")?.focus();
   }, [introPlaying]);
 
+  // When a PIN entry closes, focus goes back to its profile.
+  const lastPanel = useRef<number | null>(null);
+  useEffect(() => {
+    const was = lastPanel.current;
+    lastPanel.current = panel?.index ?? null;
+    if (panel || was === null) return;
+    const active = document.activeElement;
+    if (active && active !== document.body) return;
+    rt.current.el.tiles[was]?.focus({ preventScroll: true });
+  }, [panel]);
+
+  const panelSpot = panel && panel.index < count ? panelPlace(layout, panel.index) : null;
   const media = introMedia[layout.orientation];
   const video = introMedia[videoOrientation];
   const lockupTop = layout.lockup.centreY - measured.lockup / 2;
@@ -840,7 +931,7 @@ export function ProfileHall({
           {profiles && (
             <ul aria-labelledby={headingId}>
               {profiles.map((profile, index) => (
-                <li key={profile.id}>
+                <li key={profile.id} inert={panel != null && panel.index !== index}>
                   <AriaButton
                     ref={(node) => {
                       rt.current.el.tiles[index] = node;
@@ -853,6 +944,8 @@ export function ProfileHall({
                       moveFocus(index);
                     }}
                     onHoverStart={() => {
+                      // Never pull focus out of a PIN entry.
+                      if (rt.current.panel.open) return;
                       moveFocus(index);
                       rt.current.el.tiles[index]?.focus({ preventScroll: true });
                     }}
@@ -915,11 +1008,24 @@ export function ProfileHall({
             ref={(node) => {
               rt.current.el.actions = node;
             }}
+            inert={panel != null}
             className="absolute z-1 flex flex-wrap gap-3"
             style={{ left: layout.left, top: layout.actionsTop, maxWidth: contentWidth }}
           >
             {actions}
           </div>
+
+          {panel && panelSpot && (
+            <div
+              ref={(node) => {
+                rt.current.el.panel = node;
+              }}
+              className="absolute z-6"
+              style={{ left: panelSpot.x, top: panelSpot.y, width: panelSpot.w }}
+            >
+              {panel.content}
+            </div>
+          )}
 
           <span
             ref={(node) => {

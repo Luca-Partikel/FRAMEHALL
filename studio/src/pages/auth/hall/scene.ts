@@ -150,6 +150,8 @@ export interface Layout {
   /** The doorway relative to the hall image's box. */
   doorInImage: Rect;
   columns: number;
+  /** Space between profiles in a row. */
+  gap: number;
   tiles: Rect[];
   names: { x: number; y: number }[];
   headingTop: number;
@@ -306,6 +308,7 @@ export function layoutHall(width: number, height: number, count: number, measure
     door,
     doorInImage,
     columns,
+    gap,
     tiles,
     names,
     headingTop: top,
@@ -402,3 +405,36 @@ export function focusAmount(state: SceneState, i: number, t: number): number {
 
 /** Offset of a later element (heading, names, actions) against the profiles' departure. */
 export const after = (state: SceneState, relative: number) => state.tilesAt - R.tiles + relative;
+
+// The PIN entry beside a profile --------------------------------------------------------
+
+/** How long the other profiles take to step back when a PIN entry opens or closes. */
+export const PANEL_MS = 220;
+/** How far the other profiles step back while a PIN is entered. */
+export const PANEL_DIM = 0.7;
+
+/**
+ * Where the PIN entry sits beside profile `index`: right of it, else left of it, else under
+ * it. Tall screens use the other column of the profile's row.
+ */
+export function panelPlace(
+  layout: Layout,
+  index: number,
+): Rect & { side: "right" | "left" | "below" } {
+  const tile = layout.tiles[index] ?? layout.tiles[0] ?? layout.door;
+  if (layout.orientation === "portrait") {
+    const first = index % layout.columns === 0;
+    const x = first ? tile.x + tile.w + layout.gap : layout.left;
+    return { x, y: tile.y, w: tile.w, h: tile.h, side: first ? "right" : "left" };
+  }
+  // Clear of the focused profile's scale and frame.
+  const reach =
+    (tile.w * (layout.focusScale - 1)) / 2 + layout.tilePad + 32 * Math.max(layout.u, 0.75);
+  const w = Math.min(360, Math.max(288, tile.w * 1.4));
+  const right = tile.x + tile.w + reach;
+  if (right + w <= layout.width - layout.left / 2)
+    return { x: right, y: tile.y, w, h: tile.h, side: "right" };
+  const left = tile.x - reach - w;
+  if (left >= layout.left / 2) return { x: left, y: tile.y, w, h: tile.h, side: "left" };
+  return { x: tile.x, y: tile.y + tile.h + reach, w, h: tile.h, side: "below" };
+}
