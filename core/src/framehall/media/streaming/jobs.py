@@ -160,6 +160,7 @@ STREAM = JobType(
     queue="transcode",
     max_attempts=1,
     timeout=timedelta(hours=12),
+    personal=True,
 )
 
 
@@ -204,6 +205,7 @@ SUBTITLES = JobType(
     priority=SUBTITLE_PRIORITY,
     max_attempts=2,
     timeout=timedelta(hours=1),
+    personal=True,
 )
 
 
