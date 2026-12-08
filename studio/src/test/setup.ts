@@ -5,7 +5,7 @@ import { cleanup } from "@testing-library/react";
 import { afterEach, beforeEach, vi } from "vitest";
 
 import type * as QueryClientModule from "../api/query-client";
-import { mockCore } from "./core-mock";
+import { installFakeCore } from "./core-mock";
 import { installMatchMedia, setViewport } from "./media";
 
 installMatchMedia();
@@ -26,8 +26,8 @@ vi.mock("../api/query-client", async (importOriginal) => {
 
 beforeEach(() => {
   setViewport("desktop");
-  // No test talks to a real server: unmocked requests fail like an unreachable Core.
-  mockCore({});
+  // No test talks to a real server: a fake Core answers, signed in with an active profile.
+  installFakeCore();
 });
 
 afterEach(() => {

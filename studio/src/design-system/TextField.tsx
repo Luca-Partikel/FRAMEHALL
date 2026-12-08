@@ -19,6 +19,8 @@ export interface TextFieldProps extends Omit<AriaTextFieldProps, "className" | "
   /** Error text shown when the field is invalid (server-side problem details or local validation). */
   errorMessage?: string | ((validation: ValidationResult) => string);
   placeholder?: string;
+  /** Text typed exactly as is (usernames, tokens): no capitalisation, correction or spell check. */
+  verbatim?: boolean;
   className?: string;
 }
 
@@ -28,13 +30,18 @@ export function TextField({
   description,
   errorMessage,
   placeholder,
+  verbatim = false,
   className,
   ...props
 }: TextFieldProps) {
   return (
     <AriaTextField {...props} className={cx("flex flex-col gap-1.5", className)}>
       <Label className={fieldLabel}>{label}</Label>
-      <Input className={fieldInput} placeholder={placeholder} />
+      <Input
+        className={fieldInput}
+        placeholder={placeholder}
+        {...(verbatim && { autoCapitalize: "none", autoCorrect: "off", spellCheck: false })}
+      />
       {description && (
         <Text slot="description" className={fieldDescription}>
           {description}

@@ -1,6 +1,6 @@
 # ADR-0008: Studio frontend stack
 
-- Status: Accepted (baseline 2026-12-08; WP-F1 details 2026-12-08; WP-F3 details 2026-12-08)
+- Status: Accepted (baseline 2026-12-08; WP-F1 details 2026-12-08; WP-F3, WP-F4 and WP-F5 details 2026-12-08)
 - Date: 2026-12-08
 - Owner: Frontend
 
@@ -46,6 +46,19 @@
 | Retries | Lost connections, `408` and `5xx` (except `501`) twice with backoff; never `4xx`, never mutations | Repeating a client error cannot succeed; repeating a write could apply it twice |
 | Browser session | Cookies only, as specified by WP-B2: `X-CSRF-Token` read from the `framehall_csrf` cookie on every unsafe request; on `401 token_expired` one shared refresh for all waiting requests, then a replay; signed-out codes end the session | Access and refresh tokens never reach JavaScript; concurrent requests share one refresh instead of racing Core's refresh-token rotation |
 | Bundling | Separate chunks for React and React Router, React Aria, and the data layer | Libraries change less often than Studio and stay cached across updates; keeps every chunk under the 500 kB warning |
+
+## WP-F4 and WP-F5 decisions
+
+| Topic | Choice | Reason |
+| --- | --- | --- |
+| Session state | `GET /auth/me` in the query cache is the only source of truth: the account and session, or `null` when signed out. Sign-in and setup write their answer into it; Core's signed-out codes set it to `null` | No second store that can disagree with Core; every screen reacts to the same answer |
+| Route protection | Layout routes (`RequireSession`, `RequireProfile`) send visitors to setup, sign-in, the password change or the profile choice, with a checked `next` path back | Guards in the tree keep loaders free of auth logic; `next` only accepts paths inside Studio, so it cannot redirect to another site |
+| Expired access cookie | A `401 not_authenticated` while the readable CSRF cookie exists triggers one refresh | The access cookie expires with its token after 15 minutes and the browser drops it, so Core sees no token rather than an expired one; the refresh and CSRF cookies live 30 days |
+| Profile before the shell | A session without an active profile chooses one first; a single profile without a PIN is selected without asking | The active profile decides content restrictions (AZ-5); asking someone with one profile would be noise |
+| PIN lockout | `423 profile_locked` asks for the account password (`POST /auth/reauthenticate`) and then the PIN again | Follows Core's lock rule; the PIN never replaces the password |
+| Server errors on forms | Field errors (`errors`, `weak_password`, `invalid_setup_token`, `invalid_current_password`) appear on the field through React Aria's `validationErrors`; other problems above the form as an alert | People see the fix where they type; screen readers hear the problem once |
+| Device name | `Studio on <browser>, <system>` from the user agent, with the Studio version as `client_version` | Readable entries in the session list without asking the user |
+| API snapshot | Taken from Backend WP-B8's `core/openapi.json` export before it is on `main` | Studio's types match the endpoints it calls; the CI check compares with Core's file once it lands |
 
 ## Alternatives considered
 

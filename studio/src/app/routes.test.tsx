@@ -3,7 +3,6 @@ import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
 
 import { expectNoAxeViolations } from "../test/axe";
-import { healthyCore, mockCore } from "../test/core-mock";
 import { setViewport } from "../test/media";
 import { renderRoutes } from "../test/render";
 import { routes } from "./routes";
@@ -41,7 +40,6 @@ describe("routes", () => {
   });
 
   it("shows the connected server in the sidebar and on the overview", async () => {
-    mockCore(healthyCore);
     renderRoutes(routes, "/");
     expect(await screen.findByRole("heading", { level: 3, name: "Living room" })).toBeVisible();
     const sidebar = screen.getByRole("complementary");

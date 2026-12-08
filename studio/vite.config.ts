@@ -1,4 +1,6 @@
 /// <reference types="vitest/config" />
+import { readFileSync } from "node:fs";
+
 import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
 import { defineConfig } from "vite";
@@ -8,8 +10,14 @@ import { defineConfig } from "vite";
 // running Core so cookies and CSRF behave as in production.
 const coreUrl = process.env.FRAMEHALL_CORE_URL ?? "http://127.0.0.1:8080";
 
+// Sent as `client_version` at sign-in, so the session list shows which Studio signed in.
+const { version } = JSON.parse(readFileSync(new URL("package.json", import.meta.url), "utf8")) as {
+  version: string;
+};
+
 export default defineConfig({
   plugins: [react(), tailwindcss()],
+  define: { __STUDIO_VERSION__: JSON.stringify(version) },
   server: {
     port: 5173,
     strictPort: true,
