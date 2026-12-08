@@ -256,6 +256,10 @@ attempt, and in the tick.
    names the opened folder itself, for the worker and for programs it
    starts (FFmpeg), so whoever renames or replaces the root or a folder
    above it while the download runs cannot redirect the provider's writes.
+   When the provider does not return (cancellation, time limit, error), the
+   folder stays open for two more minutes: asyncio cannot stop a thread the
+   provider started, and a descriptor number closed at once could name the
+   next attempt's folder by the time that thread writes (DJ-7d).
 4. A finished file left by an earlier attempt (a worker that stopped
    between downloading and placing) is used as it is. Otherwise the free
    space is checked (section 5, IR-7) and the provider's `fetch` runs in the

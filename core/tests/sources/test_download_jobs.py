@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import asyncio
 import os
+import threading
 import uuid
 from datetime import timedelta
 from pathlib import Path
@@ -392,6 +393,45 @@ async def test_cancellation_leaves_the_row_and_the_partial_files(
     assert current is not None
     assert current.state == DownloadState.RUNNING  # a stopping worker requeues the job
     assert (_workdir(env.downloads, row) / "real.mp4.part").read_bytes() == b"half"
+
+
+async def test_an_interrupted_attempt_keeps_its_folder_while_its_thread_runs(
+    env: DownloadEnv, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """DJ-7d: asyncio cannot stop a provider's thread. If the work directory's
+    descriptor were closed at once, its number could name another folder by
+    the time the thread writes through ``/proc/<pid>/fd/<n>``."""
+    started, release, written = threading.Event(), threading.Event(), threading.Event()
+
+    def late_write(directory: Path) -> None:
+        started.set()
+        release.wait(5)
+        (directory / "late.mp4.part").write_bytes(b"late")
+        written.set()
+
+    async def lingering(
+        request: DownloadRequest, directory: Path, *, progress: ProgressCallback | None = None
+    ) -> DownloadOutcome:
+        await asyncio.to_thread(late_write, directory)
+        raise AssertionError  # pragma: no cover
+
+    monkeypatch.setattr(env.registry.get("direct-url"), "fetch", lingering)
+    row = await _create(env)
+    task = asyncio.create_task(_attempt(env, row))
+    assert await asyncio.to_thread(started.wait, 5)
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    other = tmp_path / "other"
+    other.mkdir()
+    fd = os.open(other, os.O_RDONLY | os.O_DIRECTORY)  # takes the lowest free number
+    try:
+        release.set()
+        assert await asyncio.to_thread(written.wait, 5)
+    finally:
+        os.close(fd)
+    assert os.listdir(other) == []
+    assert (_workdir(env.downloads, row) / "late.mp4.part").read_bytes() == b"late"
 
 
 async def test_progress_is_written_while_downloading(

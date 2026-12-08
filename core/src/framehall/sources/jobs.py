@@ -88,6 +88,8 @@ from framehall.sources.tables import SourceDownload
 log = structlog.get_logger(__name__)
 
 PROGRESS_INTERVAL: Final = 2.0
+HOLD_AFTER_INTERRUPTION: Final = 120.0
+"""Seconds an attempt whose provider did not return keeps its work directory open."""
 INSUFFICIENT_SPACE: Final = DownloadFailure(
     code="storage_full", reason="insufficient_space", retryable=True
 )
@@ -433,14 +435,18 @@ async def run_attempt(
     if attempt is None:
         return
     # The work directory stays open until the file is placed (DJ-7c).
-    with ExitStack() as held:
+    held = ExitStack()
+    holding = fetched = False
+    try:
         try:
             identity = await _check_destination(context, attempt, settings, config)
             workdir = await asyncio.to_thread(
                 held.enter_context,
                 hold_work_directory(attempt.root, str(attempt.id), identity),
             )
+            holding = True
             finished = await _fetch(context, attempt, registry, config, workdir)
+            fetched = True
         except asyncio.CancelledError:
             raise
         except _AttemptFailedError as error:
@@ -450,6 +456,24 @@ async def run_attempt(
             await _record_failure(context, attempt, classify(error), config)
             return
         await _record_success(context, attempt, _Fetched(finished, identity), config)
+    finally:
+        if holding and not fetched:
+            _close_later(held)
+        else:
+            held.close()
+
+
+def _close_later(held: ExitStack) -> None:
+    """Close the work directory once the provider's threads have surely stopped.
+
+    asyncio cannot stop a thread: after a cancellation, a time limit or an
+    error, a thread the provider started (yt-dlp, a file write) may still
+    write through ``/proc/<pid>/fd/<n>`` for a while. Closing at once would
+    let ``<n>`` name the next attempt's work directory (review note DJ-7d).
+    """
+    timer = threading.Timer(HOLD_AFTER_INTERRUPTION, held.close)
+    timer.daemon = True
+    timer.start()
 
 
 @DOWNLOAD.handler
