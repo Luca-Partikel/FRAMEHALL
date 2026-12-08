@@ -688,7 +688,11 @@ through a real ASGI app, including a disconnect halfway.
     streams only.
   - The encoder is the CPU one; the hardware settings come with the server
     settings (B7).
-  - The transcode queue runs copy and transcode runs. Its concurrency should
-    be at least the transcode limit (2) plus room for copy runs (DevOps:
-    `transcode=4`).
+  - Every playing HLS session holds one `media.stream` job on the transcode
+    queue for as long as its run lasts, and the sweep runs there too. The
+    queue's concurrency must cover the session limits, 2 transcodes and 10
+    copied streams, plus room for a cancelled run that is still stopping
+    after a seek: `transcode=16` (Compose `transcoder` service). Fewer
+    slots make sessions past that number wait for a run (`503
+    stream_not_ready`) and hold back the sweep.
   - The slot count per session is per Core process.
