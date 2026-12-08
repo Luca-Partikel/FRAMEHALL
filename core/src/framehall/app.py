@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import asyncio
+import contextlib
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
@@ -20,6 +22,8 @@ from framehall.auth.rate_limit import RateLimiter
 from framehall.auth.setup import ensure_setup_token
 from framehall.config import Settings, get_settings
 from framehall.db.session import create_engine, create_sessionmaker
+from framehall.events.bus import PUBLISHER, EventPublisher
+from framehall.events.hub import EventHub
 from framehall.health.router import router as health_router
 from framehall.logging import configure_logging
 
@@ -46,10 +50,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         engine = create_engine(settings)
         redis = Redis.from_url(settings.redis_url.get_secret_value())
+        publisher = EventPublisher(redis)
         app.state.engine = engine
-        app.state.sessionmaker = create_sessionmaker(engine)
+        # Every session publishes its events after commit (framehall.events).
+        app.state.sessionmaker = create_sessionmaker(engine, info={PUBLISHER: publisher})
         app.state.redis = redis
         app.state.rate_limiter = RateLimiter(redis)
+        app.state.event_publisher = publisher
+        app.state.event_hub = EventHub(redis, app.state.sessionmaker)
+        hub_task = asyncio.create_task(app.state.event_hub.run(), name="event-hub")
         await _prepare_setup(settings, app.state.sessionmaker)
         if settings.allows_plain_http_cookies:
             log.warning(
@@ -66,6 +75,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         try:
             yield
         finally:
+            hub_task.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await hub_task
+            await publisher.drain()
             await redis.aclose()
             await engine.dispose()
             log.info("framehall_stopped")

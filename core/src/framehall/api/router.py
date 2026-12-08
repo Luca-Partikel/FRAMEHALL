@@ -7,6 +7,7 @@ line below (see docs/TASKS.md, shared files).
 from fastapi import APIRouter
 
 from framehall.auth.router import router as auth_router
+from framehall.events.router import router as events_router
 from framehall.profiles.router import router as profiles_router
 from framehall.server.system import router as system_router
 from framehall.users.router import router as users_router
@@ -16,3 +17,4 @@ api_router.include_router(system_router)
 api_router.include_router(auth_router)
 api_router.include_router(users_router)
 api_router.include_router(profiles_router)
+api_router.include_router(events_router)
