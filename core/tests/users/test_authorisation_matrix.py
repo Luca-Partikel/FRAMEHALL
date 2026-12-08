@@ -393,6 +393,7 @@ def test_role_permissions() -> None:
         Permission.PROFILES_MANAGE,
         Permission.PROFILES_RESTRICT,
         Permission.LIBRARIES_MANAGE,
+        Permission.SOURCES_MANAGE,
     }
     assert ROLE_PERMISSIONS[UserRole.USER] == {Permission.PROFILES_MANAGE}
     assert not any(has_permission(UserRole.CHILD, permission) for permission in Permission)

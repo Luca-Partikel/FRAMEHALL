@@ -1,0 +1,184 @@
+# Source Manager API
+
+Status: **implemented and tested, 2026-12-08 (WP-S9).** Code:
+`core/src/framehall/sources/router.py` (endpoints), `schemas.py` (bodies),
+`tasks.py` (lookups and refreshes in Core), `tasktypes.py` (their jobs),
+handlers in `jobs.py`; tests: `core/tests/sources/test_api.py`,
+`test_api_authorisation.py`. The machine-readable contract is
+`core/openapi.json` (tag `sources`). General API rules (authentication,
+problem details, pagination): [../API.md](../API.md).
+
+## 1. Who may do what
+
+| Permission | Roles | Allows |
+| --- | --- | --- |
+| `sources.manage` | ADMIN, SUPERADMIN | List providers, look up URLs, search, self-tests, index refreshes, destinations, create and control downloads |
+| `sources.configure` | SUPERADMIN | Provider settings, enabling and disabling providers, the private-copy confirmation |
+
+USER and CHILD accounts have neither (403 `permission_denied`). No
+permission applies while a child profile is active (403
+`child_profile_active`, AUTH_REQUIREMENTS AZ-4). Changing settings, enabling
+a provider and confirming or withdrawing private copies also need the
+password confirmed within the last 10 minutes (`POST
+/api/v1/auth/reauthenticate`; otherwise 403 `reauthentication_required`,
+security note S9-4); disabling does not.
+
+Administrators see every user's lookups and downloads. Anyone else who
+holds `sources.manage` (no role does today) sees only their own; another
+user's task or download answers 404, as one that does not exist (security
+notes DJ-4, B5-3, S9-3).
+
+Provider changes, private-copy confirmations and created downloads are
+written to the audit log in the same transaction: `source.provider.configured`
+(the names of the changed settings, never their values),
+`source.provider.enabled`, `source.provider.disabled`,
+`source.private_copy.confirmed`, `source.private_copy.withdrawn` and
+`source.download.created` (provider, rights basis, whether it is imported).
+
+## 2. Endpoints
+
+All under `/api/v1/sources`.
+
+| Method and path | Permission | Answer |
+| --- | --- | --- |
+| `GET /providers` | manage | Every provider: capabilities, settings (secrets masked), settings schema, download rules, `private_copy` for MediathekView |
+| `GET /providers/{id}` | manage | One provider |
+| `PUT /providers/{id}/config` | configure, recent password | The provider; all settings, checked against its schema, unknown ones refused (DJ-5) |
+| `POST /providers/{id}/enable`, `/disable` | configure (enable: recent password) | The provider |
+| `POST /providers/{id}/private-copy` | configure, recent password | Body `{"private_use": true}`; records your user name and the time |
+| `DELETE /providers/{id}/private-copy` | configure, recent password | Withdraws the confirmation |
+| `POST /providers/{id}/test` | manage | 202, a task: the provider's self-test, also for a disabled provider |
+| `POST /providers/{id}/refresh` | manage | 202, a task: import the MediathekView film list now |
+| `POST /lookups` | manage | 202, a task: `{"kind": "url", "url": ...}` or `{"kind": "search", "provider_id": ..., "query": {...}, "cursor": ...}` |
+| `GET /tasks/{id}` | manage | The task, with its result once it is done |
+| `GET /destinations` | manage | The downloads folder and the import roots, with their library and whether each can be used now |
+| `GET /downloads` | manage | Cursor page, newest first; `state` filters (repeatable) |
+| `POST /downloads` | manage | 201, the download |
+| `GET /downloads/{id}` | manage | The download |
+| `POST /downloads/{id}/pause`, `/resume`, `/cancel`, `/retry` | manage | The download |
+
+## 3. Lookups and tasks
+
+Core asks no provider: everything that reaches a provider's network or its
+state files runs as a job on the `sources` queue in the `downloader`
+container, behind the egress gateway. Core only checks a URL's syntax and
+the providers' URL rules, without DNS, so a bad URL is refused at once
+(422 `url_rejected` with `reason`, or `no_provider_for_url`) and nothing is
+queued for it.
+
+A task is a row in `source_tasks` that Core writes ([../DATABASE.md](../DATABASE.md))
+and a job:
+
+| Kind | Job | Started by |
+| --- | --- | --- |
+| `url` | `sources.lookup` | `POST /lookups`, kind `url`: the item behind a URL |
+| `search` | `sources.lookup` | `POST /lookups`, kind `search`: one page of results (at most 100 items) |
+| `test` | `sources.lookup` | `POST /providers/{id}/test` |
+| `refresh` | `sources.refresh` | `POST /providers/{id}/refresh` |
+
+A lookup has one attempt and a two-minute time limit; ask again after a
+failure. Lookups go before downloads in the queue (priority 50, refreshes
+10, downloads 0), so running downloads hold them up only while every slot
+of the downloader is busy.
+
+Clients poll `GET /tasks/{id}` until `state` is `succeeded` or `failed`.
+Nothing is sent as an event: the downloader cannot publish events
+(security note DR-5). Found items carry `download`, whether they may be
+downloaded without a rights basis and why (not) (`reason`, a
+`DownloadReason`). A failed task carries only an error code (`error.code`,
+for example `item_unavailable`, `provider_not_ready`, `timeout`,
+`result_invalid`), never a message from the downloader, which can carry
+paths and URLs (S9-7).
+
+Limits (S9-6), counted from `source_tasks`, never from the jobs (S9-1):
+
+- At most 5 unfinished lookups per user and 20 in all (429
+  `too_many_lookups`). A lookup counts as unfinished for at most three
+  minutes, whatever its job says.
+- One film-list refresh per provider at a time, and at most one start
+  every 10 minutes (409 `refresh_too_soon`, `Retry-After`).
+- URLs at most 2048 characters, search texts at most 200. Neither URLs nor
+  search texts are logged.
+
+**Results are untrusted (S9-2).** The downloader's database role may change
+any column of a `sources` job, so Core checks a result before it shows it:
+its size in the database first (at most 512 KiB), then strict parsing
+against the result model (no unknown fields, no type coercion, limited
+lengths and item count), then every item again as a `RemoteItem` (only
+`http`/`https` links without credentials, time zones required). Control
+characters, direction overrides and isolates are removed from titles,
+names and descriptions; an external id that contains any is refused. A
+result that fails any check is not shown in part: the task reads as
+failed with `result_too_large` or `result_invalid`. Items carry no links
+and no thumbnails: clients must not load remote images, which would tell
+the provider the administrator's address.
+
+## 4. Downloads
+
+`POST /downloads` takes a finished URL lookup or search of yours (an
+administrator may use anyone's), at most one hour old by Core's record, and
+the `external_id` of one of its items (S9-1):
+
+```json
+{
+  "task_id": "01938a52-7d39-7759-b8ad-956cdfc5cf9d",
+  "external_id": "https://videos.example.com/films/Heat%20(1995).mp4",
+  "destination": "/srv/framehall/media/Downloads",
+  "priority": "normal",
+  "rights_basis": "rights_holder",
+  "options": {"quality": "hd"},
+  "filename_template": "{title}"
+}
+```
+
+The provider comes from the lookup, never from the request. Otherwise 409
+`lookup_not_usable` with `reason`: `not_finished`, `failed`,
+`not_an_item_lookup`, `expired` or `item_not_in_lookup`; another user's
+lookup is 404 `task_not_found`. Core then checks the destination (the
+downloads folder, or a configured import root that is exactly a library's
+root, [DOWNLOADS.md](DOWNLOADS.md) section 10), decides the download
+permission again ([PROVIDERS.md](PROVIDERS.md); 422 `download_not_permitted`
+with `reason`, for example `rights_basis_required` or
+`private_copy_not_confirmed`) and renders the file name; the downloader
+decides again before every attempt. A rights basis is recorded with your
+user name and the time.
+
+Pause keeps the partial files; cancel deletes them; retry tries a failed or
+cancelled download again, or a scheduled retry now. An action the state
+does not allow is 409 `invalid_download_state`; the same item into the same
+destination while one is unfinished is 409 `download_exists`.
+
+Downloads report progress in `bytes_done` and `bytes_total`; poll
+`GET /downloads?state=running` while any runs.
+
+## 5. Provider settings and the private-copy confirmation
+
+`PUT /providers/{id}/config` replaces the settings; left-out settings get
+their default, left-out secret settings keep their stored value. No
+built-in provider has secret settings today; a provider that has them
+cannot store them until secrets are encrypted at rest (409
+`secret_storage_unavailable`, security review finding 3). Invalid settings
+are 422 `invalid_provider_config` with `config_errors`
+(`[{"field", "message"}]`).
+
+The private-copy confirmation (MediathekView: copies of ARD, ZDF, ARTE and
+3sat programmes, owner decision on PROVIDERS.md Q3) is not a setting:
+`PUT /providers/{id}/config` refuses `private_copy_confirmed_by` and
+`private_copy_confirmed_at`, and keeps the stored confirmation while
+`server_country` stays the same. Changing `server_country` drops it,
+because it was given for that country. `POST /providers/{id}/private-copy` needs
+`server_country` in the settings and records the caller's user name and
+the database time; `DELETE` withdraws it. Downloads that rely on it are
+refused from their next attempt. The downloader's database role can only
+read provider settings, so it cannot confirm for itself.
+
+## 6. Not done yet
+
+- Playlist and channel listings, local directories and subscriptions
+  (WP-S6) are not in the API yet.
+- Progress events: the downloader cannot publish, so clients poll.
+- Links to the operator's page and artwork fetched by the downloader
+  through the gateway.
+- The administrator's network settings (`NetworkRules`) as server settings
+  (with WP-B7).
+- Removing finished downloads and old tasks from the history.

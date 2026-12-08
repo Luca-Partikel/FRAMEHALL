@@ -9,6 +9,8 @@
 - ``source_import_roots``: the folder Core sees at each import root, which
   the downloader compares with its own mount before writing (security note
   IR-10).
+- ``source_tasks``: lookups and index refreshes users started; Core's own
+  record of who started a task and when (security note S9-1).
 
 The ``source_`` prefix keeps the names apart from the apps' offline
 downloads (``offline_downloads``).
@@ -44,6 +46,7 @@ from framehall.jobs.models import Job
 from framehall.library.models import Library
 from framehall.sources.capabilities import RightsBasis
 from framehall.sources.downloads.model import DownloadState
+from framehall.sources.tasktypes import SourceTaskKind
 from framehall.users.models import USERNAME_MAX_LENGTH, User
 
 PROVIDER_ID_MAX_LENGTH: Final = 40
@@ -223,3 +226,33 @@ class SourceImportRoot(Base):
     device: Mapped[Decimal] = mapped_column(Numeric(20, 0))
     inode: Mapped[Decimal] = mapped_column(Numeric(20, 0))
     recorded_at: Mapped[datetime] = mapped_column(server_default=func.now())
+
+
+class SourceTask(UUIDPrimaryKey, Base):
+    """A lookup or index refresh that a user started (security note S9-1).
+
+    Written by Core only: the downloader's role has no grant on it. Who
+    started a task and when come from here, never from its job, which the
+    downloader may change. They decide who may read the result, the limits
+    on unfinished lookups, the minimum time between refreshes, and which
+    items a download may be created from.
+    """
+
+    __tablename__ = "source_tasks"
+    __table_args__ = (
+        CheckConstraint(
+            f"provider_id ~ '^[a-z][a-z0-9-]{{1,{PROVIDER_ID_MAX_LENGTH - 1}}}$'",
+            name="provider_id_format",
+        ),
+        Index("ix_source_tasks_user_id_created_at", "user_id", "created_at"),
+        Index("ix_source_tasks_created_at", "created_at"),
+    )
+
+    kind: Mapped[SourceTaskKind] = mapped_column(text_enum(SourceTaskKind, name="kind"))
+    provider_id: Mapped[str] = mapped_column(String(PROVIDER_ID_MAX_LENGTH))
+    user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey(User.id, ondelete="CASCADE"))
+    # The job is the downloader's; the task outlives it (a lost job reads as failed).
+    job_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey(Job.id, ondelete="SET NULL"), index=True
+    )
+    created_at: Mapped[datetime] = mapped_column(server_default=func.now())

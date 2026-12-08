@@ -37,6 +37,10 @@ class Permission(enum.StrEnum):
     PROFILES_RESTRICT = "profiles.restrict"
     # Create, change, scan and delete libraries; edit item metadata.
     LIBRARIES_MANAGE = "libraries.manage"
+    # Look up items and manage downloads in the Source Manager.
+    SOURCES_MANAGE = "sources.manage"
+    # Change Source Manager providers and confirm private copies (SUPERADMIN only).
+    SOURCES_CONFIGURE = "sources.configure"
 
 
 ROLE_PERMISSIONS: dict[UserRole, frozenset[Permission]] = {
@@ -49,6 +53,7 @@ ROLE_PERMISSIONS: dict[UserRole, frozenset[Permission]] = {
             Permission.PROFILES_MANAGE,
             Permission.PROFILES_RESTRICT,
             Permission.LIBRARIES_MANAGE,
+            Permission.SOURCES_MANAGE,
         }
     ),
     UserRole.USER: frozenset({Permission.PROFILES_MANAGE}),
@@ -115,3 +120,5 @@ SessionsManager = Annotated[Principal, Depends(require(Permission.SESSIONS_MANAG
 ProfilesManager = Annotated[Principal, Depends(require(Permission.PROFILES_MANAGE))]
 ProfilesRestrictor = Annotated[Principal, Depends(require(Permission.PROFILES_RESTRICT))]
 LibrariesManager = Annotated[Principal, Depends(require(Permission.LIBRARIES_MANAGE))]
+SourcesManager = Annotated[Principal, Depends(require(Permission.SOURCES_MANAGE))]
+SourcesConfigurator = Annotated[Principal, Depends(require(Permission.SOURCES_CONFIGURE))]

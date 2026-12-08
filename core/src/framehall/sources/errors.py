@@ -101,6 +101,16 @@ class CapabilityNotSupportedError(SourceError):
         self.capability = capability
 
 
+class PrivateCopyNotOfferedError(SourceError):
+    """The provider has no private copies to confirm (``DownloadRules.private_copy``)."""
+
+    code: ClassVar[str] = "private_copy_not_offered"
+
+    def __init__(self, provider_id: str) -> None:
+        super().__init__(f"Provider {provider_id!r} offers no private copies.")
+        self.provider_id = provider_id
+
+
 class NoProviderForUrlError(SourceError):
     code: ClassVar[str] = "no_provider_for_url"
 

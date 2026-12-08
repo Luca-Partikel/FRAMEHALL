@@ -17,9 +17,12 @@ MAX_REMOTE_URL_LENGTH: Final = 2048
 _LOCAL_LOCATOR: Final = re.compile(r"^local:[a-z0-9][a-z0-9_-]{0,39}(/[^\x00-\x1f\x7f]*)?$")
 
 
-class ItemKind(StrEnum):
+class RemoteItemKind(StrEnum):
     VIDEO = "video"
     AUDIO = "audio"
+
+
+ItemKind = RemoteItemKind
 
 
 class CollectionKind(StrEnum):
@@ -28,12 +31,15 @@ class CollectionKind(StrEnum):
     DIRECTORY = "directory"
 
 
-class Availability(StrEnum):
+class RemoteAvailability(StrEnum):
     """Whether the item can be played from the server's location right now."""
 
     AVAILABLE = "available"
     GEO_BLOCKED = "geo_blocked"
     UNAVAILABLE = "unavailable"  # removed, private, members-only, not yet published
+
+
+Availability = RemoteAvailability
 
 
 def check_remote_url(value: str, *, allow_local: bool = False) -> None:
@@ -199,9 +205,12 @@ class SubtitleTrack:
 MAX_SEARCH_TEXT_LENGTH: Final = 200
 
 
-class SearchOrder(StrEnum):
+class RemoteSearchOrder(StrEnum):
     NEWEST = "newest"
     OLDEST = "oldest"
+
+
+SearchOrder = RemoteSearchOrder
 
 
 def _check_search_text(name: str, value: str | None) -> None:

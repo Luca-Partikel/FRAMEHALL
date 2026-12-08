@@ -46,7 +46,7 @@ class Priority(IntEnum):
     HIGH = 2
 
 
-class DownloadState(StrEnum):
+class SourceDownloadState(StrEnum):
     QUEUED = "queued"
     RUNNING = "running"
     PAUSED = "paused"
@@ -54,6 +54,9 @@ class DownloadState(StrEnum):
     SUCCEEDED = "succeeded"
     FAILED = "failed"
     CANCELLED = "cancelled"
+
+
+DownloadState = SourceDownloadState
 
 
 FINAL_STATES: Final = frozenset(

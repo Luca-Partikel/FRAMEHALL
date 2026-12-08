@@ -22,7 +22,7 @@ Decisions from PROVIDERS.md section 3, as implemented:
 
 - **Disabled by default.** Enabling it is the administrator's choice; the
   provider status carries YouTube's terms URL and the limitations for the
-  settings screen (WP-S9).
+  settings screen (`GET /api/v1/sources/providers`, [API.md](API.md)).
 - **Downloads only with a rights basis** (`rights_holder`: "I am the
   uploader", `written_permission`). The download rules accept no open
   licence: YouTube names its Creative Commons option in words, which is
@@ -168,8 +168,8 @@ a real installation can replace them later.
 - Thumbnails and subtitles are listed, not fetched; fetching them later
   goes through `SafeHttpClient`.
 - Download jobs, queueing, retries and a time limit per job come with the
-  download manager (WP-S5); recording the rights basis per source with
-  subscriptions (WP-S6) and the API (WP-S9).
+  download manager (WP-S5); the API records the rights basis per download
+  ([API.md](API.md)), per source with subscriptions (WP-S6).
 - The patches to yt-dlp (socket helper, proxy handler, external
   downloaders) depend on yt-dlp internals; the runner tests fail if an
   update changes them, so updates are checked by CI before they land.

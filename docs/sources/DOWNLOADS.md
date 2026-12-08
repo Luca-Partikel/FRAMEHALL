@@ -7,7 +7,7 @@ with imports into libraries implemented and tested, 2026-12-08.** Code:
 `settings.py`; tests: `core/tests/sources/test_download_*.py`. Jobs run on
 the job framework ([ADR-0005](../adr/0005-job-system.md)). Providers and
 their `fetch` method: [PROVIDER_INTERFACE.md](PROVIDER_INTERFACE.md). The
-HTTP API follows with WP-S9.
+HTTP API: [API.md](API.md).
 
 Sections 1 to 7 are pure logic without database access, I/O or clocks of
 their own: callers pass the time, the free space and the random source, so
@@ -446,12 +446,10 @@ probes), and the placed file's size is read by path.
 
 Not done yet:
 
-- The HTTP API (WP-S9). Downloads, titles and progress go only to users
-  with the Source Manager permission, through a permission audience;
-  non-administrators see only their own downloads (DJ-4). Provider settings
-  keep being validated against the provider's schema, unknown keys refused
-  (DJ-5, already enforced by the registry).
-- Progress events for the web interface (with the API).
+- Progress events for the web interface: the downloader cannot publish
+  events (DR-5), so clients poll the API ([API.md](API.md)), which shows
+  downloads only to holders of the Source Manager permission and
+  non-administrators only their own (DJ-4).
 - Ratings set on a download or subscription (IR-6) and subtitles written
   by FRAMEHALL next to the media file (IR-5), with subscriptions (WP-S6).
 - Removing finished downloads from the history.
