@@ -192,6 +192,12 @@ hand with an image built from source (see [Manual setup](#manual-setup)).
 | `downloader` | Core image | uid 10001 | `framehall worker` on the `sources` queue (4 at a time): Source Manager downloads and film-list refreshes with yt-dlp and deno; the only worker with internet access; mounts `downloads/`, `sources/` and, read-write, the import root `media/Downloads`, no other media; at most 512 processes and 2 GiB of memory without swap (`FRAMEHALL_DOWNLOADER_MEMORY_LIMIT`); only the settings every process needs (database, Valkey, folders, name, log level) plus the media and import roots; health check as for `worker` |
 | `caddy` | `caddy:2`, pinned by digest | uid 10002 | Only in the managed HTTPS mode |
 
+The transcoder's memory cap is half the server's memory, from 2 GiB to 8 GiB.
+One transcode of a 4K HDR file with tone mapping can need 2 to 3 GiB, so on a
+server with 4 GiB of memory or less such a transcode can be stopped when it
+reaches the cap. Playback that copies the streams without transcoding needs
+about 50 MB per session.
+
 Core, the worker and the transcoder see the media folder
 (`FRAMEHALL_MEDIA_ROOT`, by default `media/` in the data root) at the same
 path, `/srv/framehall/media`, mounted read-only in all three: FRAMEHALL never
