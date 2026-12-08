@@ -5487,9 +5487,9 @@
         "properties": {
           "pin": {
             "type": "string",
-            "pattern": "^[0-9]{4,8}$",
+            "pattern": "^[0-9]{4}$",
             "title": "Pin",
-            "description": "4 to 8 digits."
+            "description": "4 digits."
           }
         },
         "type": "object",
@@ -6382,7 +6382,7 @@
             "anyOf": [
               {
                 "type": "string",
-                "pattern": "^[0-9]{4,8}$"
+                "pattern": "^[0-9]{4}$"
               },
               {
                 "type": "null"

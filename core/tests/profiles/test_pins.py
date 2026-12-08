@@ -22,12 +22,14 @@ from framehall.profiles.pins import (
 from tests.conftest import SettingsFactory
 
 
-@pytest.mark.parametrize("pin", ["0000", "1234", "12345678"])
+@pytest.mark.parametrize("pin", ["0000", "1234", "9876"])
 def test_valid_pins(pin: str) -> None:
     assert check_pin_format(pin) == pin
 
 
-@pytest.mark.parametrize("pin", ["", "123", "123456789", "12a4", "1234\n", "١٢٣٤"])
+@pytest.mark.parametrize(
+    "pin", ["", "123", "12345", "12345678", "123456789", "12a4", "1234\n", "١٢٣٤"]
+)
 def test_invalid_pins(pin: str) -> None:
     with pytest.raises(InvalidPinFormatError):
         check_pin_format(pin)

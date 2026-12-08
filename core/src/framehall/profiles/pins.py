@@ -1,6 +1,7 @@
 """Profile PINs (AUTH_REQUIREMENTS PIN-1, PIN-2).
 
-A PIN has 4 to 8 digits and only selects a profile inside a signed-in
+A PIN has exactly 4 digits (apps check it as soon as the fourth digit is
+in) and only selects a profile inside a signed-in
 session; it is not an authentication factor. Because the PIN space is tiny,
 the stored value is Argon2id over HMAC-SHA256(pepper, PIN): the pepper is a
 server secret in the configuration directory (``pin-pepper``, mode 0600), not
@@ -29,7 +30,7 @@ from framehall.config import Settings
 
 log = structlog.get_logger(__name__)
 
-PIN_PATTERN = r"^[0-9]{4,8}$"
+PIN_PATTERN = r"^[0-9]{4}$"
 PEPPER_FILE = "pin-pepper"
 PEPPER_BYTES = 32
 _PIN = re.compile(PIN_PATTERN)
@@ -37,7 +38,7 @@ _PIN = re.compile(PIN_PATTERN)
 
 class InvalidPinFormatError(AppError):
     def __init__(self) -> None:
-        super().__init__(422, "invalid_pin_format", "A PIN has 4 to 8 digits.")
+        super().__init__(422, "invalid_pin_format", "A PIN has 4 digits.")
 
 
 def check_pin_format(pin: str) -> str:

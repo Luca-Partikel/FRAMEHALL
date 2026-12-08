@@ -582,7 +582,8 @@ manage.
 
 #### `PUT /api/v1/profiles/{profile_id}/pin`, `DELETE /api/v1/profiles/{profile_id}/pin`
 
-Body of `PUT`: `pin`, 4 to 8 digits (`422` otherwise). Sets or removes the
+Body of `PUT`: `pin`, exactly 4 digits (`422` otherwise; apps check a PIN as
+soon as the fourth digit is in). Sets or removes the
 PIN and lifts a PIN lock; `204`. Needs a recent password entry
 (`403 reauthentication_required`). The PIN only selects a profile inside a
 signed-in session; it is not a sign-in factor.

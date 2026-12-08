@@ -463,7 +463,9 @@ async def test_pins_protect_selection(
     assert len(await _audit(db_engine, "profile.pin.removed")) == 1
 
 
-@pytest.mark.parametrize("pin", ["123", "123456789", "12a4", " 1234", "\uff11\uff12\uff13\uff14"])
+@pytest.mark.parametrize(
+    "pin", ["123", "12345", "123456789", "12a4", " 1234", "\uff11\uff12\uff13\uff14"]
+)
 async def test_pins_have_four_to_eight_digits(
     client: httpx.AsyncClient, anna: User, pin: str
 ) -> None:
@@ -567,8 +569,8 @@ async def test_setting_a_new_pin_lifts_the_lock(
         id=uuid.UUID(profile_id),
     )
     assert (await _select(client, headers, profile_id, PIN)).status_code == 423
-    await _set_pin(client, headers, profile_id, "86420")
-    assert (await _select(client, headers, profile_id, "86420")).status_code == 200
+    await _set_pin(client, headers, profile_id, "8642")
+    assert (await _select(client, headers, profile_id, "8642")).status_code == 200
 
 
 async def test_parallel_guesses_are_counted_before_they_are_verified(
@@ -642,5 +644,5 @@ async def test_an_administrator_setting_a_new_pin_clears_the_failure_count(
     assert (await _select(client, owner, profile_id, PIN)).json()["code"] == "profile_locked"
 
     admin = await _sign_in(client, "adam")
-    await _set_pin(client, admin, profile_id, "97531")
-    assert (await _select(client, owner, profile_id, "97531")).status_code == 200
+    await _set_pin(client, admin, profile_id, "9753")
+    assert (await _select(client, owner, profile_id, "9753")).status_code == 200
