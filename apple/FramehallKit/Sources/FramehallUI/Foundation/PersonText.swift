@@ -1,0 +1,31 @@
+#if canImport(SwiftUI) && canImport(UIKit)
+    import FramehallKit
+    import Foundation
+
+    /// Words for people in search and on their pages.
+    public enum PersonText {
+        /// "IM" for "Ilse Marten": the portrait until servers send pictures.
+        public static func initials(_ name: String) -> String {
+            let words = name.split(separator: " ").filter { $0.first?.isLetter == true }
+            let letters = [words.first, words.count > 1 ? words.last : nil].compactMap { $0?.first }
+            return String(letters).uppercased()
+        }
+
+        public static func role(_ person: PersonMatch) -> String {
+            switch person.knownFor {
+            case .director: "Director"
+            case .writer: "Writer"
+            case .creator: "Creator"
+            case .cast: "Actor"
+            case .unknown, nil: "Person"
+            }
+        }
+
+        /// "Director · 3 films and series on this server".
+        public static func summary(_ person: PersonMatch) -> String {
+            let count = person.itemCount ?? person.items.count
+            let titles = count == 1 ? "1 film or series" : "\(count) films and series"
+            return "\(role(person)) · \(titles) on this server"
+        }
+    }
+#endif
