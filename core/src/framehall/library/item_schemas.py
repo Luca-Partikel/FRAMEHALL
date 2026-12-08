@@ -8,6 +8,7 @@ from typing import Annotated, Any
 
 from pydantic import BaseModel, Field, StringConstraints, field_validator
 
+from framehall.library.featured import FeaturedReason
 from framehall.library.models import (
     GENRE_MAX_LENGTH,
     TITLE_MAX_LENGTH,
@@ -74,6 +75,9 @@ class ItemSummary(BaseModel):
         description="Image URLs; null until artwork is available (metadata providers, B12)."
     )
     progress: ProgressOut | None = Field(description="The active profile's progress.")
+    on_watchlist: bool = Field(
+        default=False, description="On the active profile's watchlist (false without one)."
+    )
     child_count: int | None = Field(
         description="Seasons of a show, episodes of a season, albums of an artist, tracks of an "
         "album, as the active profile may see them; null for playable items."
@@ -92,8 +96,9 @@ class ItemSummary(BaseModel):
         progress: WatchProgress | None = None,
         child_count: int | None = None,
         unwatched_count: int | None = None,
+        on_watchlist: bool = False,
     ) -> ItemSummary:
-        return cls(**_summary_fields(item, progress, child_count, unwatched_count))
+        return cls(**_summary_fields(item, progress, child_count, unwatched_count, on_watchlist))
 
 
 def _summary_fields(
@@ -101,6 +106,7 @@ def _summary_fields(
     progress: WatchProgress | None,
     child_count: int | None,
     unwatched_count: int | None,
+    on_watchlist: bool,
 ) -> dict[str, Any]:
     return {
         "id": item.id,
@@ -122,6 +128,7 @@ def _summary_fields(
         "progress": ProgressOut.of(progress),
         "child_count": child_count,
         "unwatched_count": unwatched_count,
+        "on_watchlist": on_watchlist,
         "added_at": item.created_at,
     }
 
@@ -263,9 +270,10 @@ class ItemDetail(ItemSummary):
         progress: WatchProgress | None,
         child_count: int | None,
         unwatched_count: int | None,
+        on_watchlist: bool,
     ) -> ItemDetail:
         return cls(
-            **_summary_fields(item, progress, child_count, unwatched_count),
+            **_summary_fields(item, progress, child_count, unwatched_count, on_watchlist),
             original_title=item.original_title,
             overview=item.overview,
             genres=list(item.genres),
@@ -282,7 +290,20 @@ class ItemPage(BaseModel):
     next_cursor: str | None
 
 
+class FeaturedItem(ItemSummary):
+    overview: str | None = Field(description="Plain text.")
+    genres: list[str] = Field(description="At most three.")
+    reason: FeaturedReason = Field(
+        description="Why it was picked: added recently, on the watchlist, being watched "
+        "(resume), the show's next episode is waiting (next_up), or a pick from the catalogue."
+    )
+
+
 class HomeOut(BaseModel):
+    featured: list[FeaturedItem] = Field(
+        description="Up to six movies and shows for the top of Home, stable for a profile "
+        "for a UTC day."
+    )
     continue_watching: list[ItemSummary]
     next_up: list[ItemSummary]
     recently_added: dict[str, list[ItemSummary]] = Field(

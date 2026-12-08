@@ -96,8 +96,9 @@ the identity, session, server and audit tables described under
 Revisions `ae1695b47301` (WP-B1), `1bef4a907893` (WP-B2), `5c1e0a7d2f43`
 (WP-B3), `cdc9598b6147` (WP-B5, jobs), `249a384ddf87` (WP-B4),
 `c574852fce7c` (WP-B9, WP-B10, library), `9489c6ca2b51` (WP-B10, playback
-sessions and keyframes) and `68ed4bc18a2d` (episodes' own age rating). All ids
-are UUIDv7, all timestamps `timestamptz`.
+sessions and keyframes), `68ed4bc18a2d` (episodes' own age rating) and
+`7079a1db8054` (watchlists). All ids are UUIDv7, all timestamps
+`timestamptz`.
 
 ### `server_instance`
 
@@ -347,6 +348,15 @@ One file of a movie, episode, track or video.
 | `last_played_at` | timestamptz | When the client says it played; the newest report wins. Indexed with `profile_id` |
 | `updated_at` | timestamptz | |
 
+### `watchlist_entries`
+
+A profile's watchlist ("My list"): movies, shows and videos.
+
+| Column | Type | Notes |
+| --- | --- | --- |
+| `profile_id`, `item_id` | uuid | Primary key. FKs `profiles` and `media_items`, both `ON DELETE CASCADE`; `item_id` indexed |
+| `added_at` | timestamptz | Lists are newest first; indexed with `profile_id` |
+
 ### `media_version_keyframes`
 
 Keyframe times of a version's video, for copied (remuxed) HLS. A table of
@@ -402,7 +412,7 @@ detail here when its migration lands.
 | Server | `server_instance` (implemented), `server_settings` | B1, B7 |
 | Jobs | `jobs`, `job_events` (implemented) | B5 |
 | Library | `libraries`, `library_roots`, `media_items`, `media_versions` (implemented), `artwork`, `collections` | B9–B14, M6 |
-| Playback | `watch_progress`, `playback_sessions`, `media_version_keyframes` (implemented), `watchlist_entries` | B10, M7 |
+| Playback | `watch_progress`, `playback_sessions`, `media_version_keyframes`, `watchlist_entries` (implemented) | B10, M7 |
 | Sources | `providers`, `sources`, `subscriptions`, `source_items`, `downloads`, `automation_rules` | S2–S7 |
 
 Content queries are filtered by the active profile's age restriction in the

@@ -331,3 +331,18 @@ class WatchProgress(Base):
     # When the client says it played (offline clients sync later); the newest wins.
     last_played_at: Mapped[datetime]
     updated_at: Mapped[datetime] = mapped_column(server_default=func.now(), onupdate=func.now())
+
+
+class WatchlistEntry(Base):
+    """An item a profile keeps on its watchlist ("My list")."""
+
+    __tablename__ = "watchlist_entries"
+    __table_args__ = (Index("ix_watchlist_entries_profile_id_added_at", "profile_id", "added_at"),)
+
+    profile_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey(Profile.id, ondelete="CASCADE"), primary_key=True
+    )
+    item_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey(MediaItem.id, ondelete="CASCADE"), primary_key=True, index=True
+    )
+    added_at: Mapped[datetime] = mapped_column(server_default=func.now())

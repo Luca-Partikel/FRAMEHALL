@@ -54,6 +54,7 @@ from framehall.library.models import (
     MediaItem,
     MediaVersion,
     MetadataState,
+    WatchlistEntry,
     WatchProgress,
 )
 from framehall.library.scan import sort_title
@@ -283,18 +284,31 @@ async def summaries(
     profile_id: uuid.UUID | None,
     items: Sequence[MediaItem],
 ) -> list[ItemSummary]:
-    progress, child_counts, unwatched = await _decorations(db, restriction, profile_id, items)
+    found = await _decorations(db, restriction, profile_id, items)
     return [
         ItemSummary.of(
             item,
-            progress=progress.get(item.id),
-            child_count=child_counts.get(item.id, 0) if item.kind in CONTAINER_KINDS else None,
-            unwatched_count=unwatched.get(item.id, 0)
+            progress=found.progress.get(item.id),
+            child_count=found.child_counts.get(item.id, 0)
+            if item.kind in CONTAINER_KINDS
+            else None,
+            unwatched_count=found.unwatched.get(item.id, 0)
             if item.kind in (ItemKind.SHOW, ItemKind.SEASON, ItemKind.ALBUM)
             else None,
+            on_watchlist=item.id in found.watchlist,
         )
         for item in items
     ]
+
+
+@dataclass
+class _Decorations:
+    """What summaries add to items: the profile's progress and watchlist, and counts."""
+
+    progress: dict[uuid.UUID, WatchProgress]
+    child_counts: dict[uuid.UUID, int]
+    unwatched: dict[uuid.UUID, int]
+    watchlist: set[uuid.UUID]
 
 
 async def _decorations(
@@ -302,8 +316,18 @@ async def _decorations(
     restriction: ContentRestriction,
     profile_id: uuid.UUID | None,
     items: Sequence[MediaItem],
-) -> tuple[dict[uuid.UUID, WatchProgress], dict[uuid.UUID, int], dict[uuid.UUID, int]]:
+) -> _Decorations:
     progress: dict[uuid.UUID, WatchProgress] = {}
+    watchlist: set[uuid.UUID] = set()
+    if profile_id is not None and items:
+        watchlist = set(
+            await db.scalars(
+                select(WatchlistEntry.item_id).where(
+                    WatchlistEntry.profile_id == profile_id,
+                    WatchlistEntry.item_id.in_([item.id for item in items]),
+                )
+            )
+        )
     playable = [item.id for item in items if item.kind in PLAYABLE_KINDS]
     if profile_id is not None and playable:
         progress = {
@@ -345,7 +369,7 @@ async def _decorations(
                 .group_by(MediaItem.parent_id)
             )
             unwatched.update({parent: count for parent, count in rows if parent is not None})
-    return progress, child_counts, unwatched
+    return _Decorations(progress, child_counts, unwatched, watchlist)
 
 
 async def detail(
@@ -356,7 +380,7 @@ async def detail(
     *,
     with_paths: bool,
 ) -> ItemDetail:
-    progress, child_counts, unwatched = await _decorations(db, restriction, profile_id, [item])
+    found = await _decorations(db, restriction, profile_id, [item])
     rows = await db.execute(
         select(MediaVersion, LibraryRoot.path)
         .join(LibraryRoot, LibraryRoot.id == MediaVersion.root_id)
@@ -374,11 +398,12 @@ async def detail(
     return ItemDetail.of_detail(
         item,
         versions=versions,
-        progress=progress.get(item.id),
-        child_count=child_counts.get(item.id, 0) if item.kind in CONTAINER_KINDS else None,
-        unwatched_count=unwatched.get(item.id, 0)
+        progress=found.progress.get(item.id),
+        child_count=found.child_counts.get(item.id, 0) if item.kind in CONTAINER_KINDS else None,
+        unwatched_count=found.unwatched.get(item.id, 0)
         if item.kind in (ItemKind.SHOW, ItemKind.SEASON, ItemKind.ALBUM)
         else None,
+        on_watchlist=item.id in found.watchlist,
     )
 
 

@@ -30,9 +30,13 @@ LIBRARY_UPDATED = "library.updated"
 # Items were added, changed or removed (to sockets whose profile may see
 # them); ``data``: ``library_id``, ``item_ids`` (at most 100), ``change``.
 ITEMS_CHANGED = "items.changed"
-# A profile's watch progress changed (to the account); ``data``:
-# ``profile_id``, ``item_id``, ``position_seconds``, ``completed``.
+# A profile's watch progress changed (to the account's sockets where that
+# profile is active); ``data``: ``profile_id``, ``item_id``,
+# ``position_seconds``, ``completed``.
 PROGRESS_UPDATED = "progress.updated"
+# An item went on or off a profile's watchlist (to the account's sockets where
+# that profile is active); ``data``: ``profile_id``, ``item_id``, ``on_watchlist``.
+WATCHLIST_UPDATED = "watchlist.updated"
 # A playback session ended other than by its own player's stop (to the
 # sign-in session that started it); ``data``: ``session_id``, ``reason``.
 PLAYBACK_SESSION_ENDED = "playback.session.ended"

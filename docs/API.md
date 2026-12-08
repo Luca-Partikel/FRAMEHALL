@@ -301,6 +301,7 @@ stolen access token keeps an open socket (but no API access) until then.
 | `library.updated` | Every signed-in socket | `library_id`, `change`: `created`, `updated`, `deleted`, `scan_queued`, `scan_started`, `scan_finished` or `scan_failed` |
 | `items.changed` | Sockets whose active profile may see items of that age rating (one event per rating) | `library_id`, `item_ids` (at most 100), `change`: `added`, `updated` or `removed` |
 | `progress.updated` | The account's sockets where that profile is active, if it may still see the item | `profile_id`, `item_id`, `position_seconds`, `completed`. For a show, season, artist or album marked (un)watched, `item_id` is that item |
+| `watchlist.updated` | The account's sockets where that profile is active, if it may still see the item | `profile_id`, `item_id`, `on_watchlist` |
 | `playback.session.ended` | The sockets of the sign-in session that started it | `session_id`, `reason`: `profile_changed` (another profile was selected, or the profile's limit became stricter), `replaced`, `stopped` (from another device), `expired` or `idle`. Not sent when the player stopped it itself or the sign-in ended |
 
 Sessions that end inside the host command `framehall users reset-password`
@@ -698,7 +699,7 @@ Summary (lists):
   "age_rating": 12, "duration_seconds": 2712.4,
   "artwork": {"poster": null, "backdrop": null, "thumb": null},
   "progress": {"position_seconds": 1210.0, "completed": false, "play_count": 0, "last_played_at": "..."},
-  "child_count": null, "unwatched_count": null,
+  "child_count": null, "unwatched_count": null, "on_watchlist": false,
   "added_at": "..."
 }
 ```
@@ -706,7 +707,8 @@ Summary (lists):
 `child_count` (visible children) and `unwatched_count` (episodes or tracks
 the active profile has not completed) are set for shows, seasons, artists
 (children only) and albums. `artwork` stays empty until artwork arrives
-with the metadata providers (B12). `progress` is the active profile's.
+with the metadata providers (B12). `progress` and `on_watchlist` are the
+active profile's (`null` and `false` without one).
 
 The detail adds `original_title`, `overview`, `genres`, `studios`,
 `release_date`, `external_ids` (`tmdb`, `tvdb`, `imdb`, `musicbrainz`),
@@ -738,7 +740,30 @@ Media Engine code such as `media_unreadable`).
 | `GET /api/v1/items/{item_id}` | Detail |
 | `GET /api/v1/items/{item_id}/children` | Seasons of a show, episodes of a season, albums of an artist, tracks of an album, in order; one page |
 | `PATCH /api/v1/items/{item_id}` | `libraries.manage`: `title`, `sort_title`, `original_title`, `year`, `overview`, `age_rating`, `genres`. Sets `metadata_state` to `manual`, which scans keep. An age rating on a show applies to its seasons and episodes, on an album to its tracks, on an artist to its albums and tracks; seasons, episodes and tracks answer `422 age_rating_inherited` |
-| `GET /api/v1/home` | `{"continue_watching", "next_up", "recently_added": {library_id: [...]}}` for the active profile (up to 20 each). Continue watching and next up are empty without an active profile |
+| `GET /api/v1/home` | `{"featured", "continue_watching", "next_up", "recently_added": {library_id: [...]}}` for the active profile (up to 20 each). Continue watching and next up are empty without an active profile. `featured`, for the top of Home: below |
+
+`featured` holds up to 6 movies and shows the profile has not started (or
+is in the middle of), each a summary plus `overview` (plain text), `genres`
+(at most 3) and `reason`, in this order: `new` (added, or with an episode
+added, in the last 30 days; up to 2), `watchlist` (up to 2), `next_up` (the
+show of the next episode waiting; 1), `resume` (a movie being watched, or
+the show of an episode being watched; 1), then `pick` (anything else it may
+see). Sources with fewer entries leave room to the next. Within a source
+the order is stable for a profile for a UTC day, so the row does not change
+on every visit. A show needs at least one episode the profile may see.
+Without an active profile only `new` and `pick` apply.
+
+### Watchlist
+
+"My list": movies, shows and videos the active profile keeps for later. It
+belongs to the profile; without one, `GET` answers an empty page and the
+others `409 profile_required`.
+
+| Endpoint | Notes |
+| --- | --- |
+| `GET /api/v1/watchlist` | Summaries, newest added first; only what the profile may see now (an entry hidden by a stricter limit comes back when the limit allows it again). Cursor pages (`limit` up to 200) |
+| `PUT /api/v1/watchlist/{item_id}` | `204`. Adding an item again keeps its place. Other kinds: `422 item_not_listable`; an item the profile may not see: `404 item_not_found` |
+| `DELETE /api/v1/watchlist/{item_id}` | `204`, also when it was not on the list |
 
 ### Watch progress (WP-B10)
 
