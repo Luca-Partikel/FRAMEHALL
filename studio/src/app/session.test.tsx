@@ -1,9 +1,10 @@
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it } from "vitest";
 
 import { expectNoAxeViolations } from "../test/axe";
 import { FakeCore, installFakeCore } from "../test/core-mock";
+import { setReducedMotion } from "../test/media";
 import { renderRoutes } from "../test/render";
 import { routes } from "./routes";
 
@@ -211,6 +212,11 @@ describe("sign-in", () => {
 });
 
 describe("profiles", () => {
+  // These cover choosing and PINs; the hall's motion has its own tests (hall/hall.test.tsx).
+  beforeEach(() => {
+    setReducedMotion(true);
+  });
+
   it("selects the only profile without asking", async () => {
     const core = installFakeCore({ profileSelected: false });
     renderRoutes(routes, "/");
@@ -223,13 +229,14 @@ describe("profiles", () => {
     const { core, kids } = coreWithKidsProfile();
     const { container } = renderRoutes(routes, "/");
 
-    expect(
-      await screen.findByRole("heading", { level: 1, name: "Who is watching?" }),
-    ).toBeVisible();
-    const list = within(await screen.findByRole("list", { name: "Profiles" }));
-    expect(list.getAllByRole("button").map((b) => b.textContent)).toEqual([
-      "AAnna",
-      "KKidsPIN protected",
+    const heading = await screen.findByRole("heading", { level: 1, name: "Who is watching?" });
+    await waitFor(() => {
+      expect(heading).toBeVisible();
+    });
+    const list = within(await screen.findByRole("list", { name: "Who is watching?" }));
+    expect(list.getAllByRole("button").map((b) => b.getAttribute("aria-label"))).toEqual([
+      "Anna",
+      "Kids, PIN protected",
     ]);
     await expectNoAxeViolations(container);
 
@@ -252,7 +259,7 @@ describe("profiles", () => {
     core.pinAttemptsBeforeLock = 2;
     renderRoutes(routes, "/");
 
-    const list = within(await screen.findByRole("list", { name: "Profiles" }));
+    const list = within(await screen.findByRole("list", { name: "Who is watching?" }));
     await user.click(list.getByRole("button", { name: /Kids/ }));
     let dialog = await screen.findByRole("dialog", { name: "Enter the PIN for Kids" });
     for (const pin of ["1111", "2222"]) {
@@ -281,7 +288,7 @@ describe("profiles", () => {
     core.pinRetryAfterSeconds = 1;
     renderRoutes(routes, "/");
 
-    const list = within(await screen.findByRole("list", { name: "Profiles" }));
+    const list = within(await screen.findByRole("list", { name: "Who is watching?" }));
     await user.click(list.getByRole("button", { name: /Kids/ }));
     const dialog = within(await screen.findByRole("dialog", { name: "Enter the PIN for Kids" }));
     for (const pin of ["1111", "2222"]) {
@@ -317,10 +324,8 @@ describe("profiles", () => {
     await user.click(await screen.findByRole("menuitem", { name: "Switch profile" }));
     expect(
       await screen.findByRole("heading", { level: 1, name: "Who is watching?" }),
-    ).toBeVisible();
-    await waitFor(() => {
-      expect(screen.getByRole("button", { name: /Anna/ })).toHaveTextContent("Current profile");
-    });
+    ).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: "Anna, current profile" })).toHaveFocus();
 
     await user.click(screen.getByRole("button", { name: "Keep the current profile" }));
     expect(await screen.findByRole("heading", OVERVIEW)).toBeVisible();

@@ -461,12 +461,42 @@ interface outside of media artwork.
 
 | Element | Where | Rules |
 | --- | --- | --- |
-| The hall (`hall-*.avif`, `.webp`; 960, 1600 and 2560 px wide) | Behind setup, sign-in and the password change (`AuthLayout` width `form`), never behind the app shell or the profile choice | From 64rem: fills the page, content on the dark left side with `--scrim-start`. Below: a band at the top that fades into the canvas. `--scrim-top` keeps the header readable. Decorative (`alt=""`) |
-| The intro (`intro-landscape-1280x720`, `intro-portrait-720x1280`; WebM VP9 and MP4 H.264, 3.9 s, no audio) | Once after a successful sign-in or first-run setup, above everything (`--z-intro`) | Starts muted with the video, holds the last frame for 1.4 s, then fades out. "Skip intro" (focused) and Escape end it at once. The page behind is `inert`. With reduced motion: the last frame as a still image for 4.5 s, no video |
+| The hall (`hall-*.avif`, `.webp`; 960, 1600 and 2560 px wide) | Behind setup, sign-in and the password change (`AuthLayout`), never behind the app shell. The profile hall uses the intro's last frame instead (section 10) | From 64rem: fills the page, content on the dark left side with `--scrim-start`. Below: a band at the top that fades into the canvas. `--scrim-top` keeps the header readable. Decorative (`alt=""`) |
+| The intro (`intro-landscape-1280x720`, `intro-portrait-720x1280`; WebM VP9 and MP4 H.264, 3.9 s, no audio) | Once after a successful sign-in or first-run setup that goes straight into Studio (a password change comes first), above everything (`--z-intro`). A session that chooses a profile next plays it in the profile hall instead (section 10) | Starts muted with the video, holds the last frame for 1.4 s, then fades out. "Skip intro" (focused) and Escape end it at once. The page behind is `inert`. With reduced motion: the last frame as a still image for 4.5 s, no video |
 | The wordmark in the intro | Bottom left, `Wordmark size="lg"` | Fades in from 3.25 s to 4.15 s of the video (`--animate-intro-mark`), with the whispered name |
-| The start sound (`jingle.mp3`, 7.5 s) | With the intro, or alone when the intro is off | Played through Web Audio, unlocked in the sign-in or setup submit (browsers need a user gesture). Starts with the video; skipping fades it out over 0.25 s; otherwise it plays on as Studio appears |
+| The start sound (`jingle.mp3`, 7.5 s) | With the intro, or alone when the intro is off | Played through Web Audio, unlocked in the sign-in or setup submit (browsers need a user gesture). Starts with the video; skipping fades it out over 0.3 s; otherwise it plays on as Studio appears |
 
 Both the intro and the start sound are on by default and can be turned off in
 the account menu ("After sign-in on this device"). The choice is stored in this
 browser (`localStorage`), not in the account. Tests turn both off unless they
 cover them.
+
+## 10. Profile hall
+
+"Who is watching?" is a scene, not a form: the hall from the intro, with the
+profiles coming out of its lit doorway. The approved motion spec is the source
+(`design/profile-transition/README.md` in the project files); Studio's code is
+`studio/src/pages/auth/hall/` (`scene.ts` holds every time, curve and size).
+
+The idea: the logo's frame corners fly onto the doorway, the profiles come out of
+it, and the corners stay as the current profile's frame. Choosing a profile opens
+its door to the full screen.
+
+| Element | Rules |
+| --- | --- |
+| The hall | The intro's last frame (`poster-*.webp`), aspect-filled, pushed in 1.12 around the doorway, under a canvas scrim at 0.9 (an artwork scrim). The doorway's light goes out (`#141217` at 0.94) as the profiles leave it |
+| Profiles | Tone tiles (`tone-1..5`, the same tone as the profile's avatar) with one initial in the display face at 40 % of the tile height. Wide screens: 250 × 340 at 1920 × 1080, scaled with the screen. Tall screens: two columns. Name below in `fg-muted` (`fg` for the current one), a Lucide `lock` after it for a PIN, "Current profile" in `accent` or "Locked" in `warning` under it |
+| The frame | Four corners in `accent`, round caps, 32 px arms and 4 px strokes at the reference size. Follows keyboard focus and the pointer, gliding in 260 ms. It is the focus indicator of the profiles; everything else keeps the focus ring |
+| Heading | "Who is watching?" in the display face (650, wdth 125), 72 px at 1920 × 1080, never under 40 px (32 px on tall screens) |
+| Intro in the hall | After a sign-in with the intro on, when no profile is active yet. The video and start sound start together; the lockup (mark, wordmark, tagline) appears with the whispered name; at 5 s the corners leave the mark. Any key, click or tap, and "Skip intro" (focused), jump to that moment and fade the sound out |
+| Without the intro | The hall starts pushed in and dimmed; the profiles still leave the doorway. This is the switch-profile view too |
+| Opening | The others fade out (140 ms), the chosen tile grows to the screen (640 ms, `cubic-bezier(0.65, 0, 0.35, 1)`) and turns to canvas, the corners grow to the screen edge and fade. Studio then fades in from the canvas (480 ms). With one profile and no PIN, its doorway opens by itself at the end of the intro |
+| Reduced motion | No flight, push or glide: the intro shows its still image, then the picker cross-fades in over 360 ms with the frame on the current profile. Choosing navigates at once |
+
+Keyboard: the arrow keys move between profiles in rows and columns, Enter or Space
+opens one, Tab reaches "Keep the current profile" and "Sign out". The current
+profile takes focus when the profiles arrive, unless something else has it. The
+tiles are named "Anna", "Kids, PIN protected", "Anna, current profile" or
+"Kids, locked"; the frame, the hall and the lockup are decorative. A PIN is
+entered in a dialog over the hall; its door opens after the right PIN (the
+motion spec's "PIN beside the profile" is still a proposal).

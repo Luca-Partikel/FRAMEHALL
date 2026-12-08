@@ -11,8 +11,15 @@ import { isStartPreferenceOn, setStartPreference } from "./preferences";
 
 type User = ReturnType<typeof userEvent.setup>;
 
+/**
+ * Signs in an account that must change its password first: Studio opens on the password
+ * change, with the intro over it. (Sessions that choose a profile next play the intro in the
+ * profile hall: pages/auth/hall/hall.test.tsx.)
+ */
 async function signIn(user: User) {
-  installFakeCore({ signedIn: false });
+  const core = installFakeCore({ signedIn: false });
+  const anna = core.users[0];
+  if (anna) anna.passwordChangeRequired = true;
   const view = renderRoutes(routes, "/");
   await screen.findByRole("heading", { level: 1, name: "Welcome back." });
   await user.type(screen.getByLabelText("Username"), "anna");

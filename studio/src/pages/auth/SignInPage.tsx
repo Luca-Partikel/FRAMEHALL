@@ -15,7 +15,7 @@ import {
 import { ApiProblem, describeError } from "../../api/problem";
 import { usePageTitle } from "../../app/use-page-title";
 import { safeNext } from "../../app/next-path";
-import { playStart, prepareStart } from "../../brand/start";
+import { playStart, prepareStart, startTarget } from "../../brand/start";
 import { StartupScreen } from "../../app/StartupScreen";
 import { Button } from "../../design-system/Button";
 import { PasswordField } from "../../design-system/PasswordField";
@@ -74,8 +74,8 @@ export function SignInPage() {
     signIn.mutate(
       { username: username.trim(), password },
       {
-        onSuccess: () => {
-          playStart();
+        onSuccess: (signedIn) => {
+          playStart(startTarget(signedIn));
           void navigate(next, { replace: true });
         },
         onError: () => {
