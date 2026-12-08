@@ -27,6 +27,25 @@ export default defineConfig({
     sourcemap: true,
     // Emit every asset as a file: no data: URIs, so the Content Security Policy can stay strict.
     assetsInlineLimit: 0,
+    rolldownOptions: {
+      output: {
+        // Libraries change less often than Studio itself: separate chunks stay cached
+        // across Studio updates and keep every chunk under the size warning.
+        codeSplitting: {
+          groups: [
+            {
+              name: "react",
+              test: /[\\/]node_modules[\\/](react|react-dom|scheduler|react-router)[\\/]/,
+            },
+            {
+              name: "react-aria",
+              test: /[\\/]node_modules[\\/](react-aria-components|react-aria|react-stately|@react-aria|@react-stately|@react-types|@internationalized|@swc)[\\/]/,
+            },
+            { name: "server-data", test: /[\\/]node_modules[\\/](@tanstack|openapi-fetch)[\\/]/ },
+          ],
+        },
+      },
+    },
   },
   test: {
     environment: "jsdom",

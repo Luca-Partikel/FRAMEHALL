@@ -4,12 +4,9 @@ import { usePageTitle } from "../app/use-page-title";
 import { Badge } from "../design-system/Badge";
 import { LinkButton } from "../design-system/Button";
 import { PageHeader } from "./PageHeader";
+import { ServerOverview } from "./ServerOverview";
 
 const upcoming = [
-  {
-    title: "Connect to your server",
-    text: "Studio reads its data from FRAMEHALL Core through the documented API.",
-  },
   {
     title: "First-run setup",
     text: "Create the administrator with the one-time setup token and name your server.",
@@ -33,11 +30,21 @@ export function HomePage() {
         title="Your Personal Cinema."
         description={
           <p>
-            Studio is in early development. This preview contains the design system that every
-            FRAMEHALL screen is built from. Server features appear here as Core provides them.
+            Studio is in early development. It shows your server&rsquo;s status and the design
+            system that every FRAMEHALL screen is built from. More appears here as Core provides it.
           </p>
         }
       />
+
+      <section
+        aria-labelledby="server-heading"
+        className="mb-6 rounded-xl bg-surface p-6 ring-1 ring-line ring-inset"
+      >
+        <h2 id="server-heading" className="mb-5 eyebrow text-fg-subtle">
+          Your server
+        </h2>
+        <ServerOverview />
+      </section>
 
       <div className="grid gap-6 lg:grid-cols-5">
         <section

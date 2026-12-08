@@ -8,6 +8,7 @@ import { NavItem, NavSection } from "../design-system/Navigation";
 import { Sheet } from "../design-system/Sheet";
 import { Wordmark } from "../design-system/Wordmark";
 import { isCurrentEntry, navigation } from "./navigation";
+import { ServerStatus } from "./ServerStatus";
 import { useShellLayout } from "./use-media-query";
 
 function MainNavigation({
@@ -79,8 +80,9 @@ export function AppShell() {
           <Wordmark />
           <Sheet title="Navigation" isOpen={isMenuOpen} onOpenChange={setMenuOpen}>
             {(close) => (
-              <div className="p-3">
+              <div className="flex min-h-full flex-col justify-between gap-6 p-3">
                 <MainNavigation onNavigate={close} />
+                <ServerStatus />
               </div>
             )}
           </Sheet>
@@ -104,10 +106,15 @@ export function AppShell() {
           <div className="min-h-0 flex-1 overflow-y-auto py-2">
             <MainNavigation compact={layout === "tablet"} />
           </div>
-          {layout === "desktop" && (
-            <p className="px-3 pb-6 font-display text-title-3 text-fg-subtle italic">
-              Your Personal Cinema.
-            </p>
+          {layout === "desktop" ? (
+            <div className="flex flex-col gap-5 pb-6">
+              <ServerStatus />
+              <p className="px-3 font-display text-title-3 text-fg-subtle italic">
+                Your Personal Cinema.
+              </p>
+            </div>
+          ) : (
+            <ServerStatus compact />
           )}
         </aside>
       )}

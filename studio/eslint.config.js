@@ -8,7 +8,14 @@ import globals from "globals";
 import tseslint from "typescript-eslint";
 
 export default defineConfig(
-  globalIgnores(["dist", "coverage", "test-results", "playwright-report"]),
+  globalIgnores([
+    "dist",
+    "coverage",
+    "test-results",
+    "playwright-report",
+    // Generated from the Core OpenAPI document (npm run api:types).
+    "src/api/schema.d.ts",
+  ]),
   {
     files: ["**/*.{ts,tsx}"],
     extends: [

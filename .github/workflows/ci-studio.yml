@@ -44,6 +44,14 @@ jobs:
       - name: Install
         run: npm ci
 
+      # The generated client types must match the committed OpenAPI snapshot, and the
+      # snapshot must match Core's exported document once Core publishes one.
+      - name: API types match the OpenAPI snapshot
+        run: |
+          if [ -f ../core/openapi.json ]; then npm run api:snapshot; fi
+          npm run api:types
+          git diff --exit-code -- src/api/openapi.json src/api/schema.d.ts
+
       - name: Types
         run: npm run typecheck
 
