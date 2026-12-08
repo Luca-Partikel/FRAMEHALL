@@ -1,12 +1,15 @@
 import FramehallKit
 import FramehallUI
 import SwiftUI
+import UIKit
 
 /// The signed-in app: home, the libraries, "My List", downloads and search. Settings and
 /// profiles live behind the profile picture in the top bar, as on streaming services.
 ///
 /// The tabs sit at the bottom on every size: the system's bar on iPhone, our own on iPad
-/// (whose system bar sits at the top).
+/// (whose system bar sits at the top). An iPhone keeps its bar when turned sideways: a large
+/// iPhone is "regular" wide then, and swapping the tabs would rebuild every screen and close
+/// the player.
 struct MainView: View {
     let model: AppModel
     @State private var tab: AppTab = .home
@@ -45,7 +48,7 @@ struct MainView: View {
 
     var body: some View {
         Group {
-            if horizontalSizeClass == .regular {
+            if horizontalSizeClass == .regular && UIDevice.current.userInterfaceIdiom != .phone {
                 PadTabs(selection: $tab) { content(for: $0) }
             } else {
                 phoneTabs
