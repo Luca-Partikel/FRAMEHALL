@@ -62,7 +62,8 @@ The screens need Textual, which `uv sync` installs; the unattended mode
 Without Docker, start the installer first: it installs Docker Engine and the
 Compose plugin from Docker's APT repository (the repository's signing key is
 part of the installer). Build the image afterwards and choose **Continue the
-installation**.
+installation**. For later versions, see
+[Updating an installation from source](#updating-an-installation-from-source).
 
 - **Install FRAMEHALL** uses the recommended settings: data in
   `/srv/framehall`, HTTPS through FRAMEHALL's Caddy with its own certificate
@@ -324,6 +325,29 @@ image the bundle pins by digest.
 `rollback` goes back later by hand, to the version and data of a
 `before-update` backup (the latest unless one is named). Changes made since
 that backup are replaced; the safety backup keeps them.
+
+#### Updating an installation from source
+
+Build every new version under a tag of its own, for example the commit it
+comes from, and pass that tag to `update`. Do not build the new version as
+`framehall-core:local` again: the old and the new version would then have
+the same name, so `update` cannot tell them apart (it finds nothing to
+update unless the Compose files changed), and a rollback would start the
+new version with the old database.
+
+```sh
+cd FRAMEHALL
+git pull                                        # the new code and deploy/ bundle
+tag="framehall-core:$(git rev-parse --short=12 HEAD)"
+sudo docker build --tag "$tag" --file core/Dockerfile .
+cd installer
+uv sync
+sudo .venv/bin/framehall-installer update --image "$tag"
+```
+
+The update uses the `deploy/` bundle of the same checkout. Keep the previous
+image until you no longer need to roll back to it (`backups` lists the image
+of each backup); then remove it with `sudo docker image rm <tag>`.
 
 ### Repair and diagnostics
 
