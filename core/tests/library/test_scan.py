@@ -19,6 +19,7 @@ from framehall.events.bus import PUBLISHER, Event
 from framehall.jobs.service import enqueue
 from framehall.jobs.types import JOB_TYPES, JobContext, Progress
 from framehall.jobs.worker import Worker, WorkerConfig
+from framehall.library import roots, scan
 from framehall.library.jobs import SCAN, ScanPayload, ScanResult, scan_idempotency_key
 from framehall.library.models import (
     AnalysisState,
@@ -31,7 +32,7 @@ from framehall.library.models import (
     MetadataState,
     ScanState,
 )
-from framehall.library.scan import MAX_DEPTH, run_scan, sort_title, walk_root
+from framehall.library.scan import MAX_DEPTH, read_small_file, run_scan, sort_title, walk_root
 from tests.fixtures.media import CATALOG, MediaFixtureCache
 
 Sessions = async_sessionmaker[AsyncSession]
@@ -490,6 +491,70 @@ def test_walk_limits(media_dir: Path, settings: Settings) -> None:
     walk = walk_root(media_dir, [media_dir], LibraryKind.MOVIES)
     assert list(walk.files) == ["d0/Shallow (2000).mkv"]
     assert walk.skipped == 1
+
+
+def test_a_folder_swapped_after_its_check_is_not_listed(
+    media_dir: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Security LIB-1: the walk checks each folder where it lists it, not where it found it."""
+    outside = tmp_path / "outside"
+    (outside / "deep").mkdir(parents=True)
+    (outside / "Secret (2000).mkv").write_bytes(b"x")
+    (outside / "deep" / "Deeper (2000).mkv").write_bytes(b"x")
+    for name in ("Real", "Other"):
+        (media_dir / name).mkdir()
+        (media_dir / name / f"{name} (2000).mkv").write_bytes(b"x")
+    (media_dir / "Link").symlink_to(media_dir / "Other")
+    check, opener = roots.resolve_inside_roots, roots.open_inside_roots
+
+    def retarget_after_check(path: Path, allowed: list[Path]) -> Path | None:
+        result = check(path, allowed)
+        if path.name == "Link":  # a link, pointed elsewhere right after its check
+            path.unlink()
+            path.symlink_to(outside)
+        return result
+
+    def swap_before_listing(path: Path, allowed: list[Path], flags: int) -> int | None:
+        if path.name == "Real":  # a checked folder, renamed away and replaced by a link
+            path.rename(path.with_name("Real.moved"))
+            path.symlink_to(outside)
+        return opener(path, allowed, flags)
+
+    monkeypatch.setattr(scan, "resolve_inside_roots", retarget_after_check)
+    monkeypatch.setattr(scan, "open_inside_roots", swap_before_listing)
+    walk = walk_root(media_dir, [media_dir], LibraryKind.MOVIES)
+    assert list(walk.files) == ["Other/Other (2000).mkv"]
+    assert walk.skipped == 2
+
+
+def test_sidecars_are_read_where_they_really_are(
+    media_dir: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Security LIB-5: the check that counts is on the opened file, not on its path."""
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "Film.nfo").write_bytes(b"outside")
+    folder = media_dir / "Film"
+    folder.mkdir()
+    (folder / "Film.nfo").write_bytes(b"inside")
+    (media_dir / "Other.nfo").write_bytes(b"linked")
+    (folder / "Other.nfo").symlink_to(media_dir / "Other.nfo")
+    (folder / "Escape.nfo").symlink_to(outside / "Film.nfo")
+    assert read_small_file(folder / "Film.nfo", [media_dir], 100) == b"inside"
+    assert read_small_file(folder / "Other.nfo", [media_dir], 100) == b"linked"
+    assert read_small_file(folder / "Escape.nfo", [media_dir], 100) is None
+    assert read_small_file(folder / "Film.nfo", [media_dir], 5) is None  # too large
+
+    check = roots.resolve_inside_roots
+
+    def swap_after_check(path: Path, allowed: list[Path]) -> Path | None:
+        result = check(path, allowed)
+        folder.rename(media_dir / "Film.moved")
+        folder.symlink_to(outside)
+        return result
+
+    monkeypatch.setattr(scan, "resolve_inside_roots", swap_after_check)
+    assert read_small_file(folder / "Film.nfo", [media_dir], 100) is None
 
 
 def test_sort_titles() -> None:

@@ -62,7 +62,7 @@ from framehall.library.models import (
     MetadataState,
     ScanState,
 )
-from framehall.library.roots import media_roots, resolve_inside_roots
+from framehall.library.roots import media_roots, open_inside_roots, resolve_inside_roots
 from framehall.library.service import announce, remove_orphan_items
 from framehall.media import MediaAnalysis, MediaError, analyze_file
 from framehall.metadata import (
@@ -87,6 +87,7 @@ ANALYSIS_CONCURRENCY: Final = 4
 BATCH_SIZE: Final = 50
 EVENT_ITEM_LIMIT: Final = 100
 _SIDECAR_EXTENSIONS: Final = frozenset(SUBTITLE_FORMATS) | {"nfo"}
+_FOLDER_FLAGS: Final = os.O_RDONLY | os.O_DIRECTORY | os.O_NONBLOCK
 
 
 @dataclass(frozen=True)
@@ -136,72 +137,99 @@ def walk_root(
     deadline = time.monotonic() + time_limit
     extensions = _media_extensions(kind)
     walk = Walk()
+    roots = list(allowed)
     visited: set[tuple[int, int]] = set()
     stack: list[tuple[Path, PurePosixPath, int]] = [(root, PurePosixPath(), 0)]
     while stack:
         if time.monotonic() > deadline:
             raise ScanTimeLimitError("The folders took too long to list.")
         directory, relative_dir, depth = stack.pop()
+        # Each folder is checked where it is listed, not where it was found: a
+        # folder swapped for a link to somewhere else in between is skipped
+        # (Security LIB-1).
+        descriptor = open_inside_roots(directory, roots, _FOLDER_FLAGS)
+        if descriptor is None:
+            walk.skipped += 1
+            continue
         try:
-            info = directory.stat()
-            if (info.st_dev, info.st_ino) in visited:
-                continue
-            visited.add((info.st_dev, info.st_ino))
-            with os.scandir(directory) as iterator:
-                entries = list(itertools.islice(iterator, MAX_ENTRIES_PER_DIRECTORY))
+            _list_folder(
+                walk, stack, visited, descriptor, directory, relative_dir, depth, roots, extensions
+            )
+        finally:
+            os.close(descriptor)
+    return walk
+
+
+def _list_folder(
+    walk: Walk,
+    stack: list[tuple[Path, PurePosixPath, int]],
+    visited: set[tuple[int, int]],
+    descriptor: int,
+    directory: Path,
+    relative_dir: PurePosixPath,
+    depth: int,
+    allowed: list[Path],
+    extensions: frozenset[str],
+) -> None:
+    try:
+        info = os.fstat(descriptor)
+        if (info.st_dev, info.st_ino) in visited:
+            return
+        visited.add((info.st_dev, info.st_ino))
+        # Entries of a listing by descriptor are looked at through that same descriptor.
+        with os.scandir(descriptor) as iterator:
+            entries = list(itertools.islice(iterator, MAX_ENTRIES_PER_DIRECTORY))
+    except OSError:
+        walk.skipped += 1
+        return
+    for entry in entries:
+        name = entry.name
+        if name.startswith("."):
+            continue
+        if not _storable(name):
+            walk.skipped += 1
+            continue
+        relative = relative_dir / name
+        if len(os.fsencode(directory / name)) > MAX_PATH_LENGTH:
+            walk.skipped += 1
+            continue
+        try:
+            mode = entry.stat(follow_symlinks=False)
+            if stat.S_ISLNK(mode.st_mode):
+                target = resolve_inside_roots(directory / name, allowed)
+                if target is None:
+                    walk.skipped += 1
+                    continue
+                mode = target.stat()
         except OSError:
             walk.skipped += 1
             continue
-        for entry in entries:
-            name = entry.name
-            if name.startswith("."):
-                continue
-            if not _storable(name):
+        if stat.S_ISDIR(mode.st_mode):
+            if depth + 1 <= MAX_DEPTH:
+                stack.append((directory / name, relative, depth + 1))
+            else:
                 walk.skipped += 1
-                continue
-            relative = relative_dir / name
-            if len(os.fsencode(directory / name)) > MAX_PATH_LENGTH:
-                walk.skipped += 1
-                continue
-            try:
-                mode = entry.stat(follow_symlinks=False)
-                if stat.S_ISLNK(mode.st_mode):
-                    target = resolve_inside_roots(directory / name, list(allowed))
-                    if target is None:
-                        walk.skipped += 1
-                        continue
-                    mode = target.stat()
-            except OSError:
-                walk.skipped += 1
-                continue
-            if stat.S_ISDIR(mode.st_mode):
-                if depth + 1 <= MAX_DEPTH:
-                    stack.append((directory / name, relative, depth + 1))
-                else:
-                    walk.skipped += 1
-                continue
-            if not stat.S_ISREG(mode.st_mode):
-                continue  # FIFOs, sockets and devices are never opened
-            extension = _extension(name)
-            if extension in extensions:
-                walk.files[relative.as_posix()] = FileInfo(mode.st_size, mode.st_mtime_ns)
-            elif extension in _SIDECAR_EXTENSIONS:
-                walk.sidecars[relative_dir.as_posix()].append(name)
-    return walk
+            continue
+        if not stat.S_ISREG(mode.st_mode):
+            continue  # FIFOs, sockets and devices are never opened
+        extension = _extension(name)
+        if extension in extensions:
+            walk.files[relative.as_posix()] = FileInfo(mode.st_size, mode.st_mtime_ns)
+        elif extension in _SIDECAR_EXTENSIONS:
+            walk.sidecars[relative_dir.as_posix()].append(name)
 
 
 def read_small_file(path: Path, allowed: Sequence[Path], limit: int) -> bytes | None:
     """Read at most ``limit`` bytes of a regular file inside the media folders.
 
-    Resolves and checks the path at open time and reads through the
-    descriptor; ``None`` for anything else or anything larger.
+    Checks where the opened file really is and reads through that descriptor
+    (Security LIB-5); ``None`` for anything else or anything larger. Never
+    blocks on a FIFO.
     """
-    real = resolve_inside_roots(path, list(allowed))
-    if real is None:
-        return None
-    try:
-        descriptor = os.open(real, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW)
-    except OSError:
+    if resolve_inside_roots(path, list(allowed)) is None:
+        return None  # cheap early answer; the check that counts is on the descriptor
+    descriptor = open_inside_roots(path, list(allowed), os.O_RDONLY | os.O_NONBLOCK)
+    if descriptor is None:
         return None
     try:
         info = os.fstat(descriptor)

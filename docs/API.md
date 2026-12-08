@@ -661,13 +661,15 @@ root, analyses new and changed files with the Media Engine and reads file
 names, sidecar subtitles and `.nfo` files (layouts:
 [metadata/NAMING.md](metadata/NAMING.md)). Several files of one movie become
 versions of one item; a renamed or replaced file keeps its item and its
-watch progress. Symbolic links are followed only inside the media folders;
-FIFOs, sockets and devices are skipped; depth (32 folders), path length
+watch progress. Symbolic links are followed only inside the media folders,
+and every folder and `.nfo` file is checked again where it really is once it
+is open, so a folder swapped for a link in the meantime is skipped; FIFOs,
+sockets and devices are skipped; depth (32 folders), path length
 (4,096 bytes) and walk time are limited. A missing root, or an empty root
 that held files (an unmounted share), is skipped and keeps its items.
 Samples, trailers and other extras are not items. File names that are not
 valid UTF-8 are skipped. An `.nfo` file may set a missing age rating or raise
-one, never lower it, and its `lockdata` does not lock the item: anyone who
+one, never lower it (an episode's own `.nfo` may rate it above its show), and its `lockdata` does not lock the item: anyone who
 can write into a share can write an `.nfo`. Only an administrator's edit
 (`PATCH /items/{id}`) sets `metadata_state` to `manual`, after which scans
 leave the item's metadata alone. The job result counts `files`, `added`, `updated`,

@@ -16,6 +16,7 @@ error, so the API does not reveal which directories exist elsewhere.
 
 from __future__ import annotations
 
+import fcntl
 import os
 import stat
 from dataclasses import dataclass
@@ -54,6 +55,41 @@ def is_within(path: Path, root: Path) -> bool:
 def overlaps(first: Path, second: Path) -> bool:
     """Whether one of two resolved paths contains the other (or they are equal)."""
     return is_within(first, second) or is_within(second, first)
+
+
+def opened_path(descriptor: int) -> Path | None:
+    """The real path of an open file or folder, as the kernel resolved it.
+
+    Checks on a path describe the path at check time; this describes what was
+    actually opened, so a folder swapped for a link in between is noticed
+    (Security LIB-1, LIB-5). ``None`` when the platform cannot tell.
+    """
+    try:
+        target = os.readlink(f"/proc/self/fd/{descriptor}")
+    except OSError:
+        getpath = getattr(fcntl, "F_GETPATH", None)  # macOS
+        if getpath is None:
+            return None
+        try:
+            raw = fcntl.fcntl(descriptor, getpath, bytes(os.pathconf("/", "PC_PATH_MAX")))
+        except (OSError, ValueError):
+            return None
+        target = os.fsdecode(raw.split(b"\0", 1)[0])
+    return Path(target) if target.startswith("/") else None
+
+
+def open_inside_roots(path: Path, roots: list[Path], flags: int) -> int | None:
+    """Open ``path`` (following links) and return the descriptor if what was
+    opened lies inside one of ``roots``; otherwise close it and return ``None``."""
+    try:
+        descriptor = os.open(path, flags | os.O_CLOEXEC)
+    except OSError:
+        return None
+    real = opened_path(descriptor)
+    if real is None or not any(is_within(real, root) for root in roots):
+        os.close(descriptor)
+        return None
+    return descriptor
 
 
 def _resolve(path: Path) -> Path | None:
