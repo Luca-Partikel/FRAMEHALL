@@ -14,7 +14,7 @@
 #   config/core/     Core configuration and setup token               10001
 #   config/caddy/    Caddy certificates and state                     10002
 #   database/        PostgreSQL data                                    999
-#   media/           the user's media, read-only for Core              root
+#   media/           the user's media, read-only for Core and worker   root
 #                    (FRAMEHALL_MEDIA_ROOT puts it elsewhere, e.g. a NAS)
 #   metadata/ transcode/ cache/ downloads/                            10001
 #   backups/ logs/                                                     root
@@ -36,22 +36,27 @@ x-hardening: &hardening
   cap_drop: [ALL]
   security_opt: ["no-new-privileges:true"]
 
+x-core-environment: &core-environment
+  FRAMEHALL_DATABASE_URL_FILE: /run/secrets/database_url
+  FRAMEHALL_REDIS_URL_FILE: /run/secrets/redis_url
+  FRAMEHALL_DATA_DIR: /srv/framehall
+  FRAMEHALL_CONFIG_DIR: /srv/framehall/config
+  # Where Core and the worker see the media folder (mounted read-only at the
+  # same path in both, Security LR-4); libraries can only use folders in it.
+  FRAMEHALL_MEDIA_ROOTS: /srv/framehall/media
+  FRAMEHALL_SERVER_NAME: ${FRAMEHALL_SERVER_NAME:-FRAMEHALL}
+  FRAMEHALL_LOG_LEVEL: ${FRAMEHALL_LOG_LEVEL:-INFO}
+  FRAMEHALL_TRUSTED_PROXIES: ${FRAMEHALL_TRUSTED_PROXIES:-}
+  # Session cookies only over HTTPS (ADR-0015). "auto" is the explicit
+  # opt-in for browser logins over plain HTTP on a local network.
+  FRAMEHALL_COOKIE_SECURE: ${FRAMEHALL_COOKIE_SECURE:-always}
+
 x-core: &core
   <<: *hardening
   image: ${FRAMEHALL_IMAGE:?set FRAMEHALL_IMAGE in .env}
   init: true
   tmpfs: [/tmp]
-  environment:
-    FRAMEHALL_DATABASE_URL_FILE: /run/secrets/database_url
-    FRAMEHALL_REDIS_URL_FILE: /run/secrets/redis_url
-    FRAMEHALL_DATA_DIR: /srv/framehall
-    FRAMEHALL_CONFIG_DIR: /srv/framehall/config
-    FRAMEHALL_SERVER_NAME: ${FRAMEHALL_SERVER_NAME:-FRAMEHALL}
-    FRAMEHALL_LOG_LEVEL: ${FRAMEHALL_LOG_LEVEL:-INFO}
-    FRAMEHALL_TRUSTED_PROXIES: ${FRAMEHALL_TRUSTED_PROXIES:-}
-    # Session cookies only over HTTPS (ADR-0015). "auto" is the explicit
-    # opt-in for browser logins over plain HTTP on a local network.
-    FRAMEHALL_COOKIE_SECURE: ${FRAMEHALL_COOKIE_SECURE:-always}
+  environment: *core-environment
   secrets: [database_url, redis_url]
   logging: *logging
 
@@ -141,9 +146,36 @@ services:
     networks: [backend, frontend]
     restart: unless-stopped
 
-  # The worker (`framehall worker`, same image) joins this file with the job
-  # framework (WP-B5). It will mount downloads/ and media/ read-write and get
-  # GPU devices when hardware transcoding is enabled.
+  worker:
+    <<: *core
+    # Background jobs (ADR-0003, ADR-0005), such as library scans, which run
+    # FFprobe here. The queues that need more join with their jobs: transcode
+    # (transcode/ and GPU devices) and sources (downloads/ and internet access).
+    command: ["worker"]
+    environment:
+      <<: *core-environment
+      FRAMEHALL_WORKER_QUEUES: default=2,media=1
+    volumes:
+      - ${FRAMEHALL_MEDIA_ROOT:-${FRAMEHALL_DATA_ROOT}/media}:/srv/framehall/media:ro
+      - ${FRAMEHALL_DATA_ROOT}/metadata:/srv/framehall/metadata
+      - ${FRAMEHALL_DATA_ROOT}/cache:/srv/framehall/cache
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      postgres:
+        condition: service_healthy
+      valkey:
+        condition: service_healthy
+    # The image's check asks the HTTP API, which the worker does not serve.
+    # Compose restarts the worker when it exits.
+    healthcheck:
+      disable: true
+    # A running job gets FRAMEHALL_WORKER_SHUTDOWN_GRACE_SECONDS (30) to
+    # finish before the worker hands it back to the queue.
+    stop_grace_period: 45s
+    # No route out: PostgreSQL and Valkey are all it talks to.
+    networks: [backend]
+    restart: unless-stopped
 
 networks:
   backend:

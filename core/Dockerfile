@@ -3,7 +3,7 @@
 # One image for both process types (ADR-0003):
 #   framehall serve    API server (default command)
 #   framehall migrate  apply database migrations, then exit
-#   framehall worker   job worker (once the job framework exists, WP-B5)
+#   framehall worker   job worker (the worker service in deploy/compose.yaml)
 #
 # Build from the repository root:
 #   docker build -t framehall-core:dev core/
