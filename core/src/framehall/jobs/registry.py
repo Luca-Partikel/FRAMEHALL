@@ -14,7 +14,7 @@ import importlib
 
 from framehall.jobs.types import JOB_TYPES, JobTypeRegistry
 
-JOB_MODULES: tuple[str, ...] = ()
+JOB_MODULES: tuple[str, ...] = ("framehall.library.scan",)
 
 
 def load_job_types() -> JobTypeRegistry:

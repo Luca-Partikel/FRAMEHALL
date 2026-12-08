@@ -255,7 +255,7 @@ class MediaVersion(UUIDPrimaryKey, Timestamps, Base):
     height: Mapped[int | None] = mapped_column(Integer)
     video_codec: Mapped[str | None] = mapped_column(String(32))
     hdr: Mapped[str | None] = mapped_column(String(32))
-    analysis: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
+    analysis: Mapped[dict[str, Any] | None] = mapped_column(JSONB(none_as_null=True))
     analysis_state: Mapped[AnalysisState] = mapped_column(
         text_enum(AnalysisState, name="analysis_state"),
         default=AnalysisState.PENDING,

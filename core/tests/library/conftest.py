@@ -13,6 +13,8 @@ from tests.accounts import UserFactory, bearer, login
 from tests.accounts import clean_state as clean_state
 from tests.accounts import create_user as create_user
 from tests.conftest import SettingsFactory
+from tests.media.conftest import media_cache as media_cache
+from tests.media.conftest import media_tools as media_tools
 
 
 @pytest.fixture
