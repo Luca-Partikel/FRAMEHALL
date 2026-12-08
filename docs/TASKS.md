@@ -9,12 +9,12 @@ BACKLOG, PLANNED, IN_PROGRESS, IN_REVIEW, TESTING, BLOCKED, DONE.
 | Workstream | Branch prefix | State | Current focus |
 | --- | --- | --- | --- |
 | CTO / foundation | `foundation/` | DONE | Foundation merged; CTO reviews and integrates workstream bundles |
-| Backend | `backend/` | IN_PROGRESS | WP-B1 database foundation merged; WP-B2 authentication; threat model findings F-01 to F-04 routed to Backend |
-| Media Engine | `media/` | IN_PROGRESS | WP-M1 test media and WP-M2 analysis merged (Core CI installs FFmpeg); WP-M3 playback decision |
-| Source Manager | `sources/` | IN_PROGRESS | WP-S1 research and WP-S2 provider interface merged with fixes for the Security review (yt-dlp egress control and secret encryption remain preconditions of WP-S3 and the PostgreSQL state store); WP-S4 direct URL and local directory providers |
-| Frontend | `studio/` | IN_PROGRESS | WP-F1 scaffold and WP-F2 design system merged; WP-F3 API layer |
-| Installer/DevOps | `devops/` | IN_PROGRESS | WP-I1 distribution decision, WP-I2 Core image and WP-I4 detection library merged; WP-I3 production Compose |
-| Security | `security/` | IN_PROGRESS | WP-SEC1 threat model (with ADR-0015), WP-SEC2 security CI and WP-SEC5 disclosure policy merged; review of WP-S2 done; WP-SEC6 to WP-SEC8 added |
+| Backend | `backend/` | IN_PROGRESS | WP-B1 database foundation merged; WP-B2 authentication with WP-B3 users and roles, and WP-B5 job framework reviewed by Security and next to merge; WP-B4 profiles in review |
+| Media Engine | `media/` | IN_PROGRESS | WP-M1 to WP-M5 merged (analysis, playback decision, FFmpeg command builder, hardware acceleration) with the groundwork for M7 and M8 (segment plans, playlists, codec strings, byte ranges); M6 to M9 integration waits for B5, B9 and B10 |
+| Source Manager | `sources/` | IN_PROGRESS | WP-S1, WP-S2 and WP-S4 merged, with the MediathekView provider (first part of WP-S8, private copies per ADR-0010) and the egress proxy for tool connections; WP-S3 yt-dlp provider and WP-S5 download manager logic reviewed by Security and next to merge; secret encryption still precedes the PostgreSQL state store |
+| Frontend | `studio/` | IN_PROGRESS | WP-F1 scaffold, WP-F2 design system and WP-F3 API layer merged; WP-F4 onboarding waits for B2 and B7 |
+| Installer/DevOps | `devops/` | IN_PROGRESS | WP-I1 to WP-I5 merged (distribution decision, Core image with FFmpeg, production Compose, detection library, interactive installer); WP-I6 deployment executor reviewed by Security and next to merge |
+| Security | `security/` | IN_PROGRESS | WP-SEC1 threat model (with ADR-0015), WP-SEC2 security CI and WP-SEC5 disclosure policy merged; reviews of WP-S2 to WP-S5, the MediathekView provider, the egress proxy, WP-M4 filter graphs, WP-B2 to WP-B5 and WP-I6 done; WP-SEC6 to WP-SEC8 open |
 | QA | `qa/` | IN_PROGRESS | WP-Q1 test strategy merged; WP-Q2 end-to-end harness groundwork merged (partially implemented) |
 | Apple | `apple/` | BACKLOG | Starts on the owner's Mac once Phase 1 endpoints exist |
 
