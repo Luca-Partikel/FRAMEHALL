@@ -19,8 +19,10 @@ job's creator (Security WR-1) or add jobs to ``sources`` except the
 subscription cycle's monitor and download jobs (WR-4). ``source_downloads``
 and ``audit_events`` get row-level security for the subscription cycle: a
 download it adds names an enabled subscription and that subscription's owner,
-and the only audit entry it writes is ``source.subscription.paused``, without
-an actor. The downloader keeps every row of ``source_downloads`` it had.
+and the only audit entries it writes are ``source.subscription.paused``,
+without an actor, and ``source.download.created`` for such a download, in
+the owner's name. The downloader keeps every row of ``source_downloads`` it
+had.
 
 Revision ID: 5e1d7c0b9a42
 Revises: 0931165289b8
