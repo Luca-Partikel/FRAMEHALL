@@ -1,0 +1,9 @@
+# Build context for core/Dockerfile: only what the image needs.
+*
+!pyproject.toml
+!uv.lock
+!README.md
+!src/
+!migrations/
+**/__pycache__/
+**/*.py[cod]

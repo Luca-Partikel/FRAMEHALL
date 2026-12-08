@@ -1,0 +1,71 @@
+# Test stack for the FRAMEHALL Core image (WP-I2). Used by
+# deploy/tests/core-image-smoke.sh in CI and locally; not a deployment.
+#
+# Core runs with the hardening the production Compose file uses: read-only
+# root filesystem, all capabilities dropped, no privilege escalation, the
+# image's non-root user and the database URL from a secret file.
+#
+# Required environment (the smoke test sets it):
+#   FRAMEHALL_IMAGE            image to test
+#   FRAMEHALL_TEST_DB_PASSWORD random password for this run
+#   FRAMEHALL_TEST_DATABASE_URL_FILE file holding the database URL with that password
+
+name: framehall-image-test
+
+services:
+  postgres:
+    image: postgres:17
+    environment:
+      POSTGRES_USER: framehall
+      POSTGRES_PASSWORD: ${FRAMEHALL_TEST_DB_PASSWORD:?set by the smoke test}
+      POSTGRES_DB: framehall
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U framehall -d framehall"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  valkey:
+    image: valkey/valkey:8
+    healthcheck:
+      test: ["CMD", "valkey-cli", "ping"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  migrate:
+    image: ${FRAMEHALL_IMAGE:?set by the smoke test}
+    command: ["migrate"]
+    environment: &core-environment
+      FRAMEHALL_DATABASE_URL_FILE: /run/secrets/database_url
+      FRAMEHALL_REDIS_URL: redis://valkey:6379/0
+    secrets: [database_url]
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: "no"
+
+  core:
+    image: ${FRAMEHALL_IMAGE:?set by the smoke test}
+    environment: *core-environment
+    secrets: [database_url]
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    ports:
+      # Random port on the loopback interface only.
+      - "127.0.0.1::8080"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      valkey:
+        condition: service_healthy
+
+secrets:
+  database_url:
+    # A file secret: Compose bind-mounts it, which also works with read_only.
+    file: ${FRAMEHALL_TEST_DATABASE_URL_FILE:?set by the smoke test}
