@@ -9,6 +9,11 @@ untrusted clients.
 
 from __future__ import annotations
 
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from framehall.media.decision import Reason
+
 
 class MediaError(Exception):
     """Base class for all media engine errors."""
@@ -67,3 +72,24 @@ class UnsupportedMediaError(MediaError):
     """The file was read but holds nothing FRAMEHALL can play."""
 
     code = "media_unsupported"
+
+
+class PlaybackStreamNotFoundError(MediaError):
+    """A requested audio or subtitle stream does not exist in the file."""
+
+    code = "playback_stream_not_found"
+
+
+class PlaybackNotPossibleError(MediaError):
+    """No playback mode works for this client under the server's settings.
+
+    ``reasons`` lists every obstacle found, so clients can explain the failure.
+    """
+
+    code = "playback_not_possible"
+
+    def __init__(
+        self, message: str, *, reasons: tuple[Reason, ...] = (), detail: str | None = None
+    ) -> None:
+        super().__init__(message, detail=detail)
+        self.reasons = reasons
