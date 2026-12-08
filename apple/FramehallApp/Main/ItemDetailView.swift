@@ -26,6 +26,10 @@ struct ItemDetailView: View {
 
     private var current: MediaItem { detail?.item ?? item }
 
+    /// The status bar and the navigation bar over the picture: the title starts below them
+    /// and counts as under the bar once it scrolls up into them.
+    private static let barClearance: CGFloat = 120
+
     var body: some View {
         GeometryReader { proxy in
             let regular = horizontalSizeClass == .regular && proxy.size.width >= 700
@@ -77,11 +81,14 @@ struct ItemDetailView: View {
             ArtworkBackdrop(model: model, item: current, pixelWidth: regular ? 2400 : 1200) {
                 HallBackdrop(Image("IntroLandscapeLast"), still: .landscape, door: UnitPoint(x: 0.7, y: 0.42), scrim: .none)
             }
+            // The logo, the text and the bars sit on the picture, which may be bright (a sky,
+            // a white poster): the scrim never drops below half, and darkens again at the top.
             LinearGradient(
                 stops: [
                     .init(color: Color.fh.canvas, location: 0),
-                    .init(color: Color.fh.canvas.opacity(0.7), location: 0.35),
-                    .init(color: Color.fh.canvas.opacity(0), location: 0.7),
+                    .init(color: Color.fh.canvas.opacity(0.82), location: 0.3),
+                    .init(color: Color.fh.canvas.opacity(0.5), location: 0.65),
+                    .init(color: Color.fh.canvas.opacity(0.6), location: 1),
                 ], startPoint: .bottom, endPoint: .top)
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: Space.s3) {
@@ -100,7 +107,7 @@ struct ItemDetailView: View {
                         .accessibilityAddTraits(.isHeader)
                 }
                 .onGeometryChange(for: Bool.self) { proxy in
-                    proxy.frame(in: .global).minY < 120
+                    proxy.frame(in: .global).minY < Self.barClearance
                 } action: { under in
                     titleUnderBar = under
                 }
@@ -147,6 +154,9 @@ struct ItemDetailView: View {
             .frame(maxWidth: regular ? 680 : .infinity, alignment: .leading)
             .padding(.horizontal, gutter)
             .padding(.bottom, Space.s4)
+            // A long overview makes the header taller than its minimum: the title still
+            // starts below the bars instead of above the top of the screen.
+            .padding(.top, Self.barClearance + Space.s2)
         }
         .frame(minHeight: regular ? max(520, size.height * 0.62) : max(520, size.height * 0.72), alignment: .bottom)
     }
