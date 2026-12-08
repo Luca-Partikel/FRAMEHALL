@@ -30,7 +30,9 @@
 # services reach the internet, each through its own network, and they share
 # none: the metadata worker, and the egress gateway, which is the downloader's
 # only way out (public addresses, ports 80 and 443). The downloader itself is
-# only on internal networks.
+# only on internal networks. Neither the downloader nor the metadata worker
+# shares a network with Core or the other workers: each reaches PostgreSQL
+# and Valkey on an internal network of its own.
 
 name: framehall
 
@@ -122,7 +124,7 @@ services:
       retries: 5
       start_period: 60s
       start_interval: 2s
-    networks: [backend, metadata-backend]
+    networks: [backend, metadata-backend, downloader-backend]
     restart: unless-stopped
     logging: *logging
 
@@ -148,7 +150,7 @@ services:
       retries: 5
       start_period: 30s
       start_interval: 2s
-    networks: [backend, metadata-backend]
+    networks: [backend, metadata-backend, downloader-backend]
     restart: unless-stopped
     logging: *logging
 
@@ -317,8 +319,10 @@ services:
     pids_limit: 512
     mem_limit: ${FRAMEHALL_DOWNLOADER_MEMORY_LIMIT:-2g}
     memswap_limit: ${FRAMEHALL_DOWNLOADER_MEMORY_LIMIT:-2g}
-    # Internal networks only: PostgreSQL and Valkey, and the egress gateway.
-    networks: [backend, downloader-gateway]
+    # Internal networks only: PostgreSQL and Valkey on its own network, not
+    # on backend with Core and the other workers (Security GW-5), and the
+    # egress gateway.
+    networks: [downloader-backend, downloader-gateway]
     restart: unless-stopped
 
   gateway:
@@ -393,6 +397,10 @@ networks:
   frontend: {}
   # Internet access for the egress gateway only.
   egress: {}
+  # PostgreSQL and Valkey for the downloader, without Core or the other
+  # workers on it: the downloader runs parsers on content from the internet.
+  downloader-backend:
+    internal: true
   # The downloader and the egress gateway, without a route out. The subnet is
   # fixed because the gateway serves exactly this network; set
   # FRAMEHALL_GATEWAY_SUBNET in .env if it is in use where FRAMEHALL runs.

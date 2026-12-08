@@ -233,14 +233,19 @@ the `net.ipv4.ip_unprivileged_port_start` sysctl instead of a capability. No
 container mounts the Docker socket. Logs use the `json-file` driver with three
 files of 10 MB per container; services restart `unless-stopped`.
 
-PostgreSQL, Valkey, the worker and the transcoder are only on the `backend`
-network, which is `internal` (no published ports, no route out). Core is on
-`backend` and `frontend`; Caddy only on `frontend`.
+The worker and the transcoder are only on the `backend` network, which is
+`internal` (no published ports, no route out), with PostgreSQL and Valkey.
+Core is on `backend` and `frontend`; Caddy only on `frontend`. PostgreSQL and
+Valkey are also on `metadata-backend` and `downloader-backend`, the internal
+networks of the metadata worker and the downloader.
 
 The downloader runs parsers on content from the internet (yt-dlp, deno,
-FFmpeg), so it gets no route out of its own: it is on `backend` and on the
-`internal` network `downloader-gateway`, which only the egress gateway joins
-besides it. The gateway is also on `egress`, the one network with a route to
+FFmpeg), so it gets no route out of its own and no way to Core or the other
+workers. It reaches PostgreSQL and Valkey on its own `internal` network
+`downloader-backend`, which only they join besides it, so it cannot reach
+Core's API and pass itself off as a client behind a proxy (Security GW-5). It
+reaches the egress gateway on the `internal` network `downloader-gateway`,
+which only the gateway joins besides it. The gateway is also on `egress`, the one network with a route to
 the internet, and alone there. Every connection of a download goes to
 `FRAMEHALL_SOURCES_EGRESS_GATEWAY` (`gateway:3128`) after the Source
 Manager's own checks; the gateway resolves the name and connects only to
@@ -502,7 +507,9 @@ checks:
   password; the worker starts on the `default` and `media` queues and the
   transcoder on `transcode`, both only on the `backend` network, running
   FFprobe and FFmpeg; the downloader starts on `sources`, is only on
-  `backend` and `downloader-gateway` (internal), writes `downloads/` and
+  `downloader-backend` (internal, shared only with PostgreSQL and Valkey) and
+  `downloader-gateway` (internal), reaches PostgreSQL and Valkey but cannot
+  resolve or connect to Core or the other workers, writes `downloads/` and
   `sources/`, sees only `Downloads/` of the media
   folder, is limited to 512 processes and 2 GiB of memory without swap, has
   the media and import roots but no proxy or cookie settings; a file the
