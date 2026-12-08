@@ -12,6 +12,7 @@ work packages M1–M9 in [TASKS.md](../../../../docs/TASKS.md)).
 | M3 playback decision | IN_REVIEW | tested (no API endpoint yet; that comes with M6–M9) |
 | M4 FFmpeg command builder | IN_REVIEW | tested with software encoders (sessions and endpoints are M7–M9) |
 | M5 hardware acceleration | IN_REVIEW | tested with simulated GPUs and a fake FFmpeg; not yet run on real GPUs; settings storage and the admin API come with M6–M9 |
+| M7/M8 groundwork: segment plans, playlists, codec strings, byte ranges | IN_REVIEW | tested against FFmpeg's output; endpoints and sessions wait for the job framework and libraries (B5, B9, B10) |
 
 Other modules import only from `framehall.media`, never from submodules.
 
@@ -227,6 +228,88 @@ HEVC and AV1 are too slow for live streams. Device names are validated (render
 nodes `/dev/dri/renderD<n>`, GPU indexes of one or two digits) before they
 reach an FFmpeg argument.
 
+## Segments, playlists and byte ranges
+
+Building blocks for the streaming endpoints and transcode sessions (M7–M8),
+usable before those exist.
+
+**Segment plans** (`segments.py`). A player loads a full-length playlist
+before FFmpeg has written it, so FRAMEHALL must know every segment's start in
+advance, exactly as FFmpeg will cut:
+
+- Transcodes force a keyframe on each boundary: `fixed_segment_plan(duration,
+  segment_seconds)`.
+- Copied video can only be cut at the source's keyframes.
+  `read_keyframes(path, stream_index, allowed_roots=...)` lists them with
+  FFprobe. It reads the whole file (minutes for a large remux), so it belongs
+  in the analysis job and its result is stored. Then
+  `keyframe_segment_plan(index, end=..., segment_seconds=..., with_streams=(audio,))`
+  applies FFmpeg's rule. FFmpeg cuts at the first keyframe at or after the
+  next multiple of the target length. It counts one multiple per segment, so
+  after a long GOP the next keyframe cuts at once. It measures from the first
+  packet of any output stream, so audio that starts earlier, as AAC with
+  encoder delay does, moves the boundaries. `end` is the file's start time
+  plus its duration.
+
+**Playlists** (`playlists.py`).
+- `media_playlist(plan)` writes a VOD playlist (version 7, `EXT-X-MAP`,
+  independent segments, `EXT-X-ENDLIST`) with the same segment names as
+  FFmpeg.
+- `master_playlist(variants, subtitles)` writes `EXT-X-STREAM-INF` with
+  `BANDWIDTH`, `AVERAGE-BANDWIDTH`, `CODECS`, `SUPPLEMENTAL-CODECS` (Dolby
+  Vision profile 8), `RESOLUTION`, `FRAME-RATE` and `VIDEO-RANGE`, plus a
+  WebVTT subtitle group with BCP 47 languages (`deu` becomes `de`) and forced
+  flags.
+- URIs and names are checked or cleaned, so a URI can never inject a playlist
+  line.
+
+**Codec strings** (`fmp4.py`). `codec_strings(init_segment)` reads them from
+the decoder configuration records in FFmpeg's `init.mp4` (avcC, hvcC, dvcC or
+dvvC, av1C, vpcC, esds), not from analysis guesses. For example, x265 writes
+the constraint flags `90`, not the `B0` of Apple's examples, so its Main
+string is `hvc1.1.6.L60.90`. Dolby Vision profile 5 becomes `dvh1.05.LL`.
+Profile 8 becomes its HEVC string plus `dvh1.08.LL/db1p` (`db4h` for an HLG
+base). Audio strings are `mp4a.40.2`, `mp4a.40.5`, `mp4a.40.29`,
+`mp4a.40.34` (MP3), `ac-3`, `ec-3`, `opus`, `fLaC` and `alac`. The parser
+checks every size and refuses init segments over 1 MiB.
+
+**Byte ranges** (`ranges.py`). `parse_range(header, size)` serves Direct Play
+by RFC 9110:
+- It returns the one range to send as 206 (open-ended and suffix ranges
+  included, the end clipped to the file).
+- It returns `None` to send the whole file as 200: no header, another unit,
+  several ranges, or a malformed header.
+- It raises `RangeNotSatisfiableError` (416) for a range past the end.
+
+`if_range_matches` implements `If-Range` with strong ETag comparison.
+
+### Notes for M8: seeking in copied video
+
+Transcodes restart exactly at any segment, because every boundary is a forced
+keyframe. Copied video does not. A restart at segment N measures its cuts
+from N's start, not from the start of the file, so with irregular keyframes
+the later cuts drift from the plan. Experiments with FFmpeg 6.1 found a way
+that keeps them exact:
+
+- Cut at every keyframe (`-hls_time 0.001`).
+- Keep source timestamps (`-copyts -start_at_zero`).
+- Seek with `-ss` set to the exact keyframe time, and drop packets before it
+  (`-copypriorss 0`).
+- Number the fragments by keyframe.
+
+The GOP fragments then match across runs: identical video timestamps, audio
+within 0.05 ms. The session would serve a planned segment as its GOP
+fragments joined together.
+
+Every run writes its own `init.mp4`, whose edit list holds that run's start
+time. The session must therefore keep the init segment of a run that started
+at 0. Switching edit lists off (`use_editlist=0`) does not help, because it
+makes the timestamps start at 0 in every run.
+
+Testing with real players (Safari/AVPlayer, hls.js) decides between this and
+simply waiting for a copy, which runs far faster than real time, to reach the
+seek point.
+
 ## Safety
 
 - **Paths:** `resolve_media_file()` resolves every symbolic link and accepts
@@ -273,18 +356,20 @@ reach an FFmpeg argument.
 | `MediaCommandError` | `media_command_invalid` | The decision does not fit the file (missing stream, seek past the end, burn-in without transcode, unknown encoder) |
 | `TranscodeError` | `media_transcode_failed` | FFmpeg ran and failed; `detail` holds its last error lines |
 | `HardwareUnavailableError` | `media_hardware_unavailable` | Hardware encoding is configured, cannot be used for this transcode, and CPU fallback is off |
+| `RangeNotSatisfiableError` | `media_range_not_satisfiable` | The requested byte range starts after the end of the file (HTTP 416); `size` holds the file size |
 
 All derive from `MediaError` and carry `message` and an optional `detail`.
 
 ## Test media
 
 Tests never use committed media files. `tests/fixtures/media/catalog.py`
-describes 22 short files built from FFmpeg `lavfi` sources: H.264/AAC MP4,
+describes 23 short files built from FFmpeg `lavfi` sources: H.264/AAC MP4,
 HEVC Matroska with two audio tracks, SRT and ASS subtitles and chapters,
 VP9/Opus/WebVTT WebM, ProRes/PCM MOV, M4V with `mov_text`, interlaced MPEG-2
 TS, MPEG-4/MP3 AVI, HDR10 and HLG HEVC, H.264 with PGS picture subtitles
 (written by `tests/fixtures/media/pgs.py`, since FFmpeg cannot create PGS),
-a rotated phone-style clip, MP3 with cover art, FLAC, ALAC, WAV
+a rotated phone-style clip, a 32-second H.264/AAC Matroska file with
+irregular keyframes, MP3 with cover art, FLAC, ALAC, WAV
 (24-bit), AAC and Opus audio, SRT/WebVTT/ASS files, a truncated MP4 and a
 damaged Matroska file. Encodes are bit-exact and single-threaded, so the same
 FFmpeg build produces identical bytes (a test checks this).
@@ -318,7 +403,11 @@ analysing the joined segments. The hardware tests build simulated `/dev`,
 `/sys` and `/proc` trees and replace FFmpeg with a small script whose
 encoders work, fail or hang; the last of them run the real FFmpeg against a
 GPU that is not there and check the CPU fallback from detection to a
-finished playlist.
+finished playlist. The segment tests compare the plans with the segments
+FFmpeg cuts (remux of the irregular-keyframe file and of HEVC, transcode),
+read FRAMEHALL's own playlist back through FFprobe, and check the codec
+strings of every encoder and of Dolby Vision outputs; for H.264 and AAC they
+equal those in FFmpeg's own master playlist.
 
 ## Limitations
 

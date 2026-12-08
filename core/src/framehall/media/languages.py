@@ -74,6 +74,14 @@ _ISO639_1 = {
 # Codes that say nothing about the spoken or written language.
 _NO_LANGUAGE = frozenset({"und", "zxx", "mis"})
 
+_WITHDRAWN = frozenset({"iw", "in", "ji", "mo"})
+# ISO 639-2/T → current ISO 639-1 code.
+_TO_ISO639_1 = {
+    terminologic: two_letter
+    for two_letter, terminologic in _ISO639_1.items()
+    if two_letter not in _WITHDRAWN
+}
+
 
 def normalize_language(value: str | None) -> str | None:
     """ISO 639-2/T code for a language tag, or ``None`` when unknown.
@@ -95,3 +103,15 @@ def normalize_language(value: str | None) -> str | None:
             return None
         return _BIBLIOGRAPHIC_TO_TERMINOLOGIC.get(primary, primary)
     return None
+
+
+def language_tag(value: str | None) -> str | None:
+    """BCP 47 language tag for a language, as HLS and HTML expect it.
+
+    Two letters where ISO 639-1 has a code (``deu`` → ``de``), otherwise the
+    ISO 639-2/T code, which BCP 47 also accepts. ``None`` when unknown.
+    """
+    code = normalize_language(value)
+    if code is None:
+        return None
+    return _TO_ISO639_1.get(code, code)

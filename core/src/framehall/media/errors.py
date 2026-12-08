@@ -111,3 +111,13 @@ class HardwareUnavailableError(MediaError):
     """Hardware encoding is required but cannot be used, and CPU fallback is off."""
 
     code = "media_hardware_unavailable"
+
+
+class RangeNotSatisfiableError(MediaError):
+    """The requested byte range lies outside the file (HTTP 416)."""
+
+    code = "media_range_not_satisfiable"
+
+    def __init__(self, message: str, *, size: int) -> None:
+        super().__init__(message)
+        self.size = size

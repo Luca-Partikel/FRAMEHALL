@@ -6,7 +6,7 @@ inspect the files by hand, generate them into a directory::
     uv run python -m tests.fixtures.media /tmp/framehall-media
 """
 
-from tests.fixtures.media.catalog import CATALOG, FIXTURES, names_with_tag
+from tests.fixtures.media.catalog import CATALOG, FIXTURES, IRREGULAR_KEYFRAMES, names_with_tag
 from tests.fixtures.media.generator import (
     FixtureGenerationError,
     MediaFixture,
@@ -18,6 +18,7 @@ from tests.fixtures.media.generator import (
 __all__ = [
     "CATALOG",
     "FIXTURES",
+    "IRREGULAR_KEYFRAMES",
     "FixtureGenerationError",
     "MediaFixture",
     "MediaFixtureCache",

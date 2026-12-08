@@ -62,9 +62,11 @@ from framehall.media.errors import (
     MediaToolTimeoutError,
     PlaybackNotPossibleError,
     PlaybackStreamNotFoundError,
+    RangeNotSatisfiableError,
     TranscodeError,
     UnsupportedMediaError,
 )
+from framehall.media.fmp4 import MAX_INIT_SEGMENT_BYTES, CodecStrings, codec_strings
 from framehall.media.hwaccel import (
     DEFAULT_CHECK_TIMEOUT,
     ENCODER_CHECKS,
@@ -86,7 +88,7 @@ from framehall.media.hwaccel import (
     find_render_nodes,
     preferred_video_codecs,
 )
-from framehall.media.languages import normalize_language
+from framehall.media.languages import language_tag, normalize_language
 from framehall.media.models import (
     ANALYSIS_VERSION,
     AudioStream,
@@ -104,6 +106,21 @@ from framehall.media.models import (
     VideoStream,
 )
 from framehall.media.paths import resolve_media_file
+from framehall.media.playlists import (
+    HlsSubtitleRendition,
+    HlsVariant,
+    master_playlist,
+    media_playlist,
+)
+from framehall.media.ranges import ByteRange, if_range_matches, parse_range
+from framehall.media.segments import (
+    DEFAULT_KEYFRAME_TIMEOUT,
+    KeyframeIndex,
+    SegmentPlan,
+    fixed_segment_plan,
+    keyframe_segment_plan,
+    read_keyframes,
+)
 from framehall.media.tools import MediaTools, ToolResult, run_tool, tool_version
 
 __all__ = [
@@ -111,6 +128,7 @@ __all__ = [
     "AUDIO_ENCODERS",
     "BASELINE_CAPABILITIES",
     "DEFAULT_CHECK_TIMEOUT",
+    "DEFAULT_KEYFRAME_TIMEOUT",
     "DEFAULT_PROBE_TIMEOUT",
     "ENCODER_CHECKS",
     "HARDWARE_ACCELERATIONS",
@@ -118,14 +136,17 @@ __all__ = [
     "HLS_INIT_SEGMENT",
     "HLS_PLAYLIST",
     "HLS_SEGMENT_PATTERN",
+    "MAX_INIT_SEGMENT_BYTES",
     "SOFTWARE_VIDEO_ENCODERS",
     "SUBTITLE_FORMATS",
     "AudioCodecSupport",
     "AudioPlan",
     "AudioStream",
+    "ByteRange",
     "Chapter",
     "CheckStatus",
     "ClientCapabilities",
+    "CodecStrings",
     "ContentLightLevel",
     "Delivery",
     "Disposition",
@@ -143,6 +164,9 @@ __all__ = [
     "HardwareUnavailableError",
     "HdrFormat",
     "HlsOptions",
+    "HlsSubtitleRendition",
+    "HlsVariant",
+    "KeyframeIndex",
     "MasteringDisplay",
     "MediaAnalysis",
     "MediaCommandError",
@@ -163,8 +187,10 @@ __all__ = [
     "PlaybackRequest",
     "PlaybackStreamNotFoundError",
     "ProgressParser",
+    "RangeNotSatisfiableError",
     "Reason",
     "ReasonCode",
+    "SegmentPlan",
     "StreamAction",
     "SubtitleDelivery",
     "SubtitlePlan",
@@ -181,6 +207,7 @@ __all__ = [
     "build_hls_command",
     "build_subtitle_command",
     "choose_video_encoder",
+    "codec_strings",
     "container_name",
     "cpu_fallback",
     "decide_playback",
@@ -188,11 +215,19 @@ __all__ = [
     "encoder_check_command",
     "find_nvidia_devices",
     "find_render_nodes",
+    "fixed_segment_plan",
     "hls_segment_name",
+    "if_range_matches",
+    "keyframe_segment_plan",
+    "language_tag",
+    "master_playlist",
+    "media_playlist",
     "normalize_language",
     "output_directory",
     "parse_probe_output",
+    "parse_range",
     "preferred_video_codecs",
+    "read_keyframes",
     "resolve_media_file",
     "run_ffmpeg",
     "run_tool",

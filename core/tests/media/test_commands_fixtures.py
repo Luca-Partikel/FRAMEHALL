@@ -11,6 +11,7 @@ picture changes matter.
 from __future__ import annotations
 
 import json
+import re
 import shutil
 from dataclasses import dataclass
 from pathlib import Path
@@ -24,6 +25,7 @@ from framehall.media import (
     HLS_PLAYLIST,
     AudioCodecSupport,
     ClientCapabilities,
+    CodecStrings,
     FfmpegCommand,
     HdrFormat,
     HlsOptions,
@@ -42,6 +44,7 @@ from framehall.media import (
     analyze_file,
     build_hls_command,
     build_subtitle_command,
+    codec_strings,
     decide_playback,
     hls_segment_name,
     run_ffmpeg,
@@ -325,20 +328,21 @@ async def test_direct_stream_reencodes_audio_only(
 
 
 @pytest.mark.parametrize(
-    ("codec", "source_stream", "channels"),
+    ("codec", "source_stream", "channels", "codec_string"),
     [
-        ("aac", 1, 6),
-        ("opus", 1, 6),
-        ("mp3", 1, 2),
-        ("ac3", 2, 2),  # stream 1 is AC-3 already and would be copied
-        ("eac3", 1, 6),
-        ("flac", 1, 6),
+        ("aac", 1, 6, "mp4a.40.2"),
+        ("opus", 1, 6, "opus"),
+        ("mp3", 1, 2, "mp4a.40.34"),
+        ("ac3", 2, 2, "ac-3"),  # stream 1 is AC-3 already and would be copied
+        ("eac3", 1, 6, "ec-3"),
+        ("flac", 1, 6, "fLaC"),
     ],
 )
 async def test_audio_encoders(
     codec: str,
     source_stream: int,
     channels: int,
+    codec_string: str,
     test_media: dict[str, Path],
     media_root: Path,
     media_tools: MediaTools,
@@ -367,6 +371,8 @@ async def test_audio_encoders(
     # Decoders name the surround pair "side" or "back"; both are 5.1.
     expected = {"5.1", "5.1(side)"} if channels == 6 else {"stereo"}
     assert audio["channel_layout"] in expected
+    strings = codec_strings((run.output / HLS_INIT_SEGMENT).read_bytes())
+    assert strings.codecs[1] == codec_string
 
 
 # --------------------------------------------------------------------------
@@ -374,12 +380,19 @@ async def test_audio_encoders(
 
 
 @pytest.mark.parametrize(
-    ("encoder", "tag"),
-    [("h264", "avc1"), ("hevc", "hvc1"), ("av1", "av01"), ("vp9", "vp09")],
+    ("encoder", "tag", "codec_string"),
+    [
+        # High profile from libx264; x265 Main (progressive, frame-only); 8-bit AV1 and VP9.
+        ("h264", "avc1", r"avc1\.6400[0-9a-f]{2}"),
+        ("hevc", "hvc1", r"hvc1\.1\.6\.L\d+\.90"),
+        ("av1", "av01", r"av01\.0\.\d{2}M\.08"),
+        ("vp9", "vp09", r"vp09\.00\.\d{2}\.08"),
+    ],
 )
 async def test_video_encoders(
     encoder: str,
     tag: str,
+    codec_string: str,
     test_media: dict[str, Path],
     media_root: Path,
     media_tools: MediaTools,
@@ -414,6 +427,17 @@ async def test_video_encoders(
         assert await _first_frame_is_key(media_tools, run.output, segment)
     output = await _analyze_output(run, media_tools)
     assert output.duration_seconds == pytest.approx(2.0, abs=0.15)
+    strings = codec_strings((run.output / HLS_INIT_SEGMENT).read_bytes())
+    assert re.fullmatch(codec_string, strings.codecs[0])
+    assert strings.codecs[1] == "mp4a.40.2"
+    video_output = output.primary_video
+    assert video_output is not None
+    if encoder in ("h264", "hevc"):
+        # The level in the string is the one FFprobe reports for the stream.
+        level = video_output.level
+        assert level is not None
+        expected_level = f"{level:02x}" if encoder == "h264" else f"L{level}"
+        assert expected_level in strings.codecs[0]
 
 
 async def test_transcode_from_vp9_webm_for_a_browser(
@@ -623,11 +647,19 @@ async def test_rotated_video(
     assert (video.width, video.height, video.rotation) == (320, 180, 90)
 
 
-@pytest.mark.parametrize(("profile", "compatibility", "tag"), [(8, 1, "hvc1"), (5, 0, "dvh1")])
+@pytest.mark.parametrize(
+    ("profile", "compatibility", "tag", "codecs", "supplemental"),
+    [
+        (8, 1, "hvc1", "hvc1.2.4.L60.90", ("dvh1.08.06/db1p",)),
+        (5, 0, "dvh1", "dvh1.05.06", ()),
+    ],
+)
 async def test_dolby_vision_signalling_is_kept(
     profile: int,
     compatibility: int,
     tag: str,
+    codecs: str,
+    supplemental: tuple[str, ...],
     test_media: dict[str, Path],
     media_tools: MediaTools,
     tmp_path: Path,
@@ -673,6 +705,8 @@ async def test_dolby_vision_signalling_is_kept(
     assert video.dolby_vision is not None
     assert video.dolby_vision.profile == profile
     assert video.dolby_vision.base_layer_compatibility_id == compatibility
+    strings = codec_strings((run.output / HLS_INIT_SEGMENT).read_bytes())
+    assert strings == CodecStrings(codecs=(codecs,), supplemental=supplemental)
 
 
 # --------------------------------------------------------------------------

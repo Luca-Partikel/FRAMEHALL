@@ -53,6 +53,9 @@ def _x265(extra: str = "") -> tuple[str, ...]:
     return ("-c:v", "libx265", "-preset", "ultrafast", "-x265-params", f"{params}{extra}")
 
 
+# Keyframe times of h264_irregular_gop_mkv in seconds (frames at 50 fps).
+IRREGULAR_KEYFRAMES = (0, 3.2, 5.98, 7, 13, 25, 25.5, 27, 29)
+
 SRT_ENGLISH = """1
 00:00:00,000 --> 00:00:01,000
 Hello from FRAMEHALL.
@@ -349,6 +352,28 @@ CATALOG: tuple[MediaFixture, ...] = (
                 # FFmpeg counts this rotation counter-clockwise.
                 "-display_rotation", "270", "-i", "{work}/upright.mp4",
                 "-c", "copy", *BITEXACT, "{out}",
+            ),
+        ),
+    ),
+    MediaFixture(
+        name="h264_irregular_gop_mkv",
+        filename="h264_irregular_gop.mkv",
+        description=(
+            "H.264 at 50 fps with AAC in Matroska, 32 seconds, keyframes at irregular"
+            " times: one just before the 6-second boundary (cut only because the audio"
+            " starts 21 ms earlier) and a 12-second GOP that spans two boundaries"
+        ),
+        tags=frozenset({"video", "keyframes"}),
+        commands=(
+            (
+                "-f", "lavfi", "-i", "testsrc2=size=160x90:rate=50:duration=32",
+                "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=32",
+                "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p",
+                "-threads", "1", "-crf", "45",
+                "-x264-params", "keyint=1000:min-keyint=1000:scenecut=0",
+                "-force_key_frames", ",".join(str(time) for time in IRREGULAR_KEYFRAMES),
+                "-c:a", "aac", "-b:a", "64k",
+                *BITEXACT, "{out}",
             ),
         ),
     ),
