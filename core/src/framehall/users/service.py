@@ -33,7 +33,8 @@ from framehall.auth.passwords import check_password_policy, hash_password
 from framehall.auth.permissions import can_manage
 from framehall.auth.service import RequestOrigin, require_recent_password, revoke_user_sessions
 from framehall.db.ids import uuid7
-from framehall.profiles.models import Profile
+from framehall.profiles.hooks import make_child_profiles
+from framehall.profiles.models import CHILD_DEFAULT_MAX_AGE_RATING, Profile
 from framehall.server.audit import record_audit_event
 from framehall.users.models import User, UserRole, normalize_username
 
@@ -164,7 +165,16 @@ async def create_user(
         password_change_required=True,
     )
     db.add(user)
-    db.add(Profile(id=uuid7(), user_id=user.id, display_name=display_name or username))
+    child = role == UserRole.CHILD  # every profile of a CHILD account is a child profile
+    db.add(
+        Profile(
+            id=uuid7(),
+            user_id=user.id,
+            display_name=display_name or username,
+            is_child=child,
+            max_age_rating=CHILD_DEFAULT_MAX_AGE_RATING if child else None,
+        )
+    )
     record_audit_event(
         db,
         "user.created",
@@ -261,6 +271,8 @@ async def update_user(
     if new_role is not None and new_role != user.role:
         audit["role"] = {"from": user.role.value, "to": new_role.value}
         user.role = new_role
+        if new_role == UserRole.CHILD:
+            audit["child_profiles"] = await make_child_profiles(db, user.id)
     if disable is True and not user.is_disabled:
         user.disabled_at = _now()
         audit["disabled"] = True

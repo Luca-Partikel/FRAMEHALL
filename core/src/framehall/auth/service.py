@@ -53,6 +53,7 @@ from framehall.auth.tokens import (
 from framehall.config import Settings
 from framehall.db.base import IPAddress
 from framehall.db.ids import uuid7
+from framehall.profiles.hooks import unlock_profiles
 from framehall.profiles.models import Profile
 from framehall.server.audit import record_audit_event
 from framehall.users.models import User, UserRole, normalize_username
@@ -405,6 +406,13 @@ async def login(
     if verification.needs_rehash:
         user.password_hash = await hash_password(password)
     user.last_login_at = _now()
+    await unlock_profiles(
+        db,
+        limiter,
+        user.id,
+        ip_address=client.origin.ip_address,
+        request_id=client.origin.request_id,
+    )
     issued = _start_session(db, user, client, use_cookies=use_cookies, max_age=max_age)
     record_audit_event(
         db,
@@ -661,6 +669,9 @@ async def reauthenticate(
     """Confirm the password in a running session, for sensitive operations."""
     await _confirm_password(db, limiter, user, password)
     auth_session.password_verified_at = _now()
+    await unlock_profiles(
+        db, limiter, user.id, ip_address=origin.ip_address, request_id=origin.request_id
+    )
     record_audit_event(
         db,
         "auth.reauthenticated",
@@ -695,6 +706,9 @@ async def change_own_password(
     user.password_hash = await hash_password(new_password)
     user.password_change_required = False
     current_session.password_verified_at = _now()
+    await unlock_profiles(
+        db, limiter, user.id, ip_address=origin.ip_address, request_id=origin.request_id
+    )
     revoked = await revoke_user_sessions(
         db,
         user.id,
