@@ -178,4 +178,9 @@ List the module in `JOB_MODULES` (`src/framehall/jobs/registry.py`). Handlers
 must be idempotent (a job may run again after a crash), must not block the
 event loop (use `asyncio.to_thread` or a subprocess), and re-validate paths
 and URLs from the payload. Raise `PermanentJobError` for failures a retry
-cannot fix.
+cannot fix and `JobError` for others whose message users may see. The job
+keeps the `code` and `message` of a `JobError`, `PermanentJobError`, `AppError`
+or `SourceError`; any other exception is stored as `internal_error` without
+its text, which only the server log keeps. The messages of these classes,
+and of every new `AppError` or `SourceError` subclass, become visible on the
+job, so they must never contain secrets, URLs or server paths.

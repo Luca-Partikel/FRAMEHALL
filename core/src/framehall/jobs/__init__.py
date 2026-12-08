@@ -16,12 +16,13 @@ from framehall.jobs.service import (
     resume_job,
     wake_workers,
 )
-from framehall.jobs.types import JOB_TYPES, JobContext, JobType, PermanentJobError
+from framehall.jobs.types import JOB_TYPES, JobContext, JobError, JobType, PermanentJobError
 
 __all__ = [
     "JOB_TYPES",
     "Job",
     "JobContext",
+    "JobError",
     "JobEvent",
     "JobInterruption",
     "JobNotFoundError",
