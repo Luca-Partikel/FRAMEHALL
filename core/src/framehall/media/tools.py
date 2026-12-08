@@ -113,6 +113,8 @@ class MediaTools:
 
     ffprobe: str = "ffprobe"
     ffmpeg: str = "ffmpeg"
+    # Runs download copies with a lower CPU priority (POSIX ``nice``).
+    nice: str = "nice"
 
     @classmethod
     def discover(cls, *, ffprobe: str | None = None, ffmpeg: str | None = None) -> MediaTools:

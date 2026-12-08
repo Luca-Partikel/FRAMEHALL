@@ -17,7 +17,8 @@ in [TASKS.md](../../../../docs/TASKS.md)).
 | M7/M8 groundwork: segment plans, playlists, codec strings, byte ranges | IN_REVIEW | tested against FFmpeg's output; endpoints and sessions wait for the job framework and libraries (B5, B9, B10) |
 | M7 file serving and keyframe index | IN_REVIEW | tested (opening at use time, Direct Play responses, MP4/Matroska index checked against FFprobe); the stream router waits for the playback session table (B10) |
 | M8 restartable HLS runs: keyframe pieces, stream layout, joined segments | IN_REVIEW | tested against FFmpeg (restarted runs on MP4 and Matroska fixtures) |
-| M9 stream router, `media.stream` job, sweep, subtitles | IN_REVIEW | tested end to end on Backend's playback sessions (Direct Play, remux, transcode, seeks served from several runs, WebVTT subtitles from SRT, ASS and mov_text); the cache budget and download copies follow |
+| M9 stream router, `media.stream` job, sweep, subtitles | IN_REVIEW | tested end to end on Backend's playback sessions (Direct Play, remux, transcode, seeks served from several runs, WebVTT subtitles from SRT, ASS and mov_text); the cache budget follows |
+| M9 offline download copies (`media.download`) | IN_REVIEW | tested with real FFmpeg (HEVC and H.264 copies, copied video, AAC tracks, mov_text with forced flags, unwanted and failed copies, sweep); Backend's downloads call it |
 
 Other modules import only from `framehall.media`, never from submodules.
 
@@ -541,6 +542,64 @@ Picture subtitles (PGS, VobSub, DVB) are only burned into a transcode.
   than 2 hours. Names that are not version ids are left alone, and links
   are removed, never followed.
 
+## Offline download copies
+
+Backend's downloads of quality `high`, `medium`, `low` or `compatible`
+(contract section 5) are MP4 copies made by the transcode worker
+(`streaming/copy_jobs.py`, `streaming/copy_cache.py`, `copies.py`).
+
+- **Plan** (`plan_copy`). The film's video fits a box of 1920x1080 (`high`
+  and `compatible`), 1280x720 (`medium`) or 854x480 (`low`), up to 60 fps
+  (30 for `compatible`). `high`, `medium` and `low` are HEVC tagged `hvc1`,
+  `compatible` is H.264 High. HDR10 and HLG stay HDR in HEVC at 10 bits
+  when the client plays them; everything else is tone mapped to SDR 8-bit.
+  Video that already fits (codec, size, frame rate, at most 1.5 times the
+  quality's bitrate, no interlacing or rotation) is copied, not encoded.
+  Every audio track becomes AAC-LC in stereo, or 5.1 when the source has
+  more than two channels and the client plays 5.1; AAC-LC that fits is
+  copied. Text subtitles become `mov_text`; picture subtitles are left out
+  and listed in `omitted_subtitles`.
+- **Key.** `copy_key` hashes the version, the file's state (size and
+  modification time) and the plan: downloads of the same copy by several
+  profiles share one file, and a changed file never reuses an old copy.
+- **Queueing** (`request_download_copy`, called by Core). A published copy
+  is ready at once. Otherwise the active job for the key is joined, or a new
+  one queued (`created_by` the account), within 10 copies per account and 50
+  per server, and not within an hour of a failed one. Requests and the sweep
+  share the advisory lock `FHMC`.
+- **Making** (`media.download`). Copies have a queue of their own,
+  `copies`, which the transcoder runs one at a time, so they never take a
+  stream's slot; FFmpeg runs under `nice -n 10`, with keyframes every 4 s,
+  `-movflags +faststart` and a size limit of three times the expected size
+  (2 to 200 GiB). The job needs twice the expected size plus 1 GiB free.
+  It asks Backend's reporter every 30 s whether a download still wants the
+  copy and stops when none does, and reports progress about once a second.
+  The copy is checked with FFprobe (one video track, the planned audio and
+  subtitle tracks, at most 2 % or 5 s shorter than the file, because FFmpeg
+  ends without an error at the size limit), then its subtitle tracks are
+  marked and the work folder `downloads/.work-<job>` is renamed to
+  `downloads/<key>`. The file is readable by its owner only.
+- **Subtitle flags.** FFmpeg enables the first subtitle track of an MP4 and
+  writes the forced flag as a `kind` box only. `mark_subtitle_tracks`
+  rewrites the copy's `moov` in place: every subtitle track is disabled
+  (players show it when chosen), and forced tracks get the `tx3g` display
+  flag `0x40000000` that Apple's players read.
+- **Reporter.** Backend registers a `CopyReporter` with `set_copy_reporter`:
+  `wanted`, `wanted_keys`, `progress`, `ready` and `failed`, all keyed by
+  copy key; the job commits after each call. Without one, copies are still
+  made and the sweep keeps every copy.
+- **Serving.** Core opens a copy with `open_download_copy` (descriptors,
+  no links followed) and sends it with the same `ETag` rule as library
+  files.
+- **Sweep** (`media.download.sweep`, hourly). Removes copies whose key no
+  download wants and work folders older than 13 hours (longer than the 12
+  hour job limit). Other names are left alone; links are removed, never
+  followed.
+- **Memory.** A copy that encodes video uses the same FFmpeg filters and
+  encoder settings as a live transcode, under the transcoder's shared memory
+  and process limits (see Limitations for measured figures); a copy of
+  copied video uses little memory.
+
 ## Serving files
 
 Library roots are pinned as `MediaRoot` (Security M7-3): `MediaRoot.pin(path)`
@@ -659,6 +718,8 @@ through `StreamLayout`, which checks every directory as well.
 | `TranscodeError` | `media_transcode_failed` | FFmpeg ran and failed; `detail` holds its last error lines |
 | `HardwareUnavailableError` | `media_hardware_unavailable` | Hardware encoding is configured, cannot be used for this transcode, and CPU fallback is off |
 | `RangeNotSatisfiableError` | `media_range_not_satisfiable` | The requested byte range starts after the end of the file (HTTP 416); `size` holds the file size |
+| `CopyNotPossibleError` | `copy_not_possible` | No download copy can be made (no analysed video, or the client plays neither HEVC nor H.264) |
+| `CopyCheckError` | `copy_invalid` | FFmpeg's copy lacks planned tracks or is shorter than its file |
 
 All derive from `MediaError` and carry `message` and an optional `detail`.
 

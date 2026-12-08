@@ -42,6 +42,7 @@ from framehall.media import (
     VideoEncoder,
     VideoPlan,
     VideoStream,
+    build_copy_command,
     build_hls_command,
     build_subtitle_command,
     build_subtitles_command,
@@ -50,6 +51,7 @@ from framehall.media import (
     output_directory,
     run_ffmpeg,
 )
+from framehall.media.copies import CopyAudio, CopyPlan, CopyQuality, CopySubtitle
 
 TOOLS = MediaTools(ffprobe="/opt/ffmpeg/ffprobe", ffmpeg="/opt/ffmpeg/ffmpeg")
 
@@ -1251,6 +1253,168 @@ def test_subtitles_of_a_file_are_converted_in_one_pass(
         convert([2], library)
     with pytest.raises(MediaCommandError, match="size limit"):
         convert([2], output, limit=0)
+
+
+# --------------------------------------------------------------------------
+# download copies
+
+
+def copy_plan(
+    video_plan: VideoPlan | None = None,
+    audio: tuple[CopyAudio, ...] = (),
+    subtitles: tuple[CopySubtitle, ...] = (),
+) -> CopyPlan:
+    return CopyPlan(
+        quality=CopyQuality.MEDIUM,
+        video=video_plan or encode_video(codec="hevc", codec_tag="hvc1"),
+        audio=audio,
+        subtitles=subtitles,
+    )
+
+
+COPY_STREAMS = media(
+    videos=(video(),),
+    audios=(audio(1), audio(2, codec="aac", channels=2)),
+    subtitles=(
+        SubtitleStream(index=3, codec="subrip", text_based=True),
+        SubtitleStream(index=4, codec="ass", text_based=True),
+        SubtitleStream(index=5, codec="hdmv_pgs_subtitle", text_based=False),
+    ),
+)
+
+
+def build_copy(
+    source: Path, library: Path, output: Path, plan: CopyPlan, **options: Any
+) -> FfmpegCommand:
+    values: dict[str, Any] = {"max_file_bytes": 5_000_000_000, "tools": TOOLS}
+    values.update(options)
+    return build_copy_command(
+        source, COPY_STREAMS, plan, output / "copy.mp4", allowed_roots=[library], **values
+    )
+
+
+def test_copy_command_layout(source: Path, library: Path, output: Path) -> None:
+    plan = copy_plan(
+        audio=(
+            CopyAudio(plan=encode_audio(channels=6, bitrate=384_000), language="ger", default=True),
+            CopyAudio(plan=copy_audio(stream_index=2, codec="aac"), language="eng"),
+        ),
+        subtitles=(
+            CopySubtitle(stream_index=3, language="eng"),
+            CopySubtitle(stream_index=4, language="ger", forced=True),
+        ),
+    )
+    command = build_copy(source, library, output, plan)
+    argv = list(command.argv)
+    # Lower CPU priority than playback, progress blocks on stdout.
+    assert argv[:4] == ["nice", "-n", "10", "/opt/ffmpeg/ffmpeg"]
+    assert value_after(command.argv, "-progress") == "pipe:1"
+    assert value_after(command.argv, "-i") == f"file:{source}"
+    assert value_after(command.argv, "-c:v") == "libx265"
+    assert value_after(command.argv, "-tag:v") == "hvc1"
+    assert value_after(command.argv, "-disposition:v:0") == "default"
+    # Keyframes every 4 s, so players can seek in the copy.
+    assert value_after(command.argv, "-force_key_frames") == "expr:gte(t,n_forced*4)"
+    maps = [value_after(tuple(argv[i:]), "-map") for i, a in enumerate(argv) if a == "-map"]
+    assert maps == ["[vout]", "0:1", "0:2", "0:3", "0:4"]
+    first_audio = argv.index("0:1") + 1
+    assert argv[first_audio : argv.index("0:2") - 1] == [
+        "-c:a:0", "aac", "-profile:a:0", "aac_low", "-ch_layout:a:0", "5.1",
+        "-ar:a:0", "48000", "-b:a:0", "384000",
+        "-metadata:s:a:0", "language=ger", "-disposition:a:0", "default",
+    ]  # fmt: skip
+    assert argv[argv.index("0:2") + 1 : argv.index("0:3") - 1] == [
+        "-c:a:1", "copy", "-bsf:a:1", "aac_adtstoasc",
+        "-metadata:s:a:1", "language=eng", "-disposition:a:1", "0",
+    ]  # fmt: skip
+    assert argv[argv.index("0:3") + 1 : argv.index("0:4") - 1] == [
+        "-c:s:0", "mov_text", "-metadata:s:s:0", "language=eng", "-disposition:s:0", "0",
+    ]  # fmt: skip
+    assert argv[argv.index("0:4") + 1 :] == [
+        "-c:s:1", "mov_text", "-metadata:s:s:1", "language=ger", "-disposition:s:1", "forced",
+        "-map_metadata", "-1", "-map_chapters", "-1", "-movflags", "+faststart",
+        "-fs", "5000000000", "-f", "mp4", f"file:{output / 'copy.mp4'}",
+    ]  # fmt: skip
+    assert command.output == output / "copy.mp4"
+    assert command.source == source
+    assert command.video_size == (1280, 720)
+
+
+def test_copy_command_with_copied_video(source: Path, library: Path, output: Path) -> None:
+    plan = copy_plan(copy_video(), audio=(CopyAudio(plan=copy_audio(codec="aac")),))
+    argv = build_copy(source, library, output, plan).argv
+    assert value_after(argv, "-c:v") == "copy"
+    assert value_after(argv, "-tag:v") == "hvc1"
+    assert "-filter_complex" not in argv
+    assert "-force_key_frames" not in argv
+    assert value_after(argv, "-metadata:s:a:0") == "language=und"
+    assert value_after(argv, "-disposition:a:0") == "0"
+    assert "-c:s:0" not in argv
+
+
+def test_copy_command_with_compatible_h264(source: Path, library: Path, output: Path) -> None:
+    plan = copy_plan(encode_video(), audio=(CopyAudio(plan=encode_audio(), default=True),))
+    argv = build_copy(source, library, output, plan, encoding=EncodingOptions(threads=4)).argv
+    assert value_after(argv, "-c:v") == "libx264"
+    assert value_after(argv, "-tag:v") == "avc1"
+    assert value_after(argv, "-ch_layout:a:0") == "stereo"
+    assert value_after(argv, "-threads") == "4"
+
+
+@pytest.mark.parametrize(
+    ("language", "written"),
+    [("ger", "ger"), ("eng", "eng"), (None, "und"), ("en", "und"), ("ENG", "und"), ("x;y", "und")],
+)
+def test_copy_track_languages(
+    source: Path, library: Path, output: Path, language: str | None, written: str
+) -> None:
+    plan = copy_plan(subtitles=(CopySubtitle(stream_index=3, language=language),))
+    argv = build_copy(source, library, output, plan).argv
+    assert value_after(argv, "-metadata:s:s:0") == f"language={written}"
+
+
+def test_copy_command_refusals(source: Path, library: Path, output: Path, tmp_path: Path) -> None:
+    with pytest.raises(MediaCommandError, match="size limit of a copy must be positive"):
+        build_copy(source, library, output, copy_plan(), max_file_bytes=0)
+    with pytest.raises(MediaCommandError, match="subtitles are pictures"):
+        build_copy(source, library, output, copy_plan(subtitles=(CopySubtitle(stream_index=5),)))
+    with pytest.raises(MediaCommandError, match="not a subtitle stream"):
+        build_copy(source, library, output, copy_plan(subtitles=(CopySubtitle(stream_index=1),)))
+    not_audio = copy_plan(audio=(CopyAudio(plan=copy_audio(stream_index=3)),))
+    with pytest.raises(MediaCommandError, match="not an audio stream"):
+        build_copy(source, library, output, not_audio)
+    for wrong in (encode_audio(codec="ac3", channels=6), encode_audio(channels=8)):
+        plan = copy_plan(audio=(CopyAudio(plan=wrong),))
+        with pytest.raises(MediaCommandError, match=r"AAC audio in stereo or 5\.1"):
+            build_copy(source, library, output, plan)
+
+    def to(target: Path) -> FfmpegCommand:
+        return build_copy_command(
+            source,
+            COPY_STREAMS,
+            copy_plan(),
+            target,
+            allowed_roots=[library],
+            max_file_bytes=1000,
+            tools=TOOLS,
+        )
+
+    with pytest.raises(MediaCommandError, match=r"is an \.mp4 file"):
+        to(output / "copy.mkv")
+    with pytest.raises(MediaPathError, match="must not be written into a media library"):
+        to(library / "copy.mp4")
+    with pytest.raises(MediaPathError, match="does not exist"):
+        to(tmp_path / "missing" / "copy.mp4")
+    with pytest.raises(MediaPathError):
+        build_copy_command(
+            tmp_path / "elsewhere.mkv",
+            COPY_STREAMS,
+            copy_plan(),
+            output / "copy.mp4",
+            allowed_roots=[library],
+            max_file_bytes=1000,
+            tools=TOOLS,
+        )
 
 
 # --------------------------------------------------------------------------
