@@ -72,6 +72,23 @@ changes.
   and preview.
 - Studio API layer: typed client for Core with cookie and CSRF
   authentication, problem-details errors and TanStack Query.
+- Authentication: first-run setup with a setup token, login, refresh token
+  rotation with reuse detection, logout, session list and revocation, rate
+  limits.
+- User administration with roles and permissions, password change,
+  temporary passwords, re-authentication for sensitive operations, absolute
+  session lifetime, account recovery command and a common-password check.
+- Persistent job framework with retries, crash recovery, cancellation,
+  pause and resume, and the `framehall worker` command.
+- Source Manager: the YouTube provider through yt-dlp (disabled by default,
+  downloads only with a recorded rights basis, all traffic through the
+  egress proxy) and the download manager's domain logic.
+- Installer: real, unattended and resumable installation of the
+  production stack; Deno in the Core image for the YouTube provider.
+- Profiles with PINs, profile selection, child profiles and age
+  restrictions.
+- `core/openapi.json`, kept current by CI, and the `framehall openapi`
+  command.
 - Test strategy and test review checklist (`docs/testing/`).
 - End-to-end test harness for a running stack (`e2e/`) and the `End-to-end`
   workflow.

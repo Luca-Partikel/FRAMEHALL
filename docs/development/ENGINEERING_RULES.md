@@ -62,6 +62,7 @@ docker compose -f ../deploy/compose.dev.yaml up -d   # PostgreSQL + Redis for de
 uv run pytest                             # needs PostgreSQL + Redis, see core/README.md
 uv run alembic upgrade head
 uv run framehall serve
+uv run framehall openapi --output openapi.json   # after any API change
 ```
 
 ## Working rules
@@ -92,6 +93,9 @@ uv run framehall serve
 - Python: type hints everywhere, `mypy --strict` clean, structured logging,
   no silent `except`. TypeScript: `strict` mode.
 - Add a dependency only with a reason in the PR; prefer the standard library.
+- API changes include the regenerated `core/openapi.json` (CI fails when it is
+  stale). When two branches conflict in that file, regenerate it after the
+  rebase; never merge it by hand ([API.md](../API.md)).
 - Significant decisions get an ADR in `docs/adr/` and a line in
   [DECISIONS.md](../DECISIONS.md).
 - Hand-back format for every work package: summary, changed files, tests
