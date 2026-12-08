@@ -93,3 +93,15 @@ class PlaybackNotPossibleError(MediaError):
     ) -> None:
         super().__init__(message, detail=detail)
         self.reasons = reasons
+
+
+class MediaCommandError(MediaError):
+    """An FFmpeg command was requested that does not fit the file or the decision."""
+
+    code = "media_command_invalid"
+
+
+class TranscodeError(MediaToolError):
+    """FFmpeg ran but failed; ``detail`` holds its cleaned error output."""
+
+    code = "media_transcode_failed"

@@ -48,10 +48,11 @@ from framehall.media.models import (
 )
 from framehall.media.paths import resolve_media_file
 from framehall.media.tools import (
-    DEMUXER_WHITELIST,
-    PROTOCOL_WHITELIST,
     MediaTools,
     ToolResult,
+    clean_stderr,
+    file_url,
+    input_options,
     run_tool,
 )
 
@@ -61,7 +62,6 @@ DEFAULT_PROBE_TIMEOUT = 60.0
 MAX_WARNINGS = 20
 MAX_TAGS = 100
 MAX_TAG_LENGTH = 1000
-_STDERR_LINE_LIMIT = 300
 
 TEXT_SUBTITLE_CODECS = frozenset(
     {
@@ -136,7 +136,6 @@ _PACKED_HIGH_DEPTH_PIX_FMT = re.compile(r"^p0(\d{2})(?:le|be)?$")
 _EIGHT_BIT_PIX_FMTS = frozenset(
     {"nv12", "nv16", "nv21", "nv24", "gray", "rgb24", "bgr24", "yuyv422", "uyvy422"}
 )
-_ADDRESS = re.compile(r" @ 0x[0-9a-f]+")
 
 type Rotation = Literal[0, 90, 180, 270]
 _ROTATIONS: tuple[Rotation, ...] = (0, 90, 180, 270)
@@ -209,14 +208,14 @@ def probe_command(tools: MediaTools, path: Path) -> list[str]:
         "-hide_banner",
         "-v",
         "error",
-        *_input_restrictions(),
+        *input_options(),
         "-print_format",
         "json",
         "-show_error",
         "-show_format",
         "-show_streams",
         "-show_chapters",
-        _file_url(path),
+        file_url(path),
     ]
 
 
@@ -227,7 +226,7 @@ def frame_probe_command(tools: MediaTools, path: Path, stream_index: int) -> lis
         "-hide_banner",
         "-v",
         "error",
-        *_input_restrictions(),
+        *input_options(),
         "-print_format",
         "json",
         "-select_streams",
@@ -236,7 +235,7 @@ def frame_probe_command(tools: MediaTools, path: Path, stream_index: int) -> lis
         "%+#1",
         "-show_entries",
         "frame=stream_index:frame_side_data_list",
-        _file_url(path),
+        file_url(path),
     ]
 
 
@@ -351,20 +350,6 @@ def container_name(format_names: Sequence[str], major_brand: str | None, suffix:
 # FFprobe invocation
 
 
-def _input_restrictions() -> list[str]:
-    return [
-        "-protocol_whitelist",
-        ",".join(PROTOCOL_WHITELIST),
-        "-format_whitelist",
-        ",".join(DEMUXER_WHITELIST),
-    ]
-
-
-def _file_url(path: Path) -> str:
-    # The explicit protocol keeps names containing ':' from being read as URLs.
-    return f"file:{path}"
-
-
 def _load_probe_json(result: ToolResult, path: Path) -> dict[str, Any]:
     text = result.stdout.decode("utf-8", errors="replace")
     try:
@@ -376,7 +361,7 @@ def _load_probe_json(result: ToolResult, path: Path) -> dict[str, Any]:
         msg = "FFprobe returned JSON that is not an object"
         raise MediaToolOutputError(msg, detail=text[:500])
 
-    stderr = _clean_stderr(result.stderr_text(), path)
+    stderr = clean_stderr(result.stderr_text(), path)
     if result.returncode != 0 or "error" in data:
         error = _mapping(data.get("error"))
         reason = _text(error.get("string")) or f"exit status {result.returncode}"
@@ -398,7 +383,7 @@ async def _probe_first_frame(
     result = await run_tool(frame_probe_command(tools, path, stream_index), time_limit=time_limit)
     if result.returncode != 0:
         msg = f"FFprobe exit status {result.returncode}"
-        raise MediaProbeError(msg, detail="\n".join(_clean_stderr(result.stderr_text(), path)))
+        raise MediaProbeError(msg, detail="\n".join(clean_stderr(result.stderr_text(), path)))
     try:
         data = json.loads(result.stdout.decode("utf-8", errors="replace"))
     except json.JSONDecodeError as exc:
@@ -424,19 +409,9 @@ def _first_pq_video_stream(data: Mapping[str, Any]) -> int | None:
     return None
 
 
-def _clean_stderr(text: str, path: Path) -> list[str]:
-    lines = []
-    for raw_line in text.splitlines():
-        line = _ADDRESS.sub("", raw_line).replace(f"file:{path}", path.name)
-        line = line.replace(str(path), path.name).strip()
-        if line:
-            lines.append(line[:_STDERR_LINE_LIMIT])
-    return lines
-
-
 def _stderr_warnings(result: ToolResult, path: Path) -> list[str]:
     """Errors FFprobe reported while still producing a result (damaged data)."""
-    lines = _clean_stderr(result.stderr_text(), path)
+    lines = clean_stderr(result.stderr_text(), path)
     return [f"FFprobe: {line}" for line in lines[:10]]
 
 

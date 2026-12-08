@@ -1,7 +1,7 @@
 """Generate test media with FFmpeg and keep it in a content-addressed cache.
 
 Every fixture is described by a :class:`MediaFixture` (FFmpeg argument lists,
-auxiliary text inputs and optional post-processing). Its cache key is a hash
+auxiliary text or binary inputs and optional post-processing). Its cache key is a hash
 of that description, :data:`GENERATOR_VERSION` and the FFmpeg version, so a
 changed recipe or another FFmpeg build produces a new file instead of reusing
 a stale one. Files are written to a temporary directory and moved into place
@@ -39,6 +39,14 @@ class TextInput:
 
 
 @dataclass(frozen=True, slots=True)
+class BinaryInput:
+    """An auxiliary binary file (for example PGS subtitles) written before FFmpeg runs."""
+
+    name: str
+    data: bytes
+
+
+@dataclass(frozen=True, slots=True)
 class Truncate:
     """Keep only the first ``keep_bytes`` bytes of an intermediate file."""
 
@@ -68,7 +76,7 @@ class MediaFixture:
     filename: str
     description: str
     commands: tuple[tuple[str, ...], ...] = ()
-    inputs: tuple[TextInput, ...] = ()
+    inputs: tuple[TextInput | BinaryInput, ...] = ()
     text: str | None = None
     truncate: Truncate | None = None
     random_bytes: PseudoRandomBytes | None = None
@@ -98,8 +106,11 @@ def generate(fixture: MediaFixture, destination: Path, ffmpeg: str) -> Path:
     with tempfile.TemporaryDirectory(prefix=".generate-", dir=destination) as work_dir:
         work = Path(work_dir)
         output = work / fixture.filename
-        for text_input in fixture.inputs:
-            (work / text_input.name).write_text(text_input.content, encoding="utf-8")
+        for item in fixture.inputs:
+            if isinstance(item, BinaryInput):
+                (work / item.name).write_bytes(item.data)
+            else:
+                (work / item.name).write_text(item.content, encoding="utf-8")
         for command in fixture.commands:
             _run_ffmpeg(ffmpeg, [_expand(arg, work, output) for arg in command], fixture)
         if fixture.text is not None:
