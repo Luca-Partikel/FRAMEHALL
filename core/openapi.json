@@ -11304,7 +11304,7 @@
             },
             "type": "object",
             "title": "References",
-            "description": "The payload's ids (`*_id`), flags and whole numbers, such as `library_id`; no text. Empty for playback jobs."
+            "description": "The payload's ids (`*_id`), flags and whole numbers, such as `library_id`, at most 16 under lowercase keys; no text. Empty for playback jobs."
           },
           "progress": {
             "anyOf": [
@@ -11369,7 +11369,7 @@
               }
             ],
             "title": "Created By User Id",
-            "description": "Who asked for it; `null` for playback jobs."
+            "description": "Who asked for it; `null` for playback jobs, the Source Manager's jobs and library scans."
           },
           "created_at": {
             "type": "string",
@@ -11579,7 +11579,7 @@
             },
             "type": "object",
             "title": "References",
-            "description": "The payload's ids (`*_id`), flags and whole numbers, such as `library_id`; no text. Empty for playback jobs."
+            "description": "The payload's ids (`*_id`), flags and whole numbers, such as `library_id`, at most 16 under lowercase keys; no text. Empty for playback jobs."
           },
           "progress": {
             "anyOf": [
@@ -11644,7 +11644,7 @@
               }
             ],
             "title": "Created By User Id",
-            "description": "Who asked for it; `null` for playback jobs."
+            "description": "Who asked for it; `null` for playback jobs, the Source Manager's jobs and library scans."
           },
           "created_at": {
             "type": "string",

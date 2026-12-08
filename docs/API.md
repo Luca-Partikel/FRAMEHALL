@@ -1159,8 +1159,9 @@ run_after, started_at, finished_at}`.
   `failed` or `cancelled`.
 - `references`: the flags and whole numbers of the job's payload and its ids
   (keys ending in `_id`, UUIDs in their 36-character form), for example
-  `{"library_id": "...", "full": false}` for a scan. Payload text (a Source
-  Manager URL or search), results and progress messages are not shown.
+  `{"library_id": "...", "full": false}` for a scan; at most 16, and only
+  under keys that are lowercase codes. Payload text (a Source Manager URL or
+  search), results and progress messages are not shown.
 - `progress`: `{current, total}` (`total` may be `null`), or `null`.
 - `error`: `{code, message}` of the last failure, kept through retries; only
   declared errors keep their message, any other is `internal_error`.
@@ -1169,8 +1170,9 @@ run_after, started_at, finished_at}`.
   not learn who watches what.
 - The downloader's database role writes the Source Manager's jobs and may add
   library scans, so their values are checked before they are shown: `code`
-  is `unknown` unless it is a lowercase code, `message` is `null` for jobs on
-  the `sources` queue and for `library.scan`, `progress` that is not numbers
+  is `unknown` unless it is a lowercase code, `message` and
+  `created_by_user_id` are `null` for jobs on the `sources` queue and for
+  `library.scan`, `progress` that is not numbers
   is `null`, and `worker` is `null` unless it is one printable line of at most
   200 characters.
 - Event `details` show only what workers write: `error` (a code),
