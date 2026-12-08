@@ -21,6 +21,8 @@ JOB_MODULES: tuple[str, ...] = (
     "framehall.media.streaming.copy_jobs",
     "framehall.sources.jobs",
     "framehall.library.matching",
+    # No job types: registers Backend's reporter of download copies.
+    "framehall.offline.copies",
 )
 
 

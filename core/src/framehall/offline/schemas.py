@@ -27,11 +27,14 @@ class DownloadCreate(BaseModel):
     )
     quality: DownloadQuality = Field(
         default=DownloadQuality.ORIGINAL,
-        description="`original` is the library file itself. The transcoded qualities answer "
-        "`501 not_implemented` until the server makes download copies.",
+        description="`original` is the library file itself; `high` (1080p), `medium` (720p), "
+        "`low` (480p) and `compatible` (1080p H.264 for older devices) are MP4 copies the "
+        "server makes.",
     )
     capabilities: ClientCapabilities | None = Field(
-        default=None, description="What the device plays; used for transcoded qualities."
+        default=None,
+        description="What the device plays; the copy of a transcoded quality is made for it "
+        "(HEVC when the device plays it, else H.264).",
     )
     device_name: str | None = Field(
         default=None,
@@ -63,8 +66,13 @@ class DownloadOut(BaseModel):
     quality: DownloadQuality
     state: DownloadState
     progress: float | None = Field(description="0 to 1 while `preparing`, else `null`.")
-    size_bytes: int = Field(description="Exact size of the file the URL serves.")
-    etag: str = Field(description="The file's strong entity tag, as `ETag` sends it.")
+    size_bytes: int | None = Field(
+        description="Exact size of the file the URL serves; `null` while a copy is `preparing`."
+    )
+    etag: str | None = Field(
+        description="The file's strong entity tag, as `ETag` sends it; `null` while a copy is "
+        "`preparing`."
+    )
     file_name: str
     content_type: str
     url: str = Field(
@@ -72,15 +80,20 @@ class DownloadOut(BaseModel):
         "`If-Range` resume an interrupted download."
     )
     subtitles: list[DownloadSubtitle] = Field(
-        description="Separate subtitle files. Empty for `original`: its subtitle tracks are "
-        "inside the file."
+        description="Separate subtitle files. Empty: the subtitle tracks are inside the file "
+        "(text subtitles of a copy as `mov_text`)."
     )
     omitted_subtitles: list[int] = Field(
         description="Stream indexes of picture subtitles a transcoded copy leaves out."
     )
+    error_code: str | None = Field(
+        default=None,
+        description="Why the copy failed, when `failed`: `file_changed`, `copy_no_space`, "
+        "`copy_timeout`, `media_transcode_failed`, `copy_failed` and others; else `null`.",
+    )
     device_name: str | None
     created_at: datetime
     expires_at: datetime | None = Field(
-        description="When the server deletes a transcoded copy nobody requested; `null` for "
-        "`original`."
+        description="When the server deletes a ready copy nobody requested (7 days after it "
+        "was made or its file was last requested); `null` for `original` and while preparing."
     )
