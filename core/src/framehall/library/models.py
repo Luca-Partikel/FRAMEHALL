@@ -145,7 +145,8 @@ class MediaItem(UUIDPrimaryKey, Timestamps, Base):
     example ``movie:the matrix:1999``), so that a renamed or replaced file
     keeps its item and watch progress. ``age_rating`` of seasons and episodes
     follows their show, that of tracks their album, so content filters need
-    no joins.
+    no joins. ``own_age_rating`` is the rating an episode's own ``.nfo`` gave
+    it: the episode then has the higher of the two (Security LIB-2).
     """
 
     __tablename__ = "media_items"
@@ -156,6 +157,9 @@ class MediaItem(UUIDPrimaryKey, Timestamps, Base):
         ),
         CheckConstraint(
             f"age_rating BETWEEN 0 AND {MAX_AGE_RATING_LIMIT}", name="age_rating_range"
+        ),
+        CheckConstraint(
+            f"own_age_rating BETWEEN 0 AND {MAX_AGE_RATING_LIMIT}", name="own_age_rating_range"
         ),
         CheckConstraint("year BETWEEN 1800 AND 2200", name="year_range"),
         CheckConstraint(
@@ -187,6 +191,7 @@ class MediaItem(UUIDPrimaryKey, Timestamps, Base):
     release_date: Mapped[date | None] = mapped_column(Date)
     overview: Mapped[str | None] = mapped_column(Text)
     age_rating: Mapped[int | None] = mapped_column(SmallInteger)
+    own_age_rating: Mapped[int | None] = mapped_column(SmallInteger)
     genres: Mapped[list[str]] = mapped_column(
         ARRAY(String(GENRE_MAX_LENGTH)), default=list, server_default="{}"
     )

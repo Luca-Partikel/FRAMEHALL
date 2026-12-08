@@ -19,12 +19,14 @@ from typing import Any, Final, Literal
 from sqlalchemy import (
     ColumnElement,
     Select,
+    SmallInteger,
     and_,
     case,
     delete,
     exists,
     false,
     func,
+    literal,
     or_,
     select,
     tuple_,
@@ -545,8 +547,10 @@ async def update_item(
 
 async def _propagate_rating(db: AsyncSession, item: MediaItem) -> None:
     """Seasons and episodes follow their show; tracks their album; albums and
-    tracks their artist."""
-    rating = item.age_rating
+    tracks their artist. An episode whose own ``.nfo`` rates it higher keeps
+    that rating (``library.scan.inherited_rating``)."""
+    # GREATEST ignores NULL: no own rating means the show's.
+    rating = func.greatest(literal(item.age_rating, SmallInteger), MediaItem.own_age_rating)
     if item.kind == ItemKind.SHOW:
         condition: ColumnElement[bool] = MediaItem.show_id == item.id
     elif item.kind == ItemKind.ALBUM:

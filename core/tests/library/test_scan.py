@@ -327,6 +327,43 @@ async def test_nfo_files_raise_age_ratings_but_never_lower_or_lock_them(
     assert (await alpha()).age_rating == 18
 
 
+async def test_an_episode_keeps_its_own_higher_age_rating(
+    sessions: Sessions,
+    settings: Settings,
+    media_dir: Path,
+    sample: Callable[[str, Path], Path],
+) -> None:
+    """Security LIB-2: an episode's own .nfo may raise its rating above the show's."""
+    root = media_dir / "Serien"
+    season = root / "Dark (2017)" / "Season 01"
+    sample("h264_aac_mp4", season / "Dark - S01E01.mp4")
+    sample("h264_aac_mp4", season / "Dark - S01E02.mp4")
+    show_nfo = root / "Dark (2017)" / "tvshow.nfo"
+    show_nfo.write_bytes(b"<tvshow><title>Dark</title><mpaa>FSK 6</mpaa></tvshow>")
+    episode_nfo = season / "Dark - S01E02.nfo"
+    episode_nfo.write_bytes(b"<episodedetails><mpaa>FSK 16</mpaa></episodedetails>")
+    library_id = await _library(sessions, LibraryKind.SHOWS, root)
+
+    async def ratings() -> dict[str, int | None]:
+        return {item.title: item.age_rating for item in await _items(sessions, library_id)}
+
+    await _scan(sessions, settings, library_id)
+    expected = {"Dark": 6, "Season 1": 6, "Dark - S01E01": 6, "Dark - S01E02": 16}
+    assert await ratings() == expected
+    # The show is rated higher later: the episode follows once the show passes it.
+    show_nfo.write_bytes(b"<tvshow><title>Dark</title><mpaa>FSK 18</mpaa></tvshow>")
+    await _scan(sessions, settings, library_id, full=True)
+    assert set((await ratings()).values()) == {18}
+    # An episode .nfo never lowers its rating, as for movies (MN-5).
+    episode_nfo.write_bytes(b"<episodedetails><mpaa>FSK 0</mpaa></episodedetails>")
+    await _scan(sessions, settings, library_id, full=True)
+    async with sessions() as db:
+        own = await db.scalar(
+            select(MediaItem.own_age_rating).where(MediaItem.title == "Dark - S01E02")
+        )
+    assert own == 16
+
+
 async def test_an_unmounted_root_keeps_its_items(
     sessions: Sessions,
     settings: Settings,

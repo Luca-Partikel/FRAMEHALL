@@ -237,6 +237,26 @@ def _year(value: int | None) -> int | None:
     return value if value is not None and 1800 <= value <= 2200 else None
 
 
+def _raised(current: int | None, found: int | None) -> int | None:
+    """An ``.nfo`` may set a missing rating or raise one, never lower it (MN-5)."""
+    if found is None or (current is not None and found <= current):
+        return current
+    return found
+
+
+def inherited_rating(parent: int | None, own: int | None) -> int | None:
+    """The rating of an episode: its show's, or its own ``.nfo``'s when higher.
+
+    ``None`` (unrated) counts as no rating here, as with ``_raised``: a rated
+    episode of an unrated show has its own rating (Security LIB-2).
+    """
+    if own is None:
+        return parent
+    if parent is None:
+        return own
+    return max(parent, own)
+
+
 def _title(value: str | None, fallback: str) -> str:
     text = " ".join((value or "").split()) or fallback
     return text[:TITLE_MAX_LENGTH]
@@ -351,7 +371,7 @@ class _Upserter:
         """
         if nfo is None or item.metadata_state == MetadataState.MANUAL:
             return
-        before = (item.title, item.year, item.age_rating, item.overview)
+        before = (item.title, item.year, item.age_rating, item.own_age_rating, item.overview)
         if nfo.title:
             item.title = _title(nfo.title, item.title)
             item.sort_title = sort_title(nfo.sort_title or item.title)
@@ -363,17 +383,18 @@ class _Upserter:
             item.release_date = nfo.release_date
         if nfo.overview:
             item.overview = nfo.overview
-        if nfo.age_rating is not None and (
-            item.age_rating is None or nfo.age_rating > item.age_rating
-        ):
-            item.age_rating = nfo.age_rating
+        if item.kind == ItemKind.EPISODE:
+            # An episode's rating follows its show; its own only ever raises it.
+            item.own_age_rating = _raised(item.own_age_rating, nfo.age_rating)
+        else:
+            item.age_rating = _raised(item.age_rating, nfo.age_rating)
         if nfo.genres:
             item.genres = [genre[:100] for genre in nfo.genres][:50]
         if nfo.studios:
             item.studios = [studio[:200] for studio in nfo.studios][:50]
         if nfo.external_ids:
             item.external_ids = {**item.external_ids, **nfo.external_ids}
-        if before != (item.title, item.year, item.age_rating, item.overview):
+        if before != (item.title, item.year, item.age_rating, item.own_age_rating, item.overview):
             self.changes.updated.add(item.id)
 
     async def for_file(self, parsed: ParsedMedia, relative: str, nfos: _NfoReader) -> MediaItem:
@@ -426,7 +447,10 @@ class _Upserter:
                 release_date=parsed.air_date,
             )
             self.apply_nfo(episode, await nfos.episode(relative))
-            episode.age_rating = show.age_rating
+            rating = inherited_rating(show.age_rating, episode.own_age_rating)
+            if episode.age_rating != rating:
+                episode.age_rating = rating
+                self.changes.updated.add(episode.id)
             return episode
         if parsed.kind == "track":
             artist_name = _title(parsed.artist, "Unknown artist")
@@ -767,15 +791,18 @@ async def _store_file(
 
 
 async def _propagate_ratings(db: AsyncSession, library_id: uuid.UUID) -> None:
-    """Seasons and episodes take their show's age rating, tracks their album's."""
+    """Seasons and episodes take their show's age rating, or their own when it is
+    higher (``inherited_rating``)."""
     show = MediaItem.__table__.alias("show")
+    # GREATEST ignores NULL, as inherited_rating does.
+    rating = func.greatest(show.c.age_rating, MediaItem.own_age_rating)
     await db.execute(
         update(MediaItem)
         .where(
             MediaItem.library_id == library_id,
             MediaItem.show_id == show.c.id,
-            MediaItem.age_rating.is_distinct_from(show.c.age_rating),
+            MediaItem.age_rating.is_distinct_from(rating),
         )
-        .values(age_rating=show.c.age_rating)
+        .values(age_rating=rating)
         .execution_options(synchronize_session=False)
     )
