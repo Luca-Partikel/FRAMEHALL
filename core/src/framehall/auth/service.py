@@ -588,6 +588,7 @@ async def change_own_password(
     """Self-service password change; every other session of the user is signed out."""
     subject = str(user.id)
     await limiter.check(PASSWORD_CHANGE_FAILURES, subject)
+    await db.commit()  # no pooled connection is held while Argon2 runs
     if not (await verify_password(user.password_hash, current_password)).valid:
         await limiter.hit(PASSWORD_CHANGE_FAILURES, subject)
         raise InvalidCurrentPasswordError
