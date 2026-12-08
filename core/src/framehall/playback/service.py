@@ -10,6 +10,7 @@ for HLS a run starter it registers queues the first FFmpeg run.
 from __future__ import annotations
 
 import re
+import unicodedata
 import uuid
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, replace
@@ -61,6 +62,11 @@ from framehall.playback.tokens import IDLE_TIMEOUT, new_stream_token
 from framehall.profiles.restrictions import ContentRestriction
 
 STREAM_PREFIX = "/api/v1/stream"
+# Track titles come from the file's tags (untrusted, up to 1000 characters):
+# shown without control, format (bidi), separator, private-use or surrogate
+# characters, on one line, like the Media Engine's HLS rendition names.
+TRACK_NAME_MAX_LENGTH = 128
+_HIDDEN_CATEGORIES = frozenset({"Cc", "Cf", "Zl", "Zp", "Co", "Cs"})
 SEGMENT_SECONDS = 6
 # Limits (Media Engine's numbers; server settings later, B7). Direct Play
 # counts only against the account limit.
@@ -310,13 +316,26 @@ def _extension(version: MediaVersion, analysis: MediaAnalysis) -> str:
     return container if _EXTENSION.fullmatch(container) else "bin"
 
 
+def track_name(value: str | None) -> str | None:
+    """A track title from the file as clients may show it, or None."""
+    if value is None:
+        return None
+    kept = "".join(
+        char
+        for char in value
+        if char.isspace() or unicodedata.category(char) not in _HIDDEN_CATEGORIES
+    )
+    name = " ".join(kept.split())[:TRACK_NAME_MAX_LENGTH].rstrip()
+    return name or None
+
+
 def _subtitles(base: str, analysis: MediaAnalysis) -> list[SubtitleOut]:
     """Text subtitles of the file, as WebVTT (in HLS they are renditions too)."""
     return [
         SubtitleOut(
             index=stream.index,
             language=stream.language,
-            name=stream.title,
+            name=track_name(stream.title),
             forced=stream.disposition.forced,
             format="webvtt",
             url=f"{base}/subtitles/{stream.index}.vtt",
