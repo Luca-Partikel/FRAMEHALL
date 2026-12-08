@@ -9,8 +9,29 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from framehall.auth.rate_limit import PIN_FAILURES_PER_PROFILE, RateLimiter
 from framehall.db.base import IPAddress
+from framehall.events import Audience, Event, publish_after_commit
+from framehall.events.types import PROFILES_CHANGED
 from framehall.profiles.models import CHILD_DEFAULT_MAX_AGE_RATING, Profile
 from framehall.server.audit import record_audit_event
+
+
+def announce_profile_change(
+    db: AsyncSession, user_id: uuid.UUID, profile_id: uuid.UUID, change: str
+) -> None:
+    """``profiles.changed`` to the account's sockets once ``db`` commits.
+
+    ``change`` is ``created``, ``updated``, ``deleted``, ``pin_set``,
+    ``pin_removed``, ``locked`` or ``unlocked``. Sockets re-read their active
+    profile before they deliver it, so a new restriction applies at once.
+    """
+    publish_after_commit(
+        db,
+        Event(
+            PROFILES_CHANGED,
+            {"user_id": user_id, "profile_id": profile_id, "change": change},
+            Audience.for_users(user_id),
+        ),
+    )
 
 
 async def unlock_profiles(
@@ -50,6 +71,7 @@ async def unlock_profiles(
             request_id=request_id,
             details={"user_id": str(user_id), "via": "account_password"},
         )
+        announce_profile_change(db, user_id, profile_id, "unlocked")
     return len(locked)
 
 
@@ -64,4 +86,5 @@ async def make_child_profiles(db: AsyncSession, user_id: uuid.UUID) -> int:
         profile.is_child = True
         if profile.max_age_rating is None:
             profile.max_age_rating = CHILD_DEFAULT_MAX_AGE_RATING
+        announce_profile_change(db, user_id, profile.id, "updated")
     return len(changed)
