@@ -290,15 +290,55 @@ async def test_find_for_url_routes_to_the_matching_provider(registry: ProviderRe
 
 
 async def test_disabled_providers_do_not_receive_urls(registry: ProviderRegistry) -> None:
+    raw = "https://videos.example.com/watch?v=v1"
+    # video-site has no valid settings yet, so the catch-all is named.
+    with pytest.raises(ProviderDisabledError) as caught:
+        registry.find_for_url(raw)
+    assert caught.value.provider_id == "any-url"
+    await registry.configure("video-site", KEY)
+    for _ in range(2):
+        with pytest.raises(ProviderDisabledError) as caught:
+            registry.find_for_url(raw)
+        assert caught.value.provider_id == "video-site"
+    assert not registry.status("video-site").enabled
+    with pytest.raises(ProviderDisabledError):
+        registry.get("video-site")
+    # A link that no provider takes, enabled or not.
     with pytest.raises(NoProviderForUrlError):
+        registry.find_for_url("ftp://videos.example.com/watch?v=v1")
+    await registry.enable("any-url")
+    provider, _ = registry.find_for_url(raw)
+    assert provider.info.id == "any-url"  # an enabled provider goes first
+
+
+async def test_a_disabled_provider_is_named_only_for_links_its_rules_allow(
+    store: InMemoryProviderStateStore, resolver: FakeResolver
+) -> None:
+    registry = ProviderRegistry(
+        store, resolver=resolver, clock=lambda: NOW, network_rules=NetworkRules()
+    )
+    for cls in (VideoSiteProvider, LinkOnlyProvider):
+        registry.register(cls)
+    await registry.configure("video-site", KEY)
+    with pytest.raises(ProviderDisabledError) as caught:
         registry.find_for_url("https://videos.example.com/watch?v=v1")
+    assert caught.value.provider_id == "video-site"
+    for raw in (
+        "http://videos.example.com/watch?v=v1",  # scheme
+        "https://videos.example.com:8443/watch?v=v1",  # port
+        "https://videos.example.com/about",  # declined by the provider
+    ):
+        with pytest.raises(NoProviderForUrlError):
+            registry.find_for_url(raw)
 
 
 async def test_provider_can_decline_a_url_on_its_host(registry: ProviderRegistry) -> None:
     await registry.configure("video-site", KEY)
     await registry.enable("video-site")
-    with pytest.raises(NoProviderForUrlError):
+    # Declined by video-site: only the disabled catch-all would take it.
+    with pytest.raises(ProviderDisabledError) as caught:
         registry.find_for_url("https://videos.example.com/about")
+    assert caught.value.provider_id == "any-url"
 
 
 async def test_wrong_port_is_reported_only_to_the_provider_it_concerns(
@@ -310,8 +350,9 @@ async def test_wrong_port_is_reported_only_to_the_provider_it_concerns(
         registry.find_for_url("https://videos.example.com:8443/watch?v=v1")
     assert caught.value.reason is UrlRejection.PORT_NOT_ALLOWED
     for raw in ("https://other.example.net:8443/watch", "https://videos.example.com:8443/about"):
-        with pytest.raises(NoProviderForUrlError):
+        with pytest.raises(ProviderDisabledError) as caught:
             registry.find_for_url(raw)
+        assert caught.value.provider_id == "any-url"
 
 
 @pytest.mark.parametrize(

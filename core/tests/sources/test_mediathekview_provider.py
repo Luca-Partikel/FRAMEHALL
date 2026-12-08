@@ -21,8 +21,8 @@ from framehall.sources import (
     InvalidCursorError,
     ItemNotFoundError,
     NetworkRules,
-    NoProviderForUrlError,
     ProviderConfigError,
+    ProviderDisabledError,
     ProviderNotReadyError,
     ProviderRegistry,
     RemoteItem,
@@ -470,8 +470,15 @@ async def test_urls_are_never_routed_to_mediathekview(
     server: FakeServer, mv_resolver: FakeResolver, tmp_path: Path
 ) -> None:
     registry, _ = await make(server, mv_resolver, tmp_path)
-    with pytest.raises(NoProviderForUrlError):
-        registry.find_for_url("https://www.ardmediathek.de/video/tatort/folge1")
+    raw = "https://www.ardmediathek.de/video/tatort/folge1"
+    # Only Direct URL (disabled) would take the link, MediathekView never.
+    with pytest.raises(ProviderDisabledError) as caught:
+        registry.find_for_url(raw)
+    assert caught.value.provider_id == "direct-url"
+    await registry.configure("direct-url", {})
+    await registry.enable("direct-url")
+    provider, _ = registry.find_for_url(raw)
+    assert provider.info.id == "direct-url"
 
 
 async def test_self_test(server: FakeServer, mv_resolver: FakeResolver, tmp_path: Path) -> None:

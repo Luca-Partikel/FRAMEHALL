@@ -72,7 +72,14 @@ state files runs as a job on the `sources` queue in the `downloader`
 container, behind the egress gateway. Core only checks a URL's syntax and
 the providers' URL rules, without DNS, so a bad URL is refused at once
 (422 `url_rejected` with `reason`, or `no_provider_for_url`) and nothing is
-queued for it.
+queued for it. When no enabled provider takes the link but a disabled one
+would, the answer is 409 `provider_disabled` with `provider_id`, the first
+such provider in registration order (`youtube` for a `youtu.be` link while
+YouTube is off), so the client can say which provider to turn on. Only the
+disabled provider's URL rules are checked; it stays off and is not asked.
+Direct URL takes every HTTP(S) link on ports 80 and 443, so while it is off
+such a link that no other provider knows names `direct-url`. Every
+`provider_disabled` answer of this API carries `provider_id`.
 
 A task is a row in `source_tasks` that Core writes ([../DATABASE.md](../DATABASE.md))
 and a job:

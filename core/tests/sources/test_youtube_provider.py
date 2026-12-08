@@ -23,6 +23,7 @@ from framehall.sources import (
     NoProviderForUrlError,
     ProviderConfigError,
     ProviderContext,
+    ProviderDisabledError,
     ProviderRegistry,
     RightsBasis,
     ToolPaths,
@@ -114,6 +115,14 @@ async def test_urls_route_to_youtube_only_when_enabled(resolver: FakeResolver) -
     registry = ProviderRegistry(resolver=resolver, network_rules=NetworkRules())
     for cls in BUILTIN_PROVIDERS:
         registry.register(cls)
+    # Every provider is off: the answer names YouTube, so the user knows what
+    # to turn on, and leaves it off.
+    for raw in ("https://youtu.be/BaW_jenozKc", WATCH):
+        with pytest.raises(ProviderDisabledError) as caught:
+            registry.find_for_url(raw)
+        assert caught.value.provider_id == "youtube"
+    with pytest.raises(ProviderDisabledError):
+        registry.get("youtube")
     await registry.configure("direct-url", {})
     await registry.enable("direct-url")
     await registry.configure("youtube", {})
@@ -124,8 +133,12 @@ async def test_urls_route_to_youtube_only_when_enabled(resolver: FakeResolver) -
         provider, _ = registry.find_for_url(raw)
         assert provider.info.id == "youtube"
     await registry.disable("direct-url")
-    with pytest.raises(NoProviderForUrlError):
+    # Not a YouTube video, playlist or channel: only Direct URL would take it.
+    with pytest.raises(ProviderDisabledError) as caught:
         registry.find_for_url("https://www.youtube.com/feed/subscriptions")
+    assert caught.value.provider_id == "direct-url"
+    with pytest.raises(NoProviderForUrlError):
+        registry.find_for_url("ftp://www.youtube.com/watch?v=BaW_jenozKc")
 
 
 async def test_items_formats_and_subtitles(resolver: FakeResolver, tmp_path: Path) -> None:
