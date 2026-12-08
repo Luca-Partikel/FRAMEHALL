@@ -101,8 +101,9 @@ sessions and keyframes), `68ed4bc18a2d` (episodes' own age rating),
 scan), `b19017ef7648` (the downloader's database role, see
 [Database roles](#database-roles)), `20a8d612299a` (WP-S5, source
 providers, downloads and import roots), `138ee0200c0d` (WP-B11:
-metadata, artwork, people and ratings) and `3b7e41a3071a` (row-level
-security and column grants for the downloader's role). All ids are UUIDv7, all
+metadata, artwork, people and ratings), `3b7e41a3071a` (row-level
+security and column grants for the downloader's role) and `36e6d6cb4379`
+(the downloader's role may queue only normal scans). All ids are UUIDv7, all
 timestamps `timestamptz`.
 
 ### `server_instance`
@@ -564,13 +565,14 @@ restrict:
 | Table | Command | Rows |
 | --- | --- | --- |
 | `jobs` | `SELECT` | `queue = 'sources'`, or scans (`type = 'library.scan' AND queue = 'media'`): queueing a scan returns it and finds a waiting one |
-| `jobs` | `INSERT` | The same: its own jobs, and a scan after an import |
+| `jobs` | `INSERT` | Its own jobs, and a normal scan after an import (`payload->>'full'` missing or false; a full scan analyses every file again) |
 | `jobs` | `UPDATE`, `DELETE` | `queue = 'sources'` only, before and after the change |
 | `job_events` | `SELECT`, `INSERT` | Events of a job it may see |
 
 So it cannot read other queues' payloads, cancel or change their runs, or
 hand the workers that run as the owner (worker, transcoder) any job but a
-library scan.
+normal library scan. Every other role that is not the owner sees no rows of
+these tables: a future restricted role needs its own policies.
 
 - **Roles belong to the cluster, grants to a database.** Migrations create
   the role with `NOLOGIN` if it does not exist yet and grant per table with

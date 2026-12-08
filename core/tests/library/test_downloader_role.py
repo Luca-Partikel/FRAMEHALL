@@ -11,7 +11,7 @@ from pathlib import Path
 import pytest
 from pydantic import BaseModel
 from sqlalchemy import select, text
-from sqlalchemy.exc import ProgrammingError
+from sqlalchemy.exc import DBAPIError, ProgrammingError
 from sqlalchemy.ext.asyncio import (
     AsyncEngine,
     AsyncSession,
@@ -202,6 +202,21 @@ async def test_the_role_sees_and_changes_only_its_own_jobs(
                 ),
                 {"id": uuid.uuid4(), "job_id": media},
             )
+    # Security DR-6: only normal scans; a full one analyses every file again.
+    for payload, error in (
+        ('{"full": true}', "row-level security"),
+        ('{"full": "yes please"}', "invalid input syntax for type boolean"),
+    ):
+        async with downloader.connect() as connection:
+            with pytest.raises(DBAPIError, match=error):
+                await connection.execute(
+                    text(
+                        "INSERT INTO jobs (id, type, queue, state, priority, payload, "
+                        "max_attempts) VALUES (:id, 'library.scan', 'media', 'queued', 0, "
+                        "CAST(:payload AS jsonb), 1)"
+                    ),
+                    {"id": uuid.uuid4(), "payload": payload},
+                )
 
     async with create_sessionmaker(db_engine)() as db:
         rows = await db.execute(text("SELECT id, priority FROM jobs"))
