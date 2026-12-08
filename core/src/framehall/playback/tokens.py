@@ -82,14 +82,17 @@ async def resolve_stream_request(
     session_id: uuid.UUID,
     token: str,
 ) -> PlaybackSession | None:
-    """:func:`resolve_stream` behind the per-client limit on misses (ST-7).
+    """:func:`resolve_stream` with a per-client limit on misses (ST-7).
 
-    ``client_subject`` is ``RequestOrigin.rate_limit_subject``. A client past
-    the limit gets ``429 rate_limited`` before any lookup; without Redis the
-    request is refused with ``503`` (the limiter never fails open).
+    ``client_subject`` is ``RequestOrigin.rate_limit_subject``. A valid token
+    is always served: devices behind one address (a household behind NAT)
+    share the limit, and one player retrying an ended session must not stop
+    the others (Security PB-2). Tokens carry 256 random bits, so the limit
+    is about load, not guessing. Each miss is counted; past the limit a miss
+    gets ``429 rate_limited``, and without Redis ``503`` (the limiter never
+    fails open). Malformed tokens never reach the database.
     """
-    await limiter.check(STREAM_MISSES_PER_CLIENT, client_subject)
     session = await resolve_stream(db, session_id, token)
     if session is None:
-        await limiter.count(STREAM_MISSES_PER_CLIENT, client_subject)
+        await limiter.hit(STREAM_MISSES_PER_CLIENT, client_subject)
     return session
