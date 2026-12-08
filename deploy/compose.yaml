@@ -212,7 +212,11 @@ services:
     command: ["worker"]
     environment:
       <<: *core-environment
-      FRAMEHALL_WORKER_QUEUES: transcode=2
+      # Every playing session holds one long job here, copy runs and
+      # transcodes alike. Core's session limits allow 12 live runs (2 CPU
+      # transcodes, 10 copy runs); 16 slots add room for 2 runs still
+      # stopping after a seek and for the stream sweep.
+      FRAMEHALL_WORKER_QUEUES: transcode=16
     volumes:
       - ${FRAMEHALL_MEDIA_ROOT:-${FRAMEHALL_DATA_ROOT}/media}:/srv/framehall/media:ro
       - ${FRAMEHALL_DATA_ROOT}/transcode:/srv/framehall/transcode
