@@ -32,6 +32,9 @@
         private var accounts: [String: Account] = [:]
         private var sessions: [String: SessionState] = [:]
         private var pinFailures: [String: Int] = [:]
+        /// Profile pictures as uploaded, and their versions for the `v` in their URLs.
+        private var avatars: [String: Data] = [:]
+        private var avatarVersions: [String: Int] = [:]
         private var library: DemoLibrary
         private let now: @Sendable () -> Date
         private var counter = 0
@@ -166,6 +169,11 @@
             if method == "POST", parts.count == 5, parts[2] == "profiles", parts[4] == "select" {
                 return select(profileID: parts[3], body: body, session: session, account: account)
             }
+            if parts.count == 5, parts[2] == "profiles", parts[4] == "avatar" {
+                return avatar(
+                    method: method, profileID: parts[3], request: request, body: body,
+                    activeProfile: state.info.profileId, account: accountKey(state.userID))
+            }
             let profile = account.profiles.first { $0.id == state.info.profileId }
             let query = request.url.flatMap { URLComponents(url: $0, resolvingAgainstBaseURL: false)?.queryItems } ?? []
             switch library.handle(method: method, path: path, query: query, body: body, profile: profile) {
@@ -273,6 +281,54 @@
             if state.accessExpires <= now() { return ("", problem(401, "token_expired")) }
             sessions[state.info.id]?.info.lastSeenAt = now()
             return (state.info.id, nil)
+        }
+
+        /// `GET`, `PUT` and `DELETE /profiles/{id}/avatar`. The demo keeps the bytes as sent
+        /// instead of making a 512 x 512 JPEG of them.
+        private func avatar(
+            method: String, profileID: String, request: URLRequest, body: Data, activeProfile: String?, account key: String
+        ) -> (Int, Data, [String: String]) {
+            guard var stored = accounts[key], let index = stored.profiles.firstIndex(where: { $0.id == profileID }) else {
+                return problem(404, "profile_not_found")
+            }
+            if method == "GET" {
+                guard let data = avatars[profileID] else { return problem(404, "avatar_not_found") }
+                return (200, data, ["Content-Type": "image/jpeg"])
+            }
+            if stored.profiles.contains(where: { $0.id == activeProfile && $0.isChild }) {
+                return problem(403, "child_profile_active")
+            }
+            switch method {
+            case "DELETE":
+                avatars[profileID] = nil
+                stored.profiles[index].avatar = nil
+                accounts[key] = stored
+                return (204, Data(), [:])
+            case "PUT":
+                let type = request.value(forHTTPHeaderField: "Content-Type") ?? ""
+                guard ["image/jpeg", "image/png", "image/webp"].contains(type) else {
+                    return problem(415, "avatar_type_unsupported")
+                }
+                guard body.count <= 10 * 1024 * 1024 else { return problem(413, "avatar_too_large") }
+                guard Self.isImage(body) else { return problem(422, "invalid_avatar") }
+                let version = (avatarVersions[profileID] ?? 0) + 1
+                avatarVersions[profileID] = version
+                avatars[profileID] = body
+                stored.profiles[index].avatar = "/api/v1/profiles/\(profileID)/avatar?v=\(version)"
+                accounts[key] = stored
+                var answer = stored.profiles[index]
+                answer.active = profileID == activeProfile
+                return ok(answer)
+            default:
+                return problem(405, "method_not_allowed")
+            }
+        }
+
+        /// JPEG, PNG or WebP by their first bytes.
+        static func isImage(_ data: Data) -> Bool {
+            let bytes = [UInt8](data.prefix(12))
+            if bytes.starts(with: [0xFF, 0xD8, 0xFF]) || bytes.starts(with: [0x89, 0x50, 0x4E, 0x47]) { return true }
+            return bytes.count == 12 && bytes.starts(with: Array("RIFF".utf8)) && Array(bytes[8..<12]) == Array("WEBP".utf8)
         }
 
         private func setLocked(_ locked: Bool, account: String, profileIDs: [String]) {

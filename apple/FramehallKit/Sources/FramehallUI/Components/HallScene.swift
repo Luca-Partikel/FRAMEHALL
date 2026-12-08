@@ -106,6 +106,8 @@
         /// Bumped to re-check `animating` once motion has settled.
         @State private var tick = 0
         @FocusState private var focusedTile: Int?
+        /// Profile pictures by profile id, once loaded.
+        @State private var pictures: [String: UIImage] = [:]
         /// The remote is on "Manage profiles" or "Sign out": the frame leaves the profiles.
         @FocusState private var focusedAction: String?
 
@@ -143,6 +145,7 @@
             .opacity(leaving ? 0 : 1)
             .background(Color.fh.canvas)
             .task { await run() }
+            .task(id: profiles.map { $0.avatar ?? "" }) { await loadPictures() }
             .onChange(of: model.phase) { _, phase in phaseChanged(phase) }
             .onChange(of: focusedTile) { _, index in
                 if let index { setFocus(index) }
@@ -295,7 +298,7 @@
             Button {
                 choose(index)
             } label: {
-                StageTile(profile: profile, tile: tile, layout: layout, still: still)
+                StageTile(profile: profile, tile: tile, layout: layout, still: still, picture: pictures[profile.id])
             }
             .buttonStyle(StageTileButtonStyle())
             .frame(width: tile.rect.width, height: tile.rect.height)
@@ -578,6 +581,15 @@
 
         // MARK: Helpers
 
+        private func loadPictures() async {
+            var loaded: [String: UIImage] = [:]
+            for profile in profiles {
+                if let picture = await ProfilePicture.load(model: model, path: profile.avatar) { loaded[profile.id] = picture }
+            }
+            guard !Task.isCancelled else { return }
+            withAnimation(.easeOut(duration: 0.25)) { pictures = loaded }
+        }
+
         static func mona(_ size: Double, weight: Double, width: Double = 100) -> Font {
             Font(MonaSans.uiFont(size: size, weight: weight, width: width) as CTFont)
         }
@@ -590,12 +602,14 @@
 
     // MARK: - Pieces
 
-    /// A profile as a door: its tone with the initial, carrying the doorway's light at first.
+    /// A profile as a door: its tone with its picture or initial, carrying the doorway's light
+    /// at first.
     struct StageTile: View {
         let profile: Profile
         let tile: StageTimeline.Tile
         let layout: StageLayout
         let still: Image
+        let picture: UIImage?
 
         var body: some View {
             let rect = tile.rect
@@ -610,11 +624,20 @@
                         .offset(x: -door.minX * sx, y: -door.minY * sy)
                         .opacity(tile.doorLight)
                 }
-                Text(ProfileIdentity.initials(for: profile.displayName).prefix(1))
-                    .font(HallStage.mona(layout.metrics.tile.height * 0.4 * tile.initialScale, weight: 600, width: 125))
-                    .foregroundStyle(Color.fh.fg)
-                    .frame(width: rect.width, height: rect.height)
-                    .opacity(tile.initialOpacity)
+                if let picture {
+                    Image(uiImage: picture)
+                        .resizable()
+                        .scaledToFill()
+                        .frame(width: rect.width, height: rect.height)
+                        .clipped()
+                        .opacity(tile.initialOpacity)
+                } else {
+                    Text(ProfileIdentity.initials(for: profile.displayName).prefix(1))
+                        .font(HallStage.mona(layout.metrics.tile.height * 0.4 * tile.initialScale, weight: 600, width: 125))
+                        .foregroundStyle(Color.fh.fg)
+                        .frame(width: rect.width, height: rect.height)
+                        .opacity(tile.initialOpacity)
+                }
                 Color.fh.canvas.opacity(tile.shade)
             }
             .frame(width: rect.width, height: rect.height, alignment: .topLeading)
@@ -699,10 +722,18 @@
             self.onDone = onDone
         }
 
+        static var `where`: String {
+            #if os(tvOS)
+                "Profiles are added, renamed and given PINs in Studio, in a browser on any computer."
+            #else
+                "Profiles are added, renamed and given PINs in Studio, in a browser on any computer. A profile's picture can also be chosen here, in Settings."
+            #endif
+        }
+
         public var body: some View {
             NavigationStack {
                 VStack(alignment: .leading, spacing: Space.s6) {
-                    Text("Profiles are added, renamed and given PINs in Studio, in a browser on any computer.")
+                    Text(Self.where)
                         .textStyle(.body)
                         .foregroundStyle(Color.fh.fgMuted)
                         .fixedSize(horizontal: false, vertical: true)

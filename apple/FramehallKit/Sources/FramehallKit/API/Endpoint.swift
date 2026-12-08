@@ -19,6 +19,8 @@ public struct Endpoint<Response: Decodable & Sendable>: Sendable {
     public var path: String
     public var query: [URLQueryItem]
     public var body: (any Encodable & Sendable)?
+    /// Bytes sent as they are, with their content type (profile pictures).
+    public var upload: Upload?
     /// Sends the bearer token. Public endpoints (system info, setup status, login, refresh)
     /// never do.
     public var authenticated: Bool
@@ -32,5 +34,16 @@ public struct Endpoint<Response: Decodable & Sendable>: Sendable {
         self.query = query
         self.body = body
         self.authenticated = authenticated
+    }
+}
+
+/// A request body that isn't JSON.
+public struct Upload: Sendable, Equatable {
+    public var data: Data
+    public var contentType: String
+
+    public init(data: Data, contentType: String) {
+        self.data = data
+        self.contentType = contentType
     }
 }

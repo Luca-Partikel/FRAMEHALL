@@ -70,6 +70,17 @@ public enum API {
         Endpoint(.delete, "/api/v1/profiles/\(pathComponent(profileID))/pin")
     }
 
+    /// A new picture: JPEG, PNG or WebP bytes; Core keeps a 512 x 512 JPEG of them.
+    public static func setAvatar(profileID: String, upload: Upload) -> Endpoint<Profile> {
+        var endpoint = Endpoint<Profile>(.put, "/api/v1/profiles/\(pathComponent(profileID))/avatar")
+        endpoint.upload = upload
+        return endpoint
+    }
+
+    public static func removeAvatar(profileID: String) -> Endpoint<NoContent> {
+        Endpoint(.delete, "/api/v1/profiles/\(pathComponent(profileID))/avatar")
+    }
+
     // MARK: Library (contract v0.3.1, sections 1 to 3)
 
     public static func libraries() -> Endpoint<[Library]> {

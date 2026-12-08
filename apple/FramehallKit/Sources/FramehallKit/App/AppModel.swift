@@ -355,6 +355,35 @@ public final class AppModel {
 
     // MARK: - Profiles
 
+    /// Gives `profile` a new picture. `upload` is JPEG, PNG or WebP (the apps send a JPEG
+    /// they made on the device). Errors: `avatar_too_large`, `avatar_type_unsupported`,
+    /// `invalid_avatar`, `rate_limited`, 403 while a child profile is active.
+    public func setPicture(_ upload: Upload, for profile: Profile) async throws(FramehallError) {
+        replace(try await send(API.setAvatar(profileID: profile.id, upload: upload)))
+    }
+
+    public func removePicture(for profile: Profile) async throws(FramehallError) {
+        _ = try await send(API.removeAvatar(profileID: profile.id))
+        var changed = profiles.first { $0.id == profile.id } ?? profile
+        changed.avatar = nil
+        replace(changed)
+    }
+
+    /// Puts a profile the server sent back into the list and the active profile.
+    private func replace(_ profile: Profile) {
+        profiles = profiles.map { $0.id == profile.id ? Self.keepingSessionState(of: $0, in: profile) : $0 }
+        if activeProfile?.id == profile.id, let active = activeProfile {
+            activeProfile = Self.keepingSessionState(of: active, in: profile)
+        }
+    }
+
+    /// `active` is this session's, not the answer's.
+    private static func keepingSessionState(of old: Profile, in new: Profile) -> Profile {
+        var new = new
+        new.active = old.active
+        return new
+    }
+
     public func reloadProfiles() async throws(FramehallError) {
         let page = try await send(API.profiles())
         profiles = page.items
@@ -603,7 +632,10 @@ public final class AppModel {
             throw .invalidResponse("Unexpected artwork path")
         }
         var query = components.queryItems ?? []
-        query.append(URLQueryItem(name: "width", value: String(width)))
+        // Profile pictures come in one size (512 x 512).
+        if !components.path.hasSuffix("/avatar") {
+            query.append(URLQueryItem(name: "width", value: String(width)))
+        }
         do {
             return try await requireClient().data(path: components.path, query: query)
         } catch {
@@ -612,7 +644,8 @@ public final class AppModel {
         }
     }
 
-    /// `/api/v1/items/{id}/artwork/{kind}` and `/api/v1/people/{id}/image`, relative, nothing else.
+    /// `/api/v1/items/{id}/artwork/{kind}`, `/api/v1/people/{id}/image` and
+    /// `/api/v1/profiles/{id}/avatar`, relative, nothing else.
     nonisolated static func isImagePath(_ components: URLComponents) -> Bool {
         guard components.host == nil, components.scheme == nil, components.user == nil else { return false }
         let parts = components.path.split(separator: "/", omittingEmptySubsequences: false).map(String.init)
@@ -622,6 +655,7 @@ public final class AppModel {
         switch parts[3] {
         case "items": return parts.count == 7 && parts[5] == "artwork" && ["poster", "backdrop", "logo", "thumb"].contains(parts[6])
         case "people": return parts.count == 6 && parts[5] == "image"
+        case "profiles": return parts.count == 6 && parts[5] == "avatar"
         default: return false
         }
     }

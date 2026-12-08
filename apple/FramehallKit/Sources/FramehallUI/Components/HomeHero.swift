@@ -328,7 +328,7 @@
                         }
                     } label: {
                         HStack(spacing: Space.s2) {
-                            Avatar(name: profile.displayName, size: .small)
+                            ProfileAvatar(model: model, profile: profile, size: .small)
                             if showsName {
                                 Text(profile.displayName)
                                     .textStyle(.bodySmall, weight: 600)

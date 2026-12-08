@@ -36,7 +36,12 @@ private struct SettingsSummary: View {
     var body: some View {
         VStack(alignment: .leading, spacing: Space.s6) {
             if let profile = model.activeProfile {
-                Avatar(name: profile.displayName, size: .extraLarge)
+                VStack(alignment: .leading, spacing: Space.s4) {
+                    ProfileAvatar(model: model, profile: profile, size: .extraLarge)
+                    if ProfilePictureActions.isAvailable(model: model, profile: profile) {
+                        ProfilePictureActions(model: model, profile: profile, look: .buttons)
+                    }
+                }
                 VStack(alignment: .leading, spacing: Space.s2) {
                     Text(profile.displayName).textStyle(.title1, weight: 600).foregroundStyle(Color.fh.fg)
                     Text(SettingsList.profileDetail(profile)).textStyle(.body).foregroundStyle(Color.fh.fgMuted)
@@ -76,13 +81,16 @@ struct SettingsList: View {
                 Section {
                     if let profile = model.activeProfile {
                         HStack(spacing: Space.s3) {
-                            Avatar(name: profile.displayName, size: .medium)
+                            ProfileAvatar(model: model, profile: profile, size: .medium)
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(profile.displayName).textStyle(.body, weight: 600).foregroundStyle(Color.fh.fg)
                                 Text(Self.profileDetail(profile)).textStyle(.bodySmall).foregroundStyle(Color.fh.fgMuted)
                             }
                         }
                         .accessibilityElement(children: .combine)
+                        if ProfilePictureActions.isAvailable(model: model, profile: profile) {
+                            ProfilePictureActions(model: model, profile: profile, look: .rows)
+                        }
                     }
                     Button("Switch profile") { Task { await model.switchProfile() } }
                         .foregroundStyle(Color.fh.accent)
