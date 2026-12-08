@@ -1124,6 +1124,50 @@ async def test_attributions_and_disabled_providers(
             assert response.json()["code"] == "metadata_providers_disabled"
 
 
+def _logo_png(ink: int) -> bytes:
+    """Type in one grey level on a transparent background, like provider logos."""
+    from io import BytesIO
+
+    from PIL import Image as Picture
+
+    picture = Picture.new("RGBA", (92, 30), (0, 0, 0, 0))
+    picture.paste((ink, ink, ink, 255), (10, 8, 82, 22))
+    buffer = BytesIO()
+    picture.save(buffer, "PNG")
+    return buffer.getvalue()
+
+
+async def test_a_logo_that_reads_on_dark_screens_is_stored(
+    sessions: Sessions,
+    settings: Settings,
+    catalogue: Catalogue,
+    db_engine: AsyncEngine,
+    provider: FakeProvider,
+    images: FakeImages,
+) -> None:
+    """The best-voted logo is black type; the apps would show the title as text."""
+    await _only(db_engine, catalogue, "hook")
+    provider.found["Hook"] = [candidate("879", "Hook", 1991, MediaType.MOVIE)]
+    provider.entries["879"] = hook_details(
+        images=(
+            Image(kind=ImageKind.LOGO, url=f"{TMDB}/hook-black.png", language="en", score=5),
+            Image(kind=ImageKind.LOGO, url=f"{TMDB}/hook-white.png", language="en", score=4),
+        )
+    )
+    images.images["https://image.tmdb.org/t/p/w92/hook-black.png"] = _logo_png(0)
+    images.images["https://image.tmdb.org/t/p/w92/hook-white.png"] = _logo_png(255)
+
+    await run(sessions, settings, MetadataPayload(library_id=catalogue.library_id))
+
+    artwork = await _artwork(sessions, catalogue.ids["hook"])
+    assert artwork[ArtworkKind.LOGO].source_url == "https://image.tmdb.org/t/p/w500/hook-white.png"
+    assert images.fetched[:3] == [
+        "https://image.tmdb.org/t/p/w92/hook-black.png",
+        "https://image.tmdb.org/t/p/w92/hook-white.png",
+        "https://image.tmdb.org/t/p/w500/hook-white.png",
+    ]
+
+
 def test_artwork_names_and_sizes(settings: Settings) -> None:
     for bad in ("../x.jpg", "a" * 32 + ".gif", "A" * 32 + ".jpg", "a" * 31 + ".jpg"):
         with pytest.raises(ValueError, match="not a stored artwork file name"):

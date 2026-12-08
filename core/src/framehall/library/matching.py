@@ -77,6 +77,7 @@ from framehall.metadata import (
     clean_external_ids,
 )
 from framehall.metadata import Person as ProviderPerson
+from framehall.metadata.logos import choose_logo
 from framehall.metadata.providers import (
     FetchedImage,
     MetadataProvider,
@@ -547,12 +548,13 @@ class _Run:
                 )
             }
         for image_kind, kind in _ITEM_IMAGES:
-            stored = await self._image(
-                source,
-                details.best_image(image_kind, language),
-                image_kind,
-                known.get((snapshot.id, kind)),
-            )
+            known_url = known.get((snapshot.id, kind))
+            image = details.best_image(image_kind, language)
+            if image_kind is ImageKind.LOGO and not is_local(known_url):
+                # One that reads on the apps' dark screens, where the provider has one.
+                previews = self.providers.images.get(source)
+                image = await choose_logo(details.images, language, previews)
+            stored = await self._image(source, image, image_kind, known_url)
             if stored is not None:
                 fetched.artwork[(snapshot.id, kind)] = stored
         for person in _photographed(details.people):

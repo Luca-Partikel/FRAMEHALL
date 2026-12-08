@@ -33,6 +33,15 @@ scraping of any site (IMDb forbids it explicitly).
   (`TmdbProvider.attribution`).
 - Rate limit: TMDB allows about 40 requests per second per IP; FRAMEHALL
   sends at most 20 per second and retries 429 answers after `Retry-After`.
+- Logos: many of TMDB's best-voted logos are black type for light pages,
+  and the apps show the title as text instead of a logo that would vanish on
+  their dark screens. So the metadata job keeps TMDB's order (the server's
+  language, no text, then others, best vote first) but stores the first logo
+  that reads on dark (`framehall.metadata.logos`, the apps' test: mean luma
+  of the visible pixels at least 0.45). It judges up to four 92-pixel PNG
+  previews from TMDB's image host, read by a small bounded PNG reader in
+  plain Python. After the first logo, only logos in the server's language,
+  without text, in English or in the first logo's language are considered.
 - A paid FRAMEHALL offering (hosting, a sold appliance) would need a
   commercial TMDB licence first.
 
