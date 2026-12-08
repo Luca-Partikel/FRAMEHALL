@@ -81,16 +81,17 @@ x-core-environment: &core-environment
 
 x-worker-healthcheck: &worker-healthcheck
   # Workers serve no HTTP, so the image's check (GET /health/ready) does not
-  # fit them. A disabled check is no answer either: such a container has no
-  # health state, and `docker compose up --wait` (the installer, the stack
-  # test) stops with "has no healthcheck configured". So a worker's check
-  # says what Compose's running state says: the process is up. A worker that
-  # exits stops its container, and Compose restarts it. A check of the
-  # worker's own state replaces this one once workers report it.
-  test: ["CMD", "true"]
+  # fit them. The worker rewrites a health file in its own /tmp after every
+  # pass of its loop; `framehall worker --check` reads only that file and
+  # fails when the last report is older than 60 seconds (four poll intervals,
+  # if longer) or says the database is out of reach. It needs no database or
+  # Valkey connection of its own, so it works the same in the downloader with
+  # its restricted role. Never disable the check: `docker compose up --wait`
+  # (the installer, the stack test) stops on a container without one.
+  test: ["CMD", "framehall", "worker", "--check"]
   interval: 30s
-  timeout: 5s
-  start_period: 10s
+  timeout: 10s
+  start_period: 30s
   start_interval: 2s
   retries: 3
 

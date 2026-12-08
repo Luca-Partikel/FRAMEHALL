@@ -322,6 +322,22 @@ compose exec -T transcoder ffmpeg -hide_banner -version | sed -n 1p
 check_worker downloader '"sources": 4' downloader-backend downloader-gateway
 check_worker metadata '"metadata": 1' metadata-backend metadata-egress
 compose exec -T downloader yt-dlp --version
+# Each worker's health check reads the report its loop writes, and fails on
+# one that is too old.
+for service in worker transcoder downloader metadata; do
+    [ "$($sudo docker inspect --format '{{json .Config.Healthcheck.Test}}' "$(compose ps --quiet "$service")")" \
+        = '["CMD","framehall","worker","--check"]' ] || fail "$service has another health check"
+    [ "$($sudo docker inspect --format '{{.State.Health.Status}}' "$(compose ps --quiet "$service")")" = healthy ] \
+        || fail "$service is not healthy"
+    printf '%s: %s\n' "$service" "$(compose exec -T "$service" framehall worker --check 2>&1)"
+    if stale=$(compose exec -T "$service" framehall worker --check --max-age 0.001 2>&1); then
+        fail "$service accepted a report older than its limit"
+    fi
+    case $stale in
+        *"has not reported for"*) ;;
+        *) fail "$service: unexpected answer to a stale report: $stale" ;;
+    esac
+done
 
 log "checking the egress gateway's networks (Security DL-2): alone on egress, the downloader's subnet fixed"
 [ "$($sudo docker network inspect --format '{{.Internal}}' "${project}_egress")" = false ] \
