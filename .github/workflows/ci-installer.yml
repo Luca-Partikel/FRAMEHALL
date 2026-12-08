@@ -104,13 +104,20 @@ jobs:
   docker-install:
     # Docker's APT repository with the key bundled in the installer, on each
     # supported system, twice (the second run must change nothing).
-    name: Install Docker on ${{ matrix.image }}
+    name: Install Docker on ${{ matrix.system }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
-        image: ["debian:12", "debian:13", "ubuntu:24.04"]
+        # Pinned by digest like every other image in CI; update tag and digest together.
+        include:
+          - system: debian:12
+            image: docker.io/library/debian:12@sha256:1d04200c2ece1d4d75a2a6f8e11ebce7d86a2ae28b34bb2c9cbb3ee9f4953e75
+          - system: debian:13
+            image: docker.io/library/debian:13@sha256:3cda3ca472ce45507a5109c6a3907093e24d9ae67d55954c9a07a45665dafba2
+          - system: ubuntu:24.04
+            image: docker.io/library/ubuntu:24.04@sha256:168a88cc61bdd95c8f871e3903d4e0a525e340c2b28a70dadd6d1503ecc7c391
     steps:
       - name: Check out
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

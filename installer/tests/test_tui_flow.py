@@ -135,7 +135,7 @@ def test_network_screen_switches_modes() -> None:
         screen.query_one("#plain-http", Checkbox).value = True
         await settle(pilot)
         assert app.settings.allow_plain_http
-        assert "FRAMEHALL_COOKIE_SECURE=auto" in app.plan().env_file
+        assert "FRAMEHALL_COOKIE_SECURE='auto'" in app.plan().env_file
 
     run_app(make_app(), ["#advanced", "#continue", "#continue"], check)
 

@@ -36,7 +36,12 @@ from framehall_installer.plan.docker_install import (
     install_docker,
     repository_for,
 )
-from framehall_installer.plan.plan import CA_ROOT_CERTIFICATE, Plan, StepKind
+from framehall_installer.plan.ownership import (
+    OwnershipProblem,
+    bundle_problems,
+    data_root_problems,
+)
+from framehall_installer.plan.plan import CA_ROOT_CERTIFICATE, Plan, StepKind, env_problems
 from framehall_installer.plan.project import (
     INIT_DATA_ROOT,
     BundleError,
@@ -63,6 +68,8 @@ START_WAIT_SECONDS = 300
 READY_RETRY_SECONDS = 2.0
 
 Log = Callable[[str], None]
+# A path -> what would let someone other than root change it (plan/ownership.py).
+OwnershipCheck = Callable[[str], tuple[OwnershipProblem, ...]]
 
 
 def compose_argv(*arguments: str) -> list[str]:
@@ -93,6 +100,8 @@ class DeployRunner:
         sleep: Callable[[float], None] = time.sleep,
         systemd: bool | None = None,
         system_root: str = "/",
+        data_root_check: OwnershipCheck = data_root_problems,
+        bundle_check: OwnershipCheck = bundle_problems,
     ) -> None:
         self._report = report
         self._bundle_path = bundle
@@ -107,11 +116,18 @@ class DeployRunner:
         # Where the APT key and source for Docker are written (tests use a
         # temporary directory; the commands always act on this system).
         self._system_root = system_root
+        self._data_root_check = data_root_check
+        self._bundle_check = bundle_check
 
     # -- running -----------------------------------------------------------
 
     def run(self, plan: Plan, emit: Emit, should_abort: ShouldAbort) -> None:
-        log_file = self._open_log()
+        try:
+            log_file = self._open_log()
+        except OSError as exc:
+            message = f"Cannot open the log file {self._log_path}: {exc}"
+            emit(RunEvent(kind=EventKind.FAILED, message=message))
+            return
         try:
             self._run(plan, self._logging(emit, log_file), should_abort)
         finally:
@@ -119,6 +135,11 @@ class DeployRunner:
                 log_file.close()
 
     def _run(self, plan: Plan, emit: Emit, should_abort: ShouldAbort) -> None:
+        # Checked again here, also on --resume: the findings may be old.
+        unsafe = self._unsafe(plan)
+        if unsafe is not None:
+            emit(RunEvent(kind=EventKind.FAILED, message=unsafe))
+            return
         completed: list[str] = []
         try:
             self._save(plan, InstallStatus.IN_PROGRESS, completed)
@@ -157,6 +178,24 @@ class DeployRunner:
                 message="FRAMEHALL is installed and ready.",
                 outcome=outcome,
             )
+        )
+
+    def _unsafe(self, plan: Plan) -> str | None:
+        """Why this run must not start: values Compose cannot carry, or another
+        user could change what it does as root."""
+        values = env_problems(plan.settings)
+        if values:
+            return f"Not installing: {' '.join(problem.message for problem in values)}"
+        problems = (
+            *self._data_root_check(plan.settings.data_root),
+            *self._bundle_check(self._bundle_path),
+        )
+        if not problems:
+            return None
+        details = " ".join(problem.message for problem in problems)
+        return (
+            "Not installing: another user could change what the installer runs as root. "
+            f"{details} {problems[0].hint}"
         )
 
     def _step(self, kind: StepKind, plan: Plan, log: Log) -> None:
@@ -343,7 +382,16 @@ class DeployRunner:
     def _open_log(self) -> TextIO | None:
         if self._log_path is None:
             return None
-        descriptor = os.open(self._log_path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+        # No symbolic link (a writable /var/log must not redirect root's
+        # writes), and root-only even if the file existed with another mode.
+        descriptor = os.open(
+            self._log_path, os.O_WRONLY | os.O_CREAT | os.O_APPEND | os.O_NOFOLLOW, 0o600
+        )
+        try:
+            os.fchmod(descriptor, 0o600)
+        except OSError:
+            os.close(descriptor)
+            raise
         return os.fdopen(descriptor, "a", encoding="utf-8")
 
     @staticmethod

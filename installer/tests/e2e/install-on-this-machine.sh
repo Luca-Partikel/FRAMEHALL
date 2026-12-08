@@ -6,9 +6,11 @@
 #      curl against the CA under a host name and the IP address
 #   2. a second installation is refused
 #   3. an interrupted installation continues with --resume
-#   4. direct mode with plain HTTP and an existing media directory
+#   4. direct mode with plain HTTP and an existing media directory, and a
+#      server name with $ and # that Compose must pass on literally
+#   5. a data directory that another user owns is refused before any change
 # Every run checks the state file, the log file and that the setup token,
-# when Core creates one, never reaches the log.
+# when Core creates one, reaches neither the log nor the unattended output.
 #
 # Usage (as root, on a VM or a CI runner you can throw away):
 #   docker build --tag framehall-core:local core/
@@ -95,12 +97,19 @@ PY
     [ "$(stat -c %a "$install_log")" = 600 ] || fail "$install_log is not mode 600"
 }
 
-check_token_not_logged() {
-    token=$(sed -n 's/^Setup token: //p' "$1")
-    if [ -n "$token" ] && grep -qF "$token" "$install_log"; then
-        fail "the setup token is in $install_log"
+# check_token_not_shown OUTPUT: the token stays in its file (root only).
+check_token_not_shown() {
+    token_file=$data_root/config/core/setup-token
+    if [ ! -f "$token_file" ]; then
+        echo "no setup token (Core has no first-run setup yet or setup is done)"
+        return 0
     fi
-    if [ -n "$token" ]; then echo "setup token shown once, not logged"; else echo "no setup token (Core has no first-run setup yet or setup is done)"; fi
+    token=$(cat "$token_file")
+    [ -n "$token" ] || fail "$token_file is empty"
+    if grep -qF "$token" "$install_log"; then fail "the setup token is in $install_log"; fi
+    if grep -qF "$token" "$1"; then fail "the setup token is in the unattended output"; fi
+    grep -qF "Setup token: in $token_file" "$1" || fail "the output does not name $token_file"
+    echo "setup token kept in $token_file, not printed or logged"
 }
 
 log "1. unattended installation with HTTPS"
@@ -112,7 +121,7 @@ check_ready https://framehall.test/health/ready --cacert "$ca" --resolve frameha
 check_ready https://127.0.0.1/health/ready --cacert "$ca"
 [ "$(curl --silent --noproxy '*' -o /dev/null -w '%{http_code}' http://127.0.0.1/)" = 308 ] ||
     fail "HTTP does not redirect to HTTPS"
-check_token_not_logged "$work/install.out"
+check_token_not_shown "$work/install.out"
 
 log "2. a second installation is refused"
 if installer --yes --data-root "$data_root" --image "$image" >"$work/again.out" 2>&1; then
@@ -141,8 +150,11 @@ check_ready https://127.0.0.1/health/ready --cacert "$ca"
 log "4. direct mode with plain HTTP and an existing media directory"
 remove_installation
 mkdir -p /srv/framehall-e2e-media/movies
+# shellcheck disable=SC2016 # the $ is meant literally
+server_name='Kino $HOME #1'
 installer --yes --data-root "$data_root" --image "$image" --access direct --core-port 8080 \
-    --allow-plain-http --media-root /srv/framehall-e2e-media | tee "$work/direct.out"
+    --allow-plain-http --media-root /srv/framehall-e2e-media --server-name "$server_name" |
+    tee "$work/direct.out"
 grep -q '^FRAMEHALL is installed and ready\.$' "$work/direct.out" || fail "direct mode failed"
 check_state complete
 check_ready http://127.0.0.1:8080/health/ready
@@ -151,5 +163,21 @@ case " $mounts " in
     *" /srv/framehall-e2e-media:false "*) echo "media mounted read-only: /srv/framehall-e2e-media" ;;
     *) fail "the media directory is not mounted read-only: $mounts" ;;
 esac
+docker inspect framehall-core-1 --format '{{range .Config.Env}}{{println .}}{{end}}' |
+    grep -qxF "FRAMEHALL_SERVER_NAME=$server_name" ||
+    fail "Compose changed the server name '$server_name'"
+echo "server name passed on literally: $server_name"
 
-log "PASS: installed, refused a second installation, resumed, direct mode"
+log "5. a data directory that another user owns is refused"
+remove_installation
+mkdir "$data_root"
+chown 65534:65534 "$data_root"
+if installer --yes --data-root "$data_root" --image "$image" >"$work/foreign.out" 2>&1; then
+    fail "a data directory owned by uid 65534 was accepted"
+fi
+grep -q "Not safe for the installer, which runs as root: $data_root belongs to uid 65534" \
+    "$work/foreign.out" || { cat "$work/foreign.out"; fail "refusal without the reason"; }
+[ -z "$(ls -A "$data_root")" ] || fail "the installer changed $data_root before refusing"
+echo "refused: $data_root belongs to uid 65534"
+
+log "PASS: installed, refused a second installation, resumed, direct mode, refused a foreign data directory"

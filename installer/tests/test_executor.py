@@ -18,7 +18,8 @@ from framehall_installer.detect.docker import DockerState
 from framehall_installer.detect.report import SystemReport
 from framehall_installer.plan.commands import CommandFailedError, OnLine
 from framehall_installer.plan.docker_install import KEYRING_PATH, SOURCES_PATH, docker_key
-from framehall_installer.plan.executor import DeployRunner
+from framehall_installer.plan.executor import DeployRunner, OwnershipCheck
+from framehall_installer.plan.ownership import OwnershipProblem
 from framehall_installer.plan.plan import CA_ROOT_CERTIFICATE, StepKind, build_plan
 from framehall_installer.plan.ready import NotReadyError, ReadyTarget
 from framehall_installer.plan.runner import EventKind, RunEvent
@@ -31,6 +32,11 @@ from framehall_installer.plan.settings import (
 )
 from framehall_installer.plan.state import InstallStatus, load_state
 from tests.tui_support import fixture_report
+
+
+def no_problems(_path: str) -> tuple[OwnershipProblem, ...]:
+    return ()
+
 
 DEPLOY = Path(__file__).resolve().parents[2] / "deploy"
 TOKEN = "setup-token-for-tests-0123456789"  # noqa: S105 - a fixed test value
@@ -142,6 +148,8 @@ def make_setup(
     commands: FakeCommands | None = None,
     docker_missing: bool = False,
     bundle: Path = DEPLOY,
+    data_root_check: OwnershipCheck | None = None,
+    bundle_check: OwnershipCheck | None = None,
 ) -> Setup:
     report, _ = fixture_report(report_name)
     if docker_missing and report.docker is not None:
@@ -177,6 +185,10 @@ def make_setup(
         sleep=clock.sleep,
         systemd=True,
         system_root=str(tmp_path / "system"),
+        # tmp_path is under the world-writable /tmp; test_ownership.py checks
+        # ownership, and the tests below that the executor applies the checks.
+        data_root_check=data_root_check or no_problems,
+        bundle_check=bundle_check or no_problems,
     )
     setup = Setup(
         runner=runner, commands=fake, settings=settings, report=report, tmp=tmp_path, checks=checks
@@ -223,8 +235,8 @@ def test_installation_runs_every_step_and_reports_the_outcome(tmp_path: Path) ->
         assert (Path(compose_dir) / name).read_bytes() == (DEPLOY / name).read_bytes()
     assert not (Path(compose_dir) / "compose.direct.yaml").exists()
     env = (Path(compose_dir) / ".env").read_text()
-    assert "COMPOSE_FILE=compose.yaml:compose.caddy.yaml" in env
-    assert f"FRAMEHALL_DATA_ROOT={setup.data_root}" in env
+    assert "COMPOSE_FILE='compose.yaml:compose.caddy.yaml'" in env
+    assert f"FRAMEHALL_DATA_ROOT='{setup.data_root}'" in env
 
     # The readiness check speaks to this machine under the first site address.
     target = setup.checks[0]
@@ -284,7 +296,7 @@ def test_direct_mode_writes_the_direct_file_and_checks_plain_http(tmp_path: Path
     compose_dir = setup.data_root / "config/compose"
     assert (compose_dir / "compose.direct.yaml").is_file()
     assert not (compose_dir / "caddy").exists()
-    assert "FRAMEHALL_COOKIE_SECURE=auto" in (compose_dir / ".env").read_text()
+    assert "FRAMEHALL_COOKIE_SECURE='auto'" in (compose_dir / ".env").read_text()
     target = setup.checks[0]
     assert (target.scheme, target.connect_host, target.port) == ("http", "127.0.0.1", 8096)
     outcome = setup.events[-1].outcome
@@ -477,3 +489,107 @@ def test_an_incomplete_bundle_fails_the_first_step_that_needs_it(
     assert setup.kinds()[-1] is EventKind.FAILED
     assert "not a FRAMEHALL deployment bundle" in setup.events[-1].message
     assert missing in setup.events[-1].message
+
+
+# --- guards before the first step (security review I6-1, I6-3, I6-5) ---------------------
+
+
+def test_an_unsafe_data_root_stops_the_run_before_anything_changes(tmp_path: Path) -> None:
+    def data_root_check(path: str) -> tuple[OwnershipProblem, ...]:
+        return (OwnershipProblem(path, "belongs to uid 1000"),)
+
+    setup = make_setup(tmp_path, data_root_check=data_root_check)
+    setup.run()
+
+    assert setup.kinds() == [EventKind.FAILED]
+    message = setup.events[0].message
+    assert "another user could change what the installer runs as root" in message
+    assert f"{setup.data_root} belongs to uid 1000." in message
+    assert f"chown root:root {setup.data_root}" in message
+    assert setup.commands.calls == []
+    assert not (setup.data_root / "config/compose").exists()
+    assert load_state(str(tmp_path / "state" / "state.json")) is None
+
+
+def test_an_unsafe_bundle_stops_the_run(tmp_path: Path) -> None:
+    def bundle_check(path: str) -> tuple[OwnershipProblem, ...]:
+        return (OwnershipProblem(f"{path}/scripts", "is writable by every user"),)
+
+    setup = make_setup(tmp_path, bundle_check=bundle_check)
+    setup.run()
+
+    assert setup.kinds() == [EventKind.FAILED]
+    assert f"{DEPLOY}/scripts is writable by every user." in setup.events[0].message
+    assert setup.commands.calls == []
+
+
+def test_the_checks_see_the_data_root_and_the_bundle(tmp_path: Path) -> None:
+    seen: list[str] = []
+
+    def record(path: str) -> tuple[OwnershipProblem, ...]:
+        seen.append(path)
+        return ()
+
+    setup = make_setup(tmp_path, data_root_check=record, bundle_check=record)
+    setup.run()
+
+    assert setup.kinds()[-1] is EventKind.FINISHED
+    assert seen == [str(setup.data_root), str(DEPLOY)]
+
+
+@pytest.mark.parametrize(
+    ("field", "value", "expected"),
+    [
+        ("server_name", "home\nFRAMEHALL_IMAGE=evil", "contains a control character"),
+        ("data_root", "frame'hall", "contains a single quote"),
+        ("data_root", "a:b", "contains a colon"),
+    ],
+)
+def test_values_compose_cannot_carry_stop_the_run(
+    tmp_path: Path, field: str, value: str, expected: str
+) -> None:
+    # Data directories stay inside tmp_path: the setup writes into them.
+    if field == "data_root":
+        value = str(tmp_path / value)
+    setup = make_setup(tmp_path, change={field: value})
+    setup.run()
+
+    assert setup.kinds() == [EventKind.FAILED]
+    assert expected in setup.events[0].message
+    assert setup.commands.calls == []
+
+
+def test_dollar_and_hash_are_written_literally(tmp_path: Path) -> None:
+    setup = make_setup(tmp_path, change={"server_name": "Kino $HOME #1"})
+    setup.run()
+
+    assert setup.kinds()[-1] is EventKind.FINISHED
+    env = (setup.data_root / "config/compose/.env").read_text(encoding="utf-8")
+    assert "FRAMEHALL_SERVER_NAME='Kino $HOME #1'\n" in env
+
+
+def test_the_log_is_not_opened_through_a_symbolic_link(tmp_path: Path) -> None:
+    target = tmp_path / "elsewhere"
+    target.write_text("")
+    setup = make_setup(tmp_path)
+    (tmp_path / "installer.log").symlink_to(target)
+
+    setup.run()
+
+    assert setup.kinds() == [EventKind.FAILED]
+    assert "Cannot open the log file" in setup.events[0].message
+    assert target.read_text() == ""
+    assert setup.commands.calls == []
+
+
+def test_an_existing_log_becomes_root_only(tmp_path: Path) -> None:
+    log = tmp_path / "installer.log"
+    log.write_text("earlier run\n")
+    log.chmod(0o644)
+    setup = make_setup(tmp_path)
+
+    setup.run()
+
+    assert setup.kinds()[-1] is EventKind.FINISHED
+    assert log.stat().st_mode & 0o777 == 0o600
+    assert log.read_text().startswith("earlier run\n")

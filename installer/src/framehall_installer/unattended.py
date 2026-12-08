@@ -5,6 +5,10 @@ interactive installer proposes, or from the state file with ``--resume``.
 The run prints the findings and the plan, stops on any error finding, and
 then shows the same progress events the interactive installer shows. It
 needs no third-party packages.
+
+Its output often ends up in logs (cloud-init, configuration management, CI),
+so it names the file that holds Core's one-time setup token instead of
+printing the token, unless ``--show-setup-token`` asks for it.
 """
 
 from __future__ import annotations
@@ -17,6 +21,7 @@ from framehall_installer.detect.report import SystemReport
 from framehall_installer.plan.checks import (
     Finding,
     Measure,
+    Ownership,
     Severity,
     check_settings,
     check_system,
@@ -52,15 +57,22 @@ def format_plan(plan: Plan) -> list[str]:
     return lines
 
 
-def format_outcome(outcome: Outcome) -> list[str]:
+def format_outcome(outcome: Outcome, *, show_setup_token: bool = False) -> list[str]:
     lines = ["Open FRAMEHALL at:"]
     lines.extend(f"  {url}" for url in outcome.access_urls)
-    if outcome.setup_token:
+    if outcome.setup_token and show_setup_token:
         lines += [
             "",
             f"Setup token: {outcome.setup_token}",
             "  Enter it on the setup page to create the first administrator. It works",
             f"  once; until then it is also in {outcome.setup_token_file} (root only).",
+        ]
+    elif outcome.setup_token:
+        lines += [
+            "",
+            f"Setup token: in {outcome.setup_token_file} (root only)",
+            f"  Show it with: sudo cat {outcome.setup_token_file}",
+            "  Enter it on the setup page to create the first administrator. It works once.",
         ]
     if outcome.notes:
         lines.append("")
@@ -75,6 +87,8 @@ def run_unattended(
     measure: Measure,
     runner: Runner,
     resuming: bool = False,
+    ownership: Ownership | None = None,
+    show_setup_token: bool = False,
     out: TextIO | None = None,
 ) -> int:
     stream = out or sys.stdout
@@ -84,7 +98,7 @@ def run_unattended(
 
     findings = (
         *check_system(report, resuming=resuming),
-        *check_settings(settings, report, measure, resuming=resuming),
+        *check_settings(settings, report, measure, resuming=resuming, ownership=ownership),
     )
     say("Findings:")
     for line in format_findings(findings):
@@ -107,7 +121,7 @@ def run_unattended(
         return EXIT_FAILED
     if final.outcome is not None:
         say()
-        for line in format_outcome(final.outcome):
+        for line in format_outcome(final.outcome, show_setup_token=show_setup_token):
             say(line)
     return EXIT_OK
 

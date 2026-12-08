@@ -48,32 +48,89 @@ def access_file(settings: InstallSettings) -> str:
     return "compose.caddy.yaml" if settings.access is AccessMode.HTTPS else "compose.direct.yaml"
 
 
-def render_env(settings: InstallSettings) -> str:
-    """The project's .env (deploy/.env.example). It never contains secrets."""
-    lines = [
-        "# Written by the FRAMEHALL installer. Secrets are files in config/secrets/.",
-        f"COMPOSE_FILE=compose.yaml:{access_file(settings)}",
-        f"FRAMEHALL_DATA_ROOT={settings.data_root}",
-        f"FRAMEHALL_IMAGE={settings.core_image}",
-        f"FRAMEHALL_SERVER_NAME={settings.server_name}",
+def env_values(settings: InstallSettings) -> list[tuple[str, str]]:
+    """The project's .env variables (deploy/.env.example). Never a secret."""
+    values = [
+        ("COMPOSE_FILE", f"compose.yaml:{access_file(settings)}"),
+        ("FRAMEHALL_DATA_ROOT", settings.data_root),
+        ("FRAMEHALL_IMAGE", settings.core_image),
+        ("FRAMEHALL_SERVER_NAME", settings.server_name),
     ]
     if settings.media_root is not None:
-        lines.append(f"FRAMEHALL_MEDIA_ROOT={settings.media_root}")
+        values.append(("FRAMEHALL_MEDIA_ROOT", settings.media_root))
     if settings.access is AccessMode.HTTPS:
-        lines += [
-            f"FRAMEHALL_SITE_ADDRESS={', '.join(settings.site_addresses)}",
-            f"FRAMEHALL_TLS_ISSUER={settings.tls_issuer.value}",
-            f"FRAMEHALL_TLS_DEFAULT_NAME={settings.effective_tls_default_name}",
-            f"FRAMEHALL_HTTP_PORT={settings.http_port}",
-            f"FRAMEHALL_HTTPS_PORT={settings.https_port}",
+        values += [
+            ("FRAMEHALL_SITE_ADDRESS", ", ".join(settings.site_addresses)),
+            ("FRAMEHALL_TLS_ISSUER", settings.tls_issuer.value),
+            ("FRAMEHALL_TLS_DEFAULT_NAME", settings.effective_tls_default_name),
+            ("FRAMEHALL_HTTP_PORT", str(settings.http_port)),
+            ("FRAMEHALL_HTTPS_PORT", str(settings.https_port)),
         ]
     else:
-        lines += [
-            f"FRAMEHALL_CORE_BIND={settings.core_bind}",
-            f"FRAMEHALL_CORE_PORT={settings.core_port}",
-            f"FRAMEHALL_TRUSTED_PROXIES={','.join(settings.trusted_proxies)}",
-            f"FRAMEHALL_COOKIE_SECURE={'auto' if settings.allow_plain_http else 'always'}",
+        values += [
+            ("FRAMEHALL_CORE_BIND", settings.core_bind),
+            ("FRAMEHALL_CORE_PORT", str(settings.core_port)),
+            ("FRAMEHALL_TRUSTED_PROXIES", ",".join(settings.trusted_proxies)),
+            ("FRAMEHALL_COOKIE_SECURE", "auto" if settings.allow_plain_http else "always"),
         ]
+    return values
+
+
+def _unsafe_character(value: str) -> str | None:
+    for character in value:
+        if ord(character) < 32 or ord(character) == 127:
+            return "a control character"
+    if "'" in value:
+        return "a single quote (')"
+    return None
+
+
+@dataclass(frozen=True, slots=True)
+class EnvProblem:
+    message: str
+    directory: bool  # a storage setting (else a network or image setting)
+
+
+def env_problems(settings: InstallSettings) -> list[EnvProblem]:
+    """Values that the .env file or Compose cannot carry unchanged.
+
+    Every value is written single-quoted, which Compose reads literally: no
+    ``$`` interpolation, no `` #`` comment. A single quote cannot be written
+    that way, a control character (a newline above all) would end the
+    variable, and a ``:`` in a directory would split Compose's volume
+    definitions.
+    """
+    problems: list[EnvProblem] = []
+    named = [
+        ("data directory", settings.data_root, True),
+        ("media directory", settings.media_root or "", True),
+        ("Core image", settings.core_image, False),
+        ("server name", settings.server_name, False),
+        ("default certificate name", settings.effective_tls_default_name, False),
+        ("Core address", settings.core_bind, False),
+        *(("site address", address, False) for address in settings.site_addresses),
+        *(("trusted proxy", proxy, False) for proxy in settings.trusted_proxies),
+    ]
+    for label, value, is_directory in named:
+        reason = _unsafe_character(value)
+        if reason is None and is_directory and ":" in value:
+            reason = "a colon (:)"
+        if reason is not None:
+            problems.append(EnvProblem(f"The {label} {value!r} contains {reason}.", is_directory))
+    return problems
+
+
+def render_env(settings: InstallSettings) -> str:
+    """The project's .env, every value single-quoted (literal in Compose).
+
+    A value with a problem from ``env_problems`` blocks the installation; it is
+    shown escaped here for the review and never written (the executor checks).
+    """
+    lines = ["# Written by the FRAMEHALL installer. Secrets are files in config/secrets/."]
+    for name, value in env_values(settings):
+        if _unsafe_character(value) is not None:
+            value = value.encode("unicode_escape").decode("ascii").replace("'", "\\'")
+        lines.append(f"{name}='{value}'")
     return "\n".join(lines) + "\n"
 
 
