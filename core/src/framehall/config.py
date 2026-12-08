@@ -100,6 +100,8 @@ class Settings(BaseSettings):
     job_poll_seconds: float = Field(default=5.0, gt=0, le=300)
     job_retention_days: int = Field(default=30, ge=1, le=3650)
     worker_shutdown_grace_seconds: int = Field(default=30, ge=0, le=3600)
+    # How often an open event socket re-reads its session, role and profile.
+    events_revalidate_seconds: float = Field(default=60.0, gt=0, le=3600)
 
     @model_validator(mode="before")
     @classmethod

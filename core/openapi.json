@@ -2233,6 +2233,77 @@
           }
         }
       }
+    },
+    "/api/v1/events/ticket": {
+      "post": {
+        "tags": [
+          "events"
+        ],
+        "summary": "A one-time ticket to authenticate the events WebSocket",
+        "description": "For browsers, which cannot read their access cookie. Open the WebSocket\n`/api/v1/events` and send `{\"type\": \"auth\", \"ticket\": \"...\"}` as the first\nmessage. A ticket works once, only for this session, for `expires_in` seconds.",
+        "operationId": "create_event_ticket",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EventTicket"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/problem+json": {},
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/problem+json": {},
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too Many Requests",
+            "content": {
+              "application/problem+json": {},
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable",
+            "content": {
+              "application/problem+json": {},
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
     }
   },
   "components": {
@@ -2276,6 +2347,24 @@
         ],
         "title": "ClientPlatform",
         "description": "The kind of client a session belongs to."
+      },
+      "EventTicket": {
+        "properties": {
+          "ticket": {
+            "type": "string",
+            "title": "Ticket"
+          },
+          "expires_in": {
+            "type": "integer",
+            "title": "Expires In"
+          }
+        },
+        "type": "object",
+        "required": [
+          "ticket",
+          "expires_in"
+        ],
+        "title": "EventTicket"
       },
       "FieldError": {
         "properties": {

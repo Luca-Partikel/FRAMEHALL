@@ -125,6 +125,7 @@ MATRIX = (
     Case("DELETE", "/api/v1/profiles/{profile_id}/pin", PROFILE_MANAGERS_NO_CONTENT),
     Case("POST", "/api/v1/profiles/{profile_id}/select", SIGNED_IN, body={}),
     Case("GET", "/api/v1/users/{user_id}/profiles", ADMINS_ONLY_READ),
+    Case("POST", "/api/v1/events/ticket", SIGNED_IN),
     Case(
         "POST",
         "/api/v1/users/{user_id}/profiles",

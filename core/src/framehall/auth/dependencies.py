@@ -16,6 +16,7 @@ from urllib.parse import urlsplit
 from fastapi import Depends, Request, Response
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy.ext.asyncio import AsyncSession
+from starlette.requests import HTTPConnection
 
 from framehall.api.errors import AppError
 from framehall.api.middleware import request_id_from_scope
@@ -64,8 +65,8 @@ class Principal:
         return self.user.role
 
 
-def client_ip(request: Request) -> IPAddress | None:
-    """Client address; Uvicorn already applied trusted proxy headers."""
+def client_ip(request: HTTPConnection) -> IPAddress | None:
+    """Client address (of a request or a WebSocket); Uvicorn applied trusted proxy headers."""
     if request.client is None:
         return None
     try:
@@ -174,17 +175,27 @@ def _origin_tuple(scheme: str, netloc: str) -> tuple[str, str, int | None] | Non
 _CROSS_SITE = "The request came from another site."
 
 
+# WebSocket handshakes carry ws:// or wss:// URLs; browsers send the page's http(s) origin.
+_WEB_SCHEMES = {"ws": "http", "wss": "https"}
+
+
+def is_same_origin(connection: HTTPConnection) -> bool:
+    """False for browser requests from another site; requests without ``Origin`` pass."""
+    if connection.headers.get("sec-fetch-site") == "cross-site":
+        return False
+    origin = connection.headers.get("origin")
+    if origin is None:
+        return True
+    parsed = urlsplit(origin)
+    scheme = _WEB_SCHEMES.get(connection.url.scheme, connection.url.scheme)
+    own = _origin_tuple(scheme, connection.headers.get("host", ""))
+    theirs = _origin_tuple(parsed.scheme, parsed.netloc) if parsed.scheme else None
+    return own is not None and theirs is not None and own == theirs
+
+
 def check_same_origin(request: Request) -> None:
     """Reject cross-site browser requests (defence in depth next to SameSite and CSRF)."""
-    if request.headers.get("sec-fetch-site") == "cross-site":
-        raise CsrfError(_CROSS_SITE)
-    origin = request.headers.get("origin")
-    if origin is None:
-        return
-    parsed = urlsplit(origin)
-    own = _origin_tuple(request.url.scheme, request.headers.get("host", ""))
-    theirs = _origin_tuple(parsed.scheme, parsed.netloc) if parsed.scheme else None
-    if own is None or theirs is None or own != theirs:
+    if not is_same_origin(request):
         raise CsrfError(_CROSS_SITE)
 
 

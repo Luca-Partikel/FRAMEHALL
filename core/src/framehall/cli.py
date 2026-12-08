@@ -35,11 +35,14 @@ def _serve(settings: Settings, host: str, port: int) -> int:
     import uvicorn
 
     configure_logging(settings)
+    from framehall.events.router import WS_MAX_MESSAGE_BYTES
+
     uvicorn.run(
         "framehall.app:create_app",
         factory=True,
         host=host,
         port=port,
+        ws_max_size=WS_MAX_MESSAGE_BYTES,
         proxy_headers=bool(settings.trusted_proxies),
         forwarded_allow_ips=",".join(settings.trusted_proxies) or None,
         log_config=None,
@@ -80,19 +83,30 @@ def _setup_token(settings: Settings) -> int:
 
 
 def _reset_password(settings: Settings, username: str, *, enable: bool) -> int:
+    from redis.asyncio import Redis
+
     from framehall.db.session import create_engine, create_sessionmaker
+    from framehall.events.bus import PUBLISHER, EventPublisher
     from framehall.users.service import UserNotFoundError, recover_account
 
     async def reset() -> str | None:
         engine = create_engine(settings)
+        # Closes the account's open sockets right away; without Redis they
+        # close at their next revalidation.
+        redis = Redis.from_url(
+            settings.redis_url.get_secret_value(), socket_connect_timeout=2, socket_timeout=2
+        )
+        publisher = EventPublisher(redis)
         try:
-            async with create_sessionmaker(engine)() as session:
+            async with create_sessionmaker(engine, info={PUBLISHER: publisher})() as session:
                 try:
                     _, temporary = await recover_account(session, username, enable=enable)
                 except UserNotFoundError:
                     return None
                 return temporary
         finally:
+            await publisher.drain()
+            await redis.aclose()
             await engine.dispose()
 
     configure_logging(settings)
