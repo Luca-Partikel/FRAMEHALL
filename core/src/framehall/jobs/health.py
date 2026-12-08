@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 import os
+import tempfile
 import time
 from dataclasses import dataclass
 from pathlib import Path
@@ -19,6 +20,19 @@ from typing import Final
 # A loop pass waits at most the poll interval; anything far older means stuck.
 MIN_MAX_AGE: Final = 60.0
 MAX_FILE_BYTES: Final = 4096
+FILE_NAME: Final = "framehall-worker.health"
+
+
+def health_file_path(configured: Path | None) -> Path:
+    """The configured health file, or one in the system's temporary directory.
+
+    Looked up only by the worker and its check: finding the temporary
+    directory writes a probe file there, which a read-only container without
+    a ``/tmp`` cannot do.
+    """
+    if configured is not None:
+        return configured
+    return Path(tempfile.gettempdir()) / FILE_NAME
 
 
 @dataclass(frozen=True)
