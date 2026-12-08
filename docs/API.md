@@ -933,7 +933,7 @@ metadata provider.
     metadata provider), the server looks the query up at the first provider
     (only the query is sent; queries under 3 letters never), at most 20
     lookups per account and 30 per server a minute, with a 2 s timeout;
-    answers, also "nothing found", are cached for a day. `looked_up` is the
+    answers, also "nothing found", are cached per account for a day. `looked_up` is the
     title found; `items` are up to 12 movies and shows of the library like
     it, best first, each with up to 2 reasons: `same_title` (the same entry
     under another name, always first), `person` (`role`, `name`), `genre`

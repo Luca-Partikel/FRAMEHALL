@@ -141,6 +141,9 @@ def test_redaction_of_paths_and_tokens() -> None:
         ),
         "/api/v1/items?sequel=1": "/api/v1/items?sequel=1",
         "faq=1": "faq=1",
+        # Starlette decodes parameter names: %71 is q.
+        "GET /api/v1/search?%71=secret&limit=3": "GET /api/v1/search?%71=***&limit=3",
+        "/api/v1/items?kind=show&%51=secret": "/api/v1/items?kind=show&%51=***",
     }
     for text, expected in cases.items():
         assert redact_stream_tokens(text) == expected

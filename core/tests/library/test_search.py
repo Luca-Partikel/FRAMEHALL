@@ -583,6 +583,26 @@ async def test_lookups_are_limited_per_account_and_server(
     assert len(tmdb.searches) == after
 
 
+async def test_each_account_has_its_own_lookup_cache(
+    client: httpx.AsyncClient,
+    viewer: dict[str, str],
+    create_user: UserFactory,
+    shelf: Shelf,
+    tmdb: FakeTmdb,
+) -> None:
+    """Security SE-1: a cached answer is faster, so it must not tell one account
+    what another searched for."""
+    await _search(client, viewer, "Inception", suggest="true")
+    searched = len(tmdb.searches)
+    await _search(client, viewer, "inception", suggest="true")
+    assert len(tmdb.searches) == searched
+    await create_user("ben", role=UserRole.USER)
+    ben = bearer((await login(client, "ben"))["access_token"])
+    body = await _search(client, ben, "Inception", suggest="true")
+    assert body["suggestions"]["looked_up"]["title"] == "Inception"
+    assert len(tmdb.searches) > searched
+
+
 async def test_lookups_can_be_turned_off(
     make_settings: SettingsFactory,
     media_dir: Path,

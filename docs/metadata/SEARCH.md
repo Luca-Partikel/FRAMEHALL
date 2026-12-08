@@ -35,7 +35,8 @@ lookup in `framehall.metadata.providers`.
 
 Only the query text goes to the provider, from the server's address; nothing
 about the account, the profile or the library is sent. Backend caches lookups
-per normalised query and limits how often one account can trigger them.
+per account and normalised query and limits how often one account can trigger
+them.
 
 ## Scoring library items
 
