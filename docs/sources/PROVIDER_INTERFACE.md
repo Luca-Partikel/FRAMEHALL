@@ -1,14 +1,14 @@
 # Provider interface, registry, URL safety and the first providers
 
-Status: **implemented and tested (WP-S2, security fixes, WP-S4, MediathekView, egress proxy), 2026-12-08.** Code:
+Status: **implemented and tested (WP-S2, security fixes, WP-S4, MediathekView, egress proxy, WP-S3 YouTube), 2026-12-08.** Code:
 `core/src/framehall/sources/`; tests: `core/tests/sources/`. Decision record:
 [ADR-0010](../adr/0010-source-manager.md). Provider research and the
 download permission of each provider: [PROVIDERS.md](PROVIDERS.md).
 
-This package is the base for every source integration. It ships three
-providers: direct URLs and local directories (WP-S4, section 7) and
-MediathekView ([MEDIATHEKVIEW.md](MEDIATHEKVIEW.md)). yt-dlp (WP-S3) builds
-on the same interface.
+This package is the base for every source integration. It ships four
+providers: direct URLs and local directories (WP-S4, section 7),
+MediathekView ([MEDIATHEKVIEW.md](MEDIATHEKVIEW.md)) and YouTube through
+yt-dlp (WP-S3, [YOUTUBE.md](YOUTUBE.md)).
 Persistence of provider state in PostgreSQL and the API come later (see
 "Limitations").
 
@@ -193,15 +193,20 @@ accepted = await registry.accept_url(raw)   # plus the DNS destination check
 - Providers get a `ProviderContext` from the registry: resolver, network
   rules, HTTP transport (tests inject a fake one), clock, the state
   directory for caches (`state_directory`, one subdirectory per provider
-  id) and the directories no local source may expose (`protected_paths`).
-  They make HTTP requests only through `SafeHttpClient` with that context.
+  id), the directories no local source may expose (`protected_paths`) and
+  the connector that `EgressProxy` uses upstream (`egress_connector`; tests
+  inject a fake internet). They make HTTP requests only through
+  `SafeHttpClient` with that context, and tools that open their own
+  connections only through `EgressProxy`.
 - `ProviderInfo.attribution` is a data source credit that the interface
   shows wherever the provider's results appear (MediathekView asks for one);
   the registry reports it in the provider status.
 - Errors with stable codes for callers: `item_not_found` (an id the
   provider no longer knows), `provider_not_ready` (for example no film list
   imported yet, with a reason code), `download_not_permitted` (carries the
-  `DownloadReason`), `invalid_cursor`.
+  `DownloadReason`), `invalid_cursor`, `item_unavailable` (the platform
+  refuses the item: private, members only, age restricted, geo blocked,
+  removed, not yet available; carries a reason code).
 
 ## 6. Adding a provider
 
@@ -327,6 +332,13 @@ the German-language public broadcaster media libraries through the
 MediathekView film list or MediathekViewWeb, and private copies after the
 administrator's confirmation. Details: [MEDIATHEKVIEW.md](MEDIATHEKVIEW.md).
 
+**YouTube** (`youtube`, `providers/youtube/`): videos, playlists and
+channel tabs through yt-dlp as a library, every call through its own
+`EgressProxy`; disabled by default, downloads only with a recorded rights
+basis. yt-dlp's socket helper, proxy handler and external downloaders are
+patched so that no connection leaves outside the proxy (the standard
+library's `NO_PROXY` exceptions included). Details: [YOUTUBE.md](YOUTUBE.md).
+
 ## 8. Limitations
 
 - Provider state is kept in the in-memory store. The PostgreSQL store (table
@@ -334,10 +346,12 @@ administrator's confirmation. Details: [MEDIATHEKVIEW.md](MEDIATHEKVIEW.md).
   fields must be encrypted at rest with a key outside the database (security
   review finding 3); that needs a cryptography dependency and an ADR.
 - yt-dlp opens its own connections, so `check_destination` does not cover
-  them; the yt-dlp provider (WP-S3) must send all of its traffic through
-  `EgressProxy` and must not start external programs that connect on their
-  own (external downloaders, ffmpeg reading URLs). The proxy checks
-  connections, not what the tool does with the data.
+  them; the YouTube provider sends all of its traffic through `EgressProxy`
+  and refuses external downloaders, so FFmpeg never reads URLs
+  ([YOUTUBE.md](YOUTUBE.md) section 3). The proxy checks connections, not
+  what the tool does with the data. yt-dlp runs inside the Core process;
+  a separate tool process in a network whose only route is the proxy is a
+  later hardening step (security review E-2).
 - Network facts (own addresses, attached networks) are detected once, when
   the registry is built; a network attached later is refused only after a
   restart. Inside a Docker bridge network the host's own LAN address is not

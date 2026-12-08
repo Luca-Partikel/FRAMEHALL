@@ -29,6 +29,7 @@ from framehall.sources.capabilities import (
     RightsBasis,
     decide_download,
 )
+from framehall.sources.egress import Connector
 from framehall.sources.errors import (
     ConfigFieldError,
     NoProviderForUrlError,
@@ -199,6 +200,7 @@ class ProviderRegistry:
         http_transport: httpx.AsyncBaseTransport | None = None,
         state_directory: Path | None = None,
         protected_paths: Iterable[Path] = (),
+        egress_connector: Connector | None = None,
     ) -> None:
         """``network_rules`` defaults to the detected own addresses and attached
         networks with an empty administrator allowlist. ``state_directory``
@@ -217,6 +219,7 @@ class ProviderRegistry:
             clock=clock,
             state_directory=state_directory,
             protected_paths=frozenset(protected_paths),
+            egress_connector=egress_connector,
         )
         self._self_test_timeout = self_test_timeout
         self._entries: dict[str, _Entry] = {}

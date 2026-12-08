@@ -18,6 +18,8 @@ dependencies = [
     "structlog>=26.1",
     "httpx>=0.29",
     "argon2-cffi>=25.1",
+    "yt-dlp==2026.12.6",
+    "yt-dlp-ejs==0.9.0",
 ]
 
 [project.urls]
