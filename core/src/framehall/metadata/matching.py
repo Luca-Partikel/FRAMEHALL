@@ -57,6 +57,11 @@ class MatchQuery:
     year: int | None = None
     alternative_titles: tuple[str, ...] = ()
     external_ids: Mapping[str, str] = field(default_factory=dict, hash=False)
+    fallback_titles: tuple[str, ...] | None = None
+    """Tried one by one, as the title, only when the title and the alternative
+    titles find no clear match. ``None`` derives them from the title the way a
+    file name is read (``Skyfall`` for ``James Bond 007 - Skyfall``); ``()``
+    tries none."""
 
 
 @dataclass(frozen=True, slots=True)

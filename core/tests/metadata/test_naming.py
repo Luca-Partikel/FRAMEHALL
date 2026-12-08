@@ -6,7 +6,9 @@ from typing import Any
 
 import pytest
 
-from framehall.metadata import LibraryKind, ParsedMedia, parse_media_path
+from framehall.metadata import LibraryKind, ParsedMedia, parse_media_path, title_fallbacks
+
+EN_DASH = chr(0x2013)
 
 
 def parse(path: str, kind: LibraryKind) -> ParsedMedia | None:
@@ -405,3 +407,122 @@ def test_parsed_media_is_hashable() -> None:
     parsed = parse("Alien (1979) [tmdbid-348].mkv", "movies")
     assert parsed is not None
     assert hash(parsed) == hash(parse("Alien (1979) [tmdbid-348].mkv", "movies"))
+
+
+@pytest.mark.parametrize(
+    ("path", "kind", "expected"),
+    [
+        (
+            "James Bond 007 - Skyfall (Englisch).mp4",
+            "movies",
+            {"title": "James Bond 007 - Skyfall"},
+        ),
+        (
+            "Filme/James Bond 007 - Skyfall (Originalversion).mp4",
+            "movies",
+            {"title": "James Bond 007 - Skyfall"},
+        ),
+        ("Das Boot (OmU) (1981).mkv", "movies", {"title": "Das Boot", "year": 1981}),
+        ("Das Boot (1981) (Audiodeskription).mkv", "movies", {"title": "Das Boot", "year": 1981}),
+        ("Skyfall [OmU].mkv", "movies", {"title": "Skyfall"}),
+        ("Skyfall (OV).mkv", "movies", {"title": "Skyfall"}),
+        ("Skyfall (mit Untertiteln).mkv", "movies", {"title": "Skyfall"}),
+        ("Skyfall (Englisch mit deutschen Untertiteln).mkv", "movies", {"title": "Skyfall"}),
+        ("Skyfall (Klare Sprache) (Audiodeskription).mkv", "movies", {"title": "Skyfall"}),
+        ("Skyfall - Hörfassung.mkv", "movies", {"title": "Skyfall"}),
+        (f"Skyfall {EN_DASH} Englisch.mkv", "movies", {"title": "Skyfall"}),
+        (
+            "Tatort - Borowski und der Wiedergänger - Hörfassung.mp4",
+            "movies",
+            {"title": "Tatort - Borowski und der Wiedergänger"},
+        ),
+        # Labels that are part of a title, or not labels at all, stay.
+        ("Skyfall (Directors Cut).mkv", "movies", {"title": "Skyfall (Directors Cut)"}),
+        ("Original (2009).mkv", "movies", {"title": "Original", "year": 2009}),
+        ("(OV).mkv", "movies", {"title": "(OV)"}),
+        (
+            "Englisch für Anfänger (2008).mkv",
+            "movies",
+            {"title": "Englisch für Anfänger", "year": 2008},
+        ),
+        ("Skyfall - Extended.mkv", "movies", {"title": "Skyfall - Extended"}),
+        (
+            "Der Bergdoktor/Staffel 1/"
+            "Der Bergdoktor - S01E02 - Zwischen den Welten (Audiodeskription).mp4",
+            "shows",
+            {
+                "kind": "episode",
+                "title": "Zwischen den Welten",
+                "show_title": "Der Bergdoktor",
+                "season_number": 1,
+                "episode_numbers": (2,),
+            },
+        ),
+        (
+            "2024-01-01 Urlaub (Englisch).mp4",
+            "videos",
+            {"kind": "video", "title": "2024-01-01 Urlaub"},
+        ),
+    ],
+)
+def test_broadcaster_download_names(path: str, kind: LibraryKind, expected: dict[str, Any]) -> None:
+    parsed = parse(path, kind)
+    assert parsed is not None
+    for key, value in expected.items():
+        assert getattr(parsed, key) == value, key
+
+
+@pytest.mark.parametrize(
+    ("title", "expected"),
+    [
+        ("James Bond 007 - Skyfall", ("Skyfall",)),
+        ("Mission Impossible - Fallout", ("Fallout",)),
+        ("Tatort - Borowski und der Wiedergänger", ("Borowski und der Wiedergänger",)),
+        ("Reihe - Untertitel - Der Film", ("Untertitel - Der Film", "Der Film")),
+        (f"Reihe {EN_DASH} Der Film", ("Der Film",)),
+        ("James Bond 007 - Skyfall (Englisch)", ("James Bond 007 - Skyfall", "Skyfall")),
+        ("Skyfall (OV)", ("Skyfall",)),
+        ("Skyfall", ()),
+        ("Englisch für Anfänger", ()),
+        ("Spider-Man", ()),
+        ("Skyfall - Extended", ()),
+        ("Film - 2", ()),
+        ("Film - X", ()),
+        (" - Skyfall", ()),
+        ("", ()),
+    ],
+)
+def test_title_fallbacks(title: str, expected: tuple[str, ...]) -> None:
+    assert title_fallbacks(title) == expected
+
+
+def test_music_keeps_version_labels() -> None:
+    parsed = parse(
+        "Artist/Album (Original Version) (2001)/01 - Song (Original Version).flac", "music"
+    )
+    assert parsed is not None
+    assert (parsed.album, parsed.title) == ("Album (Original Version)", "Song (Original Version)")
+
+
+def test_label_stripping_is_bounded() -> None:
+    import time
+
+    names = [
+        "x" + " (Englisch)" * 300 + ".mkv",
+        "x" + " - Englisch" * 300 + ".mkv",
+        "a - " * 900 + "b.mkv",
+        "(" * 2000 + "OV)" + ".mkv",
+    ]
+    for name in names:
+        started = time.perf_counter()
+        parsed = parse(name, "movies")
+        assert time.perf_counter() - started < 0.1
+        assert parsed is not None
+    for title in ("a - " * 900 + "b (OV)", "x" + " - Englisch" * 300, "(" * 2000 + "OV)"):
+        started = time.perf_counter()
+        title_fallbacks(title)
+        assert time.perf_counter() - started < 0.1
+    long_labels = parse("x" + " (Englisch)" * 300 + ".mkv", "movies")
+    assert long_labels is not None
+    assert long_labels.title is not None
+    assert long_labels.title.startswith("x (Englisch)")

@@ -9,6 +9,7 @@ from framehall.metadata import (
     Attribution,
     Candidate,
     Details,
+    MatchQuery,
     MatchState,
     MediaType,
     NfoData,
@@ -192,3 +193,105 @@ async def test_unavailable_providers_raise_so_the_job_retries() -> None:
     assert query is not None
     with pytest.raises(ProviderUnavailableError):
         await identify(query, [down], language="de")
+
+
+class TitleStub(StubProvider):
+    """Answers each searched title from its own list."""
+
+    def __init__(self, by_title: dict[str, list[Candidate]]) -> None:
+        super().__init__("tmdb")
+        self.by_title = by_title
+
+    async def search(
+        self, media_type: MediaType, title: str, year: int | None, *, language: str
+    ) -> list[Candidate]:
+        self.calls.append(f"search:{title}:{year}")
+        return self.by_title.get(title, [])
+
+
+async def test_series_prefix_falls_back_to_the_title_after_it() -> None:
+    stub = TitleStub({"Skyfall": [candidate("tmdb", "37724", "Skyfall", 2012, MediaType.MOVIE)]})
+    query = match_query(parsed("James Bond 007 - Skyfall (Englisch).mp4"))
+    assert query is not None
+    assert (query.title, query.fallback_titles) == ("James Bond 007 - Skyfall", None)
+    result = await identify(query, [stub], language="de-DE")
+    assert (result.state, result.provider_id) == (MatchState.MATCHED, "37724")
+    assert stub.calls == ["search:James Bond 007 - Skyfall:None", "search:Skyfall:None"]
+
+
+async def test_fallbacks_are_not_searched_when_the_title_matches() -> None:
+    stub = TitleStub(
+        {
+            "Mission Impossible - Fallout": [
+                candidate("tmdb", "353081", "Mission: Impossible - Fallout", 2018)
+            ],
+            "Fallout": [candidate("tmdb", "9", "Fallout", 2018)],
+        }
+    )
+    query = match_query(parsed("Mission Impossible - Fallout (2018).mkv"))
+    assert query is not None
+    result = await identify(query, [stub], language="de-DE")
+    assert (result.state, result.provider_id) == (MatchState.MATCHED, "353081")
+    assert stub.calls == ["search:Mission Impossible - Fallout:2018"]
+
+
+async def test_an_unsure_fallback_needs_confirmation() -> None:
+    stub = TitleStub(
+        {
+            "Der Film": [
+                candidate("tmdb", "1", "Der Film", 2001),
+                candidate("tmdb", "2", "Der Film", 2003),
+            ]
+        }
+    )
+    query = match_query(parsed("Reihe - Der Film.mp4"))
+    assert query is not None
+    result = await identify(query, [stub], language="de-DE")
+    assert result.state is MatchState.NEEDS_CONFIRMATION
+    assert result.provider_id is None
+    nothing = TitleStub({})
+    assert (await identify(query, [nothing], language="de-DE")).state is MatchState.UNMATCHED
+
+
+async def test_queries_from_stored_titles_derive_fallbacks() -> None:
+    """The library job builds its query from the item's stored title."""
+    stub = TitleStub({"Skyfall": [candidate("tmdb", "37724", "Skyfall", 2012, MediaType.MOVIE)]})
+    stored = MatchQuery(MediaType.MOVIE, "James Bond 007 - Skyfall")
+    result = await identify(stored, [stub], language="de-DE")
+    assert (result.state, result.provider_id) == (MatchState.MATCHED, "37724")
+    off = TitleStub(stub.by_title)
+    switched_off = MatchQuery(MediaType.MOVIE, "James Bond 007 - Skyfall", fallback_titles=())
+    assert (await identify(switched_off, [off], language="de-DE")).state is MatchState.UNMATCHED
+    assert off.calls == ["search:James Bond 007 - Skyfall:None"]
+
+
+async def test_titles_stored_with_language_labels_still_match() -> None:
+    """Items scanned before labels were dropped match on a metadata refresh."""
+    stub = TitleStub({"Skyfall": [candidate("tmdb", "37724", "Skyfall", 2012, MediaType.MOVIE)]})
+    stored = MatchQuery(MediaType.MOVIE, "James Bond 007 - Skyfall (Englisch)")
+    result = await identify(stored, [stub], language="de-DE")
+    assert (result.state, result.provider_id) == (MatchState.MATCHED, "37724")
+    assert stub.calls == [
+        "search:James Bond 007 - Skyfall (Englisch):None",
+        "search:James Bond 007 - Skyfall:None",
+        "search:Skyfall:None",
+    ]
+
+
+async def test_at_most_three_fallbacks_are_searched() -> None:
+    stub = TitleStub({})
+    query = MatchQuery(MediaType.MOVIE, "A1 - B2", fallback_titles=("W", "X", "Y", "Z"))
+    assert (await identify(query, [stub], language="de-DE")).state is MatchState.UNMATCHED
+    assert stub.calls == [
+        "search:A1 - B2:None",
+        "search:W:None",
+        "search:X:None",
+        "search:Y:None",
+    ]
+
+
+def test_nfo_titles_take_no_fallbacks() -> None:
+    nfo = NfoData(kind="movie", title="Skyfall", year=2012)
+    query = match_query(parsed("James Bond 007 - Skyfall.mp4"), nfo)
+    assert query is not None
+    assert (query.title, query.fallback_titles) == ("Skyfall", ())
