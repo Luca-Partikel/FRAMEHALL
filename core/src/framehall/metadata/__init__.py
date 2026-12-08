@@ -50,6 +50,7 @@ from framehall.metadata.naming import (
     parse_media_path,
     season_folder_number,
     title_fallbacks,
+    title_without_labels,
 )
 from framehall.metadata.nfo import MAX_NFO_BYTES, NfoData, NfoKind, NfoPerson, read_nfo
 from framehall.metadata.ratings import age_from_certification
@@ -130,5 +131,6 @@ __all__ = [
     "suggest",
     "title_fallbacks",
     "title_similarity",
+    "title_without_labels",
     "year_range",
 ]

@@ -9,7 +9,10 @@ show that is not matched yet. Order of evidence:
 4. when that finds no clear match, up to three more searches: the title
    without language labels and the part after a series prefix (``Skyfall``
    for ``James Bond 007 - Skyfall (Englisch)``, see
-   :func:`framehall.metadata.naming.title_fallbacks`).
+   :func:`framehall.metadata.naming.title_fallbacks`). Without a year, a
+   match found only through a part of the title needs an administrator's
+   confirmation: an episode of a series often shares its title with an
+   unrelated film, and a match brings that film's age rating.
 
 Providers are asked in the given order (TMDB first, TVmaze as the fallback
 for shows). Provider errors other than "not configured" propagate, so the
@@ -27,7 +30,7 @@ import structlog
 from framehall.metadata.ids import EXTERNAL_ID_KEYS, clean_external_ids
 from framehall.metadata.matching import MatchQuery, MatchResult, MatchState, ScoredCandidate, choose
 from framehall.metadata.models import Candidate, MediaType
-from framehall.metadata.naming import ParsedMedia, title_fallbacks
+from framehall.metadata.naming import ParsedMedia, title_fallbacks, title_without_labels
 from framehall.metadata.nfo import NfoData
 from framehall.metadata.providers.base import MetadataProvider
 from framehall.metadata.providers.errors import ProviderNotConfiguredError
@@ -126,13 +129,19 @@ async def _identify_at(
             )
     result = await _search_and_choose(query, provider, language=language)
     if result.state is not MatchState.MATCHED:
+        same_title = title_without_labels(query.title)
         for fallback in _fallbacks(query):
             retry = replace(query, title=fallback, alternative_titles=(), fallback_titles=())
             retried = await _search_and_choose(retry, provider, language=language)
-            if retried.state is MatchState.MATCHED or (
-                retried.state is MatchState.NEEDS_CONFIRMATION
-                and result.state is MatchState.UNMATCHED
+            if (
+                retried.state is MatchState.MATCHED
+                and fallback != same_title
+                and query.year is None
             ):
+                # Security MN-1: a part of the title can name another film, and a
+                # match applies its age rating. Without a year, an administrator decides.
+                retried = replace(retried, state=MatchState.NEEDS_CONFIRMATION)
+            if _better(retried, result):
                 result = retried
             if result.state is MatchState.MATCHED:
                 break
@@ -141,6 +150,17 @@ async def _identify_at(
             MatchState.MATCHED, provider.name, result.best.candidate.provider_id, result.ranked
         )
     return Identification(result.state, provider.name, None, result.ranked)
+
+
+def _better(found: MatchResult, current: MatchResult) -> bool:
+    """Whether a fallback search's result replaces the current one."""
+    if found.state is MatchState.MATCHED:
+        return True
+    if found.state is not MatchState.NEEDS_CONFIRMATION or found.best is None:
+        return False
+    if current.state is MatchState.UNMATCHED or current.best is None:
+        return True
+    return current.state is MatchState.NEEDS_CONFIRMATION and found.best.score > current.best.score
 
 
 def _fallbacks(query: MatchQuery) -> tuple[str, ...]:

@@ -6,7 +6,13 @@ from typing import Any
 
 import pytest
 
-from framehall.metadata import LibraryKind, ParsedMedia, parse_media_path, title_fallbacks
+from framehall.metadata import (
+    LibraryKind,
+    ParsedMedia,
+    parse_media_path,
+    title_fallbacks,
+    title_without_labels,
+)
 
 EN_DASH = chr(0x2013)
 
@@ -522,6 +528,10 @@ def test_label_stripping_is_bounded() -> None:
         started = time.perf_counter()
         title_fallbacks(title)
         assert time.perf_counter() - started < 0.1
+    assert (
+        title_without_labels("Film (" + "Englisch " * 30 + ")") == "Film (" + "Englisch " * 30 + ")"
+    )
+    assert title_without_labels("Film (Englisch)") == "Film"
     long_labels = parse("x" + " (Englisch)" * 300 + ".mkv", "movies")
     assert long_labels is not None
     assert long_labels.title is not None

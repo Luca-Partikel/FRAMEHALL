@@ -209,14 +209,49 @@ class TitleStub(StubProvider):
         return self.by_title.get(title, [])
 
 
-async def test_series_prefix_falls_back_to_the_title_after_it() -> None:
-    stub = TitleStub({"Skyfall": [candidate("tmdb", "37724", "Skyfall", 2012, MediaType.MOVIE)]})
+SKYFALL = candidate("tmdb", "37724", "Skyfall", 2012)
+
+
+async def test_labels_are_dropped_before_the_search() -> None:
+    """TMDB knows the German title "James Bond 007 - Skyfall"; the label hid it."""
+    german = candidate("tmdb", "37724", "James Bond 007 - Skyfall", 2012)
+    stub = TitleStub({"James Bond 007 - Skyfall": [german]})
     query = match_query(parsed("James Bond 007 - Skyfall (Englisch).mp4"))
     assert query is not None
     assert (query.title, query.fallback_titles) == ("James Bond 007 - Skyfall", None)
     result = await identify(query, [stub], language="de-DE")
     assert (result.state, result.provider_id) == (MatchState.MATCHED, "37724")
-    assert stub.calls == ["search:James Bond 007 - Skyfall:None", "search:Skyfall:None"]
+    assert stub.calls == ["search:James Bond 007 - Skyfall:None"]
+
+
+async def test_a_series_prefix_match_without_a_year_needs_confirmation() -> None:
+    """Security MN-1: the part after a series name may name another film."""
+    stub = TitleStub({"Der Verdacht": [candidate("tmdb", "9", "Der Verdacht", 2018)]})
+    query = match_query(parsed("Tatort - Der Verdacht (Audiodeskription).mp4"))
+    assert query is not None
+    result = await identify(query, [stub], language="de-DE")
+    assert (result.state, result.provider_id) == (MatchState.NEEDS_CONFIRMATION, None)
+    assert [scored.candidate.provider_id for scored in result.candidates] == ["9"]
+    assert stub.calls == ["search:Tatort - Der Verdacht:None", "search:Der Verdacht:None"]
+
+
+async def test_a_series_prefix_match_with_the_year_is_applied() -> None:
+    stub = TitleStub({"Skyfall": [SKYFALL]})
+    query = match_query(parsed("James Bond 007 - Skyfall (2012) (Englisch).mp4"))
+    assert query is not None
+    assert (query.title, query.year) == ("James Bond 007 - Skyfall", 2012)
+    result = await identify(query, [stub], language="de-DE")
+    assert (result.state, result.provider_id) == (MatchState.MATCHED, "37724")
+    assert stub.calls == ["search:James Bond 007 - Skyfall:2012", "search:Skyfall:2012"]
+
+
+async def test_a_prefix_suggestion_beats_weaker_ones() -> None:
+    weak = candidate("tmdb", "1", "James Bond Jr.", 1991)
+    stub = TitleStub({"James Bond 007 - Skyfall": [weak], "Skyfall": [SKYFALL]})
+    query = MatchQuery(MediaType.MOVIE, "James Bond 007 - Skyfall")
+    result = await identify(query, [stub], language="de-DE")
+    assert result.state is MatchState.NEEDS_CONFIRMATION
+    assert result.candidates[0].candidate.provider_id == "37724"
 
 
 async def test_fallbacks_are_not_searched_when_the_title_matches() -> None:
@@ -255,26 +290,27 @@ async def test_an_unsure_fallback_needs_confirmation() -> None:
 
 async def test_queries_from_stored_titles_derive_fallbacks() -> None:
     """The library job builds its query from the item's stored title."""
-    stub = TitleStub({"Skyfall": [candidate("tmdb", "37724", "Skyfall", 2012, MediaType.MOVIE)]})
-    stored = MatchQuery(MediaType.MOVIE, "James Bond 007 - Skyfall")
+    stub = TitleStub({"Skyfall": [SKYFALL]})
+    stored = MatchQuery(MediaType.MOVIE, "Skyfall (Englisch)")
     result = await identify(stored, [stub], language="de-DE")
     assert (result.state, result.provider_id) == (MatchState.MATCHED, "37724")
+    assert stub.calls == ["search:Skyfall (Englisch):None", "search:Skyfall:None"]
     off = TitleStub(stub.by_title)
-    switched_off = MatchQuery(MediaType.MOVIE, "James Bond 007 - Skyfall", fallback_titles=())
+    switched_off = MatchQuery(MediaType.MOVIE, "Skyfall (Englisch)", fallback_titles=())
     assert (await identify(switched_off, [off], language="de-DE")).state is MatchState.UNMATCHED
-    assert off.calls == ["search:James Bond 007 - Skyfall:None"]
+    assert off.calls == ["search:Skyfall (Englisch):None"]
 
 
 async def test_titles_stored_with_language_labels_still_match() -> None:
     """Items scanned before labels were dropped match on a metadata refresh."""
-    stub = TitleStub({"Skyfall": [candidate("tmdb", "37724", "Skyfall", 2012, MediaType.MOVIE)]})
+    german = candidate("tmdb", "37724", "James Bond 007 - Skyfall", 2012)
+    stub = TitleStub({"James Bond 007 - Skyfall": [german], "Skyfall": [SKYFALL]})
     stored = MatchQuery(MediaType.MOVIE, "James Bond 007 - Skyfall (Englisch)")
     result = await identify(stored, [stub], language="de-DE")
     assert (result.state, result.provider_id) == (MatchState.MATCHED, "37724")
     assert stub.calls == [
         "search:James Bond 007 - Skyfall (Englisch):None",
         "search:James Bond 007 - Skyfall:None",
-        "search:Skyfall:None",
     ]
 
 

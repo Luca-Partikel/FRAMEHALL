@@ -120,6 +120,7 @@ _TAG_WORDS: Final = _TAG_STRONG | frozenset(
     {"mit", "ohne", "und", "in", "fassung", "version", "klare", "leichte", "with", "and"}
 )
 _MAX_TAG_WORDS: Final = 6
+_MAX_TAG_LENGTH: Final = 200
 _TAG_WORD_SPLIT: Final = re.compile(r"[\W_]+")
 _TITLE_SEPARATORS: Final = (" - ", " \u2013 ")
 
@@ -319,7 +320,9 @@ def _is_stop_word(token: str) -> bool:
 
 
 def _is_version_tag(text: str) -> bool:
-    decomposed = unicodedata.normalize("NFKD", text[:200].casefold())
+    if len(text) > _MAX_TAG_LENGTH:
+        return False
+    decomposed = unicodedata.normalize("NFKD", text.casefold())
     folded = "".join(char for char in decomposed if not unicodedata.combining(char))
     words = [word for word in _TAG_WORD_SPLIT.split(folded) if word]
     return (
@@ -353,6 +356,12 @@ def _without_last_tag(text: str) -> str | None:
         if found and head.strip(" ._-") and _is_version_tag(tail):
             return head.rstrip(" ._-")
     return None
+
+
+def title_without_labels(title: str) -> str:
+    """``title`` without trailing language or accessibility labels:
+    ``Skyfall`` for ``Skyfall (Englisch)``; never empty."""
+    return _strip_version_tags(title)
 
 
 def title_fallbacks(title: str) -> tuple[str, ...]:
