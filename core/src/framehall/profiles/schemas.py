@@ -14,7 +14,7 @@ from framehall.profiles.models import (
     MAX_AGE_RATING_LIMIT,
     Profile,
 )
-from framehall.profiles.pins import PIN_PATTERN
+from framehall.profiles.pins import PIN_ENTRY_PATTERN, PIN_PATTERN
 
 _DISPLAY_NAME = Field(min_length=1, max_length=DISPLAY_NAME_MAX_LENGTH)
 _LANGUAGE = Field(
@@ -39,7 +39,10 @@ _IS_CHILD = Field(
         "Only administrators set it; profiles of CHILD accounts are always child profiles."
     ),
 )
-_PIN = Field(pattern=PIN_PATTERN, description="4 digits.")
+_PIN = Field(
+    pattern=PIN_PATTERN,
+    description="4 digits; not one digit repeated or a straight run such as 1234 (`422 weak_pin`).",
+)
 
 
 class ProfileOut(BaseModel):
@@ -105,6 +108,7 @@ class PinBody(BaseModel):
 class SelectBody(BaseModel):
     pin: str | None = Field(
         default=None,
-        pattern=PIN_PATTERN,
-        description="Needed when the profile has a PIN and is not already active.",
+        pattern=PIN_ENTRY_PATTERN,
+        description="Needed when the profile has a PIN and is not already active. 4 digits "
+        "(PINs set before PINs became exactly 4 digits may have up to 8).",
     )

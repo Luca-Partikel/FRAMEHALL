@@ -392,7 +392,7 @@ async def test_nothing_is_managed_while_a_child_profile_is_active(
         ("POST", PROFILES, {"display_name": "Sneaky"}),
         ("PATCH", f"{PROFILES}/{kids}", {"display_name": "Big kids"}),
         ("DELETE", f"{PROFILES}/{kids}", None),
-        ("PUT", f"{PROFILES}/{own}/pin", {"pin": "0000"}),
+        ("PUT", f"{PROFILES}/{own}/pin", {"pin": "0482"}),
         ("DELETE", f"{PROFILES}/{own}/pin", None),
     ]
     for method, path, body in calls:
@@ -466,13 +466,24 @@ async def test_pins_protect_selection(
 @pytest.mark.parametrize(
     "pin", ["123", "12345", "123456789", "12a4", " 1234", "\uff11\uff12\uff13\uff14"]
 )
-async def test_pins_have_four_to_eight_digits(
-    client: httpx.AsyncClient, anna: User, pin: str
-) -> None:
+async def test_pins_have_four_digits(client: httpx.AsyncClient, anna: User, pin: str) -> None:
     headers = await _sign_in(client, "anna")
     profile_id = (await _profiles(client, headers))["Anna"]["id"]
     response = await client.put(f"{PROFILES}/{profile_id}/pin", json={"pin": pin}, headers=headers)
     assert response.status_code == 422, response.text
+    assert response.json()["code"] == "validation_error"
+
+
+async def test_weak_pins_are_refused(client: httpx.AsyncClient, anna: User) -> None:
+    headers = await _sign_in(client, "anna")
+    profile_id = (await _profiles(client, headers))["Anna"]["id"]
+    for pin in ("0000", "1234", "4321"):
+        response = await client.put(
+            f"{PROFILES}/{profile_id}/pin", json={"pin": pin}, headers=headers
+        )
+        assert response.status_code == 422, response.text
+        assert response.json()["code"] == "weak_pin"
+    assert (await _profiles(client, headers))["Anna"]["has_pin"] is False
 
 
 async def test_changing_a_pin_needs_a_recent_password(
