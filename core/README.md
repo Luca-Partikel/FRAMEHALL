@@ -77,6 +77,7 @@ for each migration test. They use Redis database 15.
 | --- | --- |
 | `FRAMEHALL_TEST_DATABASE_URL` | `postgresql+asyncpg://framehall:framehall@127.0.0.1:5432/framehall` |
 | `FRAMEHALL_TEST_REDIS_URL` | `redis://127.0.0.1:6379/15` |
+| `FRAMEHALL_TEST_REQUIRE_LANDLOCK` | unset: profile picture tests are skipped on a kernel without Landlock; `1` (CI) fails them |
 
 ## Migrations
 

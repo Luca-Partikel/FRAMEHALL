@@ -7,11 +7,11 @@ need ``profiles.restrict`` (see ``profiles.service``).
 
 from __future__ import annotations
 
-import asyncio
 import uuid
 from dataclasses import replace
 from typing import Annotated, Any
 
+import anyio
 import anyio.to_thread
 from fastapi import APIRouter, Depends, Query, Request, status
 from fastapi.responses import FileResponse
@@ -39,13 +39,14 @@ from framehall.profiles.avatars import (
     AVATAR_SIZE,
     AVATAR_UPLOADS_PER_ACCOUNT,
     AVATARS,
-    MAX_AVATAR_PIXELS,
+    MAX_AVATAR_SIDE,
     MAX_AVATAR_UPLOAD_BYTES,
+    MAX_PIXELS,
     AvatarNotFoundError,
     AvatarTooLargeError,
     AvatarTypeError,
     decode_slots,
-    render_avatar_async,
+    render_avatar,
 )
 from framehall.profiles.pins import load_pepper
 from framehall.profiles.schemas import PinBody, ProfileCreate, ProfileOut, ProfileUpdate, SelectBody
@@ -185,8 +186,8 @@ async def _upload(request: Request) -> bytes:
     return bytes(data)
 
 
-def _decode_slots(request: Request) -> asyncio.Semaphore:
-    slots: asyncio.Semaphore | None = getattr(request.app.state, "avatar_decodes", None)
+def _decode_slots(request: Request) -> anyio.Semaphore:
+    slots: anyio.Semaphore | None = getattr(request.app.state, "avatar_decodes", None)
     if slots is None:
         slots = decode_slots()
         request.app.state.avatar_decodes = slots
@@ -198,8 +199,10 @@ def _decode_slots(request: Request) -> asyncio.Semaphore:
     summary="Set the picture of a profile",
     description=(
         f"The body is the image itself (`Content-Type` `image/jpeg`, `image/png` or "
-        f"`image/webp`, at most {MAX_AVATAR_UPLOAD_BYTES // (1024 * 1024)} MiB and "
-        f"{MAX_AVATAR_PIXELS // 1_000_000} megapixels). It is cut to a square and stored as a "
+        f"`image/webp`, at most {MAX_AVATAR_UPLOAD_BYTES // (1024 * 1024)} MiB, "
+        f"{MAX_PIXELS['JPEG'] // 1_000_000} megapixels for JPEG, "
+        f"{MAX_PIXELS['PNG'] // 1_000_000} for PNG and WebP, and {MAX_AVATAR_SIDE:,} pixels on "
+        f"a side). It is cut to a square and stored as a "
         f"new {AVATAR_SIZE} x {AVATAR_SIZE} JPEG without the upload's metadata. "
         f"{AVATAR_UPLOADS_PER_ACCOUNT.attempts} uploads per account and hour."
     ),
@@ -212,7 +215,7 @@ def _decode_slots(request: Request) -> asyncio.Semaphore:
             },
         }
     },
-    responses=_problems(401, 403, 404, 413, 415, 422, 429),
+    responses=_problems(401, 403, 404, 413, 415, 422, 429, 503),
 )
 async def set_avatar(
     profile_id: uuid.UUID,
@@ -227,7 +230,7 @@ async def set_avatar(
     # keeps the loaded rows; this transaction only read).
     await db.commit()
     await limiter.hit(AVATAR_UPLOADS_PER_ACCOUNT, str(principal.user_id))
-    picture = await render_avatar_async(await _upload(request), _decode_slots(request))
+    picture = await render_avatar(await _upload(request), _decode_slots(request))
     name = await anyio.to_thread.run_sync(
         write_artwork, settings, picture, AVATAR_CONTENT_TYPE, AVATARS
     )

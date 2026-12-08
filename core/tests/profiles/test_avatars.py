@@ -3,34 +3,65 @@
 from __future__ import annotations
 
 import io
+import os
+import socket
 import struct
+import subprocess
+import sys
 import uuid
 import zlib
 from collections.abc import AsyncIterator
+from pathlib import Path
 from typing import Any
 
+import anyio
 import httpx
 import pytest
 from PIL import Image
 from sqlalchemy.ext.asyncio import AsyncEngine
 
+from framehall import sandbox
 from framehall.auth.rate_limit import Limit
 from framehall.config import Settings
 from framehall.library.artwork import artwork_path
+from framehall.profiles import avatars
 from framehall.profiles import router as profiles_router
 from framehall.profiles.avatars import (
+    AvatarProcessingUnavailableError,
+    AvatarTypeError,
+    InvalidAvatarError,
+    decode_slots,
+    render_avatar,
+)
+from framehall.profiles.picture import (
     AVATAR_SIZE,
     BACKGROUND,
     MAX_AVATAR_UPLOAD_BYTES,
-    AvatarTypeError,
-    InvalidAvatarError,
-    render_avatar,
+    BrokenImageError,
+    ImageTooLargeError,
+    UnsupportedImageError,
+    render,
 )
 from framehall.users.models import User, UserRole
 from tests.accounts import UserFactory, bearer, execute, fetch_value, login
 
 PROFILES = "/api/v1/profiles"
 Headers = dict[str, str]
+REQUIRE_LANDLOCK_ENV = "FRAMEHALL_TEST_REQUIRE_LANDLOCK"
+
+
+@pytest.fixture(scope="session")
+def landlock() -> int:
+    """The Landlock ABI; tests that render through the locked-down child need
+    one. Without it they are skipped, or fail with FRAMEHALL_TEST_REQUIRE_LANDLOCK=1
+    (as CI does)."""
+    abi = sandbox.landlock_abi()
+    if abi < sandbox.MIN_ABI:
+        reason = "this kernel has no Landlock"
+        if os.environ.get(REQUIRE_LANDLOCK_ENV) == "1":
+            pytest.fail(f"{reason} ({REQUIRE_LANDLOCK_ENV}=1)")
+        pytest.skip(reason)
+    return abi
 
 
 def _image(fmt: str, size: tuple[int, int] = (300, 200), mode: str = "RGB", **save: Any) -> bytes:
@@ -71,7 +102,7 @@ def _close(pixel: Any, expected: tuple[int, int, int], tolerance: int = 8) -> bo
 
 @pytest.mark.parametrize("fmt", ["JPEG", "PNG", "WEBP"])
 def test_jpeg_png_and_webp_become_a_square_jpeg(fmt: str) -> None:
-    picture = _decoded(render_avatar(_image(fmt)))
+    picture = _decoded(render(_image(fmt)))
     assert (picture.format, picture.size, picture.mode) == ("JPEG", (AVATAR_SIZE,) * 2, "RGB")
     assert _close(picture.getpixel((256, 256)), (10, 200, 30))
 
@@ -84,7 +115,7 @@ def test_metadata_of_the_upload_is_gone_and_orientation_applied() -> None:
     exif[0x010E] = "holiday at a secret place"
     out = io.BytesIO()
     upload.save(out, "JPEG", exif=exif.tobytes(), comment=b"made with something")
-    data = render_avatar(out.getvalue())
+    data = render(out.getvalue())
     assert b"secret" not in data
     assert b"made with" not in data
     picture = _decoded(data)
@@ -99,7 +130,7 @@ def test_transparent_parts_get_the_app_background() -> None:
     clear = Image.new("RGBA", (100, 100), (255, 255, 255, 0))
     out = io.BytesIO()
     clear.save(out, "PNG")
-    picture = _decoded(render_avatar(out.getvalue()))
+    picture = _decoded(render(out.getvalue()))
     assert _close(picture.getpixel((10, 10)), BACKGROUND)
 
 
@@ -115,8 +146,8 @@ def test_transparent_parts_get_the_app_background() -> None:
     ],
 )
 def test_other_formats_are_never_decoded(data: bytes) -> None:
-    with pytest.raises(AvatarTypeError):
-        render_avatar(data)
+    with pytest.raises(UnsupportedImageError):
+        render(data)
 
 
 @pytest.mark.parametrize(
@@ -130,15 +161,217 @@ def test_other_formats_are_never_decoded(data: bytes) -> None:
     ],
 )
 def test_huge_broken_and_disguised_images_are_refused(data: bytes) -> None:
-    with pytest.raises(InvalidAvatarError):
-        render_avatar(data)
+    with pytest.raises(BrokenImageError):
+        render(data)
+
+
+def test_png_and_webp_get_fewer_pixels_than_jpeg() -> None:
+    """Security AV-2: a PNG or WebP is decoded whole, so 16 megapixels at most."""
+    with pytest.raises(ImageTooLargeError):
+        render(_png_header(5000, 4000))  # 20 megapixels
+    with pytest.raises(ImageTooLargeError):
+        render(_image("WEBP", size=(5000, 4000), quality=1))
+    picture = _decoded(render(_image("JPEG", size=(6000, 4000), quality=20)))
+    assert picture.size == (AVATAR_SIZE, AVATAR_SIZE)
+
+
+def test_large_images_are_shrunk_first_and_still_turned() -> None:
+    upload = Image.new("RGB", (4400, 2200), (220, 20, 20))
+    upload.paste((20, 20, 220), (2200, 0, 4400, 2200))  # left red, right blue
+    exif = Image.Exif()
+    exif[0x0112] = 6  # turned 90 degrees clockwise: left becomes top
+    out = io.BytesIO()
+    upload.save(out, "PNG", exif=exif.tobytes())
+    picture = _decoded(render(out.getvalue()))
+    assert _close(picture.getpixel((256, 60)), (220, 20, 20), 30)
+    assert _close(picture.getpixel((256, 450)), (20, 20, 220), 30)
+
+
+# --- the locked-down child process (Security AV-1) --------------------------------------------
+
+
+def _python(code: str) -> tuple[str, ...]:
+    return (sys.executable, "-I", "-c", code)
+
+
+async def test_the_child_renders_jpeg_png_and_webp(landlock: int) -> None:
+    slots = decode_slots()
+    for fmt in ("JPEG", "PNG", "WEBP"):
+        picture = _decoded(await render_avatar(_image(fmt), slots))
+        assert (picture.format, picture.size) == ("JPEG", (AVATAR_SIZE,) * 2)
+    with pytest.raises(InvalidAvatarError, match="too large"):
+        await render_avatar(_png_header(20_000, 20_000), slots)
+    with pytest.raises(InvalidAvatarError, match="cannot be read"):
+        await render_avatar(b"\xff\xd8\xff\xe0broken", slots)
+    with pytest.raises(AvatarTypeError):
+        await render_avatar(_image("GIF", mode="P"), slots)
+
+
+def test_the_locked_down_child_reads_no_file_and_connects_nowhere(
+    landlock: int, tmp_path: Path
+) -> None:
+    secret = tmp_path / "secret"
+    secret.write_text("database password")
+    with socket.socket() as server:
+        server.bind(("127.0.0.1", 0))
+        server.listen()
+        port = server.getsockname()[1]
+        probe = f"""
+import os, socket, sys
+from framehall import sandbox
+sandbox.restrict()
+results = []
+for attempt in (
+    lambda: open({str(secret)!r}).read(),
+    lambda: os.listdir({str(tmp_path)!r}),
+    lambda: open("/proc/self/environ", "rb").read(),
+    lambda: open({str(tmp_path / "new")!r}, "w"),
+    lambda: os.execv("/bin/sh", ["sh", "-c", "true"]),
+    lambda: socket.socket().connect(("127.0.0.1", {port})),
+):
+    try:
+        attempt()
+        results.append("allowed")
+    except PermissionError:
+        results.append("refused")
+    except OSError as error:
+        results.append(f"error {{error.errno}}")
+print(",".join(results))
+"""
+        done = subprocess.run(  # noqa: S603 - this interpreter with a fixed script
+            _python(probe), capture_output=True, text=True, env={}, check=True, timeout=30
+        )
+    results = done.stdout.strip().split(",")
+    files, connect = results[:5], results[5]
+    assert files == ["refused"] * 5, done.stdout
+    # TCP is covered from Landlock ABI 4 (Linux 6.7) on.
+    assert connect == ("refused" if landlock >= 4 else "allowed"), done.stdout
+    assert not (tmp_path / "new").exists()
+
+
+def test_the_renderer_locks_itself_down_before_it_reads_the_upload(
+    landlock: int, tmp_path: Path
+) -> None:
+    """What ``picture.render`` could do, a decoder bug could do: here it tries."""
+    secret = tmp_path / "secret"
+    secret.write_text("database password")
+    probe = f"""
+import ctypes, resource, sys
+from framehall.profiles import picture, render
+
+def attempt(data):
+    try:
+        opened = open({str(secret)!r}).read()
+    except PermissionError:
+        opened = "refused"
+    no_new_privs = ctypes.CDLL(None).prctl(39, 0, 0, 0, 0)
+    limits = [resource.getrlimit(limit) for limit in (
+        resource.RLIMIT_AS, resource.RLIMIT_CPU, resource.RLIMIT_CORE, resource.RLIMIT_FSIZE
+    )]
+    return repr((len(data), opened, no_new_privs, limits)).encode()
+
+picture.render = attempt
+sys.exit(render.main())
+"""
+    upload = _image("PNG")
+    done = subprocess.run(  # noqa: S603 - this interpreter with a fixed script
+        _python(probe), input=upload, capture_output=True, env={}, check=True, timeout=30
+    )
+    memory = 768 * 1024 * 1024
+    assert done.stdout.decode() == repr(
+        (len(upload), "refused", 1, [(memory, memory), (10, 11), (0, 0), (0, 0)])
+    )
+
+
+async def test_the_renderer_gets_no_environment(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("FRAMEHALL_INHERITED", "from Core")
+    show = (
+        "import os, sys; "
+        "sys.stdout.buffer.write(b'\\xff\\xd8\\xff' + ' '.join(os.environ).encode())"
+    )
+    monkeypatch.setattr(avatars, "_COMMAND", _python(show))
+    shown = await render_avatar(_image("PNG"), decode_slots())
+    # Python itself may set LC_CTYPE (PEP 538); nothing comes from Core.
+    assert set(shown[3:].decode().split()) <= {"LC_CTYPE"}
+
+
+@pytest.mark.parametrize(
+    ("code", "error", "detail"),
+    [
+        ("sys.exit(10)", AvatarTypeError, "Send a JPEG"),
+        ("sys.exit(11)", InvalidAvatarError, "cannot be read"),
+        ("sys.exit(12)", InvalidAvatarError, "too large"),
+        ("sys.exit(13)", AvatarProcessingUnavailableError, "Landlock"),
+        ("sys.exit(1)", InvalidAvatarError, "cannot be read"),
+        ("os.kill(os.getpid(), signal.SIGKILL)", InvalidAvatarError, "cannot be read"),
+        ("sys.stdout.write('not a picture')", InvalidAvatarError, "cannot be read"),
+        # Endless output: stopped at 2 MiB.
+        (
+            "while True: sys.stdout.buffer.write(b'\\xff\\xd8\\xff' * 4096)",
+            InvalidAvatarError,
+            "cannot",
+        ),
+    ],
+)
+async def test_what_the_child_says_becomes_an_answer(
+    monkeypatch: pytest.MonkeyPatch, code: str, error: type[Exception], detail: str
+) -> None:
+    monkeypatch.setattr(avatars, "_COMMAND", _python(f"import os, signal, sys\n{code}"))
+    with anyio.fail_after(10), pytest.raises(error, match=detail):
+        await render_avatar(_image("PNG"), decode_slots())
+
+
+async def test_a_slow_child_is_stopped(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(avatars, "_COMMAND", _python("import time; time.sleep(60)"))
+    monkeypatch.setattr(avatars, "RENDER_TIMEOUT_SECONDS", 0.5)
+    with anyio.fail_after(10), pytest.raises(InvalidAvatarError):
+        await render_avatar(_image("PNG"), decode_slots())
+
+
+async def test_at_most_two_children_run_at_a_time(monkeypatch: pytest.MonkeyPatch) -> None:
+    slow = "import sys, time; time.sleep(0.6); sys.stdout.buffer.write(b'\\xff\\xd8\\xff')"
+    monkeypatch.setattr(avatars, "_COMMAND", _python(slow))
+    slots = decode_slots()
+    rendered: list[bytes] = []
+
+    async def upload() -> None:
+        rendered.append(await render_avatar(_image("PNG"), slots))
+
+    with anyio.fail_after(10):
+        async with anyio.create_task_group() as group:
+            for _ in range(3):
+                group.start_soon(upload)
+            await anyio.sleep(0.3)
+            assert (slots.value, slots.statistics().tasks_waiting) == (0, 1)
+    assert rendered == [b"\xff\xd8\xff"] * 3
+
+
+async def test_a_cancelled_upload_keeps_its_slot_until_the_child_is_gone(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Security AV-4: the slot is freed only once the child has ended."""
+    pid_file = tmp_path / "pid"
+    sleeper = (
+        f"import os, time; open({str(pid_file)!r}, 'w').write(str(os.getpid())); time.sleep(60)"
+    )
+    monkeypatch.setattr(avatars, "_COMMAND", _python(sleeper))
+    slots = decode_slots()
+    with anyio.move_on_after(1):
+        await render_avatar(_image("PNG"), slots)
+    assert slots.value == avatars.CONCURRENT_DECODES
+    pid = int(pid_file.read_text())
+    with pytest.raises(ProcessLookupError):
+        os.kill(pid, 0)
 
 
 # --- the API ----------------------------------------------------------------------------------
 
 
 @pytest.fixture
-async def anna(create_user: UserFactory) -> User:
+async def anna(create_user: UserFactory, landlock: int) -> User:
+    """Anna, for tests that upload pictures (rendered in the locked-down child)."""
     return await create_user("anna")
 
 
@@ -267,6 +500,24 @@ async def test_uploads_are_checked_before_anything_is_stored(
     assert await _stored(db_engine, profile_id) is None
     store = settings.data_dir / "profiles" / "avatars"
     assert not store.exists() or not any(store.rglob("*.jpg"))
+
+
+async def test_uploads_are_refused_where_the_renderer_cannot_be_locked_down(
+    client: httpx.AsyncClient,
+    create_user: UserFactory,
+    db_engine: AsyncEngine,
+    settings: Settings,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    await create_user("anna")
+    monkeypatch.setattr(avatars, "_COMMAND", _python("import sys; sys.exit(13)"))
+    headers = await _sign_in(client, "anna")
+    profile_id = await _profile_id(db_engine, "anna")
+    response = await _upload(client, headers, profile_id, _image("PNG"))
+    assert response.status_code == 503, response.text
+    assert response.json()["code"] == "avatar_processing_unavailable"
+    assert await _stored(db_engine, profile_id) is None
+    assert not (settings.data_dir / "profiles").exists()
 
 
 async def test_uploads_per_account_are_limited(

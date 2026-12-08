@@ -605,15 +605,18 @@ The upload is checked before anything is stored (threat model FILE-06):
 - at most 10 MiB (`413 avatar_too_large`, also for a body without
   `Content-Length`);
 - JPEG, PNG or WebP by the declared type and the first bytes
-  (`415 avatar_type_unsupported`); only those three decoders ever run;
-- at most 40 megapixels and 10,000 pixels on a side, and readable
-  (`422 invalid_avatar`).
+  (`415 avatar_type_unsupported`); only the decoder of that format runs;
+- at most 40 megapixels for JPEG and 16 for PNG and WebP, 10,000 pixels on
+  a side, and readable within 10 s of CPU time (`422 invalid_avatar`).
 
 The stored picture is a new 512 x 512 JPEG cut from the middle of the
 image, turned as its EXIF orientation says, with transparent parts on the
 app background. Nothing else of the upload is kept: no EXIF (location),
 comments or colour profile. 30 uploads per account and hour
-(`429 rate_limited`). Changes are audited (`profile.avatar.changed`,
+(`429 rate_limited`). The image is decoded in a short-lived child process
+locked down with Linux Landlock (no files, no programs, no connections);
+on a kernel without Landlock uploads answer `503
+avatar_processing_unavailable` and pictures cannot be set. Changes are audited (`profile.avatar.changed`,
 `profile.avatar.removed`) and announced as `profiles.changed` (`updated`). `DELETE`
 answers `204`, also when there is no picture. Deleting a profile or an
 account deletes its pictures.
