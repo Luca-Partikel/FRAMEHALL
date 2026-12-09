@@ -979,3 +979,84 @@ def test_transcoded_sizes_are_even(width: int, height: int) -> None:
     assert decision.video.height % 2 == 0
     assert width - 1 <= decision.video.width <= width
     assert height - 1 <= decision.video.height <= height
+
+
+# --------------------------------------------------------------------------
+# audio renditions (HLS)
+
+
+def _multi_audio() -> MediaAnalysis:
+    return media(
+        "mkv",
+        audios=(
+            audio(1, codec="eac3", channels=6, bitrate=640_000, language="eng"),
+            audio(2, default=False, codec="aac", channels=2, bitrate=128_000, language="ger"),
+            audio(3, default=False, codec="dts", channels=6, bitrate=1_536_000, language="fra"),
+            audio(4, default=False, codec="truehd", channels=8, bitrate=None, language="eng"),
+        ),
+    )
+
+
+def test_every_other_audio_stream_is_a_rendition() -> None:
+    decision = decide_playback(_multi_audio(), APPLE_TV)
+    assert decision.delivery is Delivery.HLS  # Matroska: remuxed
+    assert decision.audio is not None
+    assert (decision.audio.stream_index, decision.audio.action) == (1, StreamAction.COPY)
+    plans = [(plan.stream_index, plan.action, plan.codec) for plan in decision.audio_renditions]
+    # Copied where the client plays the codec and HLS carries it, else encoded.
+    assert plans == [
+        (2, StreamAction.COPY, "aac"),
+        (3, StreamAction.TRANSCODE, "aac"),
+        (4, StreamAction.TRANSCODE, "aac"),
+    ]
+    # The renditions' own reasons stay out of the decision's.
+    assert all(reason.stream_index in (None, 0, 1) for reason in decision.reasons)
+
+    chosen = decide_playback(_multi_audio(), APPLE_TV, PlaybackRequest(audio_stream_index=3))
+    assert chosen.audio is not None
+    assert chosen.audio.stream_index == 3
+    assert [plan.stream_index for plan in chosen.audio_renditions] == [1, 2, 4]
+
+
+def test_audio_renditions_only_for_hls_video() -> None:
+    # Direct Play keeps the file's own tracks.
+    assert decide_playback(media(audios=(audio(1), audio(2, default=False))), APPLE_TV).mode is (
+        M.DIRECT_PLAY
+    )
+    played = decide_playback(media(audios=(audio(1), audio(2, default=False))), APPLE_TV)
+    assert played.audio_renditions == ()
+    # Turned off by the player.
+    off = decide_playback(_multi_audio(), APPLE_TV, PlaybackRequest(audio_renditions=False))
+    assert off.delivery is Delivery.HLS
+    assert off.audio_renditions == ()
+    # A file with one audio stream, and an audio-only file.
+    assert decide_playback(media("mkv"), APPLE_TV).audio_renditions == ()
+    music = media("mkv", videos=(), audios=(audio(1, codec="flac"), audio(2, codec="flac")))
+    assert decide_playback(music, APPLE_TV).audio_renditions == ()
+
+
+def test_audio_renditions_are_limited_and_counted_in_the_bandwidth() -> None:
+    many = media(
+        "mkv",
+        audios=tuple(audio(index, default=index == 1, language="eng") for index in range(1, 13)),
+    )
+    decision = decide_playback(many, APPLE_TV)
+    assert len(decision.audio_renditions) == 7  # 8 audio streams in all
+    assert [plan.stream_index for plan in decision.audio_renditions] == list(range(2, 9))
+
+    # A transcode counts the video and the largest audio rendition.
+    small = PlaybackRequest(max_height=720)
+    decision = decide_playback(_multi_audio(), APPLE_TV, small)
+    assert decision.mode is M.TRANSCODE
+    assert decision.video is not None
+    assert decision.video.bitrate is not None
+    rates = [plan.bitrate or 0 for plan in (decision.audio, *decision.audio_renditions) if plan]
+    assert decision.estimated_bitrate == decision.video.bitrate + max(rates)
+    assert max(rates) == 640_000  # the copied E-AC-3
+
+
+def test_streams_the_server_cannot_deliver_are_left_out() -> None:
+    no_encoder = TranscodeSettings(audio_encoders=())
+    decision = decide_playback(_multi_audio(), APPLE_TV, settings=no_encoder)
+    # E-AC-3 and AAC are copied; DTS and TrueHD would need an encoder.
+    assert [plan.stream_index for plan in decision.audio_renditions] == [2]

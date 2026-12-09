@@ -24,6 +24,7 @@ from framehall.media.models import FrameRate, HdrFormat
 from framehall.media.segments import SegmentPlan
 
 __all__ = [
+    "HlsAudioRendition",
     "HlsSubtitleRendition",
     "HlsVariant",
     "master_playlist",
@@ -53,6 +54,20 @@ class HlsVariant:
     frame_rate: FrameRate | None = None
     video_range: HdrFormat | None = None
     supplemental_codecs: Sequence[str] = ()
+
+
+@dataclass(frozen=True, slots=True)
+class HlsAudioRendition:
+    """One audio playlist offered next to the variants (the variants then carry no audio)."""
+
+    uri: str
+    name: str
+    language: str | None = None
+    default: bool = False
+    channels: int | None = None
+    autoselect: bool = True
+    describes_video: bool = False
+    """An audio description: players pick it when the viewer asked for one."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -119,13 +134,43 @@ def subtitle_playlist(duration: float, uri: str) -> str:
 
 
 def master_playlist(
-    variants: Sequence[HlsVariant], subtitles: Sequence[HlsSubtitleRendition] = ()
+    variants: Sequence[HlsVariant],
+    subtitles: Sequence[HlsSubtitleRendition] = (),
+    audio: Sequence[HlsAudioRendition] = (),
 ) -> str:
-    """Master playlist for the variants, with subtitles as one rendition group."""
+    """Master playlist for the variants, with audio and subtitles as rendition groups.
+
+    With ``audio``, every variant refers to the audio group and carries no
+    audio of its own: exactly one rendition must be the default.
+    """
     if not variants:
         msg = "a master playlist needs at least one variant"
         raise ValueError(msg)
+    if audio and sum(rendition.default for rendition in audio) != 1:
+        msg = "exactly one audio rendition is the default"
+        raise ValueError(msg)
     lines = ["#EXTM3U", "#EXT-X-VERSION:7", "#EXT-X-INDEPENDENT-SEGMENTS"]
+    audio_names = _Names()
+    for number, track in enumerate(audio, start=1):
+        _check_uri(track.uri)
+        attributes = [
+            "TYPE=AUDIO",
+            'GROUP-ID="audio"',
+            f'NAME="{audio_names.unique(_text(track.name) or f"Audio {number}")}"',
+        ]
+        language = language_tag(track.language)
+        if language is not None:
+            attributes.append(f'LANGUAGE="{language}"')
+        attributes += [
+            f"DEFAULT={'YES' if track.default else 'NO'}",
+            f"AUTOSELECT={'YES' if track.default or track.autoselect else 'NO'}",
+        ]
+        if track.describes_video:
+            attributes.append('CHARACTERISTICS="public.accessibility.describes-video"')
+        if track.channels is not None and track.channels > 0:
+            attributes.append(f'CHANNELS="{track.channels}"')
+        attributes.append(f'URI="{track.uri}"')
+        lines.append("#EXT-X-MEDIA:" + ",".join(attributes))
     names = _Names()
     for rendition in subtitles:
         _check_uri(rendition.uri)
@@ -164,6 +209,8 @@ def master_playlist(
             attributes.append(f"FRAME-RATE={variant.frame_rate.value:.3f}")
         if variant.video_range is not None:
             attributes.append(f"VIDEO-RANGE={_video_range(variant.video_range)}")
+        if audio:
+            attributes.append('AUDIO="audio"')
         if subtitles:
             attributes.append('SUBTITLES="subs"')
         lines += ["#EXT-X-STREAM-INF:" + ",".join(attributes), variant.uri]

@@ -59,6 +59,7 @@ from framehall.media.decision import (
     VideoPlan,
     decide_playback,
 )
+from framehall.media.demux import Part, init_tracks, track_init, track_parts
 from framehall.media.errors import (
     HardwareUnavailableError,
     MediaCommandError,
@@ -135,6 +136,7 @@ from framehall.media.models import (
 )
 from framehall.media.paths import resolve_media_file
 from framehall.media.playlists import (
+    HlsAudioRendition,
     HlsSubtitleRendition,
     HlsVariant,
     master_playlist,
@@ -221,6 +223,7 @@ __all__ = [
     "HardwareSettings",
     "HardwareUnavailableError",
     "HdrFormat",
+    "HlsAudioRendition",
     "HlsOptions",
     "HlsSubtitleRendition",
     "HlsVariant",
@@ -245,6 +248,7 @@ __all__ = [
     "MergeAudio",
     "OpenMediaFile",
     "OtherStream",
+    "Part",
     "PieceKind",
     "PlaybackDecision",
     "PlaybackMode",
@@ -295,6 +299,7 @@ __all__ = [
     "hls_gop_name",
     "hls_segment_name",
     "if_range_matches",
+    "init_tracks",
     "input_options",
     "keyframe_segment_plan",
     "language_tag",
@@ -322,4 +327,6 @@ __all__ = [
     "stream_headers",
     "subtitle_playlist",
     "tool_version",
+    "track_init",
+    "track_parts",
 ]

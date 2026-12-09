@@ -20,6 +20,7 @@ from framehall.media import (
     MediaFileResponse,
     MediaRoot,
     OpenMediaFile,
+    Part,
     media_content_type,
     media_read_limiter,
     open_media_file,
@@ -404,6 +405,58 @@ async def test_joined_files_stop_at_a_shrunken_piece(tmp_path: Path) -> None:
     body = b"".join(chunk for chunk in chunks if isinstance(chunk, bytes))
     assert len(chunks) == 4
     assert body == b"\x01" * 1000
+    await response.discard()
+
+
+async def test_joined_files_send_only_the_given_parts(tmp_path: Path) -> None:
+    """One track of pieces (audio renditions): new boxes as bytes, samples as ranges."""
+    paths = _pieces(tmp_path)
+    files = [open_piece(path) for path in paths]
+    parts = [
+        (Part(data=b"head"), Part(offset=10, length=5), Part(offset=69_990, length=10)),
+        (Part(data=b""),),
+        (),
+        (Part(offset=0, length=0), Part(offset=199_999, length=1), Part(data=b"tail")),
+    ]
+    response = JoinedFilesResponse(
+        files, method="GET", content_type="video/mp4", parts=parts, chunk_size=4
+    )
+    expected = b"head" + b"\x01" * 15 + b"\x04" + b"tail"
+    assert response.headers["content-length"] == str(len(expected))
+    chunks = [chunk async for chunk in response.body_iterator]
+    assert b"".join(chunk for chunk in chunks if isinstance(chunk, bytes)) == expected
+    await response.discard()
+    assert all(file.closed for file in files)
+
+    # A part beyond its file, or parts that do not match the files, are refused.
+    files = [open_piece(path) for path in paths]
+    with pytest.raises(ValueError, match="outside its file"):
+        JoinedFilesResponse(
+            files, method="GET", content_type="video/mp4",
+            parts=[(Part(offset=69_999, length=2),), (), (), ()],
+        )  # fmt: skip
+    with pytest.raises(ValueError, match="outside its file"):
+        JoinedFilesResponse(
+            files, method="GET", content_type="video/mp4",
+            parts=[(Part(offset=-1, length=1),), (), (), ()],
+        )  # fmt: skip
+    with pytest.raises(ValueError, match="every file"):
+        JoinedFilesResponse(files, method="GET", content_type="video/mp4", parts=[()])
+    for file in files:
+        file.close()
+
+    # A piece that shrank after it was opened ends the body early.
+    files = [open_piece(path) for path in paths]
+    with paths[3].open("r+b") as handle:
+        handle.truncate(100)
+    response = JoinedFilesResponse(
+        files,
+        method="GET",
+        content_type="video/mp4",
+        parts=[(), (), (), (Part(offset=50, length=100), Part(data=b"tail"))],
+    )
+    chunks = [chunk async for chunk in response.body_iterator]
+    assert b"".join(chunk for chunk in chunks if isinstance(chunk, bytes)) == b"\x04" * 50
     await response.discard()
 
 

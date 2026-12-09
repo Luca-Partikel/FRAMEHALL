@@ -208,6 +208,46 @@ def value_after(argv: tuple[str, ...], option: str) -> str:
 # command structure
 
 
+def test_audio_renditions_are_mapped_after_the_chosen_stream(
+    source: Path, library: Path, output: Path
+) -> None:
+    analysis = media(
+        videos=(video(),),
+        audios=(audio(), audio(index=2, codec="dts", channels=6), audio(index=3)),
+    )
+    plan = decision(copy_video(), copy_audio(), mode=PlaybackMode.REMUX).model_copy(
+        update={
+            "audio_renditions": (
+                AudioPlan(
+                    stream_index=2,
+                    action=StreamAction.TRANSCODE,
+                    codec="aac",
+                    channels=6,
+                    sample_rate=48000,
+                    bitrate=384_000,
+                ),
+                copy_audio(stream_index=3, codec="aac"),
+            )
+        }
+    )
+    argv = list(build(source, library, output, analysis, plan).argv)
+    start = argv.index("-c:v")
+    maps = [argv[index + 1] for index, value in enumerate(argv) if value == "-map"]
+    # Output audio stream n is track n + 2: the chosen stream, then the renditions.
+    assert maps == ["0:0", "0:1", "0:2", "0:3"]
+    audio_args = argv[argv.index("-map", start) :]
+    audio_args = audio_args[: audio_args.index("-map_metadata")]
+    assert audio_args == [
+        "-map", "0:1", "-c:a:0", "copy",
+        "-map", "0:2", "-c:a:1", "aac", "-ch_layout:a:1", "5.1", "-ar:a:1", "48000",
+        "-b:a:1", "384000",
+        "-map", "0:3", "-c:a:2", "copy", "-bsf:a:2", "aac_adtstoasc",
+    ]  # fmt: skip
+    bad = plan.model_copy(update={"audio_renditions": (copy_audio(stream_index=7),)})
+    with pytest.raises(MediaCommandError, match="stream 7 is not an audio stream"):
+        build(source, library, output, analysis, bad)
+
+
 def test_remux_copies_both_streams(source: Path, library: Path, output: Path) -> None:
     analysis = media(videos=(video(),), audios=(audio(),))
     command = build(
@@ -237,7 +277,7 @@ def test_remux_copies_both_streams(source: Path, library: Path, output: Path) ->
     assert list(argv).count("-map") == 2
     assert value_after(argv, "-c:v") == "copy"
     assert value_after(argv, "-tag:v") == "hvc1"
-    assert value_after(argv, "-c:a") == "copy"
+    assert value_after(argv, "-c:a:0") == "copy"
     assert "-strict" not in argv
     assert value_after(argv, "-f") == "hls"
     assert value_after(argv, "-hls_segment_type") == "fmp4"
@@ -1039,19 +1079,19 @@ def test_audio_encoding(
         source, library, output, analysis, decision(audio_plan=encode_audio(codec, channels))
     ).argv
     assert value_after(argv, "-map") == "0:1"
-    assert value_after(argv, "-c:a") == encoder
-    assert value_after(argv, "-ch_layout") == layout
-    assert value_after(argv, "-ar") == "48000"
-    assert value_after(argv, "-b:a") == "128000"
-    assert ("-mapping_family" in argv) is opus_family
+    assert value_after(argv, "-c:a:0") == encoder
+    assert value_after(argv, "-ch_layout:a:0") == layout
+    assert value_after(argv, "-ar:a:0") == "48000"
+    assert value_after(argv, "-b:a:0") == "128000"
+    assert ("-mapping_family:a:0" in argv) is opus_family
 
 
 def test_audio_without_known_values(source: Path, library: Path, output: Path) -> None:
     analysis = media(audios=(audio(),))
     plan = encode_audio("flac", channels=2, bitrate=None, sample_rate=None)
     argv = build(source, library, output, analysis, decision(audio_plan=plan)).argv
-    assert "-b:a" not in argv
-    assert "-ar" not in argv
+    assert "-b:a:0" not in argv
+    assert "-ar:a:0" not in argv
     with pytest.raises(MediaCommandError, match="no channel layout for 12 channels"):
         build(source, library, output, analysis, decision(audio_plan=encode_audio(channels=12)))
 
@@ -1065,7 +1105,7 @@ def test_aac_copy_strips_adts_headers(source: Path, library: Path, output: Path)
         analysis,
         decision(audio_plan=copy_audio(codec="aac"), mode=PlaybackMode.REMUX),
     ).argv
-    assert value_after(argv, "-bsf:a") == "aac_adtstoasc"
+    assert value_after(argv, "-bsf:a:0") == "aac_adtstoasc"
 
 
 # --------------------------------------------------------------------------

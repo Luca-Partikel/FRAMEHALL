@@ -409,9 +409,12 @@ async def test_keyframe_plan_matches_ffmpeg_remux_of_hevc(
         with_streams=(decision.audio.stream_index,),
     )
     _assert_plan_matches(plan, output, tolerance=0.002)
+    # The German AAC stream is written too, as an audio rendition.
+    assert decision.audio_renditions
     assert codec_strings((output / HLS_INIT_SEGMENT).read_bytes()).codecs == (
         "hvc1.1.6.L60.90",
         "ac-3",
+        "mp4a.40.2",
     )
 
 

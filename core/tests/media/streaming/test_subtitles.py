@@ -123,7 +123,11 @@ async def test_hls_sessions_offer_their_text_subtitles(
     await run_stream_job(sessions, settings, row.transcode_job_id)  # type: ignore[arg-type]
     master = await client.get(f"{base}/master.m3u8")
     assert master.status_code == 200
-    renditions = [line for line in master.text.splitlines() if line.startswith("#EXT-X-MEDIA:")]
+    renditions = [
+        line
+        for line in master.text.splitlines()
+        if line.startswith("#EXT-X-MEDIA:TYPE=SUBTITLES")  # audio renditions come first
+    ]
     assert renditions == [
         '#EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID="subs",NAME="en",LANGUAGE="en",'
         'DEFAULT=NO,AUTOSELECT=NO,FORCED=NO,URI="subtitles/3.m3u8"',
@@ -191,7 +195,7 @@ async def test_players_that_draw_subtitles_leave_them_out_of_hls(
     base = _base(body["url"])
     master = await client.get(f"{base}/master.m3u8")
     assert master.status_code == 200
-    assert "#EXT-X-MEDIA" not in master.text
+    assert "TYPE=SUBTITLES" not in master.text
     assert "SUBTITLES" not in master.text
     [job] = await _subtitle_jobs(sessions)
     await run_subtitles_job(sessions, settings, job.id)

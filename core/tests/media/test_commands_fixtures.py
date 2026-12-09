@@ -114,8 +114,11 @@ async def _stream(
     *,
     settings: TranscodeSettings | None = None,
     hls: HlsOptions | None = None,
+    renditions: bool = False,
 ) -> Run:
     analysis = await analyze_file(source, allowed_roots=[library], tools=tools)
+    # One audio stream unless a test asks for the renditions (they add tracks).
+    request = (request or PlaybackRequest()).model_copy(update={"audio_renditions": renditions})
     decision = decide_playback(analysis, client, request, settings)
     _make_directory(output)
     command = build_hls_command(

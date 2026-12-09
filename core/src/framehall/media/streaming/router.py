@@ -10,6 +10,11 @@ the only credential (Security ST-1 to ST-8). Paths:
 - ``video.m3u8``: HLS, the full-length playlist of the session's frozen plan.
 - ``init.mp4``: HLS, the stream's init segment.
 - ``segment_NNNNN.m4s``: HLS, one segment of the plan, its pieces joined.
+- ``audio/<index>.m3u8``, ``audio/<index>/init.mp4``,
+  ``audio/<index>/segment_NNNNN.m4s``: HLS with audio renditions, one audio
+  stream of the file. The run writes every track into the same pieces; each
+  answer then holds one track only (video for ``init.mp4`` and the
+  segments above), cut out with :mod:`framehall.media.demux`.
 
 The token is checked before anything else, and every refusal (unknown or
 ended session, wrong token, wrong kind of session, a number outside the
@@ -55,14 +60,17 @@ from framehall.jobs.service import wake_workers
 from framehall.library.models import AnalysisState, LibraryRoot, MediaVersion
 from framehall.library.pins import pinned_roots
 from framehall.media.capabilities import PlaybackRequest
+from framehall.media.commands import hls_segment_name
 from framehall.media.decision import Delivery, PlaybackDecision, SubtitleDelivery
-from framehall.media.errors import MediaError
+from framehall.media.demux import Part, init_tracks, track_init, track_parts
+from framehall.media.errors import MediaError, MediaProbeError
 from framehall.media.files import MediaRoot, OpenMediaFile, open_media_file
 from framehall.media.fmp4 import codec_strings
 from framehall.media.languages import language_tag
 from framehall.media.layout import MAX_PIECES_PER_SEGMENT, PieceKind, StreamLayout
 from framehall.media.models import MediaAnalysis
 from framehall.media.playlists import (
+    HlsAudioRendition,
     HlsSubtitleRendition,
     HlsVariant,
     master_playlist,
@@ -125,6 +133,8 @@ _RUNS_PER_REQUEST = 2
 _BUSY_RETRY_AFTER = 1
 _NOT_READY_RETRY_AFTER = 2
 _DEFAULT_BANDWIDTH = 8_000_000
+# Rewritten boxes of one answer with one track of the pieces (audio renditions).
+_MAX_SEGMENT_HEADER_BYTES = 8 * 1024 * 1024
 _SEGMENT = re.compile(r"[0-9]{1,9}")
 _SUBTITLE = re.compile(r"([0-9]{1,9})\.(vtt|m3u8)")
 _SUBTITLE_POLL_SECONDS = 0.25
@@ -353,26 +363,26 @@ async def stream_master(request: Request, session_id: str, token: str) -> Respon
     stream, layout = _layout(request, resolved)
     release = SLOTS.take(resolved.session.id)
     try:
-        init = await _Waiter(request, resolved, stream, layout).init()
-        try:
-            data = await anyio.to_thread.run_sync(
-                os.pread, init.fd, init.size, 0, limiter=media_read_limiter()
-            )
-        finally:
-            init.close()
+        data = await _read_init(_Waiter(request, resolved, stream, layout))
     finally:
         release()
     try:
         codecs = codec_strings(data)
     except MediaError:
         raise StreamNotReadyError from None
+    analysis = MediaAnalysis.model_validate(resolved.version.analysis)
+    audio: list[HlsAudioRendition] = []
+    if stream.audio_streams:
+        _track(data, stream, 0)  # the tracks the renditions are cut from
+        audio = _audio_renditions(analysis, stream)
     video = stream.decision.video
     variant = HlsVariant(
         uri="video.m3u8",
         bandwidth=stream.decision.estimated_bitrate
         or resolved.version.bitrate
         or _DEFAULT_BANDWIDTH,
-        codecs=codecs.codecs,
+        # The video's codec and every audio codec of the group, once each.
+        codecs=tuple(dict.fromkeys(codecs.codecs)),
         supplemental_codecs=codecs.supplemental,
         resolution=(video.width, video.height) if video and video.width and video.height else None,
         frame_rate=video.frame_rate if video else None,
@@ -380,9 +390,37 @@ async def stream_master(request: Request, session_id: str, token: str) -> Respon
     )
     subtitles: list[HlsSubtitleRendition] = []
     if PlaybackRequest.model_validate(resolved.session.request or {}).subtitle_renditions:
-        analysis = MediaAnalysis.model_validate(resolved.version.analysis)
         subtitles = _subtitle_renditions(analysis, stream.decision)
-    return _text_response(request, master_playlist([variant], subtitles))
+    return _text_response(request, master_playlist([variant], subtitles, audio))
+
+
+def _audio_renditions(analysis: MediaAnalysis, stream: SessionStream) -> list[HlsAudioRendition]:
+    """The session's audio streams as renditions; the one the player chose is the default."""
+    decision = stream.decision
+    plans = {
+        plan.stream_index: plan for plan in (decision.audio, *decision.audio_renditions) if plan
+    }
+    sources = {source.index: source for source in analysis.audio_streams}
+    renditions = []
+    for position, index in enumerate(stream.audio_streams):
+        source = sources.get(index)
+        plan = plans[index]
+        title = source.title if source else None
+        language = source.language if source else None
+        disposition = source.disposition if source else None
+        renditions.append(
+            HlsAudioRendition(
+                uri=f"audio/{index}.m3u8",
+                name=title or language_tag(language) or "",
+                language=language,
+                default=position == 0,
+                channels=plan.channels or (source.channels if source else None),
+                # Commentary is offered, never picked for the viewer.
+                autoselect=not (disposition and disposition.commentary),
+                describes_video=bool(disposition and disposition.visual_impaired),
+            )
+        )
+    return renditions
 
 
 def _subtitle_renditions(
@@ -419,6 +457,8 @@ def _subtitle_renditions(
 async def stream_init(request: Request, session_id: str, token: str) -> Response:
     resolved = await _resolve(request, session_id, token, Delivery.HLS)
     stream, layout = _layout(request, resolved)
+    if stream.audio_streams:
+        return await _track_init(request, resolved, stream, layout, 0)
     release = SLOTS.take(resolved.session.id)
     try:
         init = await _Waiter(request, resolved, stream, layout).init()
@@ -432,6 +472,125 @@ async def stream_init(request: Request, session_id: str, token: str) -> Response
 async def stream_segment(request: Request, session_id: str, token: str, number: str) -> Response:
     resolved = await _resolve(request, session_id, token, Delivery.HLS)
     stream, layout = _layout(request, resolved)
+    position = 0 if stream.audio_streams else None
+    return await _segment(request, resolved, stream, layout, number, position)
+
+
+@router.api_route("/{session_id}/{token}/audio/{index}.m3u8", methods=["GET", "HEAD"])
+async def stream_audio_playlist(
+    request: Request, session_id: str, token: str, index: str
+) -> Response:
+    resolved = await _resolve(request, session_id, token, Delivery.HLS)
+    stream, _ = _layout(request, resolved)
+    _audio_position(stream, index)
+    folder = str(int(index))
+    playlist = media_playlist(
+        stream.plan,
+        init_uri=f"{folder}/init.mp4",
+        segment_uri=lambda number: f"{folder}/{hls_segment_name(number)}",
+    )
+    return _text_response(request, playlist)
+
+
+@router.api_route("/{session_id}/{token}/audio/{index}/init.mp4", methods=["GET", "HEAD"])
+async def stream_audio_init(request: Request, session_id: str, token: str, index: str) -> Response:
+    resolved = await _resolve(request, session_id, token, Delivery.HLS)
+    stream, layout = _layout(request, resolved)
+    position = _audio_position(stream, index)
+    return await _track_init(request, resolved, stream, layout, position)
+
+
+@router.api_route(
+    "/{session_id}/{token}/audio/{index}/segment_{number}.m4s", methods=["GET", "HEAD"]
+)
+async def stream_audio_segment(
+    request: Request, session_id: str, token: str, index: str, number: str
+) -> Response:
+    resolved = await _resolve(request, session_id, token, Delivery.HLS)
+    stream, layout = _layout(request, resolved)
+    position = _audio_position(stream, index)
+    return await _segment(request, resolved, stream, layout, number, position)
+
+
+def _audio_position(stream: SessionStream, index: str) -> int:
+    """Track position (1 for the first audio stream) of audio stream ``index`` of the session."""
+    if not _SEGMENT.fullmatch(index) or int(index) not in stream.audio_streams:
+        raise StreamNotFoundError
+    return 1 + stream.audio_streams.index(int(index))
+
+
+async def _read_init(waiter: _Waiter) -> bytes:
+    init = await waiter.init()
+    try:
+        return await anyio.to_thread.run_sync(
+            os.pread, init.fd, init.size, 0, limiter=media_read_limiter()
+        )
+    finally:
+        init.close()
+
+
+def _track(init: bytes, stream: SessionStream, position: int) -> int:
+    """Track ID of the stream's track ``position``: 0 the video, then the audio streams."""
+    try:
+        tracks = init_tracks(init)
+    except MediaError:
+        log.warning("stream_init_unreadable")
+        raise StreamNotFoundError from None
+    expected = (b"vide",) + (b"soun",) * len(stream.audio_streams)
+    if tuple(kind for _, kind in tracks) != expected:
+        log.warning("stream_tracks_unexpected", tracks=len(tracks), expected=len(expected))
+        raise StreamNotFoundError
+    return tracks[position][0]
+
+
+async def _track_init(
+    request: Request, resolved: _Stream, stream: SessionStream, layout: StreamLayout, position: int
+) -> Response:
+    release = SLOTS.take(resolved.session.id)
+    try:
+        init = await _read_init(_Waiter(request, resolved, stream, layout))
+    finally:
+        release()
+    try:
+        body = track_init(init, _track(init, stream, position))
+    except MediaError:
+        log.warning("stream_init_unreadable")
+        raise StreamNotFoundError from None
+    headers = stream_headers(_INIT_TYPE)
+    headers["content-length"] = str(len(body))
+    return Response(b"" if request.method == "HEAD" else body, headers=headers)
+
+
+def _cut(files: list[OpenMediaFile], track: int) -> list[tuple[Part, ...]]:
+    """Track ``track`` of every piece (worker thread: it reads the pieces' boxes).
+
+    The rewritten boxes of one answer stay below :data:`_MAX_SEGMENT_HEADER_BYTES`.
+    """
+
+    def reader(file: OpenMediaFile) -> Callable[[int, int], bytes]:
+        return lambda offset, length: os.pread(file.fd, length, offset)
+
+    cut: list[tuple[Part, ...]] = []
+    held = 0
+    for file in files:
+        parts = track_parts(reader(file), file.size, track)
+        held += sum(len(part.data) for part in parts if part.data is not None)
+        if held > _MAX_SEGMENT_HEADER_BYTES:
+            msg = "a segment has too many fragment boxes"
+            raise MediaProbeError(msg)
+        cut.append(parts)
+    return cut
+
+
+async def _segment(
+    request: Request,
+    resolved: _Stream,
+    stream: SessionStream,
+    layout: StreamLayout,
+    number: str,
+    position: int | None,
+) -> Response:
+    """Segment ``number``: its pieces joined, or track ``position`` of them."""
     if not _SEGMENT.fullmatch(number) or int(number) >= stream.plan.count:
         raise StreamNotFoundError
     pieces = stream.segment_pieces(int(number))
@@ -447,9 +606,34 @@ async def stream_segment(request: Request, session_id: str, token: str, number: 
         raise StreamNotFoundError
     release = SLOTS.take(resolved.session.id)
     try:
-        files = await _Waiter(request, resolved, stream, layout).pieces(pieces)
+        waiter = _Waiter(request, resolved, stream, layout)
+        track = None
+        if position is not None:
+            track = _track(await _read_init(waiter), stream, position)
+        files = await waiter.pieces(pieces)
+        parts = None
+        if track is not None:
+            try:
+                parts = await anyio.to_thread.run_sync(
+                    _cut, files, track, limiter=media_read_limiter()
+                )
+            except BaseException as exc:
+                for file in files:
+                    file.close()
+                if isinstance(exc, MediaError):
+                    log.warning(
+                        "stream_piece_unreadable",
+                        session_id=str(resolved.session.id),
+                        segment=int(number),
+                    )
+                    raise StreamNotFoundError from None
+                raise
         return JoinedFilesResponse(
-            files, method=request.method, content_type=_SEGMENT_TYPE, on_close=release
+            files,
+            method=request.method,
+            content_type=_SEGMENT_TYPE,
+            parts=parts,
+            on_close=release,
         )
     except BaseException:
         release()
