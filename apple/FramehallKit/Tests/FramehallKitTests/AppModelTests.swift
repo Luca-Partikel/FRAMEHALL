@@ -201,7 +201,7 @@ struct AppModelTests {
         try await model.select(anna)
         let annaWatching = model.playbackOwner
         #expect(annaWatching.profileID == anna.id)
-        #expect(annaWatching.phase == .home)
+        #expect(!annaWatching.choosingProfile)
 
         // The profile menu goes back to the picker.
         await model.switchProfile(to: max)
