@@ -14,6 +14,7 @@ from starlette.routing import Route
 from starlette.types import Message
 
 from framehall.media import (
+    AnswerWatch,
     CacheMode,
     FileReply,
     JoinedFilesResponse,
@@ -296,6 +297,123 @@ async def test_shrunken_file_stops_early(media_file: Path) -> None:
     assert sum(len(chunk) for chunk in chunks) == 1000
     await response.discard()
     assert file.closed
+
+
+class _StalledClient:
+    """A client that reads ``chunks`` body chunks and then stops reading (flow control):
+    the next send never returns. It never disconnects."""
+
+    def __init__(self, chunks: int) -> None:
+        self.sent: list[Message] = []
+        self.stalled = anyio.Event()
+        self._chunks = chunks
+
+    async def receive(self) -> Message:
+        await anyio.sleep_forever()
+        raise AssertionError  # pragma: no cover
+
+    async def send(self, message: Message) -> None:
+        if message["type"] == "http.response.body":
+            if self._chunks == 0:
+                self.stalled.set()
+                await anyio.sleep_forever()
+            self._chunks -= 1
+        self.sent.append(message)
+
+    def body(self) -> bytes:
+        return b"".join(m.get("body", b"") for m in self.sent if m["type"] == "http.response.body")
+
+    def finished(self) -> bool:
+        return any(
+            m["type"] == "http.response.body" and not m.get("more_body", False) for m in self.sent
+        )
+
+
+def _watched_response(
+    kind: str, media_file: Path, tmp_path: Path, watch: AnswerWatch, closed: list[str]
+) -> tuple[MediaFileResponse | JoinedFilesResponse, list[OpenMediaFile]]:
+    if kind == "file":
+        file = open_media_file(media_file, [MediaRoot.pin(media_file.parent)])
+        answer = plan_file_reply(
+            method="GET",
+            size=file.size,
+            etag=file.etag,
+            last_modified=DATE,
+            content_type="video/mp4",
+        )
+        response: MediaFileResponse | JoinedFilesResponse = MediaFileResponse(
+            file, answer, chunk_size=1024, on_close=lambda: closed.append("closed"), watch=watch
+        )
+        return response, [file]
+    files = [open_piece(path) for path in _pieces(tmp_path)]
+    response = JoinedFilesResponse(
+        files,
+        method="GET",
+        content_type="video/mp4",
+        chunk_size=1024,
+        on_close=lambda: closed.append("closed"),
+        watch=watch,
+    )
+    return response, files
+
+
+@pytest.mark.parametrize("kind", ["file", "joined"])
+async def test_an_answer_its_client_stopped_reading_can_be_ended(
+    kind: str, media_file: Path, tmp_path: Path
+) -> None:
+    watch = AnswerWatch()
+    closed: list[str] = []
+    response, files = _watched_response(kind, media_file, tmp_path, watch, closed)
+    client = _StalledClient(chunks=2)
+    scope = {"type": "http", "asgi": {"spec_version": "2.3"}, "method": "GET"}
+    started = watch.moved_at
+    with anyio.fail_after(5):
+        async with anyio.create_task_group() as group:
+            group.start_soon(response, scope, client.receive, client.send)
+            await client.stalled.wait()
+            assert watch.moved_at > started  # every chunk that went out moved it
+            assert not watch.ended
+            moved = watch.moved_at
+            await anyio.sleep(0.1)
+            assert watch.moved_at == moved  # a stalled send does not
+            watch.end()
+    # The answer stopped where it was: short of its length, the files closed.
+    assert client.sent[0]["type"] == "http.response.start"
+    assert len(client.body()) == 2 * 1024
+    assert not client.finished()
+    assert all(file.closed for file in files)
+    assert closed == ["closed"]
+    assert watch.ended
+    watch.end()  # idempotent, nothing left to stop
+
+
+async def test_an_answer_ended_before_it_starts_sends_no_body(media_file: Path) -> None:
+    watch = AnswerWatch()
+    watch.end()
+    closed: list[str] = []
+    response, files = _watched_response("file", media_file, media_file.parent, watch, closed)
+    client = _StalledClient(chunks=10**6)
+    scope = {"type": "http", "asgi": {"spec_version": "2.3"}, "method": "GET"}
+    with anyio.fail_after(5):
+        await response(scope, client.receive, client.send)
+    assert [message["type"] for message in client.sent] == ["http.response.start"]
+    assert files[0].closed
+    assert closed == ["closed"]
+
+
+async def test_a_watched_answer_that_runs_to_the_end_is_complete(media_file: Path) -> None:
+    watch = AnswerWatch()
+    closed: list[str] = []
+    response, files = _watched_response("file", media_file, media_file.parent, watch, closed)
+    client = _StalledClient(chunks=10**6)
+    scope = {"type": "http", "asgi": {"spec_version": "2.3"}, "method": "GET"}
+    with anyio.fail_after(5):
+        await response(scope, client.receive, client.send)
+    assert client.body() == FILE_CONTENT
+    assert client.finished()
+    assert files[0].closed
+    assert closed == ["closed"]
+    watch.end()  # after the answer: nothing to stop
 
 
 def test_chunk_size_must_be_positive(media_file: Path) -> None:

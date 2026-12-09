@@ -25,8 +25,14 @@ worker for a run (:func:`~framehall.media.streaming.jobs.request_run`) and
 waits for its pieces, at most :data:`MAX_WAIT_SECONDS`.
 
 Each session may have :data:`REQUESTS_PER_SESSION` requests open at once
-(answers being sent and requests waiting for pieces alike); more get
-``503`` with ``Retry-After``.
+(answers being sent and requests waiting for pieces alike). A request past
+that ends the session's request that moved least recently (its answer sent
+nothing for longest, or it waited longest) and takes its place: players
+leave older range requests open and stalled behind HTTP/2 flow control, and
+the newest request is the read the player needs now. An ended answer stops
+short of its ``Content-Length``; an ended waiting request gets ``503`` with
+``Retry-After``. While as many ended requests are still letting go of their
+files, a new request gets that ``503`` itself.
 """
 
 from __future__ import annotations
@@ -78,6 +84,7 @@ from framehall.media.playlists import (
     subtitle_playlist,
 )
 from framehall.media.serving import (
+    AnswerWatch,
     CacheMode,
     JoinedFilesResponse,
     MediaFileResponse,
@@ -177,36 +184,82 @@ class StreamNotReadyError(AppError):
         )
 
 
+class _Slot:
+    """One open request of a session: the watch of its answer, and its release."""
+
+    def __init__(self, slots: _Slots, session_id: uuid.UUID) -> None:
+        self.session_id = session_id
+        self.watch = AnswerWatch()
+        self._slots = slots
+        self._released = False
+
+    @property
+    def ended(self) -> bool:
+        return self.watch.ended
+
+    def check(self) -> None:
+        """Raise :class:`StreamBusyError` once a newer request of the session ended this one."""
+        if self.watch.ended:
+            raise StreamBusyError
+
+    def release(self) -> None:
+        """Give the slot back (idempotent)."""
+        if not self._released:
+            self._released = True
+            self._slots.give_back(self)
+
+
 class _Slots:
-    """Requests open per session in this process (Security RC-2, M7 open-file cap)."""
+    """Requests open per session in this process (Security RC-2, M7 open-file cap).
+
+    A session holds at most ``limit`` slots. A request past that ends the
+    slot that moved least recently and takes its place; the ended slot still
+    counts until its request lets go of its files, and while ``limit`` ended
+    slots of the session are still letting go, :meth:`take` raises
+    :class:`StreamBusyError`. A session never has more than twice ``limit``
+    requests open.
+    """
 
     def __init__(self, limit: int) -> None:
         self.limit = limit
-        self._open: dict[uuid.UUID, int] = {}
+        self._held: dict[uuid.UUID, list[_Slot]] = {}
+        self._ending: dict[uuid.UUID, set[_Slot]] = {}
 
-    def take(self, session_id: uuid.UUID) -> Callable[[], None]:
-        """Take a slot or raise :class:`StreamBusyError`; returns its release (idempotent)."""
-        count = self._open.get(session_id, 0)
-        if count >= self.limit:
-            raise StreamBusyError
-        self._open[session_id] = count + 1
-        released = False
+    def take(self, session_id: uuid.UUID) -> _Slot:
+        """A slot for a new request of the session (see the class)."""
+        held = self._held.setdefault(session_id, [])
+        if len(held) >= self.limit:
+            ending = self._ending.setdefault(session_id, set())
+            if len(ending) >= self.limit:
+                log.warning("stream_session_busy", session_id=str(session_id))
+                raise StreamBusyError
+            idle = min(held, key=lambda slot: slot.watch.moved_at)
+            held.remove(idle)
+            ending.add(idle)
+            idle.watch.end()
+            log.info(
+                "stream_request_ended",
+                session_id=str(session_id),
+                idle_seconds=round(time.monotonic() - idle.watch.moved_at, 1),
+            )
+        slot = _Slot(self, session_id)
+        held.append(slot)
+        return slot
 
-        def release() -> None:
-            nonlocal released
-            if released:
-                return
-            released = True
-            left = self._open.get(session_id, 1) - 1
-            if left > 0:
-                self._open[session_id] = left
-            else:
-                self._open.pop(session_id, None)
-
-        return release
+    def give_back(self, slot: _Slot) -> None:
+        held = self._held.get(slot.session_id, [])
+        ending = self._ending.get(slot.session_id, set())
+        if slot in held:
+            held.remove(slot)
+        ending.discard(slot)
+        if not held:
+            self._held.pop(slot.session_id, None)
+        if not ending:
+            self._ending.pop(slot.session_id, None)
 
     def open(self, session_id: uuid.UUID) -> int:
-        return self._open.get(session_id, 0)
+        """Requests of the session holding a slot, ended ones included."""
+        return len(self._held.get(session_id, ())) + len(self._ending.get(session_id, ()))
 
 
 SLOTS = _Slots(REQUESTS_PER_SESSION)
@@ -302,8 +355,11 @@ def _text_response(request: Request, text: str) -> Response:
 
 
 def _file_response(
-    request: Request, file: OpenMediaFile, content_type: str, release: Callable[[], None]
+    request: Request, file: OpenMediaFile, content_type: str, slot: _Slot
 ) -> MediaFileResponse:
+    if slot.ended:
+        file.close()
+        raise StreamBusyError
     reply = plan_file_reply(
         method=request.method,
         size=file.size,
@@ -314,7 +370,7 @@ def _file_response(
         if_range=request.headers.get("if-range"),
         if_none_match=request.headers.get("if-none-match"),
     )
-    return MediaFileResponse(file, reply, on_close=release)
+    return MediaFileResponse(file, reply, on_close=slot.release, watch=slot.watch)
 
 
 # Direct Play
@@ -323,7 +379,7 @@ def _file_response(
 @router.api_route("/{session_id}/{token}/file.{extension}", methods=["GET", "HEAD"])
 async def stream_file(request: Request, session_id: str, token: str, extension: str) -> Response:
     resolved = await _resolve(request, session_id, token, Delivery.FILE)
-    release = SLOTS.take(resolved.session.id)
+    slot = SLOTS.take(resolved.session.id)
     try:
         path = resolved.root / resolved.version.relative_path
         try:
@@ -341,9 +397,9 @@ async def stream_file(request: Request, session_id: str, token: str, extension: 
                 await db.commit()
             raise StreamNotFoundError
         content_type = media_content_type(resolved.version.file_name)
-        return _file_response(request, file, content_type, release)
+        return _file_response(request, file, content_type, slot)
     except BaseException:
-        release()
+        slot.release()
         raise
 
 
@@ -361,11 +417,11 @@ async def stream_playlist(request: Request, session_id: str, token: str) -> Resp
 async def stream_master(request: Request, session_id: str, token: str) -> Response:
     resolved = await _resolve(request, session_id, token, Delivery.HLS)
     stream, layout = _layout(request, resolved)
-    release = SLOTS.take(resolved.session.id)
+    slot = SLOTS.take(resolved.session.id)
     try:
-        data = await _read_init(_Waiter(request, resolved, stream, layout))
+        data = await _read_init(_Waiter(request, resolved, stream, layout, slot))
     finally:
-        release()
+        slot.release()
     try:
         codecs = codec_strings(data)
     except MediaError:
@@ -459,12 +515,12 @@ async def stream_init(request: Request, session_id: str, token: str) -> Response
     stream, layout = _layout(request, resolved)
     if stream.audio_streams:
         return await _track_init(request, resolved, stream, layout, 0)
-    release = SLOTS.take(resolved.session.id)
+    slot = SLOTS.take(resolved.session.id)
     try:
-        init = await _Waiter(request, resolved, stream, layout).init()
-        return _file_response(request, init, _INIT_TYPE, release)
+        init = await _Waiter(request, resolved, stream, layout, slot).init()
+        return _file_response(request, init, _INIT_TYPE, slot)
     except BaseException:
-        release()
+        slot.release()
         raise
 
 
@@ -546,11 +602,11 @@ def _track(init: bytes, stream: SessionStream, position: int) -> int:
 async def _track_init(
     request: Request, resolved: _Stream, stream: SessionStream, layout: StreamLayout, position: int
 ) -> Response:
-    release = SLOTS.take(resolved.session.id)
+    slot = SLOTS.take(resolved.session.id)
     try:
-        init = await _read_init(_Waiter(request, resolved, stream, layout))
+        init = await _read_init(_Waiter(request, resolved, stream, layout, slot))
     finally:
-        release()
+        slot.release()
     try:
         body = track_init(init, _track(init, stream, position))
     except MediaError:
@@ -604,9 +660,9 @@ async def _segment(
             pieces=len(pieces),
         )
         raise StreamNotFoundError
-    release = SLOTS.take(resolved.session.id)
+    slot = SLOTS.take(resolved.session.id)
     try:
-        waiter = _Waiter(request, resolved, stream, layout)
+        waiter = _Waiter(request, resolved, stream, layout, slot)
         track = None
         if position is not None:
             track = _track(await _read_init(waiter), stream, position)
@@ -628,15 +684,20 @@ async def _segment(
                     )
                     raise StreamNotFoundError from None
                 raise
+        if slot.ended:
+            for file in files:
+                file.close()
+            raise StreamBusyError
         return JoinedFilesResponse(
             files,
             method=request.method,
             content_type=_SEGMENT_TYPE,
             parts=parts,
-            on_close=release,
+            on_close=slot.release,
+            watch=slot.watch,
         )
     except BaseException:
-        release()
+        slot.release()
         raise
 
 
@@ -671,17 +732,19 @@ async def stream_subtitles(request: Request, session_id: str, token: str, name: 
                 await _queue_subtitles(request, resolved.session.account_id, version)
         duration = sum(resolved.stream.plan.durations)
         return _text_response(request, subtitle_playlist(duration, f"{index}.vtt"))
-    release = SLOTS.take(resolved.session.id)
+    slot = SLOTS.take(resolved.session.id)
     try:
-        file = await _subtitle_file(request, resolved.session.account_id, resolved.version, index)
-        return _file_response(request, file, _VTT_TYPE, release)
+        file = await _subtitle_file(
+            request, resolved.session.account_id, resolved.version, index, slot
+        )
+        return _file_response(request, file, _VTT_TYPE, slot)
     except BaseException:
-        release()
+        slot.release()
         raise
 
 
 async def _subtitle_file(
-    request: Request, account_id: uuid.UUID, version: MediaVersion, index: int
+    request: Request, account_id: uuid.UUID, version: MediaVersion, index: int, slot: _Slot
 ) -> OpenMediaFile:
     """Wait at most :data:`MAX_WAIT_SECONDS` for the converted stream, queueing the conversion.
 
@@ -696,6 +759,7 @@ async def _subtitle_file(
     job_id: uuid.UUID | None = None
     finished = False
     while True:
+        slot.check()
         try:
             found = await anyio.to_thread.run_sync(
                 open_subtitle, cache, version.id, key, index, limiter=media_read_limiter()
@@ -753,9 +817,15 @@ class _Waiter:
     """Waits for files a run writes, and asks for a run when none will write them."""
 
     def __init__(
-        self, request: Request, resolved: _Stream, stream: SessionStream, layout: StreamLayout
+        self,
+        request: Request,
+        resolved: _Stream,
+        stream: SessionStream,
+        layout: StreamLayout,
+        slot: _Slot,
     ) -> None:
         self._request = request
+        self._slot = slot
         self._session_id = resolved.session.id
         self._start = resolved.session.start_seconds
         self._stream = stream
@@ -797,6 +867,7 @@ class _Waiter:
         deadline = time.monotonic() + MAX_WAIT_SECONDS
         next_check = 0.0
         while True:
+            self._slot.check()
             found = attempt()
             if found is not None:
                 return found

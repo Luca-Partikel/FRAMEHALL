@@ -14,12 +14,19 @@ File reads run in worker threads under their own limiter
 (:data:`MEDIA_READ_THREADS`), not the default pool that FastAPI uses for
 synchronous endpoints: a read from a network share that stalls (an NFS hard
 mount whose server is gone) then blocks other playback, never the API.
+
+An :class:`AnswerWatch` given to a file response tells its owner when the
+answer last sent bytes, and lets the owner end it early: the per-session
+request cap of stream URLs ends the answer that moved least recently
+instead of refusing a player's newest request.
 """
 
 from __future__ import annotations
 
+import contextlib
 import os
-from collections.abc import AsyncGenerator, Callable, Mapping, Sequence
+import time
+from collections.abc import AsyncGenerator, Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import PurePath
@@ -36,6 +43,7 @@ from framehall.media.ranges import ByteRange, if_range_matches, parse_range
 
 __all__ = [
     "MEDIA_READ_THREADS",
+    "AnswerWatch",
     "CacheMode",
     "FileReply",
     "JoinedFilesResponse",
@@ -214,6 +222,48 @@ def _none_match_hits(header: str, etag: str) -> bool:
     return any(tag.strip().removeprefix("W/") == current for tag in value.split(","))
 
 
+class AnswerWatch:
+    """When an answer last sent bytes, and a way to end it early.
+
+    :meth:`end` stops the body where it is, also while a send waits for a
+    client that stopped reading (HTTP/2 flow control behind the proxy): the
+    client gets fewer bytes than ``Content-Length`` and the server closes
+    the connection, which ends the request at the client too. Ending before
+    the body starts sends the headers and no body. Waiting code that has no
+    answer yet looks at :attr:`ended` itself.
+    """
+
+    def __init__(self) -> None:
+        self.moved_at = time.monotonic()
+        self._ended = False
+        self._scope: anyio.CancelScope | None = None
+
+    @property
+    def ended(self) -> bool:
+        return self._ended
+
+    def end(self) -> None:
+        """End the answer (idempotent)."""
+        self._ended = True
+        if self._scope is not None:
+            self._scope.cancel()
+
+    def moved(self) -> None:
+        self.moved_at = time.monotonic()
+
+    @contextlib.contextmanager
+    def running(self) -> Iterator[None]:
+        """The body runs inside this: :meth:`end` stops it, also before it starts."""
+        with anyio.CancelScope() as scope:
+            self._scope = scope
+            if self._ended:
+                scope.cancel()
+            try:
+                yield
+            finally:
+                self._scope = None
+
+
 class MediaFileResponse(StreamingResponse):
     """Sends a :class:`FileReply` from an open file and closes the file afterwards.
 
@@ -221,7 +271,7 @@ class MediaFileResponse(StreamingResponse):
     response finishes, fails or the player disconnects, and also when the
     response is never sent (call :meth:`discard` then). Reads run under
     ``limiter`` (default :func:`media_read_limiter`). ``on_close`` is called
-    once, after the file is closed.
+    once, after the file is closed. ``watch`` (optional) follows the body.
     """
 
     def __init__(
@@ -232,12 +282,14 @@ class MediaFileResponse(StreamingResponse):
         chunk_size: int = CHUNK_SIZE,
         limiter: anyio.CapacityLimiter | None = None,
         on_close: Callable[[], None] | None = None,
+        watch: AnswerWatch | None = None,
     ) -> None:
         if chunk_size <= 0:
             msg = "chunk_size must be positive"
             raise ValueError(msg)
         self._file = file
         self._on_close = on_close
+        self._watch = watch
         self._chunks = _read_range(file, reply.body, chunk_size, limiter or media_read_limiter())
         super().__init__(self._chunks, status_code=reply.status, headers=dict(reply.headers))
 
@@ -246,6 +298,9 @@ class MediaFileResponse(StreamingResponse):
             await super().__call__(scope, receive, send)
         finally:
             await self.discard()
+
+    async def stream_response(self, send: Send) -> None:
+        await _stream_watched(self, send, self._watch)
 
     async def discard(self) -> None:
         """Close the file without sending (idempotent)."""
@@ -267,7 +322,8 @@ class JoinedFilesResponse(StreamingResponse):
 
     With ``parts`` (one sequence per file), the body is those parts instead
     of the whole files: bytes, or ranges of the file (one track of the
-    pieces, see :mod:`framehall.media.demux`).
+    pieces, see :mod:`framehall.media.demux`). ``watch`` (optional) follows
+    the body.
     """
 
     def __init__(
@@ -280,6 +336,7 @@ class JoinedFilesResponse(StreamingResponse):
         chunk_size: int = CHUNK_SIZE,
         limiter: anyio.CapacityLimiter | None = None,
         on_close: Callable[[], None] | None = None,
+        watch: AnswerWatch | None = None,
     ) -> None:
         if method not in {"GET", "HEAD"}:
             msg = f"method {method} is not served"
@@ -289,6 +346,7 @@ class JoinedFilesResponse(StreamingResponse):
             raise ValueError(msg)
         self._files = tuple(files)
         self._on_close = on_close
+        self._watch = watch
         body: tuple[tuple[OpenMediaFile, tuple[Part, ...]], ...]
         if parts is None:
             body = tuple((file, (Part(offset=0, length=file.size),)) for file in self._files)
@@ -318,6 +376,9 @@ class JoinedFilesResponse(StreamingResponse):
         finally:
             await self.discard()
 
+    async def stream_response(self, send: Send) -> None:
+        await _stream_watched(self, send, self._watch)
+
     async def discard(self) -> None:
         """Close the files without sending (idempotent)."""
         try:
@@ -326,6 +387,29 @@ class JoinedFilesResponse(StreamingResponse):
             for file in self._files:
                 file.close()
             _call_once(self)
+
+
+async def _stream_watched(
+    response: StreamingResponse, send: Send, watch: AnswerWatch | None
+) -> None:
+    """:meth:`StreamingResponse.stream_response`, with the body under ``watch``."""
+    await send(
+        {
+            "type": "http.response.start",
+            "status": response.status_code,
+            "headers": response.raw_headers,
+        }
+    )
+    with watch.running() if watch is not None else contextlib.nullcontext():
+        if watch is not None:
+            watch.moved()
+        async for chunk in response.body_iterator:
+            if isinstance(chunk, str):
+                chunk = chunk.encode(response.charset)
+            await send({"type": "http.response.body", "body": chunk, "more_body": True})
+            if watch is not None:
+                watch.moved()
+        await send({"type": "http.response.body", "body": b"", "more_body": False})
 
 
 def _call_once(response: MediaFileResponse | JoinedFilesResponse) -> None:
