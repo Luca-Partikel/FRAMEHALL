@@ -1,8 +1,8 @@
 import XCTest
 
-/// The film player on iPhone and iPad: the system player fills the screen with one close
-/// button (the app's, as the embedded player has none), stays open when the device turns, and
-/// the close button brings back the title's page.
+/// The film player on iPhone and iPad: the app's own player fills the screen with one close
+/// button, ±10 seconds and the time line, stays open when the device turns, and the close
+/// button brings back the title's page.
 final class PlayerTests: XCTestCase {
     private var app: XCUIApplication!
 
@@ -42,10 +42,12 @@ final class PlayerTests: XCTestCase {
         play.tap()
 
         XCTAssertTrue(closeButton().waitForExistence(timeout: 20), "the player shows its close button")
-        Thread.sleep(forTimeInterval: 1)
+        showControls()
         attach("Player")
         XCTAssertEqual(closeButtons().count, 1, "one close button")
-        XCTAssertFalse(app.buttons["Audio"].exists, "no audio button of the app's beside the system menu")
+        XCTAssertTrue(app.buttons["Back 10 seconds"].exists, "the player jumps back 10 seconds")
+        XCTAssertTrue(app.buttons["Forward 10 seconds"].exists, "the player jumps forward 10 seconds")
+        XCTAssertTrue(app.descendants(matching: .any)["Playback position"].exists, "the player shows its time line")
 
         XCUIDevice.shared.orientation = .landscapeLeft
         Thread.sleep(forTimeInterval: 2)
@@ -57,7 +59,17 @@ final class PlayerTests: XCTestCase {
         attach("Title page again")
     }
 
-    /// The close button is always there; if not, a tap shows the player's controls.
+    /// The controls hide by themselves while the film plays; a tap shows them again.
+    @MainActor
+    private func showControls() {
+        let forward = app.buttons["Forward 10 seconds"]
+        if !forward.exists {
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        }
+        XCTAssertTrue(forward.waitForExistence(timeout: 3), "a tap shows the player's controls")
+    }
+
+    /// The close button shows with the controls; if it is hidden, a tap shows them.
     @MainActor
     private func closeButton() -> XCUIElement {
         let button = closeButtons().firstMatch
