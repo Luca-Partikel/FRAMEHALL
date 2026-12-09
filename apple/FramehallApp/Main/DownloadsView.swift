@@ -31,7 +31,7 @@ struct DownloadsView: View {
                 }
         } detail: {
             if let id = selection, let item = items.first(where: { $0.id == id }) {
-                DownloadDetailView(item: item, online: online) { selection = nil }
+                DownloadDetailView(model: model, item: item, online: online) { selection = nil }
             } else {
                 Text(items.isEmpty ? "" : "Choose a download")
                     .textStyle(.body)
@@ -176,6 +176,7 @@ struct DownloadRow: View {
 
 /// One download: play it, choose subtitles, pause, resume or remove it.
 struct DownloadDetailView: View {
+    let model: AppModel
     let item: OfflineItem
     let online: Bool
     let onRemoved: () -> Void
@@ -223,6 +224,9 @@ struct DownloadDetailView: View {
         }
         .fullScreenCover(isPresented: $playing) {
             OfflinePlayback(item: item, subtitleIndex: subtitle >= 0 ? subtitle : nil) { playing = false }
+                // A download has no server session to end it: the app closes the player (and
+                // its picture in picture) when another profile, account or server takes over.
+                .onChange(of: model.playbackOwner) { playing = false }
         }
     }
 
