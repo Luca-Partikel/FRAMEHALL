@@ -194,7 +194,7 @@ hand with an image built from source (see [Manual setup](#manual-setup)).
 | `worker` | Core image | uid 10001 | `framehall worker` on the `media` queue (1 at a time), for example library scans with FFprobe; media mounted read-only; health check `framehall worker --check`: the worker's last report, written to a file in its own `/tmp` after every pass of its loop, is at most 60 seconds old and says the database was reachable |
 | `subscriptions` | Core image | uid 10001 | `framehall worker` on the `default` queue (1 at a time): the subscription cycle (`sources.subscriptions`), which checks subscribed channels and queues their downloads for the downloader. It runs apart from `worker` so that the container that runs FFprobe on every file, downloaded ones included, holds no Source Manager rights (Security CONT-06). It works in the database alone: no media or other folders mounted, only on `backend`, no route out; the import root as a setting only; at most 128 processes and 512 MiB of memory without swap; health check as for `worker` |
 | `transcoder` | Core image | uid 10001 | `framehall worker` on the `transcode` queue (16 at a time) and the `copies` queue (1 at a time): every playing HLS session holds one long job on `transcode`, copy runs and transcodes alike, while offline download copies for the apps run one after another on `copies` at nice 10, so they never take a slot of live playback, and are kept in `transcode/downloads/`; Core's session limits allow at most 12 live runs (2 CPU transcodes, 10 copy runs), and the rest leaves room for runs still stopping after a seek and for the stream sweep; FFmpeg writes the segments into `transcode/`; media mounted read-only; at most 1024 processes (threads count) and 8 GiB of memory without swap (`FRAMEHALL_TRANSCODER_MEMORY_LIMIT`; the installer sets half the server's memory, from 2 to 8 GiB); the only service that will get GPU devices; health check as for `worker` |
-| `downloader` | Core image | uid 10001 | `framehall worker` on the `sources` queue (4 at a time): Source Manager downloads and film-list refreshes with yt-dlp and deno; only on internal networks, it reaches the internet through `gateway` alone; mounts `downloads/`, `sources/` and, read-write, the import root `media/Downloads`, no other media; at most 512 processes and 2 GiB of memory without swap (`FRAMEHALL_DOWNLOADER_MEMORY_LIMIT`); only the settings every process needs (database, Valkey, folders, name, log level) plus the media and import roots; health check as for `worker` |
+| `downloader` | Core image | uid 10001 | `framehall worker` on the `sources` queue (4 at a time): Source Manager downloads and film-list refreshes with yt-dlp and deno; only on internal networks, it reaches the internet through `gateway` alone; mounts `downloads/`, `sources/` and, read-write, the import root `media/Downloads`, no other media; at most 512 processes and 2 GiB of memory without swap (`FRAMEHALL_DOWNLOADER_MEMORY_LIMIT`); only the settings every process needs (database, Valkey, folders, name, log level) plus the media and import roots and the switch for joining language versions; health check as for `worker` |
 | `gateway` | Core image | uid 10001 | The egress gateway (`python -m framehall.sources.gateway`), the downloader's only way out: resolves every name itself and connects only to public addresses on ports 80 and 443; serves only the downloader's network; no folders, secrets, database or Valkey; at most 64 processes and 128 MiB of memory without swap; health check `--check` (`/healthz` over loopback) |
 | `metadata` | Core image | uid 10001 | `framehall worker` on the `metadata` queue (1 at a time): asks TMDB and TVmaze for titles, people and artwork of movies and shows and stores the images in `metadata/`, which Core serves; mounts only `metadata/`, no media; the TMDB key as a secret; on its own networks, see below; at most 128 processes and 512 MiB of memory without swap (`FRAMEHALL_METADATA_MEMORY_LIMIT`); health check as for `worker` |
 | `caddy` | `caddy:2`, pinned by digest | uid 10002 | Only in the managed HTTPS mode |
@@ -233,6 +233,18 @@ library scans skip hidden folders. The installer creates `Downloads/` with
 owner 10001 and mode 0750, also in a media folder elsewhere;
 `framehall-installer diagnose` reports it when it is missing, belongs to
 someone else, is a symbolic link or may be written by group or others.
+
+With `FRAMEHALL_SOURCES_JOIN_LANGUAGE_VERSIONS=true` in `config/compose/.env`
+(default `false`; run `docker compose up -d` there after a change), the
+downloader joins the German and the original version of a MediathekView film
+into one file with both audio tracks and removes the two downloads
+([sources/LANGUAGE_VERSIONS.md](sources/LANGUAGE_VERSIONS.md)). It runs FFmpeg
+with a lower CPU priority in its own job and writes only in the hidden
+staging folders of the import root. A join briefly needs free space for both
+files of a pair, and the file system of the media folder must swap two names
+in one step (`renameat2` with `RENAME_EXCHANGE`: ext4, XFS and Btrfs can);
+where it cannot, the downloader leaves both files as they are. The installer
+keeps the line at every update, like every line it does not write itself.
 
 Every container runs as a non-root user with a read-only root filesystem
 (`tmpfs` where a service needs scratch space), all capabilities dropped and
@@ -614,7 +626,9 @@ checks:
   resolve or connect to Core or the other workers, writes `downloads/` and
   `sources/`, sees only `Downloads/` of the media
   folder, is limited to 512 processes and 2 GiB of memory without swap, has
-  the media and import roots but no proxy or cookie settings; a file the
+  the media and import roots but no proxy or cookie settings, joins no
+  language versions unless `.env` says so, and can swap two names in the
+  import root in one step (`RENAME_EXCHANGE`, which a join needs); a file the
   downloader writes into the import root reads back in Core, which cannot
   write there; the transcoder is limited to 1024 processes and 8 GiB of
   memory without swap; a file the transcoder writes into `transcode/` reads

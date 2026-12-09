@@ -16,7 +16,8 @@
 #      downloads/ and sources/ and the import root
 #      media/Downloads, which Core reads and cannot change, sees no other
 #      media, and has process and memory limits and no proxy or cookie
-#      settings; the egress gateway is alone on the egress network, serves
+#      settings, joins no language versions by default and can swap two
+#      names in the import root in one step; the egress gateway is alone on the egress network, serves
 #      exactly the downloader's fixed subnet, which nothing else joins, has no
 #      folders, secrets or database, its limits and a working health check,
 #      and refuses the host's bridge addresses, Core, 169.254.169.254 and
@@ -539,6 +540,40 @@ done
 [ "$(compose exec -T downloader printenv FRAMEHALL_MEDIA_ROOTS)" = /srv/framehall/media ] \
     || fail "the downloader does not know the media roots"
 echo "import root shared at /srv/framehall/media/Downloads"
+
+log "checking language-version joins: off by default, and the import root swaps two names in one step"
+[ "$(compose exec -T downloader printenv FRAMEHALL_SOURCES_JOIN_LANGUAGE_VERSIONS)" = false ] \
+    || fail "the downloader joins language versions without the administrator's setting"
+# A join publishes its file with renameat2(RENAME_EXCHANGE): the container's
+# seccomp profile and the import root's file system must both allow it.
+python_in downloader '
+import os
+import sys
+import tempfile
+
+from framehall.sources.downloads.workdir import RENAME_EXCHANGE, renameat2
+
+work = tempfile.mkdtemp(prefix=".stack-test-exchange-", dir="/srv/framehall/media/Downloads")
+swapped = []
+try:
+    for name, text in (("a", "first"), ("b", "second")):
+        with open(os.path.join(work, name), "w") as handle:
+            handle.write(text)
+    fd = os.open(work, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        renameat2(fd, "a", fd, "b", RENAME_EXCHANGE)
+    finally:
+        os.close(fd)
+    for name in ("a", "b"):
+        with open(os.path.join(work, name)) as handle:
+            swapped.append(handle.read())
+finally:
+    for name in os.listdir(work):
+        os.unlink(os.path.join(work, name))
+    os.rmdir(work)
+sys.exit(0 if swapped == ["second", "first"] else 1)
+' || fail "the downloader cannot swap two names in the import root (RENAME_EXCHANGE)"
+echo "language-version joins off by default; RENAME_EXCHANGE works in the import root"
 
 log "checking the downloader's limits and minimal environment"
 limits=$($sudo docker inspect \
