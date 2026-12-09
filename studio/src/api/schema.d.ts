@@ -3048,6 +3048,12 @@ export interface components {
       container: string;
       video?: components["schemas"]["VideoPlan"] | null;
       audio?: components["schemas"]["AudioPlan"] | null;
+      /**
+       * Audio Renditions
+       * @description HLS: the file's other audio streams, offered next to ``audio`` as renditions (empty: ``audio`` is muxed into the video segments)
+       * @default []
+       */
+      audio_renditions: components["schemas"]["AudioPlan"][];
       subtitle?: components["schemas"]["SubtitlePlan"] | null;
       /** Estimated Bitrate */
       estimated_bitrate?: number | null;
@@ -3104,6 +3110,12 @@ export interface components {
        * @default true
        */
       subtitle_renditions: boolean;
+      /**
+       * Audio Renditions
+       * @description HLS: offer every audio stream of the file as a rendition of the master playlist, so the player switches audio without a new session. Players that switch by starting a new session turn this off.
+       * @default true
+       */
+      audio_renditions: boolean;
     };
     /** PlaybackSessionCreate */
     PlaybackSessionCreate: {
