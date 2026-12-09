@@ -3782,6 +3782,11 @@ export interface components {
        * @description The subscription that created the download, while it exists.
        */
       subscription_id: string | null;
+      /**
+       * Joined With Id
+       * @description The other language version of the same broadcast, joined with this download into one file (both then have the same `relative_path`).
+       */
+      joined_with_id?: string | null;
       /** Started At */
       started_at: string | null;
       /** Next Attempt At */
