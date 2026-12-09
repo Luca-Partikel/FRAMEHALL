@@ -415,8 +415,23 @@ left out of the OpenAPI document: players get the URLs from
   any other path. Only `GET` and `HEAD`.
 - `last_request_at` is written at most every 30 s.
 - At most `REQUESTS_PER_SESSION` (6) requests per session are open at once,
-  counting both answers being sent and requests that wait. More get `503`
-  `stream_busy` with `Retry-After: 1`.
+  counting both answers being sent and requests that wait. A request past
+  that ends the session's request that moved least recently (the answer
+  that sent nothing for longest, or the request that waited longest) and
+  takes its place (log `stream_request_ended` with `idle_seconds`).
+  - Why: AVPlayer reaches Core through Caddy over HTTP/2 and leaves older
+    range requests of a file open. They stall under flow control instead of
+    closing, so refusing the newest request refused the read the player
+    needed (sound or picture dropping out while the rest played on).
+  - An ended answer stops short of its `Content-Length` and Uvicorn closes
+    the connection (it logs "ASGI callable returned without completing
+    response"); Caddy then ends that request at the player, which asks
+    again if it still wants those bytes. An ended waiting request answers
+    `503` `stream_busy` with `Retry-After: 1`.
+  - An ended request counts until it has let go of its files. While six
+    ended requests of a session are still letting go, a new request gets
+    that `503` itself (log `stream_session_busy`): a session never holds
+    more than twelve requests.
 - A segment whose pieces are missing waits at most `MAX_WAIT_SECONDS` (30),
   then `503` `stream_not_ready`.
   - While it waits it polls from the first missing piece and opens the
@@ -742,7 +757,10 @@ session knows:
   each one holds descriptors.
 
 The responses call `on_close` once, after closing their files, so the router
-can free the session's slot.
+can free the session's slot. An `AnswerWatch` given to a response (`watch=`)
+records when the body last sent bytes (`moved_at`) and lets the router end
+the body early (`end()`), also while a send waits for a client that stopped
+reading.
 
 Every stream response carries `stream_headers()` (Security ST-6):
 `Referrer-Policy: no-referrer`, `X-Content-Type-Options: nosniff`,

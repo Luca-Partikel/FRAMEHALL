@@ -156,6 +156,7 @@ from framehall.media.segments import (
 )
 from framehall.media.serving import (
     MEDIA_READ_THREADS,
+    AnswerWatch,
     CacheMode,
     FileReply,
     JoinedFilesResponse,
@@ -196,6 +197,7 @@ __all__ = [
     "SOFTWARE_VIDEO_ENCODERS",
     "STALL_SECONDS",
     "SUBTITLE_FORMATS",
+    "AnswerWatch",
     "AudioCodecSupport",
     "AudioPlan",
     "AudioStream",

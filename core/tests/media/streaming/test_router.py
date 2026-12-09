@@ -182,7 +182,7 @@ async def test_requests_keep_the_session_alive_every_30_seconds(
     assert (await session_row(sessions, session_id)).last_request_at > old + timedelta(seconds=35)
 
 
-async def test_requests_per_session_are_limited(
+async def test_a_full_session_ends_its_stillest_request_for_a_new_one(
     client: httpx.AsyncClient,
     viewer: dict[str, str],
     films: Films,
@@ -193,14 +193,98 @@ async def test_requests_per_session_are_limited(
     body = await start_session(client, viewer, sessions, settings, item_id=str(films.short))
     session_id = uuid.UUID(body["id"])
     held = [SLOTS.take(session_id) for _ in range(stream_router.REQUESTS_PER_SESSION)]
-    busy = await client.get(body["url"])
+    for slot in held:
+        slot.watch.moved()
+    # The third request still sends bytes; the first went still longest ago.
+    held[2].watch.moved_at -= 1000
+    held[0].watch.moved_at -= 600
+    held[1].watch.moved_at -= 30
+    with capture_logs() as logs:
+        newest = await client.get(body["url"], headers={"Range": "bytes=0-99"})
+    assert newest.status_code == 206
+    assert [slot.ended for slot in held] == [False, False, True, False, False, False]
+    with pytest.raises(stream_router.StreamBusyError):
+        held[2].check()
+    ended = [entry for entry in logs if entry["event"] == "stream_request_ended"]
+    assert len(ended) == 1
+    assert ended[0]["session_id"] == str(session_id)
+    assert ended[0]["idle_seconds"] >= 1000
+    # The ended request counts until it lets go of its files.
+    assert SLOTS.open(session_id) == stream_router.REQUESTS_PER_SESSION
+    held[2].release()
+    held[2].release()
+    assert SLOTS.open(session_id) == stream_router.REQUESTS_PER_SESSION - 1
+    held.append(SLOTS.take(session_id))
+    # Full again: the next one ends the request that is now stillest.
+    assert (await client.get(body["url"], headers={"Range": "bytes=0-9"})).status_code == 206
+    assert held[0].ended
+    for slot in held:
+        slot.release()
+    assert SLOTS.open(session_id) == 0
+
+
+async def test_a_session_whose_ended_requests_hang_is_busy(
+    client: httpx.AsyncClient,
+    viewer: dict[str, str],
+    films: Films,
+    sessions: Sessions,
+    settings: Settings,
+) -> None:
+    """Ended requests that have not let go yet still count: never more than twice the cap."""
+    await select_profile(client, viewer)
+    body = await start_session(client, viewer, sessions, settings, item_id=str(films.short))
+    session_id = uuid.UUID(body["id"])
+    limit = stream_router.REQUESTS_PER_SESSION
+    first = [SLOTS.take(session_id) for _ in range(limit)]
+    # Each new request ends one of the first ones; none of those lets go.
+    second = [SLOTS.take(session_id) for _ in range(limit)]
+    assert all(slot.ended for slot in first)
+    assert not any(slot.ended for slot in second)
+    assert SLOTS.open(session_id) == 2 * limit
+    with capture_logs() as logs:
+        busy = await client.get(body["url"])
     assert busy.status_code == 503
     assert busy.json()["code"] == "stream_busy"
     assert busy.headers["retry-after"] == "1"
-    held.pop()()
+    assert [entry["event"] for entry in logs if entry["event"].startswith("stream_")] == [
+        "stream_session_busy"
+    ]
+    assert not any(slot.ended for slot in second)
+    first.pop().release()
     assert (await client.get(body["url"])).status_code == 200
-    for release in held:
-        release()
+    for slot in (*first, *second):
+        slot.release()
+    assert SLOTS.open(session_id) == 0
+
+
+async def test_a_waiting_request_ended_by_a_newer_one_is_busy(
+    client: httpx.AsyncClient,
+    viewer: dict[str, str],
+    films: Films,
+    sessions: Sessions,
+    settings: Settings,
+    quick_wait: None,
+) -> None:
+    await select_profile(client, viewer)
+    body = await start_session(
+        client, viewer, sessions, settings, item_id=str(films.long), request=NO_DIRECT_PLAY
+    )
+    session_id = uuid.UUID(body["id"])
+    # No run has written segment 4: the request waits for its pieces.
+    waiting = asyncio.create_task(client.get(f"{_base(body['url'])}/segment_00004.m4s"))
+    for _ in range(500):  # until it holds its slot
+        if SLOTS.open(session_id):
+            break
+        await asyncio.sleep(0.01)
+    assert SLOTS.open(session_id) == 1
+    others = [SLOTS.take(session_id) for _ in range(stream_router.REQUESTS_PER_SESSION - 1)]
+    newest = SLOTS.take(session_id)  # the waiting request went still longest ago
+    answer = await asyncio.wait_for(waiting, timeout=1.0)  # before its own wait ends
+    assert answer.status_code == 503
+    assert answer.json()["code"] == "stream_busy"
+    assert not any(slot.ended for slot in (*others, newest))
+    for slot in (*others, newest):
+        slot.release()
     assert SLOTS.open(session_id) == 0
 
 
