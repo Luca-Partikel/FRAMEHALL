@@ -610,6 +610,41 @@ Backend's downloads of quality `high`, `medium`, `low` or `compatible`
   and process limits (see Limitations for measured figures); a copy of
   copied video uses little memory.
 
+## Joining language versions (Source Manager)
+
+MediathekView often lists a film twice, as the German version and as an
+original version. The Source Manager joins such pairs into one MP4 file in
+its download job, with these helpers (`commands.py`):
+
+- `stream_hash(fd, time_limit=..., stream_index=None)` returns a SHA-256
+  over the packets of one stream (by default the first video stream), from
+  FFmpeg's `hash` muxer. Two versions are joined only when their video
+  hashes match, so a version with another lead-in never shifts the
+  dialogue; equal audio hashes reveal an "original version" whose sound is
+  the German one. Packets are hashed as the container stores them (the same
+  video in MP4 and MPEG-TS differs), and timestamps are not part of the
+  hash.
+- `create_joined_file(dir_fd, name)` creates the empty output file: one
+  plain `.mp4` name, `O_CREAT | O_EXCL | O_NOFOLLOW` relative to the
+  folder's descriptor, owner-only permissions. A name that exists, even as
+  a dangling link, is refused.
+- `build_audio_merge_command(video_fd, analysis, [MergeAudio(fd, analysis,
+  stream_index, language), ...], output_fd, max_file_bytes=...)` copies the
+  first video stream (H.264, HEVC, AV1) and 1 to 8 audio streams (AAC,
+  AC-3, E-AC-3, MP3, ALAC) without decoding. The first audio stream is the
+  default track, which players enable alone; each track carries only its
+  language (ISO 639-2/T, else `und`), no titles, tags or chapters. HEVC is
+  tagged `hvc1` (Dolby Vision profile 5 `dvh1`), the index goes to the
+  front and `-fs` caps the size.
+
+FFmpeg reads and writes only through the caller's descriptors, as
+`/proc/self/fd/N` (`FfmpegCommand.pass_fds`, `run_tool(pass_fds=...)`;
+the child inherits no other descriptor). A name swapped or replaced by a
+link after the caller checked it therefore changes nothing (Security C6,
+MG-1). The output must be a new, empty file with one name and none of the
+inputs, since FFmpeg truncates it (`-y`). `-fs` stops with status 0, so
+callers check the joined file with `analyze_file` before using it.
+
 ## Serving files
 
 Library roots are pinned as `MediaRoot` (Security M7-3): `MediaRoot.pin(path)`

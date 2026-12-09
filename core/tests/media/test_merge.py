@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import shutil
+import stat
 import subprocess
 import sys
 from collections.abc import Iterator
@@ -29,6 +30,7 @@ from framehall.media import (
     VideoStream,
     analyze_file,
     build_audio_merge_command,
+    create_joined_file,
     run_ffmpeg,
     run_tool,
     stream_hash,
@@ -97,6 +99,11 @@ class Opened:
         self._stack.callback(os.close, fd)
         return fd
 
+    def new(self, folder: Path, name: str = "joined.mp4") -> int:
+        fd = create_joined_file(self.folder(folder), name)
+        self._stack.callback(os.close, fd)
+        return fd
+
 
 @pytest.fixture
 def opened() -> Iterator[Opened]:
@@ -118,7 +125,7 @@ def files(tmp_path: Path) -> tuple[Path, Path, Path]:
 def test_merge_command_layout(files: tuple[Path, Path, Path], opened: Opened) -> None:
     root, german, english = files
     german_fd, english_fd = opened.file(german), opened.file(english)
-    work_fd = opened.folder(root / "work")
+    output_fd = opened.new(root / "work")
     command = build_audio_merge_command(
         german_fd,
         GERMAN,
@@ -127,15 +134,15 @@ def test_merge_command_layout(files: tuple[Path, Path, Path], opened: Opened) ->
             MergeAudio(english_fd, ENGLISH, 1, "en"),
             MergeAudio(german_fd, GERMAN, 2, None),
         ],
-        work_fd,
-        "joined.mp4",
+        output_fd,
         max_file_bytes=9_000_000_000,
         tools=TOOLS,
     )
-    output = f"file:/proc/self/fd/{work_fd}/joined.mp4"
+    output = f"file:/proc/self/fd/{output_fd}"
     assert command.argv[:4] == ("nice", "-n", "10", "/opt/ffmpeg/ffmpeg")
     argv = list(command.argv[4:])
-    assert argv[:6] == ["-nostdin", "-hide_banner", "-nostats", "-loglevel", "error", "-n"]
+    # -y: FFmpeg writes the caller's new, empty file through its descriptor.
+    assert argv[:6] == ["-nostdin", "-hide_banner", "-nostats", "-loglevel", "error", "-y"]
     # Each file is one input, read through its descriptor with the allowlists.
     assert argv.count("-i") == 2
     assert argv.count("-protocol_whitelist") == 2
@@ -155,13 +162,13 @@ def test_merge_command_layout(files: tuple[Path, Path, Path], opened: Opened) ->
         "-map_metadata", "-1", "-map_chapters", "-1", "-movflags", "+faststart",
         "-fs", "9000000000", "-f", "mp4", output,
     ]  # fmt: skip
-    assert command.pass_fds == (german_fd, english_fd, work_fd)
-    assert command.output == Path(f"/proc/self/fd/{work_fd}/joined.mp4")
+    assert command.pass_fds == (german_fd, english_fd, output_fd)
+    assert command.output == Path(f"/proc/self/fd/{output_fd}")
 
 
 def test_hevc_is_tagged_for_apple_players(files: tuple[Path, Path, Path], opened: Opened) -> None:
     root, german, _ = files
-    german_fd, work_fd = opened.file(german), opened.folder(root / "work")
+    german_fd, output_fd = opened.file(german), opened.new(root / "work")
     hevc = _media((_video(codec="hevc"),), (_audio(1),))
 
     def merge(analysis: MediaAnalysis) -> tuple[str, ...]:
@@ -169,8 +176,7 @@ def test_hevc_is_tagged_for_apple_players(files: tuple[Path, Path, Path], opened
             german_fd,
             analysis,
             [MergeAudio(german_fd, analysis, 1, "deu")],
-            work_fd,
-            "joined.mp4",
+            output_fd,
             max_file_bytes=1000,
             tools=TOOLS,
         ).argv
@@ -193,19 +199,19 @@ def test_merge_command_refusals(
 ) -> None:
     root, german, english = files
     german_fd, english_fd = opened.file(german), opened.file(english)
-    work_fd = opened.folder(root / "work")
+    work = root / "work"
+    output_fd = opened.new(work)
     audio = [MergeAudio(german_fd, GERMAN, 1, "deu"), MergeAudio(english_fd, ENGLISH, 1, "eng")]
 
     def merge(
         video_fd: int = german_fd,
         streams: list[MergeAudio] = audio,
         analysis: MediaAnalysis = GERMAN,
-        folder: int = work_fd,
-        name: str = "joined.mp4",
+        output: int = output_fd,
         limit: int = 1000,
     ) -> FfmpegCommand:
         return build_audio_merge_command(
-            video_fd, analysis, streams, folder, name, max_file_bytes=limit, tools=TOOLS
+            video_fd, analysis, streams, output, max_file_bytes=limit, tools=TOOLS
         )
 
     with pytest.raises(MediaCommandError, match="size limit"):
@@ -224,7 +230,7 @@ def test_merge_command_refusals(
     with pytest.raises(MediaCommandError, match="dts audio cannot be joined"):
         merge(streams=[MergeAudio(german_fd, dts, 1, "deu")])
 
-    # Descriptors: regular files to read, a folder to write into.
+    # Descriptors: regular files to read, a new empty file to write.
     folder_fd = opened.folder(root)
     with pytest.raises(MediaPathError, match="not a regular file"):
         merge(video_fd=folder_fd)
@@ -234,18 +240,39 @@ def test_merge_command_refusals(
     os.close(closed)
     with pytest.raises(MediaPathError, match="not open"):
         merge(video_fd=closed)
-    with pytest.raises(MediaPathError, match="not a folder"):
-        merge(folder=german_fd)
+    with pytest.raises(MediaPathError, match="not a regular file"):
+        merge(output=folder_fd)
     with pytest.raises(MediaPathError, match="not open"):
-        merge(folder=closed)
+        merge(output=closed)
+    # FFmpeg truncates the output: never a file with content, another name
+    # (a hard link) or one of the inputs.
+    with pytest.raises(MediaPathError, match="new and empty"):
+        merge(output=german_fd)
+    linked_fd = opened.new(work, "linked.mp4")
+    os.link(work / "linked.mp4", work / "second-name.mp4")
+    with pytest.raises(MediaPathError, match="new and empty"):
+        merge(output=linked_fd)
+    with pytest.raises(MediaPathError, match="one of the inputs"):
+        merge(streams=[MergeAudio(output_fd, ENGLISH, 1, "eng")])
 
-    # Names: one plain new .mp4 name in that folder.
+    # create_joined_file: a folder, and one plain new .mp4 name in it.
+    work_fd = opened.folder(work)
     for name in ("joined.mkv", "../joined.mp4", "a/b.mp4", ".joined.mp4", "a%d.mp4", "a\nb.mp4"):
         with pytest.raises(MediaPathError, match=r"plain \.mp4 file name"):
-            merge(name=name)
-    (root / "work" / "taken.mp4").symlink_to(tmp_path / "missing")
+            create_joined_file(work_fd, name)
+    with pytest.raises(MediaPathError, match="not a folder"):
+        create_joined_file(german_fd, "new.mp4")
+    closed = os.open(german, os.O_RDONLY)  # the earlier number is taken again
+    os.close(closed)
+    with pytest.raises(MediaPathError, match="not open"):
+        create_joined_file(closed, "new.mp4")
     with pytest.raises(MediaPathError, match="must not exist yet"):
-        merge(name="taken.mp4")  # a link at the name, even a dangling one
+        create_joined_file(work_fd, "joined.mp4")
+    (work / "taken.mp4").symlink_to(tmp_path / "missing")
+    with pytest.raises(MediaPathError, match="must not exist yet"):
+        create_joined_file(work_fd, "taken.mp4")  # a link at the name, even a dangling one
+    assert not (tmp_path / "missing").exists()
+    assert stat.S_IMODE(os.stat(work / "joined.mp4").st_mode) == stat.S_IRUSR | stat.S_IWUSR
 
 
 # --------------------------------------------------------------------------
@@ -333,11 +360,11 @@ async def test_joining_two_language_versions(
     german_analysis = await analyze_file(german, allowed_roots=[root], tools=media_tools)
     english_analysis = await analyze_file(english, allowed_roots=[root], tools=media_tools)
     german_fd, english_fd = opened.file(german), opened.file(english)
-    work_fd = opened.folder(root / "work")
+    output_fd = opened.new(root / "work")
     german_video = await _hash(german_fd, media_tools)
 
     # Names swapped after the check change nothing: FFmpeg reads and writes
-    # through the descriptors (Security C6).
+    # through the descriptors (Security C6, MG-1).
     impostor = root / "impostor.mp4"
     _ffmpeg(media_tools, "-i", str(german), "-c:v", "libx264", "-crf", "35", "-c:a", "copy",
             str(impostor))  # fmt: skip
@@ -348,17 +375,21 @@ async def test_joining_two_language_versions(
             MergeAudio(german_fd, german_analysis, german_analysis.audio_streams[0].index, "deu"),
             MergeAudio(english_fd, english_analysis, english_analysis.audio_streams[0].index, "en"),
         ],
-        work_fd,
-        "joined.mp4",
+        output_fd,
         max_file_bytes=100_000_000,
         tools=media_tools,
     )
     os.replace(impostor, german)
-    (root / "work").rename(root / "work-held")
-    (root / "work").mkdir()
+    # The joined file moves away and a dangling link to a file outside takes
+    # its name: FFmpeg follows neither the name nor the link.
+    outside = root.parent / "outside"
+    outside.mkdir()
+    os.rename(root / "work" / "joined.mp4", root / "work" / "held.mp4")
+    (root / "work" / "joined.mp4").symlink_to(outside / "victim.mp4")
     await run_ffmpeg(command, time_limit=60)
-    assert os.listdir(root / "work") == []
-    output = root / "work-held" / "joined.mp4"
+    assert os.listdir(outside) == []
+    assert os.readlink(root / "work" / "joined.mp4") == str(outside / "victim.mp4")
+    output = root / "work" / "held.mp4"
 
     joined = await analyze_file(output, allowed_roots=[root], tools=media_tools)
     assert (len(joined.video_streams), len(joined.audio_streams)) == (1, 2)
@@ -383,33 +414,16 @@ async def test_joining_two_language_versions(
     for tag in (b"English Stereo", b"Skyfall", b"FRAMEHALL H.264 sample"):
         assert tag not in data
 
-    # FFmpeg never replaces a file that took the name meanwhile.
-    held_fd = opened.folder(root / "work-held")
-    with pytest.raises(MediaPathError, match="must not exist yet"):
+    # A full file is never written again.
+    with pytest.raises(MediaPathError, match="new and empty"):
         build_audio_merge_command(
             german_fd,
             german_analysis,
             [MergeAudio(english_fd, english_analysis, 1, "eng")],
-            held_fd,
-            "joined.mp4",
+            output_fd,
             max_file_bytes=100_000_000,
             tools=media_tools,
         )
-    late = build_audio_merge_command(
-        german_fd,
-        german_analysis,
-        [MergeAudio(english_fd, english_analysis, 1, "eng")],
-        held_fd,
-        "late.mp4",
-        max_file_bytes=100_000_000,
-        tools=media_tools,
-    )
-    planted = root / "work-held" / "late.mp4"
-    planted.write_bytes(b"someone else's")
-    # FFmpeg 6.1 then exits with status 0 without writing: callers check the
-    # joined file with analyze_file, which refuses this one.
-    await run_ffmpeg(late, time_limit=60)
-    assert planted.read_bytes() == b"someone else's"
 
 
 async def test_audio_from_mpeg_ts_is_joined(
@@ -429,8 +443,7 @@ async def test_audio_from_mpeg_ts_is_joined(
             MergeAudio(german_fd, german_analysis, german_analysis.audio_streams[0].index, "deu"),
             MergeAudio(ts_fd, ts_analysis, ts_analysis.audio_streams[0].index, "eng"),
         ],
-        opened.folder(root / "work"),
-        "joined.mp4",
+        opened.new(root / "work"),
         max_file_bytes=100_000_000,
         tools=media_tools,
     )

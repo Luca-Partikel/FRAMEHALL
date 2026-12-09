@@ -586,8 +586,7 @@ def build_audio_merge_command(
     video_fd: int,
     video_analysis: MediaAnalysis,
     audio: Sequence[MergeAudio],
-    output_dir_fd: int,
-    output_name: str,
+    output_fd: int,
     *,
     max_file_bytes: int,
     tools: MediaTools | None = None,
@@ -601,17 +600,16 @@ def build_audio_merge_command(
     nothing else of the files: no titles, tags or chapters. The index goes
     to the front (faststart) and FFmpeg stops at ``max_file_bytes``.
 
-    FFmpeg reads the files through the caller's descriptors and writes
-    ``output_name`` into the folder open as ``output_dir_fd``
-    (``/proc/self/fd/<n>``, passed to FFmpeg with :attr:`FfmpegCommand.pass_fds`):
-    it never opens a file by a name that could have been swapped since the
-    caller checked it. Run it with :func:`run_ffmpeg`, keeping the descriptors
-    open. The inputs must be regular files and the output name new: FFmpeg
-    never replaces a file (``-n``). If one takes the name after this check,
-    FFmpeg 6.1 writes nothing and still exits with status 0, so check the
-    joined file with :func:`~framehall.media.analysis.analyze_file` before
-    using it. Raises :class:`MediaPathError` for descriptors and names, and
-    :class:`MediaCommandError` for streams or codecs that cannot be joined.
+    FFmpeg reads the files and writes the joined file only through the
+    caller's descriptors (``/proc/self/fd/<n>``, passed to FFmpeg with
+    :attr:`FfmpegCommand.pass_fds`): it never opens a file by a name that
+    could have been swapped or replaced by a link since the caller checked
+    it. ``output_fd`` is the empty file :func:`create_joined_file` made. Run
+    the command with :func:`run_ffmpeg`, keeping the descriptors open, and
+    check the joined file with :func:`~framehall.media.analysis.analyze_file`
+    before using it: FFmpeg stops at the size limit with status 0. Raises
+    :class:`MediaPathError` for descriptors and :class:`MediaCommandError`
+    for streams or codecs that cannot be joined.
     """
     tools = tools or MediaTools()
     if max_file_bytes <= 0:
@@ -660,12 +658,12 @@ def build_audio_merge_command(
             "default" if number == 0 else "0",
         ]
 
-    _check_new_file(output_dir_fd, output_name)
-    target = Path(f"/proc/self/fd/{output_dir_fd}") / output_name
+    _check_empty_file(output_fd, inputs)
+    target = _fd_path(output_fd)
 
     argv = [tools.nice, "-n", str(COPY_NICENESS), tools.ffmpeg]
-    # -n: never replace a file that appears at the output name.
-    argv += ["-nostdin", "-hide_banner", "-nostats", "-loglevel", "error", "-n"]
+    # -y: the output is the caller's own new, empty file, opened by descriptor.
+    argv += ["-nostdin", "-hide_banner", "-nostats", "-loglevel", "error", "-y"]
     for fd in inputs:
         argv += [*input_options(), "-i", file_url(_fd_path(fd))]
     argv += [*maps, "-c", "copy", "-disposition:v:0", "default"]
@@ -695,8 +693,40 @@ def build_audio_merge_command(
         argv=tuple(argv),
         source=_fd_path(video_fd),
         output=target,
-        pass_fds=(*inputs, output_dir_fd),
+        pass_fds=(*inputs, output_fd),
     )
+
+
+def create_joined_file(dir_fd: int, name: str) -> int:
+    """Create the empty file ``name`` in the folder open as ``dir_fd`` for a join.
+
+    The name is one plain ``.mp4`` component that must not exist yet, not even
+    as a link: the file is created with ``O_CREAT | O_EXCL | O_NOFOLLOW``
+    relative to ``dir_fd``, readable and writable by the owner only. Returns
+    the descriptor (close-on-exec) for :func:`build_audio_merge_command`; the
+    caller closes it, and removes the file when the join fails. Raises
+    :class:`MediaPathError`.
+    """
+    try:
+        info = os.fstat(dir_fd)
+    except OSError as exc:
+        msg = "the output folder descriptor is not open"
+        raise MediaPathError(msg) from exc
+    if not stat.S_ISDIR(info.st_mode):
+        msg = "the output folder descriptor is not a folder"
+        raise MediaPathError(msg)
+    if not _PLAIN_MP4_NAME.fullmatch(name) or name.startswith("."):
+        msg = "a joined file is a plain .mp4 file name"
+        raise MediaPathError(msg)
+    flags = os.O_RDWR | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC
+    try:
+        return os.open(name, flags, stat.S_IRUSR | stat.S_IWUSR, dir_fd=dir_fd)
+    except FileExistsError as exc:
+        msg = "the joined file must not exist yet"
+        raise MediaPathError(msg, detail=name) from exc
+    except OSError as exc:
+        msg = "the joined file cannot be created"
+        raise MediaPathError(msg, detail=name) from exc
 
 
 async def stream_hash(
@@ -756,24 +786,25 @@ def _check_open_file(fd: int) -> None:
         raise MediaPathError(msg)
 
 
-def _check_new_file(dir_fd: int, name: str) -> None:
+def _check_empty_file(fd: int, inputs: Sequence[int]) -> None:
+    """``fd`` is a new file: regular, empty, one name, and none of the inputs."""
     try:
-        info = os.fstat(dir_fd)
+        info = os.fstat(fd)
     except OSError as exc:
-        msg = "the output folder descriptor is not open"
+        msg = "the joined file descriptor is not open"
         raise MediaPathError(msg) from exc
-    if not stat.S_ISDIR(info.st_mode):
-        msg = "the output folder descriptor is not a folder"
+    if fd < 0 or not stat.S_ISREG(info.st_mode):
+        msg = "the joined file descriptor is not a regular file"
         raise MediaPathError(msg)
-    if not _PLAIN_MP4_NAME.fullmatch(name) or name.startswith("."):
-        msg = "a joined file is a plain .mp4 file name"
+    if info.st_size != 0 or info.st_nlink != 1:
+        # FFmpeg truncates it: only an empty file with one name loses nothing.
+        msg = "the joined file must be new and empty"
         raise MediaPathError(msg)
-    try:
-        os.stat(name, dir_fd=dir_fd, follow_symlinks=False)
-    except FileNotFoundError:
-        return
-    msg = "the joined file must not exist yet"
-    raise MediaPathError(msg, detail=name)
+    for source in inputs:
+        found = os.fstat(source)
+        if (found.st_dev, found.st_ino) == (info.st_dev, info.st_ino):
+            msg = "the joined file must not be one of the inputs"
+            raise MediaPathError(msg)
 
 
 def hls_segment_name(number: int) -> str:
