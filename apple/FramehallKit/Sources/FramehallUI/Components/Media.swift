@@ -168,8 +168,21 @@
     /// The face of an item without artwork: its title large on a quiet surface, the year
     /// or episode under it. No stock imagery, no gradient.
     struct TypographicFace: View {
-        let item: MediaItem
+        let title: String
+        let detail: String?
         let shape: ArtworkShape
+
+        init(item: MediaItem, shape: ArtworkShape) {
+            title = item.title
+            detail = item.kind == .episode ? MediaText.episodeCode(item) : item.year.map(String.init)
+            self.shape = shape
+        }
+
+        init(title: String, detail: String?, shape: ArtworkShape) {
+            self.title = title
+            self.detail = detail
+            self.shape = shape
+        }
 
         var body: some View {
             GeometryReader { geometry in
@@ -177,7 +190,7 @@
                 let titleSize = max(13, width * (shape == .poster ? 0.12 : 0.075))
                 VStack(alignment: .leading, spacing: titleSize * 0.35) {
                     Spacer(minLength: 0)
-                    Text(item.kind == .episode ? item.title : item.title)
+                    Text(title)
                         .font(Font(MonaSans.uiFont(size: titleSize, weight: 650, width: 112) as CTFont))
                         .foregroundStyle(Color.fh.fg)
                         .lineLimit(shape == .poster ? 4 : 2)
@@ -197,13 +210,6 @@
             .overlay(
                 RoundedRectangle(cornerRadius: DesignTokens.Radius.md.value, style: .continuous)
                     .strokeBorder(Color.fh.line, lineWidth: 1))
-        }
-
-        private var detail: String? {
-            switch item.kind {
-            case .episode: MediaText.episodeCode(item)
-            default: item.year.map(String.init)
-            }
         }
     }
 

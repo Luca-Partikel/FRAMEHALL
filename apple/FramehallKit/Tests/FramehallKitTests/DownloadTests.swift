@@ -341,6 +341,32 @@ struct DownloadTests {
         #expect(await server.deleted == [created.id])
     }
 
+    @Test func keepsThePosterUntilTheDownloadIsRemoved() async throws {
+        let server = FakeDownloadServer(download: serverDownload())
+        let center = makeCenter()
+        await center.attach(try context(server))
+        let created = try await center.download(itemID: "item-1", title: "Film")
+        #expect(await !center.hasArtwork(created.id))
+        let poster = Data([0xFF, 0xD8, 0xFF, 0xE0, 1, 2, 3])
+        await center.storeArtwork(poster, for: created.id)
+        #expect(await center.hasArtwork(created.id))
+        #expect(center.artworkRevision == 1)
+        let url = await center.artworkURL(for: created)
+        #expect(try Data(contentsOf: url) == poster)
+
+        // Nothing for unknown downloads, nothing too large, nothing outside the root.
+        await center.storeArtwork(poster, for: "01JUNKNOWN0000000000000001")
+        await center.storeArtwork(Data(count: OfflineStore.artworkLimit + 1), for: created.id)
+        await center.storeArtwork(poster, for: "../escape")
+        #expect(center.artworkRevision == 1)
+        #expect(try Data(contentsOf: url) == poster)
+        #expect(await !center.hasArtwork("../escape"))
+
+        _ = try await waitFor(center) { $0.state == .completed }
+        await center.remove(created.id)
+        #expect(!FileManager.default.fileExists(atPath: url.path))
+    }
+
     @Test func aFileTheSystemClearedIsNoticed() async throws {
         let server = FakeDownloadServer(download: serverDownload())
         let center = makeCenter()

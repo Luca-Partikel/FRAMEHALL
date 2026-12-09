@@ -127,6 +127,7 @@ public enum OfflineStoreError: Error, Equatable, Sendable {
 ///     <root>/<id>/media.<ext>        complete file
 ///     <root>/<id>/media.<ext>.part   while downloading
 ///     <root>/<id>/subtitle-<n>.vtt
+///     <root>/<id>/artwork            the poster, for the list and the lock screen
 ///
 /// On iOS and iPadOS the root is in Application Support and excluded from backups. tvOS
 /// gives apps no lasting storage, so there the root is in Caches and the system may clear
@@ -244,6 +245,33 @@ public actor OfflineStore {
 
     public func subtitleURL(for item: OfflineItem, index: Int) -> URL {
         folder(for: item.id).appendingPathComponent("subtitle-\(index).vtt")
+    }
+
+    /// The download's poster as the server sent it; absent until stored.
+    public func artworkURL(for item: OfflineItem) -> URL {
+        folder(for: item.id).appendingPathComponent("artwork")
+    }
+
+    /// The largest poster kept for a download.
+    public static let artworkLimit = 2 << 20
+
+    /// Keeps the poster of a download, so the list and the lock screen show it without the
+    /// server. Removing the download removes it too.
+    public func storeArtwork(id: String, data: Data) throws(OfflineStoreError) {
+        try load()
+        guard let item = index[id] else { throw .unknownDownload }
+        guard !data.isEmpty, data.count <= Self.artworkLimit else { throw .io("artwork of \(data.count) bytes") }
+        try ensureFolder(for: item)
+        do {
+            try data.write(to: artworkURL(for: item), options: [.atomic])
+        } catch {
+            throw .io(String(describing: error))
+        }
+    }
+
+    public func hasArtwork(id: String) -> Bool {
+        guard Self.isValid(id: id) else { return false }
+        return fileManager.fileExists(atPath: folder(for: id).appendingPathComponent("artwork").path)
     }
 
     func partURL(for item: OfflineItem) -> URL {
