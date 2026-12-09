@@ -79,6 +79,7 @@
         private var seekTarget: Double?
         private var seekStarted = Date.distantPast
         private(set) var ended = false
+        private var closing = false
 
         init(player: AVPlayer, chrome: PlayerChromeState, subtitles: SubtitleLayerState, onClose: @escaping () -> Void) {
             self.player = player
@@ -118,7 +119,7 @@
 
         private var actions: PlayerActions {
             PlayerActions(
-                close: { [weak self] in self?.onClose() },
+                close: { [weak self] in self?.close() },
                 togglePlay: { [weak self] in self?.togglePlay() },
                 skip: { [weak self] seconds in self?.skip(by: seconds) },
                 seek: { [weak self] seconds in self?.seek(to: seconds) },
@@ -129,6 +130,15 @@
         }
 
         // MARK: Playback
+
+        /// Closing takes this screen away, its controls included, so it waits until the
+        /// controls' button action has returned: SwiftUI must not tear the controls down
+        /// while they still run that action.
+        private func close() {
+            guard !closing else { return }
+            closing = true
+            Task { @MainActor [weak self] in self?.onClose() }
+        }
 
         func play() {
             guard !ended else { return }
@@ -193,15 +203,18 @@
                 Self.watch(player, \.isExternalPlaybackActive, changed),
                 Self.watch(player, \.currentItem, changed),
             ]
+            if let pictureInPicture {
+                observations.append(Self.watch(pictureInPicture, \.isPictureInPicturePossible, changed))
+            }
             refresh()
         }
 
         /// Key-value changes come on any thread: made outside the main actor, the handler
         /// only hands the change to the main actor.
-        nonisolated private static func watch<Value>(
-            _ player: AVPlayer, _ keyPath: KeyPath<AVPlayer, Value>, _ changed: @escaping @Sendable () -> Void
+        nonisolated private static func watch<Object: NSObject, Value>(
+            _ object: Object, _ keyPath: KeyPath<Object, Value>, _ changed: @escaping @Sendable () -> Void
         ) -> NSKeyValueObservation {
-            player.observe(keyPath, options: [.new]) { _, _ in changed() }
+            object.observe(keyPath, options: [.new]) { _, _ in changed() }
         }
 
         /// Brings the controls up to date with the player.
