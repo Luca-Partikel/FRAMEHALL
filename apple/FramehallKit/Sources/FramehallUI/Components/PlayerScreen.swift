@@ -329,8 +329,11 @@
                     commands.skipForwardCommand, commands.skipBackwardCommand, commands.changePlaybackPositionCommand,
                 ]
                 all.forEach { $0.removeTarget(nil) }
-                nowPlaying.automaticallyPublishesNowPlayingInfo = false
+                // The player first: turning automatic publishing off removes the session's
+                // observers of its players, and removing a player after that removes them
+                // again, which throws.
                 nowPlaying.removePlayer(player)
+                nowPlaying.automaticallyPublishesNowPlayingInfo = false
             }
             nowPlaying = nil
             pictureInPicture?.stopPictureInPicture()
