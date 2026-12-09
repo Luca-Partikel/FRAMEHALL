@@ -10,6 +10,7 @@ import pytest
 from framehall.media import (
     FrameRate,
     HdrFormat,
+    HlsAudioRendition,
     HlsSubtitleRendition,
     HlsVariant,
     KeyframeIndex,
@@ -189,6 +190,58 @@ def test_master_playlist() -> None:
         'VIDEO-RANGE=PQ,SUBTITLES="subs"',
         "index.m3u8",
     ]
+
+
+def test_master_playlist_with_audio_renditions() -> None:
+    variant = HlsVariant(uri="video.m3u8", bandwidth=6_000_000, codecs=("avc1.640028", "ec-3"))
+    audio = [
+        HlsAudioRendition(
+            uri="audio/1.m3u8", name="English 5.1", language="eng", default=True, channels=6
+        ),
+        HlsAudioRendition(uri="audio/2.m3u8", name="Deutsch\u2028#EXT", language="ger", channels=2),
+        HlsAudioRendition(uri="audio/3.m3u8", name="Commentary", language="eng", autoselect=False),
+        HlsAudioRendition(uri="audio/4.m3u8", name="", language="ger", describes_video=True),
+        HlsAudioRendition(uri="audio/5.m3u8", name="", language=None),
+    ]
+    subtitles = [HlsSubtitleRendition(uri="subtitles/7.m3u8", name="English", language="eng")]
+    assert master_playlist([variant], subtitles, audio).splitlines() == [
+        "#EXTM3U",
+        "#EXT-X-VERSION:7",
+        "#EXT-X-INDEPENDENT-SEGMENTS",
+        '#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="audio",NAME="English 5.1",LANGUAGE="en",DEFAULT=YES,'
+        'AUTOSELECT=YES,CHANNELS="6",URI="audio/1.m3u8"',
+        # Names lose separators and "#" (SB-2), like subtitle names.
+        '#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="audio",NAME="DeutschEXT",LANGUAGE="de",DEFAULT=NO,'
+        'AUTOSELECT=YES,CHANNELS="2",URI="audio/2.m3u8"',
+        '#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="audio",NAME="Commentary",LANGUAGE="en",DEFAULT=NO,'
+        'AUTOSELECT=NO,URI="audio/3.m3u8"',
+        '#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="audio",NAME="Audio 4",LANGUAGE="de",DEFAULT=NO,'
+        'AUTOSELECT=YES,CHARACTERISTICS="public.accessibility.describes-video",'
+        'URI="audio/4.m3u8"',
+        '#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="audio",NAME="Audio 5",DEFAULT=NO,AUTOSELECT=YES,'
+        'URI="audio/5.m3u8"',
+        '#EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID="subs",NAME="English",LANGUAGE="en",'
+        'DEFAULT=NO,AUTOSELECT=NO,FORCED=NO,URI="subtitles/7.m3u8"',
+        '#EXT-X-STREAM-INF:BANDWIDTH=6000000,CODECS="avc1.640028,ec-3",AUDIO="audio",'
+        'SUBTITLES="subs"',
+        "video.m3u8",
+    ]
+    # Audio names are unique within their group, independently of subtitles.
+    twins = [
+        HlsAudioRendition(uri="audio/1.m3u8", name="English", default=True),
+        HlsAudioRendition(uri="audio/2.m3u8", name="English"),
+    ]
+    text = master_playlist([variant], [], twins)
+    assert 'NAME="English",' in text
+    assert 'NAME="English (2)",' in text
+
+    with pytest.raises(ValueError, match="exactly one audio rendition is the default"):
+        master_playlist([variant], [], [HlsAudioRendition(uri="audio/1.m3u8", name="a")])
+    with pytest.raises(ValueError, match="exactly one audio rendition is the default"):
+        master_playlist([variant], [], [*twins[:1], *twins[:1]])
+    bad = HlsAudioRendition(uri='audio/1.m3u8"', name="a", default=True)
+    with pytest.raises(ValueError, match="unusable playlist URI"):
+        master_playlist([variant], [], [bad])
 
 
 def test_rendition_names_are_unique() -> None:

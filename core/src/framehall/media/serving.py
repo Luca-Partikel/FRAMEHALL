@@ -29,6 +29,7 @@ import anyio.to_thread
 from starlette.responses import StreamingResponse
 from starlette.types import Receive, Scope, Send
 
+from framehall.media.demux import Part
 from framehall.media.errors import RangeNotSatisfiableError
 from framehall.media.files import OpenMediaFile
 from framehall.media.ranges import ByteRange, if_range_matches, parse_range
@@ -263,6 +264,10 @@ class JoinedFilesResponse(StreamingResponse):
     written, so ``Range`` is not offered (a ``200`` with the whole segment is
     always a valid answer). ``HEAD`` sends the headers only. Owns ``files``
     like :class:`MediaFileResponse`, and calls ``on_close`` once after closing them.
+
+    With ``parts`` (one sequence per file), the body is those parts instead
+    of the whole files: bytes, or ranges of the file (one track of the
+    pieces, see :mod:`framehall.media.demux`).
     """
 
     def __init__(
@@ -271,6 +276,7 @@ class JoinedFilesResponse(StreamingResponse):
         *,
         method: str,
         content_type: str,
+        parts: Sequence[Sequence[Part]] | None = None,
         chunk_size: int = CHUNK_SIZE,
         limiter: anyio.CapacityLimiter | None = None,
         on_close: Callable[[], None] | None = None,
@@ -283,10 +289,26 @@ class JoinedFilesResponse(StreamingResponse):
             raise ValueError(msg)
         self._files = tuple(files)
         self._on_close = on_close
+        body: tuple[tuple[OpenMediaFile, tuple[Part, ...]], ...]
+        if parts is None:
+            body = tuple((file, (Part(offset=0, length=file.size),)) for file in self._files)
+        else:
+            if len(parts) != len(self._files):
+                msg = "parts are needed for every file"
+                raise ValueError(msg)
+            body = tuple(zip(self._files, (tuple(each) for each in parts), strict=True))
+            for file, file_parts in body:
+                for part in file_parts:
+                    if (
+                        part.data is None
+                        and not 0 <= part.offset <= part.offset + part.length <= file.size
+                    ):
+                        msg = "a part lies outside its file"
+                        raise ValueError(msg)
         headers = stream_headers(content_type)
-        headers["content-length"] = str(sum(file.size for file in self._files))
-        self._chunks = _read_files(
-            self._files if method == "GET" else (), chunk_size, limiter or media_read_limiter()
+        headers["content-length"] = str(sum(part.size for _, each in body for part in each))
+        self._chunks = _read_parts(
+            body if method == "GET" else (), chunk_size, limiter or media_read_limiter()
         )
         super().__init__(self._chunks, status_code=200, headers=headers)
 
@@ -312,21 +334,28 @@ def _call_once(response: MediaFileResponse | JoinedFilesResponse) -> None:
         callback()
 
 
-async def _read_files(
-    files: Sequence[OpenMediaFile], chunk_size: int, limiter: anyio.CapacityLimiter
+async def _read_parts(
+    body: Sequence[tuple[OpenMediaFile, Sequence[Part]]],
+    chunk_size: int,
+    limiter: anyio.CapacityLimiter,
 ) -> AsyncGenerator[bytes]:
-    for file in files:
-        if file.size == 0:
-            continue
-        whole = ByteRange(start=0, end=file.size - 1, size=file.size)
-        sent = 0
-        async for chunk in _read_range(file, whole, chunk_size, limiter):
-            sent += len(chunk)
-            yield chunk
-        if sent < file.size:
-            # A piece shorter than when it was opened: stop, so the client
-            # sees a body shorter than Content-Length instead of wrong bytes.
-            return
+    for file, parts in body:
+        for part in parts:
+            if part.data is not None:
+                if part.data:
+                    yield part.data
+                continue
+            if part.length == 0:
+                continue
+            wanted = ByteRange(start=part.offset, end=part.offset + part.length - 1, size=file.size)
+            sent = 0
+            async for chunk in _read_range(file, wanted, chunk_size, limiter):
+                sent += len(chunk)
+                yield chunk
+            if sent < part.length:
+                # A piece shorter than when it was opened: stop, so the client
+                # sees a body shorter than Content-Length instead of wrong bytes.
+                return
 
 
 async def _read_range(

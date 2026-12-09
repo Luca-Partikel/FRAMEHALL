@@ -496,3 +496,125 @@ async def test_a_segment_of_too_many_pieces_is_refused(
     assert SLOTS.open(uuid.UUID(body["id"])) == 0
     async with sessions() as db:
         assert len((await db.scalars(select(Job.id))).all()) == jobs_before
+
+
+async def _decode_playlist(tools: MediaTools, playlist: Path) -> tuple[str, float]:
+    """Decode one served media playlist; returns its stream type and duration."""
+    decoded = await run_tool(
+        [tools.ffmpeg, "-v", "error", "-allowed_extensions", "ALL", "-i", str(playlist),
+         "-f", "null", "-"],
+        time_limit=TIME_LIMIT,
+    )  # fmt: skip
+    assert decoded.returncode == 0, decoded.stderr
+    probed = await run_tool(
+        [tools.ffprobe, "-v", "error", "-allowed_extensions", "ALL", "-show_entries",
+         "stream=codec_type:format=duration", "-of", "csv=p=0", str(playlist)],
+        time_limit=TIME_LIMIT,
+    )  # fmt: skip
+    assert probed.returncode == 0, probed.stderr
+    # ffprobe lists the playlist's streams once more as its program's.
+    kinds = {line for line in probed.stdout.decode().split() if not line[0].isdigit()}
+    durations = [line for line in probed.stdout.decode().split() if line[0].isdigit()]
+    assert len(kinds) == 1, probed.stdout
+    return kinds.pop(), float(durations[0])
+
+
+async def test_every_audio_stream_is_a_rendition(
+    client: httpx.AsyncClient,
+    viewer: dict[str, str],
+    films: Films,
+    sessions: Sessions,
+    settings: Settings,
+    media_tools: MediaTools,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """One run writes every audio stream; each URL serves one track of its pieces."""
+    await select_profile(client, viewer)
+    body = await start_session(client, viewer, sessions, settings, item_id=str(films.hevc))
+    assert body["delivery"] == "hls"
+    base = _base(body["url"])
+    row = await session_row(sessions, body["id"])
+    # The fixture: AC-3 5.1 (eng, default) as stream 1, AAC stereo (ger) as stream 2.
+    assert row.decision["audio"]["stream_index"] == 1
+    assert [plan["stream_index"] for plan in row.decision["audio_renditions"]] == [2]
+    await run_stream_job(sessions, settings, (await job_row(sessions, row.transcode_job_id)).id)
+
+    master = (await client.get(f"{base}/master.m3u8")).text
+    media = [line for line in master.splitlines() if line.startswith("#EXT-X-MEDIA:TYPE=AUDIO")]
+    # Names are the streams' titles; the AC-3 stream is encoded as AAC stereo.
+    assert media == [
+        '#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="audio",NAME="English 5.1",LANGUAGE="en",DEFAULT=YES,'
+        'AUTOSELECT=YES,CHANNELS="2",URI="audio/1.m3u8"',
+        '#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="audio",NAME="Deutsch Stereo",LANGUAGE="de",DEFAULT=NO,'
+        'AUTOSELECT=YES,CHANNELS="2",URI="audio/2.m3u8"',
+    ]
+    variant = next(line for line in master.splitlines() if line.startswith("#EXT-X-STREAM-INF"))
+    assert 'AUDIO="audio"' in variant
+    codecs = variant.split('CODECS="')[1].split('"')[0].split(",")
+    assert codecs[0].startswith("avc1.")
+    assert codecs[1:] == ["mp4a.40.2"]  # both AAC: listed once
+
+    audio_playlist = (await client.get(f"{base}/audio/2.m3u8")).text
+    assert '#EXT-X-MAP:URI="2/init.mp4"' in audio_playlist
+    assert "2/segment_00000.m4s" in audio_playlist
+    for path in ("audio/3.m3u8", "audio/0.m3u8", "audio/x.m3u8", "audio/2/init.m4s",
+                 "audio/9/init.mp4", "audio/2/segment_00009.m4s"):  # fmt: skip
+        assert (await client.get(f"{base}/{path}")).status_code == 404, path
+
+    served = tmp_path / "served"
+    (served / "audio" / "1").mkdir(parents=True)
+    (served / "audio" / "2").mkdir()
+    names = ["video.m3u8", "init.mp4", "segment_00000.m4s"]
+    for index in (1, 2):
+        names += [f"audio/{index}.m3u8", f"audio/{index}/init.mp4",
+                  f"audio/{index}/segment_00000.m4s"]  # fmt: skip
+    for name in names:
+        response = await client.get(f"{base}/{name}")
+        assert response.status_code == 200, (name, response.text)
+        assert response.headers["content-length"] == str(len(response.content))
+        (served / name).write_bytes(response.content)
+    head = await client.head(f"{base}/audio/2/segment_00000.m4s")
+    assert (head.status_code, head.content) == (200, b"")
+    assert head.headers["content-length"] == str(
+        (served / "audio" / "2" / "segment_00000.m4s").stat().st_size
+    )
+
+    for playlist, expected in (
+        ("video.m3u8", "video"),
+        ("audio/1.m3u8", "audio"),
+        ("audio/2.m3u8", "audio"),
+    ):
+        kind, duration = await _decode_playlist(media_tools, served / playlist)
+        assert kind == expected
+        assert duration == pytest.approx(2.0, abs=0.1)
+
+    # Cutting holds a bounded number of bytes in memory: past it, the stream 404.
+    monkeypatch.setattr(stream_router, "_MAX_SEGMENT_HEADER_BYTES", 16)
+    with capture_logs() as logs:
+        refused = await client.get(f"{base}/audio/2/segment_00000.m4s")
+    assert refused.status_code == 404
+    assert [entry["event"] for entry in logs] == ["stream_piece_unreadable"]
+    assert SLOTS.open(uuid.UUID(body["id"])) == 0
+
+
+async def test_audio_renditions_can_be_turned_off(
+    client: httpx.AsyncClient,
+    viewer: dict[str, str],
+    films: Films,
+    sessions: Sessions,
+    settings: Settings,
+) -> None:
+    await select_profile(client, viewer)
+    body = await start_session(
+        client, viewer, sessions, settings, item_id=str(films.hevc),
+        request={"audio_renditions": False},
+    )  # fmt: skip
+    base = _base(body["url"])
+    row = await session_row(sessions, body["id"])
+    assert row.decision["audio_renditions"] == []
+    await run_stream_job(sessions, settings, (await job_row(sessions, row.transcode_job_id)).id)
+    master = (await client.get(f"{base}/master.m3u8")).text
+    assert "TYPE=AUDIO" not in master
+    assert 'AUDIO="audio"' not in master
+    assert (await client.get(f"{base}/audio/1.m3u8")).status_code == 404
