@@ -189,6 +189,64 @@ struct AppModelTests {
         #expect(model.user == nil)
     }
 
+    /// Every change of who is watching changes the playback owner, so an open player (and its
+    /// picture in picture) closes: the profile picker, another profile, sign-out, another server.
+    @Test func everyChangeOfWhoIsWatchingChangesThePlaybackOwner() async throws {
+        let model = makeModel()
+        await model.start()
+        try await model.connect(to: "media.example.com")
+        try await model.signIn(username: "anna", password: "amethyst-hall-2026")
+        let anna = try #require(model.profiles.first { $0.displayName == "Anna" })
+        let max = try #require(model.profiles.first { $0.displayName == "Max" })
+        try await model.select(anna)
+        let annaWatching = model.playbackOwner
+        #expect(annaWatching.profileID == anna.id)
+        #expect(annaWatching.phase == .home)
+
+        // The profile menu goes back to the picker.
+        await model.switchProfile(to: max)
+        #expect(model.playbackOwner != annaWatching)
+
+        // The picker opens another profile's door first, then its home.
+        try await model.select(max, pin: "1357", entersHome: false)
+        let opening = model.playbackOwner
+        #expect(opening.profileID == max.id)
+        #expect(opening != annaWatching)
+        model.enterHome()
+        #expect(model.playbackOwner != opening)
+
+        // Another profile without the picker.
+        let maxWatching = model.playbackOwner
+        try await model.select(anna)
+        #expect(model.playbackOwner != maxWatching)
+
+        let beforeSignOut = model.playbackOwner
+        await model.signOut()
+        #expect(model.playbackOwner != beforeSignOut)
+        #expect(model.playbackOwner.userID == nil)
+
+        try await model.signIn(username: "anna", password: "amethyst-hall-2026")
+        try await model.select(anna)
+        let beforeForget = model.playbackOwner
+        try await model.forget(#require(model.server))
+        #expect(model.playbackOwner != beforeForget)
+        #expect(model.playbackOwner.serverID == nil)
+    }
+
+    /// A session ended elsewhere signs out, which changes the owner too.
+    @Test func aSessionEndedElsewhereChangesThePlaybackOwner() async throws {
+        let model = makeModel()
+        await model.start()
+        try await model.connect(to: "media.example.com")
+        try await model.signIn(username: "anna", password: "amethyst-hall-2026")
+        try await model.select(#require(model.profiles.first { $0.displayName == "Anna" }))
+        let watching = model.playbackOwner
+        await core.revokeAllSessions()
+        _ = try? await model.reloadProfiles()
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(model.playbackOwner != watching)
+    }
+
     @Test func lockedProfileOpensAfterThePasswordIsConfirmed() async throws {
         let model = makeModel()
         await model.start()

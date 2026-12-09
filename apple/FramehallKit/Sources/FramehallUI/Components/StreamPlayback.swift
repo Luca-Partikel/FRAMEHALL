@@ -119,9 +119,9 @@
                 }
                 .persistentSystemOverlays(.hidden)
             #endif
-            // Playback belongs to the profile and the account that started it.
-            .onChange(of: model.activeProfile?.id) { onClose() }
-            .onChange(of: model.phase) { if model.phase != .home { onClose() } }
+            // Playback belongs to whoever started it: another profile, the picker, sign-out
+            // or another server close the player, and its picture in picture with it.
+            .onChange(of: model.playbackOwner) { onClose() }
             .task {
                 guard let path = artworkPath else { return }
                 artwork = try? await model.artwork(path, width: 600)
