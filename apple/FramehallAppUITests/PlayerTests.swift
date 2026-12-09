@@ -36,8 +36,10 @@ final class PlayerTests: XCTestCase {
             swipes += 1
         }
         cover.tap()
-        let play = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Play")).firstMatch
-        XCTAssertTrue(play.waitForExistence(timeout: 10), "the title's page offers Play")
+        // The demo profile has started this title before, so its page may offer Resume.
+        let play = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@ OR label BEGINSWITH %@", "Play", "Resume"))
+            .firstMatch
+        XCTAssertTrue(play.waitForExistence(timeout: 10), "the title's page offers Play or Resume")
         attach("Title page")
         play.tap()
 
