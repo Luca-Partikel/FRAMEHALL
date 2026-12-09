@@ -200,7 +200,7 @@
 
         func makeUIViewController(context: Context) -> PlayerHost {
             let coordinator = context.coordinator
-            let item = coordinator.makeItem(url: url)
+            let item = coordinator.makeStreamItem(url: url)
             let player = AVPlayer(playerItem: item)
             // Through the loopback proxy the stream only exists on this device.
             player.allowsExternalPlayback = allowsAirPlay
@@ -259,6 +259,18 @@
                 self.profileID = profileID
                 super.init(title: title, line: line, artwork: artwork, position: position)
                 observeTrackChange()
+            }
+
+            /// Seconds of film the player loads ahead of the picture. Longer than the
+            /// system's own choice, so a slow moment of the connection or a read the server
+            /// answers late doesn't reach the sound or the picture.
+            static let forwardBufferSeconds: TimeInterval = 60
+
+            /// A player item for a stream URL, loading well ahead of the picture.
+            func makeStreamItem(url: URL) -> AVPlayerItem {
+                let item = makeItem(url: url)
+                item.preferredForwardBufferDuration = Self.forwardBufferSeconds
+                return item
             }
 
             /// The session's text subtitles; their URLs change with each new session.
@@ -409,7 +421,7 @@
                     if changed, let url = session.playerURL {
                         let wasPlaying = player.rate != 0
                         let position = player.currentTime().seconds
-                        let item = self.makeItem(url: url)
+                        let item = self.makeStreamItem(url: url)
                         player.replaceCurrentItem(with: item)
                         self.prepareAudio(for: item)
                         if position.isFinite, position > 0 {
