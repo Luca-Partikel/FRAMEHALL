@@ -359,6 +359,10 @@ services:
       # Every connection of a download goes through the egress gateway
       # (Security DL-2): the downloader has no route out of its own.
       FRAMEHALL_SOURCES_EGRESS_GATEWAY: gateway:3128
+      # Join a MediathekView film's German and original version into one file
+      # with both audio tracks (docs/sources/LANGUAGE_VERSIONS.md). Off unless
+      # the administrator sets it in .env (Security C7).
+      FRAMEHALL_SOURCES_JOIN_LANGUAGE_VERSIONS: ${FRAMEHALL_SOURCES_JOIN_LANGUAGE_VERSIONS:-false}
     # Only its own credentials: not the database owner's URL or Valkey's
     # default user.
     secrets: [downloader_database_url, downloader_redis_url]
