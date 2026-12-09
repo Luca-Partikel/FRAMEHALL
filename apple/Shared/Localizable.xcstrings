@@ -78,6 +78,17 @@
         }
       }
     },
+    "%@ of %@" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ von %2$@"
+          }
+        }
+      }
+    },
     "%@ of %@ · %@" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -604,6 +615,39 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Tonspuren"
+          }
+        }
+      }
+    },
+    "Audio & subtitles" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Audio und Untertitel"
+          }
+        }
+      }
+    },
+    "Back 10 seconds" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "10 Sekunden zurück"
+          }
+        }
+      }
+    },
+    "Back to full screen" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zurück zum Vollbild"
           }
         }
       }
@@ -1686,6 +1730,17 @@
         }
       }
     },
+    "Forward 10 seconds" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "10 Sekunden vor"
+          }
+        }
+      }
+    },
     "From %@" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -2100,6 +2155,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Unter dieser Adresse wurde kein Server gefunden. Prüfe die Schreibweise."
+          }
+        }
+      }
+    },
+    "Normal" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Normal"
           }
         }
       }
@@ -2566,6 +2632,17 @@
         }
       }
     },
+    "Picture in picture" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bild-in-Bild"
+          }
+        }
+      }
+    },
     "Picture removed" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -2639,6 +2716,39 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Wiedergabe beendet"
+          }
+        }
+      }
+    },
+    "Playback position" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Wiedergabeposition"
+          }
+        }
+      }
+    },
+    "Playing in picture in picture" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Läuft im Bild-in-Bild"
+          }
+        }
+      }
+    },
+    "Playing on another screen" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Läuft auf einem anderen Bildschirm"
           }
         }
       }
@@ -3332,6 +3442,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Quellcode: github.com/Luca-Partikel/FRAMEHALL"
+          }
+        }
+      }
+    },
+    "Speed" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tempo"
+          }
+        }
+      }
+    },
+    "Speed (%@)" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tempo (%@)"
           }
         }
       }

@@ -40,11 +40,12 @@
     }
 
     /// Plays a film or episode from the server full screen: asks for a playback session,
-    /// waits while the server prepares or is busy, plays with the system player, shows the
-    /// subtitle the profile picks at its position, reports progress every 10 seconds and
-    /// stops the session when it closes. A file played directly keeps all its audio tracks
-    /// for the system's own menu; a stream with one track (or a picture subtitle, burned
-    /// into the video) changes with a session that replaces this one, at the same position.
+    /// waits while the server prepares or is busy, plays with FRAMEHALL's own player (the
+    /// system player on Apple TV), shows the subtitle the profile picks at its position,
+    /// reports progress every 10 seconds and stops the session when it closes. A file
+    /// played directly keeps all its audio tracks for the audio list; a stream with one
+    /// track (or a picture subtitle, burned into the video) changes with a session that
+    /// replaces this one, at the same position.
     public struct StreamPlayback: View {
         let model: AppModel
         let item: MediaItem
@@ -75,7 +76,7 @@
                             startAt: max(playback.startSeconds, startAt ?? 0),
                             session: session, tracks: tracks, allowsAirPlay: !session.isProxied,
                             position: SubtitlePreferences().position(profileID: model.activeProfile?.id ?? ""),
-                            profileID: model.activeProfile?.id)
+                            profileID: model.activeProfile?.id, onClose: onClose)
                             .ignoresSafeArea()
                     }
                 case .waiting(let code, let seconds):
@@ -106,18 +107,15 @@
             }
             #if os(iOS)
                 .overlay(alignment: .topLeading) {
-                    // The system player embedded in this screen has no close button of its own.
-                    Button(action: onClose) {
-                        Image(systemName: "xmark")
-                            .font(.system(size: 17, weight: .semibold))
-                            .foregroundStyle(Color.white)
-                            .frame(width: 44, height: 44)
-                            .background(Color.black.opacity(0.55), in: Circle())
+                    // The player has its own close button; starting, waiting and errors get this one.
+                    if session?.state != StreamSession.State.ready {
+                        PlayerIconButton(systemImage: "xmark", label: "Close", action: onClose)
+                            .padding(.horizontal, Space.s6)
+                            .padding(.vertical, Space.s3)
                     }
-                    .accessibilityLabel(Text("Close"))
-                    .padding(Space.s4)
                 }
                 .persistentSystemOverlays(.hidden)
+                .statusBarHidden()
             #endif
             // Playback belongs to whoever started it: another profile, the picker, sign-out
             // or another server close the player, and its picture in picture with it.
@@ -176,11 +174,12 @@
         }
     }
 
-    /// The system player for a playback session, with the app's own subtitle layer on top
-    /// and a menu for the subtitles. The audio tracks of a file played directly are in the
-    /// system's own menu; a stream with one track gets a menu of its own for the others.
-    /// The player stays embedded in its screen, also in picture in picture, and ends when
-    /// that screen goes.
+    /// The player for a playback session, with the app's own subtitles and lists: FRAMEHALL's
+    /// own player on iPhone and iPad, the system player on Apple TV. A file played directly
+    /// offers its own audio options; a stream with one track (remuxed, transcoded or with a
+    /// burned-in subtitle) offers the version's other tracks through a new session. The
+    /// player stays embedded in its screen, also in picture in picture, and ends when that
+    /// screen goes.
     struct StreamPlayerController: UIViewControllerRepresentable {
         let url: URL
         let title: String
@@ -192,15 +191,16 @@
         let allowsAirPlay: Bool
         let position: SubtitlePosition
         let profileID: String?
+        let onClose: () -> Void
 
         func makeCoordinator() -> Coordinator {
-            Coordinator(session: session, title: title, subtitle: subtitle, position: position, profileID: profileID)
+            Coordinator(
+                session: session, title: title, line: subtitle, artwork: artwork, position: position, profileID: profileID)
         }
 
-        func makeUIViewController(context: Context) -> AVPlayerViewController {
+        func makeUIViewController(context: Context) -> PlayerHost {
             let coordinator = context.coordinator
-            coordinator.artwork = artwork
-            let item = Self.item(url: url, metadata: coordinator.nowPlaying)
+            let item = coordinator.makeItem(url: url)
             let player = AVPlayer(playerItem: item)
             // Through the loopback proxy the stream only exists on this device.
             player.allowsExternalPlayback = allowsAirPlay
@@ -208,74 +208,40 @@
             // audio track is the profile's language, so the player must not pick a track of
             // the stream by itself as well.
             player.appliesMediaSelectionCriteriaAutomatically = false
-            let controller = AVPlayerViewController()
-            controller.player = player
-            coordinator.opens(controller)
+            let host = coordinator.makeHost(player: player, allowsAirPlay: allowsAirPlay, onClose: onClose)
             coordinator.prepareAudio(for: item)
-            let layer = UIHostingController(rootView: SubtitleLayer(state: coordinator.subtitles))
-            layer.view.backgroundColor = .clear
-            layer.view.isUserInteractionEnabled = false
-            if let overlay = controller.contentOverlayView {
-                layer.view.frame = overlay.bounds
-                layer.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-                overlay.addSubview(layer.view)
-            }
-            coordinator.layer = layer
             coordinator.tracks = tracks
             coordinator.select(session.playback?.subtitles.first { $0.forced })
-            #if os(iOS)
-                coordinator.addButtons(to: controller)
-            #endif
-            coordinator.rebuildMenus()
+            coordinator.menusChanged()
             coordinator.attach(player)
             if startAt > 5 {
                 player.seek(to: CMTime(seconds: startAt, preferredTimescale: 600))
             }
             player.play()
-            return controller
+            return host
         }
 
-        func updateUIViewController(_ controller: AVPlayerViewController, context: Context) {
+        func updateUIViewController(_ host: PlayerHost, context: Context) {
             let coordinator = context.coordinator
             coordinator.subtitles.position = position
             if coordinator.tracks != tracks {
                 coordinator.tracks = tracks
-                coordinator.rebuildMenus()
+                coordinator.menusChanged()
             }
             if coordinator.artwork != artwork {
                 coordinator.artwork = artwork
-                coordinator.player?.currentItem?.externalMetadata = coordinator.nowPlaying
+                coordinator.describe(coordinator.player?.currentItem)
             }
         }
 
-        static func dismantleUIViewController(_ controller: AVPlayerViewController, coordinator: Coordinator) {
+        static func dismantleUIViewController(_ host: PlayerHost, coordinator: Coordinator) {
             coordinator.finish()
         }
 
-        /// A player item for a session's URL, with the title, year and picture for the
-        /// system's controls, the lock screen and Control Center, and no subtitle track of
-        /// the stream chosen.
         @MainActor
-        static func item(url: URL, metadata: [AVMetadataItem]) -> AVPlayerItem {
-            let item = AVPlayerItem(url: url)
-            item.externalMetadata = metadata
-            Task { @MainActor in
-                if let legible = try? await item.asset.loadMediaSelectionGroup(for: .legible) {
-                    item.select(nil, in: legible)
-                }
-            }
-            return item
-        }
-
-        @MainActor
-        final class Coordinator: SystemPlayerCoordinator {
-            let subtitles: SubtitleLayerState
+        final class Coordinator: PlayerCoordinator {
             let session: StreamSession
-            let title: String
-            let subtitle: String?
-            var artwork: Data?
             let profileID: String?
-            var layer: UIHostingController<SubtitleLayer>?
             var tracks: PlaybackTracks?
             private(set) weak var player: AVPlayer?
             private var observer: Any?
@@ -284,24 +250,15 @@
             private var selected: Int?
             private var changingAudio = true
             private var noticeTask: Task<Void, Never>?
-            #if os(iOS)
-                private var subtitleButton: UIButton?
-                private var audioButton: UIButton?
-            #endif
 
-            init(session: StreamSession, title: String, subtitle: String?, position: SubtitlePosition, profileID: String?) {
+            init(
+                session: StreamSession, title: String, line: String?, artwork: Data?, position: SubtitlePosition,
+                profileID: String?
+            ) {
                 self.session = session
-                self.title = title
-                self.subtitle = subtitle
                 self.profileID = profileID
-                subtitles = SubtitleLayerState(position: position)
-                super.init()
+                super.init(title: title, line: line, artwork: artwork, position: position)
                 observeTrackChange()
-            }
-
-            /// What the lock screen, Control Center and picture in picture show.
-            var nowPlaying: [AVMetadataItem] {
-                SystemPlayerCoordinator.nowPlayingMetadata(title: title, subtitle: subtitle, artwork: artwork)
             }
 
             /// The session's text subtitles; their URLs change with each new session.
@@ -363,23 +320,36 @@
                 Task { await session.stop(at: seconds.flatMap { $0.isFinite ? $0 : nil }) }
             }
 
-            // MARK: Audio track and burned-in subtitles
+            // MARK: Audio track and subtitles
 
             override var preferredAudioLanguage: String? { AudioPreferences().language(profileID: profileID) }
 
-            /// A track chosen in the system menu is where later films start too.
+            /// A track of the file chosen in the list is where later films start too.
             override func audioOptionChosen(_ tag: String?) {
                 guard let language = tracks?.audioLanguage(matching: tag) ?? PlaybackTracks.serverLanguage(tag) else { return }
                 AudioPreferences().setLanguage(language, profileID: profileID)
             }
 
-            override func nativeAudioChanged() { rebuildMenus() }
+            override var menus: PlayerMenus {
+                let streams = PlayerMenus.streams(tracks, playing: playingAudio) { PlayerText.audio($0) }
+                let audio = PlayerMenus.audio(
+                    fileOptions: fileAudio, fileSelected: fileAudioSelected, streams: streams,
+                    fileAudioInSystemMenu: Self.fileAudioInSystemMenu)
+                let subtitleOptions = PlayerMenus.subtitles(
+                    texts: textSubtitles.map { (index: $0.index, label: textLabel($0)) },
+                    pictures: (tracks?.pictureSubtitles ?? []).map { (index: $0.index, label: pictureLabel($0)) },
+                    shownText: selected, burnedIn: burnedIn, offLabel: String(localized: "Off"))
+                return PlayerMenus(audio: audio, subtitles: subtitleOptions)
+            }
 
-            /// The system menu offers the file's tracks itself; a stream with one track
-            /// (remuxed, transcoded or with a burned-in subtitle) needs the app's own menu.
-            private var needsOwnAudioMenu: Bool {
-                guard let tracks, tracks.canChooseAudio, let native = nativeAudioOptions else { return false }
-                return native < 2
+            override func choose(_ choice: PlayerOption.Choice) {
+                switch choice {
+                case .off: chooseText(nil)
+                case .textSubtitle(let index): chooseText(textSubtitles.first { $0.index == index })
+                case .pictureSubtitle(let index): choosePicture(index)
+                case .audioStream(let index): chooseAudio(index)
+                case .fileAudio: super.choose(choice)
+                }
             }
 
             func chooseAudio(_ index: Int) {
@@ -398,7 +368,7 @@
             func chooseText(_ subtitle: PlaybackSubtitle?) {
                 guard burnedIn != nil else {
                     select(subtitle)
-                    rebuildMenus()
+                    menusChanged()
                     return
                 }
                 change(subtitleChoices(nil), audio: false) { [weak self] in self?.select(subtitle) }
@@ -411,9 +381,9 @@
 
             private func subtitleChoices(_ index: Int?) -> PlaybackChoices {
                 var choices = session.choices
-                // Keep the track that plays now: the one chosen in the system menu, else the
-                // session's.
-                if (nativeAudioOptions ?? 0) > 1, let tag = nativeAudioTag,
+                // Keep the track that plays now: the file's option chosen in the list, else
+                // the session's.
+                if (fileAudio?.count ?? 0) > 1, let tag = nativeAudioTag,
                    let track = tracks?.audio.first(where: { PlaybackTracks.sameLanguage($0.language, tag) })
                 {
                     choices.audioStreamIndex = track.index
@@ -439,7 +409,7 @@
                     if changed, let url = session.playerURL {
                         let wasPlaying = player.rate != 0
                         let position = player.currentTime().seconds
-                        let item = StreamPlayerController.item(url: url, metadata: self.nowPlaying)
+                        let item = self.makeItem(url: url)
                         player.replaceCurrentItem(with: item)
                         self.prepareAudio(for: item)
                         if position.isFinite, position > 0 {
@@ -448,7 +418,7 @@
                         if wasPlaying { player.play() }
                         done()
                     }
-                    self.rebuildMenus()
+                    self.menusChanged()
                 }
             }
 
@@ -491,9 +461,7 @@
                 if let notice { UIAccessibility.post(notification: .announcement, argument: notice) }
             }
 
-            // MARK: Menus
-
-            private func audioLabel(_ track: PlaybackTracks.AudioTrack) -> String { PlayerText.audio(track) }
+            // MARK: Labels
 
             private func textLabel(_ subtitle: PlaybackSubtitle) -> String {
                 PlayerText.subtitle(
@@ -506,97 +474,6 @@
                     language: subtitle.language, name: subtitle.title, forced: subtitle.forced,
                     hearingImpaired: subtitle.hearingImpaired)
             }
-
-            private func audioActions() -> [UIAction] {
-                guard let tracks, needsOwnAudioMenu else { return [] }
-                let playing = playingAudio
-                return tracks.audio.map { track in
-                    UIAction(title: audioLabel(track), state: track.index == playing ? .on : .off) { [weak self] _ in
-                        MainActor.assumeIsolated { self?.chooseAudio(track.index) }
-                    }
-                }
-            }
-
-            private func subtitleActions() -> [UIAction] {
-                let burned = burnedIn
-                let off = UIAction(title: String(localized: "Off"), state: selected == nil && burned == nil ? .on : .off) { [weak self] _ in
-                    MainActor.assumeIsolated { self?.chooseText(nil) }
-                }
-                let texts = textSubtitles.map { subtitle in
-                    UIAction(title: textLabel(subtitle), state: burned == nil && selected == subtitle.index ? .on : .off) { [weak self] _ in
-                        MainActor.assumeIsolated { self?.chooseText(subtitle) }
-                    }
-                }
-                let pictures = (tracks?.pictureSubtitles ?? []).map { subtitle in
-                    UIAction(title: pictureLabel(subtitle), state: burned == subtitle.index ? .on : .off) { [weak self] _ in
-                        MainActor.assumeIsolated { self?.choosePicture(subtitle.index) }
-                    }
-                }
-                guard !texts.isEmpty || !pictures.isEmpty else { return [] }
-                return [off] + texts + pictures
-            }
-
-            func rebuildMenus() {
-                let audio = audioActions()
-                let subtitleChoices = subtitleActions()
-                #if os(tvOS)
-                    var menus: [UIMenuElement] = []
-                    if !audio.isEmpty {
-                        menus.append(UIMenu(
-                            title: String(localized: "Audio"), image: UIImage(systemName: "speaker.wave.2"),
-                            options: [.singleSelection], children: audio))
-                    }
-                    menus.append(UIMenu(
-                        title: String(localized: "Subtitles"), image: UIImage(systemName: "captions.bubble"),
-                        options: [.singleSelection], children: subtitleChoices.isEmpty ? [UIAction(title: String(localized: "Off"), state: .on) { _ in }] : subtitleChoices))
-                    controller?.transportBarCustomMenuItems = menus
-                #else
-                    audioButton?.isHidden = audio.isEmpty
-                    audioButton?.menu = audio.isEmpty ? nil : UIMenu(title: String(localized: "Audio"), options: [.singleSelection], children: audio)
-                    subtitleButton?.isHidden = subtitleChoices.isEmpty
-                    subtitleButton?.menu = subtitleChoices.isEmpty
-                        ? nil : UIMenu(title: String(localized: "Subtitles"), options: [.singleSelection], children: subtitleChoices)
-                #endif
-            }
-
-            #if os(iOS)
-                /// The iOS player has no place for custom menus, so the app's subtitles (and
-                /// the audio of a one-track stream) get buttons in the top corner.
-                func addButtons(to controller: AVPlayerViewController) {
-                    guard let overlay = controller.view else { return }
-                    let audio = Self.menuButton(systemImage: "speaker.wave.2", label: String(localized: "Audio"))
-                    let subtitles = Self.menuButton(systemImage: "captions.bubble", label: String(localized: "Subtitles"))
-                    let stack = UIStackView(arrangedSubviews: [audio, subtitles])
-                    stack.axis = .horizontal
-                    stack.spacing = 12
-                    stack.translatesAutoresizingMaskIntoConstraints = false
-                    overlay.addSubview(stack)
-                    NSLayoutConstraint.activate([
-                        stack.topAnchor.constraint(equalTo: overlay.safeAreaLayoutGuide.topAnchor, constant: 72),
-                        stack.trailingAnchor.constraint(equalTo: overlay.safeAreaLayoutGuide.trailingAnchor, constant: -16),
-                    ])
-                    audioButton = audio
-                    subtitleButton = subtitles
-                }
-
-                private static func menuButton(systemImage: String, label: String) -> UIButton {
-                    let button = UIButton(type: .system)
-                    var configuration = UIButton.Configuration.plain()
-                    configuration.image = UIImage(systemName: systemImage)
-                    configuration.baseForegroundColor = .white
-                    configuration.background.backgroundColor = UIColor.black.withAlphaComponent(0.55)
-                    configuration.background.cornerRadius = 22
-                    button.configuration = configuration
-                    button.accessibilityLabel = label
-                    button.showsMenuAsPrimaryAction = true
-                    button.isHidden = true
-                    NSLayoutConstraint.activate([
-                        button.widthAnchor.constraint(equalToConstant: 44),
-                        button.heightAnchor.constraint(equalToConstant: 44),
-                    ])
-                    return button
-                }
-            #endif
         }
     }
 #endif
