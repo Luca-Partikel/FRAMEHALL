@@ -1,8 +1,8 @@
 import XCTest
 
-/// The film player on iPhone and iPad: the system player opens full screen with its own
-/// close button (and no second one of the app's), stays open when the device turns, and its
-/// close button brings back the title's page.
+/// The film player on iPhone and iPad: the system player fills the screen with one close
+/// button (the app's, as the embedded player has none), stays open when the device turns, and
+/// the close button brings back the title's page.
 final class PlayerTests: XCTestCase {
     private var app: XCUIApplication!
 
@@ -21,7 +21,7 @@ final class PlayerTests: XCTestCase {
     }
 
     @MainActor
-    func testThePlayerStaysOpenWhenTheDeviceTurnsAndClosesWithItsOwnButton() throws {
+    func testThePlayerStaysOpenWhenTheDeviceTurnsAndClosesWithOneButton() throws {
         let anna = app.buttons.matching(NSPredicate(format: "label == %@", "Anna")).firstMatch
         XCTAssertTrue(anna.waitForExistence(timeout: 10))
         Thread.sleep(forTimeInterval: 1.5)
@@ -41,10 +41,10 @@ final class PlayerTests: XCTestCase {
         attach("Title page")
         play.tap()
 
-        XCTAssertTrue(closeButton().waitForExistence(timeout: 20), "the system player shows its close button")
+        XCTAssertTrue(closeButton().waitForExistence(timeout: 20), "the player shows its close button")
         Thread.sleep(forTimeInterval: 1)
         attach("Player")
-        XCTAssertEqual(closeButtons().count, 1, "one close button: the system player's")
+        XCTAssertEqual(closeButtons().count, 1, "one close button")
         XCTAssertFalse(app.buttons["Audio"].exists, "no audio button of the app's beside the system menu")
 
         XCUIDevice.shared.orientation = .landscapeLeft
@@ -57,7 +57,7 @@ final class PlayerTests: XCTestCase {
         attach("Title page again")
     }
 
-    /// The system player hides its controls while a film plays: a tap shows them.
+    /// The close button is always there; if not, a tap shows the player's controls.
     @MainActor
     private func closeButton() -> XCUIElement {
         let button = closeButtons().firstMatch

@@ -6,25 +6,24 @@
 
     /// What both players (stream and download) share around the system player: the audio
     /// session for films, the system's own audio menu (the profile's language chosen, a new
-    /// choice remembered), and on iPhone and iPad the system's close button, swipe down to
-    /// close and picture in picture.
+    /// choice remembered), the Now Playing card and picture in picture.
+    ///
+    /// The player stays embedded in its full-screen screen, also during picture in picture,
+    /// so playback never outlives that screen: closing it, the server ending the session,
+    /// signing out or another profile (which all take the screen away) end playback and
+    /// close the small window with it.
     @MainActor
     class SystemPlayerCoordinator: NSObject {
-        /// The system player. Kept while it is open or plays in picture in picture.
+        /// The system player on the screen.
         var controller: AVPlayerViewController?
-        /// Closes the screen the player was opened from.
-        var onClose: () -> Void = {}
         /// The audio tracks the system menu offers for the current item; nil until known.
         private(set) var nativeAudioOptions: Int?
         /// The language of the audio option playing now, as the system player names it.
         private(set) var nativeAudioTag: String?
         private(set) var finished = false
-        private(set) var inPictureInPicture = false
         private var audioGroup: AVMediaSelectionGroup?
         private weak var audioItem: AVPlayerItem?
         private var selectionObserver: (any NSObjectProtocol)?
-        /// The player that plays on in picture in picture after its screen closed.
-        private static var kept: SystemPlayerCoordinator?
         /// The player whose audio session is active.
         private static var audioOwner: ObjectIdentifier?
 
@@ -44,14 +43,10 @@
 
         // MARK: Life cycle
 
-        /// A player opens: one still playing in picture in picture ends, and films play with
-        /// sound even with the ring switch on silent (and in picture in picture).
+        /// A player opens: films play with sound even with the ring switch on silent, in
+        /// picture in picture and on the lock screen.
         func opens(_ controller: AVPlayerViewController) {
             self.controller = controller
-            if let kept = Self.kept, kept !== self {
-                kept.finish()
-                kept.controller?.player = nil
-            }
             Self.audioOwner = ObjectIdentifier(self)
             let session = AVAudioSession.sharedInstance()
             try? session.setCategory(.playback, mode: .moviePlayback)
@@ -63,51 +58,19 @@
             #endif
         }
 
+        /// The player's screen went away: playback ends, picture in picture included.
         final func finish() {
             guard !finished else { return }
             finished = true
             if let selectionObserver { NotificationCenter.default.removeObserver(selectionObserver) }
             selectionObserver = nil
             endPlayback()
-            if Self.kept === self { Self.kept = nil }
+            // Without a player the small window closes too.
+            controller?.player = nil
             if Self.audioOwner == ObjectIdentifier(self) {
                 Self.audioOwner = nil
                 try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
             }
-        }
-
-        /// SwiftUI took the player's screen away (closed, or the session ended): playback
-        /// ends, unless it goes on in picture in picture.
-        func screenGone() {
-            guard !inPictureInPicture else { return }
-            finish()
-            #if os(iOS)
-                // A session that ended while the player was up: the screen below shows why.
-                if let controller, controller.presentingViewController != nil, !controller.isBeingDismissed {
-                    controller.presentingViewController?.dismiss(animated: true)
-                }
-            #endif
-        }
-
-        /// The user closed the system player (its close button or a swipe down).
-        func playerClosed() {
-            guard !finished, !inPictureInPicture else { return }
-            finish()
-            let close = onClose
-            onClose = {}
-            close()
-        }
-
-        /// The system player went away. In picture in picture the film plays on in the small
-        /// window, so only the screen around it closes.
-        func playerDismissed() {
-            guard inPictureInPicture else {
-                playerClosed()
-                return
-            }
-            let close = onClose
-            onClose = {}
-            close()
         }
 
         // MARK: The system audio menu
@@ -158,133 +121,50 @@
         static func tag(of option: AVMediaSelectionOption) -> String? {
             option.extendedLanguageTag ?? option.locale?.language.languageCode?.identifier
         }
+
+        // MARK: Now Playing
+
+        /// Title, a second line (the year) and the picture for the lock screen, Control
+        /// Center and picture in picture. The system player publishes them with the time and
+        /// the playback buttons.
+        static func nowPlayingMetadata(title: String, subtitle: String?, artwork: Data?) -> [AVMetadataItem] {
+            var items: [AVMetadataItem] = [metadata(.commonIdentifierTitle, title as NSString)]
+            if let subtitle, !subtitle.isEmpty {
+                items.append(metadata(.iTunesMetadataTrackSubTitle, subtitle as NSString))
+            }
+            if let artwork, let jpeg = UIImage(data: artwork)?.jpegData(compressionQuality: 0.85) {
+                let item = metadata(.commonIdentifierArtwork, jpeg as NSData)
+                item.dataType = kCMMetadataBaseDataType_JPEG as String
+                items.append(item)
+            }
+            return items
+        }
+
+        private static func metadata(_ identifier: AVMetadataIdentifier, _ value: any NSCopying & NSObjectProtocol) -> AVMutableMetadataItem {
+            let item = AVMutableMetadataItem()
+            item.identifier = identifier
+            item.value = value
+            item.extendedLanguageTag = "und"
+            return item
+        }
     }
 
     #if os(iOS)
-        /// The completion handler AVKit hands over on the main thread, for UIKit's completion.
-        private struct Completion: @unchecked Sendable {
-            let call: (Bool) -> Void
-        }
-
         extension SystemPlayerCoordinator: @preconcurrency AVPlayerViewControllerDelegate {
-            func playerViewController(
-                _ playerViewController: AVPlayerViewController,
-                willEndFullScreenPresentationWithAnimationCoordinator coordinator: any UIViewControllerTransitionCoordinator
-            ) {
-                coordinator.animate(alongsideTransition: nil) { [weak self] context in
-                    let cancelled = context.isCancelled
-                    MainActor.assumeIsolated {
-                        guard !cancelled else { return }
-                        self?.playerClosed()
-                    }
-                }
+            /// The player is embedded, not presented: nothing to dismiss when the small window
+            /// opens, and its screen stays for the way back.
+            func playerViewControllerShouldAutomaticallyDismissAtPictureInPictureStart(
+                _ playerViewController: AVPlayerViewController
+            ) -> Bool {
+                false
             }
 
-            func playerViewControllerWillStartPictureInPicture(_ playerViewController: AVPlayerViewController) {
-                inPictureInPicture = true
-                if let kept = Self.kept, kept !== self { kept.finish() }
-                Self.kept = self
-            }
-
-            func playerViewController(
-                _ playerViewController: AVPlayerViewController, failedToStartPictureInPictureWithError error: any Error
-            ) {
-                inPictureInPicture = false
-                if playerViewController.viewIfLoaded?.window != nil, Self.kept === self { Self.kept = nil }
-            }
-
-            func playerViewControllerDidStopPictureInPicture(_ playerViewController: AVPlayerViewController) {
-                inPictureInPicture = false
-                // Closed in the small window, without going back to the app's player.
-                if playerViewController.viewIfLoaded?.window == nil { finish() }
-            }
-
-            /// Back from picture in picture: the player opens full screen again, over whatever
-            /// the app shows now. Closing it then ends playback.
+            /// Back from picture in picture: the player is still on its screen.
             func playerViewController(
                 _ playerViewController: AVPlayerViewController,
                 restoreUserInterfaceForPictureInPictureStopWithCompletionHandler completionHandler: @escaping (Bool) -> Void
             ) {
-                let completion = Completion(call: completionHandler)
-                guard playerViewController.viewIfLoaded?.window == nil, let top = Self.topViewController() else {
-                    completion.call(true)
-                    return
-                }
-                let host = PlayerPresenter(player: playerViewController, coordinator: self, closesItself: true)
-                host.modalPresentationStyle = .fullScreen
-                top.present(host, animated: false) {
-                    MainActor.assumeIsolated {
-                        host.showPlayer { completion.call(true) }
-                    }
-                }
-            }
-
-            private static func topViewController() -> UIViewController? {
-                let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
-                let windows = scenes.flatMap(\.windows)
-                var top = (windows.first { $0.isKeyWindow } ?? windows.first)?.rootViewController
-                while let presented = top?.presentedViewController, !presented.isBeingDismissed {
-                    top = presented
-                }
-                return top
-            }
-        }
-
-        /// Shows the system player the way iPhone and iPad expect: presented full screen, with
-        /// its own close button, swipe down to close and picture in picture. SwiftUI holds only
-        /// this black screen beneath it; when the player is gone, the screen closes too.
-        final class PlayerPresenter: UIViewController {
-            let player: AVPlayerViewController
-            private weak var coordinator: SystemPlayerCoordinator?
-            /// Opened by the app itself (back from picture in picture), not by SwiftUI.
-            private let closesItself: Bool
-            private var stage = Stage.waiting
-
-            private enum Stage { case waiting, showing, gone }
-
-            init(player: AVPlayerViewController, coordinator: SystemPlayerCoordinator, closesItself: Bool = false) {
-                self.player = player
-                self.coordinator = coordinator
-                self.closesItself = closesItself
-                super.init(nibName: nil, bundle: nil)
-            }
-
-            required init?(coder: NSCoder) { nil }
-
-            override func viewDidLoad() {
-                super.viewDidLoad()
-                view.backgroundColor = .black
-            }
-
-            func showPlayer(then done: (@MainActor @Sendable () -> Void)? = nil) {
-                stage = .showing
-                player.modalPresentationStyle = .fullScreen
-                present(player, animated: false) {
-                    MainActor.assumeIsolated { done?() }
-                }
-                // Films play across the screen; turning the phone upright again still works.
-                rotate(to: .landscape)
-            }
-
-            override func viewDidAppear(_ animated: Bool) {
-                super.viewDidAppear(animated)
-                switch stage {
-                case .waiting:
-                    if !closesItself { showPlayer() }
-                case .showing:
-                    guard presentedViewController == nil else { return }
-                    stage = .gone
-                    rotate(to: .portrait)
-                    coordinator?.playerDismissed()
-                    if closesItself { dismiss(animated: false) }
-                case .gone:
-                    break
-                }
-            }
-
-            private func rotate(to orientations: UIInterfaceOrientationMask) {
-                guard traitCollection.userInterfaceIdiom == .phone else { return }
-                view.window?.windowScene?.requestGeometryUpdate(.iOS(interfaceOrientations: orientations))
+                completionHandler(!finished)
             }
         }
     #endif

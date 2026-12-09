@@ -24,7 +24,7 @@
                 Color.black.ignoresSafeArea()
                 if let media {
                     OfflinePlayerView(
-                        media: media, title: item.title, startAt: resumePosition, subtitles: choices,
+                        media: media, title: item.title, detail: item.detail, startAt: resumePosition, subtitles: choices,
                         initialSubtitle: initialChoice,
                         position: SubtitlePreferences().position(profileID: item.profileID),
                         onPosition: { seconds in

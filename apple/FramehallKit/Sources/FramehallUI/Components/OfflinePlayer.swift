@@ -93,13 +93,15 @@
         }
     }
 
-    /// Plays a downloaded file with the system player: its own close button, audio menu and
-    /// picture in picture. Subtitles come from the downloaded WebVTT files. `onPosition`
-    /// receives the playhead every 15 seconds and on close, for "continue watching" and the
-    /// later sync with the server.
+    /// Plays a downloaded file with the system player: its audio menu, picture in picture and
+    /// the lock screen's controls, with the app's close button. Subtitles come from the
+    /// downloaded WebVTT files. `onPosition` receives the playhead every 15 seconds and on
+    /// close, for "continue watching" and the later sync with the server.
     public struct OfflinePlayerView: View {
         let media: URL
         let title: String
+        /// The episode or year line, under the title on the lock screen.
+        let detail: String?
         let startAt: Double?
         let subtitles: [OfflineSubtitleChoice]
         let initialSubtitle: OfflineSubtitleChoice?
@@ -109,12 +111,13 @@
         @State private var playable: Bool?
 
         public init(
-            media: URL, title: String, startAt: Double?, subtitles: [OfflineSubtitleChoice],
+            media: URL, title: String, detail: String? = nil, startAt: Double?, subtitles: [OfflineSubtitleChoice],
             initialSubtitle: OfflineSubtitleChoice?, position: SubtitlePosition,
             onPosition: @escaping (Double) -> Void, onClose: @escaping () -> Void
         ) {
             self.media = media
             self.title = title
+            self.detail = detail
             self.startAt = startAt
             self.subtitles = subtitles
             self.initialSubtitle = initialSubtitle
@@ -131,11 +134,24 @@
                     ProgressView().tint(Color.fh.fg)
                 case .some(true):
                     PlayerController(
-                        media: media, title: title, startAt: startAt, subtitles: subtitles,
-                        initialSubtitle: initialSubtitle, position: position, onPosition: onPosition,
-                        onClose: onClose
+                        media: media, title: title, detail: detail, startAt: startAt, subtitles: subtitles,
+                        initialSubtitle: initialSubtitle, position: position, onPosition: onPosition
                     )
                     .ignoresSafeArea()
+                    #if os(iOS)
+                        // The system player embedded in this screen has no close button of its own.
+                        .overlay(alignment: .topLeading) {
+                            Button(action: onClose) {
+                                Image(systemName: "xmark")
+                                    .font(.system(size: 17, weight: .semibold))
+                                    .foregroundStyle(Color.white)
+                                    .frame(width: 44, height: 44)
+                                    .background(Color.black.opacity(0.55), in: Circle())
+                            }
+                            .accessibilityLabel(Text("Close"))
+                            .padding(Space.s4)
+                        }
+                    #endif
                 case .some(false):
                     VStack(alignment: .leading, spacing: Space.s6) {
                         StatePanel(
@@ -154,34 +170,29 @@
         }
     }
 
+    /// The system player for a downloaded file. It stays embedded in its screen, also in
+    /// picture in picture, and ends when that screen goes.
     struct PlayerController: UIViewControllerRepresentable {
         let media: URL
         let title: String
+        let detail: String?
         let startAt: Double?
         let subtitles: [OfflineSubtitleChoice]
         let initialSubtitle: OfflineSubtitleChoice?
         let position: SubtitlePosition
         let onPosition: (Double) -> Void
-        let onClose: () -> Void
-
-        #if os(iOS)
-            typealias Host = PlayerPresenter
-        #else
-            typealias Host = AVPlayerViewController
-        #endif
 
         func makeCoordinator() -> Coordinator {
             Coordinator(position: position, onPosition: onPosition)
         }
 
-        func makeUIViewController(context: Context) -> Host {
+        func makeUIViewController(context: Context) -> AVPlayerViewController {
             let coordinator = context.coordinator
             let item = AVPlayerItem(url: media)
-            item.externalMetadata = [Self.titleMetadata(title)]
+            item.externalMetadata = SystemPlayerCoordinator.nowPlayingMetadata(title: title, subtitle: detail, artwork: nil)
             let player = AVPlayer(playerItem: item)
             let controller = AVPlayerViewController()
             controller.player = player
-            coordinator.onClose = onClose
             coordinator.opens(controller)
             coordinator.prepareAudio(for: item)
 
@@ -203,27 +214,15 @@
                 player.seek(to: CMTime(seconds: startAt, preferredTimescale: 600))
             }
             player.play()
-            #if os(iOS)
-                return PlayerPresenter(player: controller, coordinator: coordinator)
-            #else
-                return controller
-            #endif
+            return controller
         }
 
-        func updateUIViewController(_ host: Host, context: Context) {
+        func updateUIViewController(_ controller: AVPlayerViewController, context: Context) {
             context.coordinator.subtitles.position = position
         }
 
-        static func dismantleUIViewController(_ host: Host, coordinator: Coordinator) {
-            coordinator.screenGone()
-        }
-
-        static func titleMetadata(_ title: String) -> AVMetadataItem {
-            let item = AVMutableMetadataItem()
-            item.identifier = .commonIdentifierTitle
-            item.value = title as NSString
-            item.extendedLanguageTag = "und"
-            return item
+        static func dismantleUIViewController(_ controller: AVPlayerViewController, coordinator: Coordinator) {
+            coordinator.finish()
         }
 
         @MainActor
