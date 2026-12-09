@@ -4,8 +4,13 @@
 
     /// Words for downloads on both apps.
     public enum DownloadText {
+        /// "0 KB", "134.2 MB", "5.99 GB" (never "Zero KB").
         public static func bytes(_ count: Int64) -> String {
-            ByteCountFormatter.string(fromByteCount: count, countStyle: .file)
+            let formatter = ByteCountFormatter()
+            formatter.countStyle = .file
+            formatter.allowedUnits = [.useKB, .useMB, .useGB, .useTB]
+            formatter.allowsNonnumericFormatting = false
+            return formatter.string(fromByteCount: count)
         }
 
         public static func quality(_ quality: DownloadQuality) -> String {

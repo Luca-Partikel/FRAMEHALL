@@ -717,6 +717,9 @@
     public struct ManageProfilesSheet: View {
         let model: AppModel
         let onDone: () -> Void
+        #if os(iOS)
+            @Environment(\.openURL) private var openURL
+        #endif
 
         public init(model: AppModel, onDone: @escaping () -> Void) {
             self.model = model
@@ -734,26 +737,34 @@
             #endif
         }
 
+        /// "Child profile, up to 12 · PIN": what sets a profile apart; nil for an adult
+        /// profile without a PIN.
+        static func line(_ profile: Profile) -> String? {
+            var parts: [String] = []
+            if profile.isChild {
+                parts.append(
+                    profile.maxAgeRating.map { String(localized: "Child profile, up to \($0)") }
+                        ?? String(localized: "Child profile"))
+            }
+            if profile.hasPin { parts.append(String(localized: "PIN")) }
+            return parts.isEmpty ? nil : parts.joined(separator: " · ")
+        }
+
         public var body: some View {
             NavigationStack {
-                VStack(alignment: .leading, spacing: Space.s6) {
-                    Text(Self.where)
-                        .textStyle(.body)
-                        .foregroundStyle(Color.fh.fgMuted)
-                        .fixedSize(horizontal: false, vertical: true)
-                    if let server = model.server {
-                        VStack(alignment: .leading, spacing: Space.s1) {
-                            Text("Studio").textStyle(.bodySmall, weight: 600).foregroundStyle(Color.fh.fg)
-                            Text(server.address.url.absoluteString)
-                                .textStyle(.body)
-                                .foregroundStyle(Color.fh.accent)
-                                .selectableText()
+                ScrollView {
+                    VStack(alignment: .leading, spacing: Space.s8) {
+                        if !model.profiles.isEmpty {
+                            VStack(alignment: .leading, spacing: 0) {
+                                ForEach(model.profiles) { profile in row(profile) }
+                            }
                         }
+                        studio
                     }
-                    Spacer(minLength: 0)
+                    .padding(Space.s6)
+                    .frame(maxWidth: 640, alignment: .leading)
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
-                .padding(Space.s6)
-                .frame(maxWidth: .infinity, alignment: .leading)
                 .background(Color.fh.surfaceOverlay)
                 .navigationTitle("Manage profiles")
                 #if os(iOS)
@@ -761,6 +772,53 @@
                 #endif
                 .toolbar {
                     ToolbarItem(placement: .cancellationAction) { Button("Done", action: onDone) }
+                }
+            }
+        }
+
+        private func row(_ profile: Profile) -> some View {
+            HStack(spacing: Space.s4) {
+                ProfileAvatar(model: model, profile: profile, size: .medium)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(profile.displayName)
+                        .textStyle(.body, weight: 600)
+                        .foregroundStyle(Color.fh.fg)
+                        .lineLimit(1)
+                    if let line = Self.line(profile) {
+                        Text(line).textStyle(.bodySmall).foregroundStyle(Color.fh.fgMuted).lineLimit(1)
+                    }
+                }
+                Spacer(minLength: Space.s3)
+                if profile.id == model.activeProfile?.id {
+                    Text("Watching now").textStyle(.caption, weight: 600).foregroundStyle(Color.fh.accent)
+                }
+            }
+            .padding(.vertical, Space.s3)
+            .overlay(alignment: .bottom) {
+                Rectangle().fill(Color.fh.line).frame(height: 1)
+            }
+            .accessibilityElement(children: .combine)
+        }
+
+        @ViewBuilder private var studio: some View {
+            VStack(alignment: .leading, spacing: Space.s4) {
+                Text(Self.where)
+                    .textStyle(.body)
+                    .foregroundStyle(Color.fh.fgMuted)
+                    .fixedSize(horizontal: false, vertical: true)
+                if let server = model.server {
+                    #if os(iOS)
+                        Button {
+                            openURL(server.address.url)
+                        } label: {
+                            Label("Open Studio", systemImage: "safari")
+                        }
+                        .fhButton(.secondary)
+                    #endif
+                    Text(server.address.url.absoluteString)
+                        .textStyle(.bodySmall)
+                        .foregroundStyle(Color.fh.fgSubtle)
+                        .selectableText()
                 }
             }
         }

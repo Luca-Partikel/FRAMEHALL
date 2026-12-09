@@ -2346,6 +2346,17 @@
         }
       }
     },
+    "Open Studio" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Studio öffnen"
+          }
+        }
+      }
+    },
     "Opening FRAMEHALL" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -4440,6 +4451,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Gesehen"
+          }
+        }
+      }
+    },
+    "Watching now" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Schaut gerade"
           }
         }
       }

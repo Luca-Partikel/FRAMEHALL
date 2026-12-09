@@ -86,6 +86,8 @@ public final class DownloadCenter {
         didSet { defaults.set(allowsCellular, forKey: Self.cellularKey) }
     }
     public private(set) var lastError: String?
+    /// Counts stored posters, so lists showing them load again.
+    public private(set) var artworkRevision = 0
     /// Profiles that used downloads on this device, the most recent first.
     public private(set) var owners: [OfflineOwner] = []
     /// The profile whose downloads are in use now, if any.
@@ -304,6 +306,20 @@ public final class DownloadCenter {
 
     public func subtitleURL(for item: OfflineItem, index: Int) async -> URL {
         await store.subtitleURL(for: item, index: index)
+    }
+
+    public func artworkURL(for item: OfflineItem) async -> URL {
+        await store.artworkURL(for: item)
+    }
+
+    public func hasArtwork(_ id: String) async -> Bool {
+        await store.hasArtwork(id: id)
+    }
+
+    /// Keeps a download's poster on the device (`AppModel.artwork` bytes).
+    public func storeArtwork(_ data: Data, for id: String) async {
+        guard (try? await store.storeArtwork(id: id, data: data)) != nil else { return }
+        artworkRevision += 1
     }
 
     /// Records where offline playback stopped, for syncing with the server later.

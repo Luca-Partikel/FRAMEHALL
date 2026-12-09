@@ -469,10 +469,13 @@ struct ItemDetailView: View {
         Task {
             do throws(FramehallError) {
                 let show = feed.showTitle(for: current)
-                try await downloads.download(
-                    itemID: current.id, title: current.title,
-                    detail: [show, MediaText.episodeCode(current)].compactMap { $0 }.joined(separator: " · "),
-                    quality: quality)
+                // The line under the title in Downloads and on the lock screen.
+                let line: String? = current.kind == .episode
+                    ? [show, MediaText.episodeCode(current)].compactMap { $0 }.joined(separator: " · ")
+                    : current.year.map(String.init)
+                let created = try await downloads.download(
+                    itemID: current.id, title: current.title, detail: line, quality: quality)
+                await DownloadPoster.keep(model: model, downloads: downloads, downloadID: created.id, artwork: current.artwork)
             } catch {
                 actionFailure = Messages.text(for: error)
             }

@@ -102,6 +102,8 @@
         let title: String
         /// The episode or year line, under the title on the lock screen.
         let detail: String?
+        /// The poster for the lock screen.
+        let artwork: Data?
         let startAt: Double?
         let subtitles: [OfflineSubtitleChoice]
         let initialSubtitle: OfflineSubtitleChoice?
@@ -111,13 +113,15 @@
         @State private var playable: Bool?
 
         public init(
-            media: URL, title: String, detail: String? = nil, startAt: Double?, subtitles: [OfflineSubtitleChoice],
+            media: URL, title: String, detail: String? = nil, artwork: Data? = nil, startAt: Double?,
+            subtitles: [OfflineSubtitleChoice],
             initialSubtitle: OfflineSubtitleChoice?, position: SubtitlePosition,
             onPosition: @escaping (Double) -> Void, onClose: @escaping () -> Void
         ) {
             self.media = media
             self.title = title
             self.detail = detail
+            self.artwork = artwork
             self.startAt = startAt
             self.subtitles = subtitles
             self.initialSubtitle = initialSubtitle
@@ -134,7 +138,7 @@
                     ProgressView().tint(Color.fh.fg)
                 case .some(true):
                     PlayerController(
-                        media: media, title: title, detail: detail, startAt: startAt, subtitles: subtitles,
+                        media: media, title: title, detail: detail, artwork: artwork, startAt: startAt, subtitles: subtitles,
                         initialSubtitle: initialSubtitle, position: position, onPosition: onPosition
                     )
                     .ignoresSafeArea()
@@ -176,6 +180,7 @@
         let media: URL
         let title: String
         let detail: String?
+        let artwork: Data?
         let startAt: Double?
         let subtitles: [OfflineSubtitleChoice]
         let initialSubtitle: OfflineSubtitleChoice?
@@ -189,7 +194,7 @@
         func makeUIViewController(context: Context) -> AVPlayerViewController {
             let coordinator = context.coordinator
             let item = AVPlayerItem(url: media)
-            item.externalMetadata = SystemPlayerCoordinator.nowPlayingMetadata(title: title, subtitle: detail, artwork: nil)
+            item.externalMetadata = SystemPlayerCoordinator.nowPlayingMetadata(title: title, subtitle: detail, artwork: artwork)
             let player = AVPlayer(playerItem: item)
             let controller = AVPlayerViewController()
             controller.player = player

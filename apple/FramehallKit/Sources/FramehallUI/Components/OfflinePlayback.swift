@@ -12,6 +12,7 @@
         @Environment(DownloadCenter.self) private var downloads
         @State private var media: URL?
         @State private var choices: [OfflineSubtitleChoice] = []
+        @State private var artwork: Data?
 
         public init(item: OfflineItem, subtitleIndex: Int? = nil, onClose: @escaping () -> Void) {
             self.item = item
@@ -24,7 +25,8 @@
                 Color.black.ignoresSafeArea()
                 if let media {
                     OfflinePlayerView(
-                        media: media, title: item.title, detail: item.detail, startAt: resumePosition, subtitles: choices,
+                        media: media, title: item.title, detail: item.detail, artwork: artwork, startAt: resumePosition,
+                        subtitles: choices,
                         initialSubtitle: initialChoice,
                         position: SubtitlePreferences().position(profileID: item.profileID),
                         onPosition: { seconds in
@@ -35,6 +37,8 @@
             }
             .task {
                 choices = await Self.choices(for: item, in: downloads)
+                let poster = await downloads.artworkURL(for: item)
+                artwork = await Task.detached(priority: .utility) { try? Data(contentsOf: poster) }.value
                 media = await downloads.mediaURL(for: item)
             }
         }
