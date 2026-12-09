@@ -51,9 +51,11 @@
     }
 
     /// Subtitles drawn by the app over the picture: plain text on a dark box, at the top or
-    /// the bottom as the profile chose, sized from the picture height.
+    /// the bottom as the profile chose, sized from the picture height. `lift` moves subtitles
+    /// at the bottom up while the player's controls show.
     struct SubtitleLayer: View {
         let state: SubtitleLayerState
+        var lift: CGFloat = 0
 
         var body: some View {
             GeometryReader { geometry in
@@ -74,7 +76,7 @@
                 }
                 .frame(maxWidth: .infinity)
                 .padding(.top, geometry.size.height * (state.position == .top ? 0.06 : 0))
-                .padding(.bottom, geometry.size.height * (state.position == .bottom ? 0.1 : 0))
+                .padding(.bottom, state.position == .bottom ? geometry.size.height * 0.1 + lift : 0)
                 .overlay(alignment: .center) {
                     if let notice = state.notice {
                         Text(notice)
@@ -93,9 +95,9 @@
         }
     }
 
-    /// Plays a downloaded file with the system player: its audio menu, picture in picture and
-    /// the lock screen's controls, with the app's close button. Subtitles come from the
-    /// downloaded WebVTT files. `onPosition` receives the playhead every 15 seconds and on
+    /// Plays a downloaded file with FRAMEHALL's own player (the system player on Apple TV):
+    /// the file's audio options, picture in picture and the lock screen's controls.
+    /// Subtitles come from the downloaded WebVTT files. `onPosition` receives the playhead every 15 seconds and on
     /// close, for "continue watching" and the later sync with the server.
     public struct OfflinePlayerView: View {
         let media: URL
@@ -139,23 +141,9 @@
                 case .some(true):
                     PlayerController(
                         media: media, title: title, detail: detail, artwork: artwork, startAt: startAt, subtitles: subtitles,
-                        initialSubtitle: initialSubtitle, position: position, onPosition: onPosition
+                        initialSubtitle: initialSubtitle, position: position, onPosition: onPosition, onClose: onClose
                     )
                     .ignoresSafeArea()
-                    #if os(iOS)
-                        // The system player embedded in this screen has no close button of its own.
-                        .overlay(alignment: .topLeading) {
-                            Button(action: onClose) {
-                                Image(systemName: "xmark")
-                                    .font(.system(size: 17, weight: .semibold))
-                                    .foregroundStyle(Color.white)
-                                    .frame(width: 44, height: 44)
-                                    .background(Color.black.opacity(0.55), in: Circle())
-                            }
-                            .accessibilityLabel(Text("Close"))
-                            .padding(Space.s4)
-                        }
-                    #endif
                 case .some(false):
                     VStack(alignment: .leading, spacing: Space.s6) {
                         StatePanel(
@@ -167,6 +155,10 @@
                     .frame(maxWidth: 720)
                 }
             }
+            #if os(iOS)
+                .persistentSystemOverlays(.hidden)
+                .statusBarHidden()
+            #endif
             .task {
                 let asset = AVURLAsset(url: media)
                 playable = (try? await asset.load(.isPlayable)) ?? false
@@ -174,8 +166,9 @@
         }
     }
 
-    /// The system player for a downloaded file. It stays embedded in its screen, also in
-    /// picture in picture, and ends when that screen goes.
+    /// The player for a downloaded file: FRAMEHALL's own on iPhone and iPad, the system
+    /// player on Apple TV. It stays embedded in its screen, also in picture in picture, and
+    /// ends when that screen goes.
     struct PlayerController: UIViewControllerRepresentable {
         let media: URL
         let title: String
@@ -186,62 +179,75 @@
         let initialSubtitle: OfflineSubtitleChoice?
         let position: SubtitlePosition
         let onPosition: (Double) -> Void
+        let onClose: () -> Void
 
         func makeCoordinator() -> Coordinator {
-            Coordinator(position: position, onPosition: onPosition)
+            Coordinator(
+                title: title, line: detail, artwork: artwork, position: position, choices: subtitles, onPosition: onPosition)
         }
 
-        func makeUIViewController(context: Context) -> AVPlayerViewController {
+        func makeUIViewController(context: Context) -> PlayerHost {
             let coordinator = context.coordinator
-            let item = AVPlayerItem(url: media)
-            item.externalMetadata = SystemPlayerCoordinator.nowPlayingMetadata(title: title, subtitle: detail, artwork: artwork)
+            let item = coordinator.makeItem(url: media)
             let player = AVPlayer(playerItem: item)
-            let controller = AVPlayerViewController()
-            controller.player = player
-            coordinator.opens(controller)
+            let host = coordinator.makeHost(player: player, allowsAirPlay: true, onClose: onClose)
             coordinator.prepareAudio(for: item)
-
-            let layer = UIHostingController(rootView: SubtitleLayer(state: coordinator.subtitles))
-            layer.view.backgroundColor = .clear
-            layer.view.isUserInteractionEnabled = false
-            if let overlay = controller.contentOverlayView {
-                layer.view.frame = overlay.bounds
-                layer.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-                overlay.addSubview(layer.view)
-            }
-            coordinator.layer = layer
-            coordinator.subtitles.load(initialSubtitle)
-            #if os(tvOS)
-                controller.transportBarCustomMenuItems = [coordinator.subtitleMenu(subtitles, selected: initialSubtitle)]
-            #endif
+            coordinator.show(initialSubtitle)
             coordinator.attach(player)
             if let startAt, startAt > 5 {
                 player.seek(to: CMTime(seconds: startAt, preferredTimescale: 600))
             }
             player.play()
-            return controller
+            return host
         }
 
-        func updateUIViewController(_ controller: AVPlayerViewController, context: Context) {
+        func updateUIViewController(_ host: PlayerHost, context: Context) {
             context.coordinator.subtitles.position = position
         }
 
-        static func dismantleUIViewController(_ controller: AVPlayerViewController, coordinator: Coordinator) {
+        static func dismantleUIViewController(_ host: PlayerHost, coordinator: Coordinator) {
             coordinator.finish()
         }
 
         @MainActor
-        final class Coordinator: SystemPlayerCoordinator {
-            let subtitles: SubtitleLayerState
+        final class Coordinator: PlayerCoordinator {
+            let choices: [OfflineSubtitleChoice]
             let onPosition: (Double) -> Void
-            var layer: UIHostingController<SubtitleLayer>?
             private weak var player: AVPlayer?
             private var observer: Any?
             private var lastReported: Double = 0
+            /// The downloaded subtitle shown now.
+            private var shown: Int?
 
-            init(position: SubtitlePosition, onPosition: @escaping (Double) -> Void) {
-                subtitles = SubtitleLayerState(position: position)
+            init(
+                title: String, line: String?, artwork: Data?, position: SubtitlePosition, choices: [OfflineSubtitleChoice],
+                onPosition: @escaping (Double) -> Void
+            ) {
+                self.choices = choices
                 self.onPosition = onPosition
+                super.init(title: title, line: line, artwork: artwork, position: position)
+            }
+
+            func show(_ choice: OfflineSubtitleChoice?) {
+                shown = choice?.index
+                subtitles.load(choice)
+                menusChanged()
+            }
+
+            override var menus: PlayerMenus {
+                var menus = super.menus
+                menus.subtitles = PlayerMenus.subtitles(
+                    texts: choices.map { (index: $0.index, label: $0.label) }, shownText: shown,
+                    offLabel: String(localized: "Off"))
+                return menus
+            }
+
+            override func choose(_ choice: PlayerOption.Choice) {
+                switch choice {
+                case .off: show(nil)
+                case .textSubtitle(let index): show(choices.first { $0.index == index })
+                default: super.choose(choice)
+                }
             }
 
             func attach(_ player: AVPlayer) {
@@ -270,22 +276,6 @@
                 observer = nil
                 player.pause()
             }
-
-            #if os(tvOS)
-                func subtitleMenu(_ choices: [OfflineSubtitleChoice], selected: OfflineSubtitleChoice?) -> UIMenu {
-                    let off = UIAction(title: String(localized: "Off"), state: selected == nil ? .on : .off) { [weak self] _ in
-                        MainActor.assumeIsolated { self?.subtitles.load(nil) }
-                    }
-                    let options = choices.map { choice in
-                        UIAction(title: choice.label, state: selected == choice ? .on : .off) { [weak self] _ in
-                            MainActor.assumeIsolated { self?.subtitles.load(choice) }
-                        }
-                    }
-                    return UIMenu(
-                        title: String(localized: "Subtitles"), image: UIImage(systemName: "captions.bubble"),
-                        options: [.singleSelection], children: [off] + options)
-                }
-            #endif
         }
     }
 #endif

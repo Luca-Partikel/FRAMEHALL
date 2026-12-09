@@ -53,6 +53,9 @@ from framehall.media.models import (
 # Codecs that can be copied into HLS fMP4 segments.
 HLS_VIDEO_CODECS = frozenset({"h264", "hevc", "av1", "vp9"})
 HLS_AUDIO_CODECS = frozenset({"aac", "ac3", "eac3", "mp3", "flac", "opus", "alac"})
+# Audio streams of one HLS session at most, the chosen one included: each one
+# is muxed (and maybe encoded) by every run of the session.
+MAX_AUDIO_RENDITIONS = 8
 _MP4_FAMILY = frozenset({"mp4", "m4v", "m4a", "mov", "3gp"})
 _SAMPLE_ENTRIES = {"h264": "avc1", "hevc": "hvc1"}
 
@@ -184,6 +187,11 @@ class PlaybackDecision(_Model):
     container: str = Field(description="Original container for files, fmp4 for HLS segments")
     video: VideoPlan | None = None
     audio: AudioPlan | None = None
+    audio_renditions: tuple[AudioPlan, ...] = Field(
+        default=(),
+        description="HLS: the file's other audio streams, offered next to ``audio`` as "
+        "renditions (empty: ``audio`` is muxed into the video segments)",
+    )
     subtitle: SubtitlePlan | None = None
     estimated_bitrate: int | None = None
     reasons: tuple[Reason, ...] = ()
@@ -354,6 +362,20 @@ def decide_playback(
     if subtitle is not None:
         subtitle_plan = _subtitle_plan(subtitle, mode, subtitle_format, embeddable)
 
+    renditions: tuple[AudioPlan, ...] = ()
+    if (
+        mode is not PlaybackMode.DIRECT_PLAY
+        and request.audio_renditions
+        and video is not None
+        and audio is not None
+    ):
+        renditions = _audio_renditions(analysis, audio, client, settings)
+    if renditions:
+        # Every rendition plays with the video: the variant's bandwidth
+        # counts the largest one (RFC 8216, section 4.3.4.2).
+        rates = [plan.bitrate for plan in (audio_plan, *renditions) if plan and plan.bitrate]
+        audio_bitrate = max(rates, default=audio_bitrate)
+
     if mode in (PlaybackMode.DIRECT_PLAY, PlaybackMode.REMUX):
         estimated = analysis.bitrate
     else:
@@ -370,6 +392,7 @@ def decide_playback(
         container=analysis.container if mode is PlaybackMode.DIRECT_PLAY else "fmp4",
         video=video_plan,
         audio=audio_plan,
+        audio_renditions=renditions,
         subtitle=subtitle_plan,
         estimated_bitrate=estimated,
         reasons=reasons.items(),
@@ -677,6 +700,36 @@ def _audio_plan(
         sample_rate=sample_rate,
         bitrate=audio_bitrate(encoder, channels),
     )
+
+
+def _audio_renditions(
+    analysis: MediaAnalysis,
+    chosen: AudioStream,
+    client: ClientCapabilities,
+    settings: TranscodeSettings,
+) -> tuple[AudioPlan, ...]:
+    """Plans for the file's other audio streams, in file order, as HLS renditions.
+
+    A stream the client plays and HLS carries is copied, any other one is
+    encoded like the chosen stream would be. Streams the server cannot
+    deliver are left out, and so is everything past
+    :data:`MAX_AUDIO_RENDITIONS` streams in all.
+    """
+    plans: list[AudioPlan] = []
+    for stream in analysis.audio_streams:
+        if stream.index == chosen.index:
+            continue
+        if len(plans) + 1 >= MAX_AUDIO_RENDITIONS:
+            break
+        # Reasons about other streams stay out of the decision's reasons.
+        scratch = _Reasons()
+        transcode = scratch.extend(_audio_reasons(stream, client))
+        transcode = transcode or stream.codec not in HLS_AUDIO_CODECS
+        try:
+            plans.append(_audio_plan(stream, transcode, client, settings, scratch))
+        except PlaybackNotPossibleError:
+            continue
+    return tuple(plans)
 
 
 def _audio_encoder(

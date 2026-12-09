@@ -405,6 +405,7 @@ left out of the OpenAPI document: players get the URLs from
 | `segment_NNNNN.m4s` | One planned segment, its pieces joined (`JoinedFilesResponse`) |
 | `subtitles/<index>.vtt` | Both kinds of session: a text subtitle stream of the file as WebVTT (see "Subtitles" below) |
 | `subtitles/<index>.m3u8` | HLS: a playlist of that one WebVTT file, listed in `master.m3u8` as a `SUBTITLES` rendition |
+| `audio/<index>.m3u8`, `audio/<index>/init.mp4`, `audio/<index>/segment_NNNNN.m4s` | HLS with audio renditions: one audio stream of the file (see "Audio renditions" below) |
 
 - The token is checked first (`resolve_stream_request`, with the miss
   limit per client), before any file access. Every refusal is one `404`
@@ -541,6 +542,53 @@ Picture subtitles (PGS, VobSub, DVB) are only burned into a transcode.
   (after 2 minutes), of earlier states of a file, and work folders older
   than 2 hours. Names that are not version ids are left alone, and links
   are removed, never followed.
+
+### Audio renditions
+
+HLS players switch audio tracks with the system's own menu when the master
+playlist lists each audio stream as an `AUDIO` rendition, without a new
+session (Direct Play files have their tracks already).
+
+- **Decision.** For an HLS session of a file with video and several audio
+  streams, `PlaybackDecision.audio_renditions` plans the other streams, in
+  file order, next to the chosen one (`audio`), at most
+  `MAX_AUDIO_RENDITIONS` (8) audio streams in all. A stream the client plays
+  and HLS carries is copied, any other one is encoded like the chosen one
+  would be; a stream no encoder can deliver is left out. The bandwidth
+  counts the video and the largest audio stream. Players that switch by
+  starting a new session send `request.audio_renditions: false`.
+- **One run, every track.** FFmpeg maps the chosen stream and then the
+  renditions into the same fMP4 output (per-stream options `-c:a:N`, ...),
+  so every piece holds one fragment with the video and each audio track,
+  cut at the same keyframes. Seeks, runs and the piece layout do not
+  change.
+- **One track per answer.** With renditions, `init.mp4` and the segments
+  carry the video track only, and `audio/<index>/...` one audio track.
+  Core cuts them out of the pieces when it serves them
+  (`demux.py`): `track_init` keeps one track of the init segment and
+  marks it enabled (FFmpeg enables only the default audio track);
+  `track_parts` keeps the piece's `styp`, writes one `moof` with that
+  track's fragment (data offsets rewritten) and an `mdat` header, and
+  sends the samples as byte ranges of the piece (`JoinedFilesResponse`
+  with `parts`). Segment indexes (`sidx`) are left out. The tracks of the
+  init segment must be the video and then the session's audio streams, or
+  every answer is the stream `404`.
+- **Master playlist.** One `AUDIO` group (`GROUP-ID="audio"`) that every
+  variant names: the chosen stream is `DEFAULT=YES`, commentary is
+  `AUTOSELECT=NO`, an audio description has
+  `CHARACTERISTICS="public.accessibility.describes-video"`; `CHANNELS` is
+  the delivered channel count. Names are the stream title, else the
+  language tag, cleaned and made unique like subtitle names. `CODECS`
+  lists the video codec and each audio codec once.
+- **Safety.** The pieces come from FFmpeg reading hostile media, so the
+  cutting trusts no size: every box is checked against its parent and the
+  file, only FFmpeg's layout is accepted (`default-base-is-moof`, a data
+  offset in each track run, no `saio`/`senc`), a run's samples must lie
+  inside the fragment's `mdat`, at most 256 top-level boxes per piece and
+  4 MiB per `moof` are read, and the init segment is at most 1 MiB.
+  Anything else is refused (`MediaProbeError`, answered as the stream
+  `404` and logged as `stream_piece_unreadable` or
+  `stream_init_unreadable`).
 
 ## Offline download copies
 

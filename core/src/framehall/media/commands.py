@@ -371,7 +371,11 @@ def build_hls_command(
         )
         argv += video_args
     if decision.audio is not None:
-        argv += _audio_args(analysis, decision.audio)
+        # The chosen audio stream, then the renditions: output audio stream n
+        # is track n + 2 when there is video (see framehall.media.demux).
+        audio_plans = (decision.audio, *decision.audio_renditions)
+        for number, plan in enumerate(audio_plans):
+            argv += _audio_args(analysis, plan, number)
     if encoding.threads:
         argv += ["-threads", str(encoding.threads)]
     if gop is not None:
@@ -1151,36 +1155,38 @@ def _light_level(level: ContentLightLevel | None) -> str | None:
     return f"{level.max_content},{level.max_average}"
 
 
-def _audio_args(analysis: MediaAnalysis, plan: AudioPlan) -> list[str]:
+def _audio_args(analysis: MediaAnalysis, plan: AudioPlan, number: int = 0) -> list[str]:
+    """Map and encode one audio stream as output audio stream ``number``."""
     if not any(stream.index == plan.stream_index for stream in analysis.audio_streams):
         msg = f"stream {plan.stream_index} is not an audio stream of this file"
         raise MediaCommandError(msg)
+    out = f"a:{number}"
     args = ["-map", f"0:{plan.stream_index}"]
     if plan.action is StreamAction.COPY:
-        args += ["-c:a", "copy"]
+        args += [f"-c:{out}", "copy"]
         if plan.codec == "aac":
             # MPEG-TS and raw AAC carry ADTS headers, which MP4 does not allow.
             # The filter passes MP4-style AAC through unchanged.
-            args += ["-bsf:a", "aac_adtstoasc"]
+            args += [f"-bsf:{out}", "aac_adtstoasc"]
         return args
 
     encoder = AUDIO_ENCODERS.get(plan.codec)
     if encoder is None:
         msg = f"FRAMEHALL cannot encode {plan.codec} audio"
         raise MediaCommandError(msg)
-    args += ["-c:a", encoder]
+    args += [f"-c:{out}", encoder]
     if plan.channels is not None:
         layout = CHANNEL_LAYOUTS.get(plan.channels)
         if layout is None:
             msg = f"no channel layout for {plan.channels} channels"
             raise MediaCommandError(msg)
-        args += ["-ch_layout", layout]
+        args += [f"-ch_layout:{out}", layout]
         if encoder == "libopus" and plan.channels > 2:
-            args += ["-mapping_family", "1"]
+            args += [f"-mapping_family:{out}", "1"]
     if plan.sample_rate is not None:
-        args += ["-ar", str(plan.sample_rate)]
+        args += [f"-ar:{out}", str(plan.sample_rate)]
     if plan.bitrate is not None:
-        args += ["-b:a", str(plan.bitrate)]
+        args += [f"-b:{out}", str(plan.bitrate)]
     return args
 
 

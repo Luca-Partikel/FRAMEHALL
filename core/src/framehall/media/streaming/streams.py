@@ -53,6 +53,20 @@ class SessionStream:
     """Keyframe times of the file (copied video); empty for encoded video."""
 
     @property
+    def audio_streams(self) -> tuple[int, ...]:
+        """Audio streams served as renditions, the chosen one first; empty: audio is muxed.
+
+        The stream's tracks are the video, then these streams in this order.
+        """
+        decision = self.decision
+        if not decision.audio_renditions or decision.audio is None or decision.video is None:
+            return ()
+        return (
+            decision.audio.stream_index,
+            *(plan.stream_index for plan in decision.audio_renditions),
+        )
+
+    @property
     def piece_count(self) -> int:
         return len(self.keyframes) if self.kind is PieceKind.GOP else self.plan.count
 

@@ -157,6 +157,12 @@ class PlaybackRequest(_Model):
         description="HLS: list the text subtitles as renditions of the master playlist. "
         "Players that draw subtitles from the WebVTT URLs themselves turn this off.",
     )
+    audio_renditions: bool = Field(
+        default=True,
+        description="HLS: offer every audio stream of the file as a rendition of the master "
+        "playlist, so the player switches audio without a new session. Players that "
+        "switch by starting a new session turn this off.",
+    )
 
     @field_validator("audio_languages")
     @classmethod
