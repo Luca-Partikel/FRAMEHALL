@@ -53,6 +53,8 @@
         let onClose: () -> Void
         @State private var session: StreamSession?
         @State private var tracks: PlaybackTracks?
+        /// The picture for the lock screen and Control Center.
+        @State private var artwork: Data?
 
         public init(model: AppModel, item: MediaItem, title: String? = nil, startAt: Double? = nil, onClose: @escaping () -> Void) {
             self.model = model
@@ -69,10 +71,11 @@
                 case .ready:
                     if let session, let url = session.playerURL, let playback = session.playback {
                         StreamPlayerController(
-                            url: url, title: title, startAt: max(playback.startSeconds, startAt ?? 0),
+                            url: url, title: title, subtitle: subtitle, artwork: artwork,
+                            startAt: max(playback.startSeconds, startAt ?? 0),
                             session: session, tracks: tracks, allowsAirPlay: !session.isProxied,
                             position: SubtitlePreferences().position(profileID: model.activeProfile?.id ?? ""),
-                            profileID: model.activeProfile?.id, onClose: onClose)
+                            profileID: model.activeProfile?.id)
                             .ignoresSafeArea()
                     }
                 case .waiting(let code, let seconds):
@@ -103,21 +106,26 @@
             }
             #if os(iOS)
                 .overlay(alignment: .topLeading) {
-                    // The system player brings its own close button; until it shows, this one.
-                    if session?.state != .ready {
-                        Button(action: onClose) {
-                            Image(systemName: "xmark")
-                                .font(.system(size: 17, weight: .semibold))
-                                .foregroundStyle(Color.white)
-                                .frame(width: 44, height: 44)
-                                .background(Color.black.opacity(0.55), in: Circle())
-                        }
-                        .accessibilityLabel(Text("Close"))
-                        .padding(Space.s4)
+                    // The system player embedded in this screen has no close button of its own.
+                    Button(action: onClose) {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 17, weight: .semibold))
+                            .foregroundStyle(Color.white)
+                            .frame(width: 44, height: 44)
+                            .background(Color.black.opacity(0.55), in: Circle())
                     }
+                    .accessibilityLabel(Text("Close"))
+                    .padding(Space.s4)
                 }
                 .persistentSystemOverlays(.hidden)
             #endif
+            // Playback belongs to the profile and the account that started it.
+            .onChange(of: model.activeProfile?.id) { onClose() }
+            .onChange(of: model.phase) { if model.phase != .home { onClose() } }
+            .task {
+                guard let path = artworkPath else { return }
+                artwork = try? await model.artwork(path, width: 600)
+            }
             .task {
                 let session = StreamSession(model: model)
                 self.session = session
@@ -140,6 +148,18 @@
             }
         }
 
+        /// The year under a film's title; an episode's title already names its show.
+        private var subtitle: String? {
+            item.kind == .episode ? nil : item.year.map(String.init)
+        }
+
+        /// An episode's still, else the poster.
+        private var artworkPath: String? {
+            item.kind == .episode
+                ? item.artwork.thumb ?? item.artwork.poster
+                : item.artwork.poster ?? item.artwork.backdrop
+        }
+
         private func message<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
             content()
                 .frame(maxWidth: 720, alignment: .leading)
@@ -159,31 +179,28 @@
     /// The system player for a playback session, with the app's own subtitle layer on top
     /// and a menu for the subtitles. The audio tracks of a file played directly are in the
     /// system's own menu; a stream with one track gets a menu of its own for the others.
-    /// On iPhone and iPad the player is presented full screen, as the system expects.
+    /// The player stays embedded in its screen, also in picture in picture, and ends when
+    /// that screen goes.
     struct StreamPlayerController: UIViewControllerRepresentable {
         let url: URL
         let title: String
+        let subtitle: String?
+        let artwork: Data?
         let startAt: Double
         let session: StreamSession
         let tracks: PlaybackTracks?
         let allowsAirPlay: Bool
         let position: SubtitlePosition
         let profileID: String?
-        let onClose: () -> Void
-
-        #if os(iOS)
-            typealias Host = PlayerPresenter
-        #else
-            typealias Host = AVPlayerViewController
-        #endif
 
         func makeCoordinator() -> Coordinator {
-            Coordinator(session: session, title: title, position: position, profileID: profileID)
+            Coordinator(session: session, title: title, subtitle: subtitle, position: position, profileID: profileID)
         }
 
-        func makeUIViewController(context: Context) -> Host {
+        func makeUIViewController(context: Context) -> AVPlayerViewController {
             let coordinator = context.coordinator
-            let item = Self.item(url: url, title: title)
+            coordinator.artwork = artwork
+            let item = Self.item(url: url, metadata: coordinator.nowPlaying)
             let player = AVPlayer(playerItem: item)
             // Through the loopback proxy the stream only exists on this device.
             player.allowsExternalPlayback = allowsAirPlay
@@ -193,7 +210,6 @@
             player.appliesMediaSelectionCriteriaAutomatically = false
             let controller = AVPlayerViewController()
             controller.player = player
-            coordinator.onClose = onClose
             coordinator.opens(controller)
             coordinator.prepareAudio(for: item)
             let layer = UIHostingController(rootView: SubtitleLayer(state: coordinator.subtitles))
@@ -216,31 +232,33 @@
                 player.seek(to: CMTime(seconds: startAt, preferredTimescale: 600))
             }
             player.play()
-            #if os(iOS)
-                return PlayerPresenter(player: controller, coordinator: coordinator)
-            #else
-                return controller
-            #endif
+            return controller
         }
 
-        func updateUIViewController(_ host: Host, context: Context) {
-            context.coordinator.subtitles.position = position
-            if context.coordinator.tracks != tracks {
-                context.coordinator.tracks = tracks
-                context.coordinator.rebuildMenus()
+        func updateUIViewController(_ controller: AVPlayerViewController, context: Context) {
+            let coordinator = context.coordinator
+            coordinator.subtitles.position = position
+            if coordinator.tracks != tracks {
+                coordinator.tracks = tracks
+                coordinator.rebuildMenus()
+            }
+            if coordinator.artwork != artwork {
+                coordinator.artwork = artwork
+                coordinator.player?.currentItem?.externalMetadata = coordinator.nowPlaying
             }
         }
 
-        static func dismantleUIViewController(_ host: Host, coordinator: Coordinator) {
-            coordinator.screenGone()
+        static func dismantleUIViewController(_ controller: AVPlayerViewController, coordinator: Coordinator) {
+            coordinator.finish()
         }
 
-        /// A player item for a session's URL, with the title for the system's controls and
-        /// no subtitle track of the stream chosen.
+        /// A player item for a session's URL, with the title, year and picture for the
+        /// system's controls, the lock screen and Control Center, and no subtitle track of
+        /// the stream chosen.
         @MainActor
-        static func item(url: URL, title: String) -> AVPlayerItem {
+        static func item(url: URL, metadata: [AVMetadataItem]) -> AVPlayerItem {
             let item = AVPlayerItem(url: url)
-            item.externalMetadata = [PlayerController.titleMetadata(title)]
+            item.externalMetadata = metadata
             Task { @MainActor in
                 if let legible = try? await item.asset.loadMediaSelectionGroup(for: .legible) {
                     item.select(nil, in: legible)
@@ -254,10 +272,12 @@
             let subtitles: SubtitleLayerState
             let session: StreamSession
             let title: String
+            let subtitle: String?
+            var artwork: Data?
             let profileID: String?
             var layer: UIHostingController<SubtitleLayer>?
             var tracks: PlaybackTracks?
-            private weak var player: AVPlayer?
+            private(set) weak var player: AVPlayer?
             private var observer: Any?
             private var lastReported: Double = -StreamSession.reportInterval
             /// The text subtitle the app draws.
@@ -269,13 +289,19 @@
                 private var audioButton: UIButton?
             #endif
 
-            init(session: StreamSession, title: String, position: SubtitlePosition, profileID: String?) {
+            init(session: StreamSession, title: String, subtitle: String?, position: SubtitlePosition, profileID: String?) {
                 self.session = session
                 self.title = title
+                self.subtitle = subtitle
                 self.profileID = profileID
                 subtitles = SubtitleLayerState(position: position)
                 super.init()
                 observeTrackChange()
+            }
+
+            /// What the lock screen, Control Center and picture in picture show.
+            var nowPlaying: [AVMetadataItem] {
+                SystemPlayerCoordinator.nowPlayingMetadata(title: title, subtitle: subtitle, artwork: artwork)
             }
 
             /// The session's text subtitles; their URLs change with each new session.
@@ -308,19 +334,22 @@
                         self.subtitles.update(time: seconds)
                         if abs(seconds - self.lastReported) >= StreamSession.reportInterval {
                             self.lastReported = seconds
-                            let state = self.reportState(player)
-                            Task { await self.session.report(seconds: seconds, state: state) }
+                            let state = self.reportState
+                            let session = self.session
+                            Task { await session.report(seconds: seconds, state: state) }
                         }
                     }
                 }
             }
 
-            private func reportState(_ player: AVPlayer) -> PlaybackReport.State {
-                switch player.timeControlStatus {
-                case .playing: .playing
-                case .paused: .paused
-                case .waitingToPlayAtSpecifiedRate: .buffering
-                @unknown default: .playing
+            /// Read from the weak reference: the player keeps this observer, so the observer
+            /// must not keep the player (it would play on after its screen closed).
+            private var reportState: PlaybackReport.State {
+                switch player?.timeControlStatus {
+                case .playing?: .playing
+                case .paused?: .paused
+                case .waitingToPlayAtSpecifiedRate?: .buffering
+                default: .playing
                 }
             }
 
@@ -404,14 +433,13 @@
                 if case .waiting = session.trackChange { return }
                 changingAudio = audio
                 let session = session
-                let title = title
                 Task { [weak self] in
                     let changed = await session.change(to: choices, at: player.currentTime().seconds)
                     guard let self, !self.finished else { return }
                     if changed, let url = session.playerURL {
                         let wasPlaying = player.rate != 0
                         let position = player.currentTime().seconds
-                        let item = StreamPlayerController.item(url: url, title: title)
+                        let item = StreamPlayerController.item(url: url, metadata: self.nowPlaying)
                         player.replaceCurrentItem(with: item)
                         self.prepareAudio(for: item)
                         if position.isFinite, position > 0 {
