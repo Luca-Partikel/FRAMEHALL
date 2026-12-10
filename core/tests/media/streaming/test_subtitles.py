@@ -239,6 +239,33 @@ async def test_direct_play_subtitles_wait_for_their_conversion(
     assert SLOTS.open(uuid.UUID(body["id"])) == 0
 
 
+async def test_a_waiting_subtitle_request_ended_by_a_newer_one_is_busy(
+    client: httpx.AsyncClient,
+    viewer: dict[str, str],
+    films: Films,
+    sessions: Sessions,
+    settings: Settings,
+    quick_wait: None,
+) -> None:
+    await select_profile(client, viewer)
+    body = await start_session(client, viewer, sessions, settings, item_id=str(films.subs))
+    session_id = uuid.UUID(body["id"])
+    # Not converted yet: the request waits for the conversion.
+    waiting = asyncio.create_task(client.get(f"{_base(body['url'])}/subtitles/2.vtt"))
+    for _ in range(500):  # until it holds its slot
+        if SLOTS.open(session_id):
+            break
+        await asyncio.sleep(0.01)
+    assert SLOTS.open(session_id) == 1
+    newer = [SLOTS.take(session_id) for _ in range(stream_router.REQUESTS_PER_SESSION)]
+    answer = await asyncio.wait_for(waiting, timeout=1.0)  # before its own wait ends
+    assert answer.status_code == 503
+    assert answer.json()["code"] == "stream_busy"
+    for slot in newer:
+        slot.release()
+    assert SLOTS.open(session_id) == 0
+
+
 async def test_failed_conversions(
     client: httpx.AsyncClient,
     viewer: dict[str, str],

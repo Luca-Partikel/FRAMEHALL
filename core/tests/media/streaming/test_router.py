@@ -15,7 +15,14 @@ from structlog.testing import capture_logs
 
 from framehall.config import Settings
 from framehall.jobs.models import Job, JobState
-from framehall.media import MediaTools, PieceKind, run_tool
+from framehall.media import (
+    MediaRoot,
+    MediaTools,
+    OpenMediaFile,
+    PieceKind,
+    open_media_file,
+    run_tool,
+)
 from framehall.media.streaming import router as stream_router
 from framehall.media.streaming.jobs import STREAM, StreamPayload
 from framehall.media.streaming.router import SLOTS
@@ -284,6 +291,80 @@ async def test_a_waiting_request_ended_by_a_newer_one_is_busy(
     assert answer.json()["code"] == "stream_busy"
     assert not any(slot.ended for slot in (*others, newest))
     for slot in (*others, newest):
+        slot.release()
+    assert SLOTS.open(session_id) == 0
+
+
+def _end_on_open(session_id: uuid.UUID) -> list[stream_router._Slot]:
+    """Newer requests fill the session: the request that is opening its files is ended."""
+    return [SLOTS.take(session_id) for _ in range(stream_router.REQUESTS_PER_SESSION)]
+
+
+async def test_a_file_request_ended_while_it_opens_the_file_is_busy(
+    client: httpx.AsyncClient,
+    viewer: dict[str, str],
+    films: Films,
+    sessions: Sessions,
+    settings: Settings,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    await select_profile(client, viewer)
+    body = await start_session(client, viewer, sessions, settings, item_id=str(films.short))
+    session_id = uuid.UUID(body["id"])
+    opened: list[OpenMediaFile] = []
+    newer: list[stream_router._Slot] = []
+
+    def open_and_end(path: Path, roots: list[MediaRoot]) -> OpenMediaFile:
+        file = open_media_file(path, roots)
+        opened.append(file)
+        newer.extend(_end_on_open(session_id))
+        return file
+
+    monkeypatch.setattr(stream_router, "open_media_file", open_and_end)
+    busy = await client.get(body["url"])
+    assert busy.status_code == 503
+    assert busy.json()["code"] == "stream_busy"
+    assert [file.closed for file in opened] == [True]
+    for slot in newer:
+        slot.release()
+    assert SLOTS.open(session_id) == 0
+
+
+async def test_a_segment_request_ended_while_it_opens_the_pieces_is_busy(
+    client: httpx.AsyncClient,
+    viewer: dict[str, str],
+    films: Films,
+    sessions: Sessions,
+    settings: Settings,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    await select_profile(client, viewer)
+    body = await start_session(
+        client, viewer, sessions, settings, item_id=str(films.long), request=NO_DIRECT_PLAY
+    )
+    session_id = uuid.UUID(body["id"])
+    row = await session_row(sessions, body["id"])
+    assert row.transcode_job_id is not None
+    await run_stream_job(sessions, settings, row.transcode_job_id)
+    base = _base(body["url"])
+    assert (await client.get(f"{base}/segment_00000.m4s")).status_code == 200
+    opened: list[OpenMediaFile] = []
+    newer: list[stream_router._Slot] = []
+    original = stream_router._Waiter.pieces
+
+    async def pieces_and_end(waiter: stream_router._Waiter, pieces: range) -> list[OpenMediaFile]:
+        files = await original(waiter, pieces)
+        opened.extend(files)
+        newer.extend(_end_on_open(session_id))
+        return files
+
+    monkeypatch.setattr(stream_router._Waiter, "pieces", pieces_and_end)
+    busy = await client.get(f"{base}/segment_00000.m4s")
+    assert busy.status_code == 503
+    assert busy.json()["code"] == "stream_busy"
+    assert opened
+    assert all(file.closed for file in opened)
+    for slot in newer:
         slot.release()
     assert SLOTS.open(session_id) == 0
 
