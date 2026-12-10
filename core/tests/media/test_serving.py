@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import itertools
 from pathlib import Path
 
 import anyio
@@ -406,10 +407,20 @@ async def test_a_watched_answer_that_runs_to_the_end_is_complete(media_file: Pat
     closed: list[str] = []
     response, files = _watched_response("file", media_file, media_file.parent, watch, closed)
     client = _StalledClient(chunks=10**6)
+    seen: list[float] = []
+
+    async def send(message: Message) -> None:
+        if message["type"] == "http.response.body":
+            seen.append(watch.moved_at)
+        await client.send(message)
+
     scope = {"type": "http", "asgi": {"spec_version": "2.3"}, "method": "GET"}
     with anyio.fail_after(5):
-        await response(scope, client.receive, client.send)
+        await response(scope, client.receive, send)
     assert client.body() == FILE_CONTENT
+    # Each body message goes out after the previous one moved the watch.
+    assert len(seen) == len(FILE_CONTENT) // 1024 + 1
+    assert all(earlier < later for earlier, later in itertools.pairwise(seen))
     assert client.finished()
     assert files[0].closed
     assert closed == ["closed"]
