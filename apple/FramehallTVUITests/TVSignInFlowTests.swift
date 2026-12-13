@@ -16,6 +16,43 @@ final class TVSignInFlowTests: XCTestCase {
 
     @MainActor
     func testSignInWithTheRemoteAndEnterAPIN() throws {
+        openTheKidsPIN()
+        for digit in ["2", "4", "6", "8"] {
+            focus(app.buttons[digit])
+            remote.press(.select)
+        }
+        // The fourth digit checks the PIN; there is no OK key.
+        attach("PIN pad")
+
+        XCTAssertTrue(app.staticTexts["Next up"].waitForExistence(timeout: 10), "home shows the profile's rows")
+        attach("Home")
+    }
+
+    /// Left and right reach every column of the keypad, the first one (1, 4, 7) included,
+    /// from the middle and from the last column.
+    @MainActor
+    func testTheRemoteReachesEveryColumnOfThePINPad() throws {
+        openTheKidsPIN()
+        continueAfterFailure = true
+        XCTAssertEqual(focusedLabel, "1", "the PIN pad starts on 1")
+        let steps: [(XCUIRemote.Button, String)] = [
+            (.right, "2"), (.left, "1"), (.right, "2"), (.right, "3"), (.left, "2"), (.left, "1"),
+            (.down, "4"), (.right, "5"), (.left, "4"), (.right, "5"), (.right, "6"), (.left, "5"), (.left, "4"),
+            (.down, "7"), (.right, "8"), (.left, "7"), (.right, "8"), (.right, "9"), (.left, "8"), (.left, "7"),
+            (.up, "4"), (.up, "1"),
+        ]
+        for (number, (press, expected)) in steps.enumerated() {
+            remote.press(press)
+            Thread.sleep(forTimeInterval: 0.5)
+            let landed = focusedLabel
+            if landed != expected { attach("Step \(number + 1) lands on \(landed ?? "nothing")") }
+            XCTAssertEqual(landed, expected, "step \(number + 1): \(press) should land on \(expected)")
+        }
+    }
+
+    /// Signs in to the demo server and opens the PIN pad of the Kids profile (PIN 2468).
+    @MainActor
+    private func openTheKidsPIN() {
         let address = app.textFields["Server address"]
         XCTAssertTrue(address.waitForExistence(timeout: 10))
         attach("Connect")
@@ -45,15 +82,15 @@ final class TVSignInFlowTests: XCTestCase {
         let two = app.buttons["2"]
         XCTAssertTrue(two.waitForExistence(timeout: 5), "the PIN pad opens")
         XCTAssertTrue(app.staticTexts["PIN for Kids"].exists, "the PIN pad is for Kids")
-        for digit in ["2", "4", "6", "8"] {
-            focus(app.buttons[digit])
-            remote.press(.select)
-        }
-        // The fourth digit checks the PIN; there is no OK key.
-        attach("PIN pad")
+        // The panel slides in beside the profile.
+        Thread.sleep(forTimeInterval: 1)
+    }
 
-        XCTAssertTrue(app.staticTexts["Next up"].waitForExistence(timeout: 10), "home shows the profile's rows")
-        attach("Home")
+    /// The label of the element with focus, nil when none has it.
+    @MainActor
+    private var focusedLabel: String? {
+        let focused = app.descendants(matching: .any).element(matching: NSPredicate(format: "hasFocus == true"))
+        return focused.exists ? focused.label : nil
     }
 
     /// Moves focus to `element` with the remote's arrows.
