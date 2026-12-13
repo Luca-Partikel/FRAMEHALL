@@ -194,7 +194,10 @@
                     .allowsHitTesting(false)
                 heading(layout, frame: frame)
                 ForEach(Array(profiles.enumerated()), id: \.element.id) { index, profile in
-                    if index < frame.tiles.count {
+                    // The profiles that step back for a PIN leave the stage once out of sight:
+                    // a disabled tile drawn over the keypad hides the keys under it from the
+                    // remote, so left could not reach the first column from the second.
+                    if index < frame.tiles.count, state.pin == nil || frame.tiles[index].opacity > 0 {
                         tile(index, profile: profile, frame: frame.tiles[index], layout: layout, interactive: frame.interactive)
                     }
                 }
