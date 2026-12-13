@@ -16,7 +16,7 @@ final class TVSignInFlowTests: XCTestCase {
 
     @MainActor
     func testSignInWithTheRemoteAndEnterAPIN() throws {
-        openTheKidsPIN()
+        openThePIN(of: "Kids")
         for digit in ["2", "4", "6", "8"] {
             focus(app.buttons[digit])
             remote.press(.select)
@@ -32,7 +32,21 @@ final class TVSignInFlowTests: XCTestCase {
     /// from the middle and from the last column.
     @MainActor
     func testTheRemoteReachesEveryColumnOfThePINPad() throws {
-        openTheKidsPIN()
+        openThePIN(of: "Kids")
+        walkEveryColumn()
+    }
+
+    /// The same with a profile beside the keypad: Max's PIN leaves Kids in the second place,
+    /// under the keypad's first column, as on an Apple TV whose first profile has a PIN.
+    @MainActor
+    func testTheRemoteReachesEveryColumnOfThePINPadBesideAnotherProfile() throws {
+        openThePIN(of: "Max")
+        walkEveryColumn()
+    }
+
+    /// Walks the keypad with the remote and checks where each press lands.
+    @MainActor
+    private func walkEveryColumn() {
         continueAfterFailure = true
         XCTAssertEqual(focusedLabel, "1", "the PIN pad starts on 1")
         let steps: [(XCUIRemote.Button, String)] = [
@@ -50,9 +64,9 @@ final class TVSignInFlowTests: XCTestCase {
         }
     }
 
-    /// Signs in to the demo server and opens the PIN pad of the Kids profile (PIN 2468).
+    /// Signs in to the demo server and opens the PIN pad of `profile`: Kids (PIN 2468) or Max.
     @MainActor
-    private func openTheKidsPIN() {
+    private func openThePIN(of profile: String) {
         let address = app.textFields["Server address"]
         XCTAssertTrue(address.waitForExistence(timeout: 10))
         attach("Connect")
@@ -68,20 +82,24 @@ final class TVSignInFlowTests: XCTestCase {
         focus(app.buttons["Sign in"])
         remote.press(.select)
 
-        let kids = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Kids")).firstMatch
-        XCTAssertTrue(kids.waitForExistence(timeout: 10), "Who's watching? lists the profiles")
+        let order = ["Anna", "Kids", "Max"]
+        let tile = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", profile)).firstMatch
+        XCTAssertTrue(tile.waitForExistence(timeout: 10), "Who's watching? lists the profiles")
         // The picker draws its own focus (the corners and a larger tile) and the system doesn't
         // report which tile has it, so step from the first profile once the tiles have come out
-        // of the doorway: Anna, then Kids.
+        // of the doorway: Anna, Kids, Max.
         XCTAssertTrue(app.staticTexts["Who's watching?"].waitForExistence(timeout: 5))
         Thread.sleep(forTimeInterval: 2)
         attach("Who's watching")
-        remote.press(.right)
+        for _ in 0..<(order.firstIndex(of: profile) ?? 0) {
+            remote.press(.right)
+            Thread.sleep(forTimeInterval: 0.3)
+        }
         remote.press(.select)
 
         let two = app.buttons["2"]
         XCTAssertTrue(two.waitForExistence(timeout: 5), "the PIN pad opens")
-        XCTAssertTrue(app.staticTexts["PIN for Kids"].exists, "the PIN pad is for Kids")
+        XCTAssertTrue(app.staticTexts["PIN for \(profile)"].exists, "the PIN pad is for \(profile)")
         // The panel slides in beside the profile.
         Thread.sleep(forTimeInterval: 1)
     }
